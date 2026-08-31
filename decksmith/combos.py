@@ -1,0 +1,154 @@
+"""Combo completion as a priced, ranked recommendation.
+
+Unlike role-based cuts, this is trustworthy without LLM annotation: Commander
+Spellbook already says which cards combine and what the line produces, so the
+only work here is filtering to what is legal and useful for THIS deck, then
+pricing it.
+
+Three things separate a real recommendation from a list of trivia:
+
+* **Colour identity** is a legality rule, not a preference. Unfiltered, the
+  query cheerfully offers Worldgorger Dragon to a white-black deck.
+* **Anchor zone** decides reliability. A line anchored on the commander is
+  available from the command zone every game; one anchored in the 99 needs both
+  halves drawn, which in a singleton format is a different proposition entirely.
+* **Bracket impact** matters because adding a Ruthless two-card line can push a
+  casual deck out of the bracket its owner plays in. A recommendation that
+  quietly breaks the pod's social contract is not an upgrade.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+
+TAG_NAME = {"R": "Ruthless", "S": "Spicy", "P": "Powerful", "O": "Oddball",
+            "C": "Core", "E": "Exhibition", "B": "Banned"}
+# Tags representing real competitive power -- these gate the low brackets.
+STRONG = ("R", "S", "P")
+# WotC allows late-game two-card combos at bracket 3 but not cheap ones.
+CHEAP_MV = 5
+
+
+def deck_identity(conn: sqlite3.Connection, deck_id: int) -> set[str]:
+    out: set[str] = set()
+    for (ci,) in conn.execute("""SELECT c.color_identity FROM deck_card dc
+            JOIN card c USING(oracle_id) WHERE dc.deck_id=?""", (deck_id,)):
+        out |= set(json.loads(ci))
+    return out
+
+
+# WotC's rule is about the EFFECT, not the power tier: brackets 1-2 forbid
+# two-card infinite combos outright, however weak the loop is. Deferring to
+# Spellbook's tag alone let an "Exhibition"-tagged infinite pass a bracket-2
+# ceiling, which is exactly the pod-safety promise the ceiling exists to keep.
+INFINITE_MARKERS = ("infinite", "win the game", "loses the game",
+                    "wins the game", "near-infinite")
+
+
+def is_infinite(produces: str | None) -> bool:
+    p = (produces or "").lower()
+    return any(m in p for m in INFINITE_MARKERS)
+
+
+def bracket_floor(tag: str | None, card_count: int, mv: int | None,
+                  produces: str | None = None) -> int:
+    """Lowest Commander bracket a deck holding this combo can still claim."""
+    if card_count > 2:
+        return 2
+    two_card_infinite = is_infinite(produces)
+    if not two_card_infinite and tag not in STRONG:
+        return 2
+    # A cheap, competitively-rated two-card infinite is bracket 4 territory;
+    # an expensive or low-powered one is allowed from bracket 3 up.
+    if two_card_infinite and tag in STRONG and (mv or 0) <= CHEAP_MV:
+        return 4
+    return 3
+
+
+def one_away(conn: sqlite3.Connection, deck_id: int, limit: int = 12) -> list[dict]:
+    """Combos missing exactly one card, filtered to colour identity and priced."""
+    ident = deck_identity(conn, deck_id)
+    rows = conn.execute("""
+      SELECT k.id, k.bracket_tag, k.identity, k.mana_value_needed, k.popularity,
+             k.card_count,
+             (SELECT group_concat(c2.name, ' + ') FROM combo_card cc2
+              JOIN card c2 ON c2.oracle_id=cc2.oracle_id WHERE cc2.combo_id=k.id) pieces,
+             (SELECT cc3.oracle_id FROM combo_card cc3
+              WHERE cc3.combo_id=k.id AND cc3.oracle_id NOT IN
+                (SELECT oracle_id FROM deck_card WHERE deck_id=?) LIMIT 1) missing_oid,
+             (SELECT group_concat(feature, '; ') FROM combo_produces
+              WHERE combo_id=k.id) produces,
+             MAX(CASE WHEN dc.zone='commander' THEN 1 ELSE 0 END) uses_commander
+      FROM combo k
+      JOIN combo_card cc ON cc.combo_id=k.id
+      JOIN deck_card dc ON dc.oracle_id=cc.oracle_id AND dc.deck_id=?
+      WHERE k.template_count=0 AND k.card_count<=3
+        AND EXISTS(SELECT 1 FROM combo_legality WHERE combo_id=k.id AND format='commander')
+      GROUP BY k.id HAVING COUNT(DISTINCT cc.oracle_id)=k.card_count-1
+      ORDER BY k.popularity DESC LIMIT 400""", (deck_id, deck_id)).fetchall()
+
+    out = []
+    for r in rows:
+        if not set(r["identity"] or "") <= ident:
+            continue
+        oid = r["missing_oid"]
+        if not oid:
+            continue
+        card = conn.execute("""SELECT c.name, c.color_identity, c.mana_value,
+              (SELECT MIN(p.price_usd) FROM printing p
+               WHERE p.oracle_id=c.oracle_id AND p.price_usd IS NOT NULL) price,
+              EXISTS(SELECT 1 FROM collection_item ci WHERE ci.oracle_id=c.oracle_id) owned
+            FROM card c WHERE c.oracle_id=?""", (oid,)).fetchone()
+        if not card:
+            continue
+        # The missing card must itself be legal in the deck's identity.
+        if not set(json.loads(card["color_identity"])) <= ident:
+            continue
+        floor = bracket_floor(r["bracket_tag"], r["card_count"],
+                              r["mana_value_needed"], r["produces"])
+        out.append({
+            "combo_id": r["id"], "add": card["name"], "add_oracle_id": oid,
+            "pieces": r["pieces"], "produces": r["produces"] or "",
+            "tag": TAG_NAME.get(r["bracket_tag"], r["bracket_tag"]),
+            "price": card["price"], "owned": bool(card["owned"]),
+            "popularity": r["popularity"], "cards": r["card_count"],
+            "mv_needed": r["mana_value_needed"],
+            "anchor": "commander" if r["uses_commander"] else "99",
+            "bracket_floor": floor,
+        })
+    # Commander-anchored lines first -- always available beats must-draw --
+    # then owned, then popularity.
+    out.sort(key=lambda x: (x["anchor"] != "commander", not x["owned"],
+                            -(x["popularity"] or 0)))
+    return out[:limit]
+
+
+def plan(conn: sqlite3.Connection, deck_id: int, budget: float | None = None,
+         max_bracket: int | None = None, limit: int = 6) -> dict:
+    """A shopping list of combo completions this deck can legally and
+    affordably add, respecting a bracket ceiling if one is set."""
+    target = max_bracket
+    if target is None:
+        row = conn.execute("SELECT target_bracket FROM deck WHERE id=?",
+                           (deck_id,)).fetchone()
+        target = row[0] if row and row[0] else None
+
+    size = conn.execute("SELECT COALESCE(SUM(quantity),0) FROM deck_card WHERE deck_id=?",
+                        (deck_id,)).fetchone()[0]
+    empty = max(0, 100 - size)
+
+    picks, skipped, spend = [], [], 0.0
+    for c in one_away(conn, deck_id, limit=40):
+        if target is not None and c["bracket_floor"] > target:
+            skipped.append(c)
+            continue
+        cost = 0.0 if c["owned"] else (c["price"] or 0.0)
+        if budget is not None and spend + cost > budget:
+            continue
+        picks.append(c)
+        spend += cost
+        if len(picks) >= limit:
+            break
+    return {"picks": picks, "over_bracket": skipped[:6], "spend": round(spend, 2),
+            "empty_slots": empty, "needs_cut": empty == 0,
+            "bracket_ceiling": target}

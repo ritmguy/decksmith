@@ -1,0 +1,127 @@
+"""Colored-source math (Karsten-style hypergeometric).
+
+Deck size and land count answer "will I hit land drops". They say nothing about
+"can I cast this specific spell", which is where mana bases actually fail.
+This module answers the second question per card.
+
+Assumptions are deliberately strict and stated: on the play, no mulligan,
+casting exactly on curve, 90% target. Absolute source requirements are therefore
+an UPPER bound; the reliable signal is the ranking and the extreme outliers.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from functools import lru_cache
+from math import comb
+
+COLORS = ("W", "U", "B", "R", "G")
+TARGET = 0.90
+PIP_RE = re.compile(r"\{([^}]+)\}")
+
+
+def cards_seen(turn: int, on_play: bool = True) -> int:
+    """Opening 7 plus one draw per turn after the first (on the play)."""
+    return 7 + max(0, turn - 1) + (0 if on_play else 1)
+
+
+@lru_cache(maxsize=None)
+def p_have(k: int, seen: int, sources: int, pop: int) -> float:
+    """P(at least k of `sources` appear among `seen` cards drawn from `pop`)."""
+    if k <= 0:
+        return 1.0
+    if sources < k or seen < k:
+        return 0.0
+    seen = min(seen, pop)
+    miss = sum(comb(sources, i) * comb(pop - sources, seen - i) / comb(pop, seen)
+               for i in range(k) if 0 <= seen - i <= pop - sources)
+    return 1.0 - miss
+
+
+@lru_cache(maxsize=None)
+def sources_needed(k: int, seen: int, pop: int, target: float = TARGET) -> int:
+    """Minimum sources for `target` reliability -- the Karsten table, computed."""
+    for s in range(k, pop + 1):
+        if p_have(k, seen, s, pop) >= target:
+            return s
+    return pop
+
+
+def _face_pips(cost: str) -> dict[str, int]:
+    out = {c: 0 for c in COLORS}
+    for sym in PIP_RE.findall(cost or ""):
+        if sym in out:
+            out[sym] += 1
+        elif "/" in sym and "P" not in sym:
+            continue                      # hybrid: strictly easier, skip
+    return {c: n for c, n in out.items() if n}
+
+
+def faces(mana_cost: str | None) -> list[dict[str, int]]:
+    """Pip requirements per castable face.
+
+    Split / MDFC costs arrive as "{2}{W} // {3}{W}". Those are alternative
+    costs -- you cast one side -- so parsing the whole string would double-count
+    every pip and wrongly condemn the card as uncastable.
+    """
+    parts = [p.strip() for p in (mana_cost or "").split("//") if p.strip()]
+    return [_face_pips(p) for p in parts] or [{}]
+
+
+def pips(mana_cost: str | None) -> dict[str, int]:
+    """Pips of the single cheapest-to-cast face (fewest total coloured pips)."""
+    return min(faces(mana_cost), key=lambda f: sum(f.values()))
+
+
+def source_counts(conn: sqlite3.Connection, deck_id: int) -> dict[str, int]:
+    """Permanents in the 99 that can produce each colour."""
+    out = {c: 0 for c in COLORS}
+    for pm, in conn.execute(
+            """SELECT c.produced_mana FROM deck_card dc JOIN card c USING(oracle_id)
+               WHERE dc.deck_id=? AND dc.zone!='commander'
+                 AND c.produced_mana IS NOT NULL""", (deck_id,)):
+        for col in json.loads(pm or "[]"):
+            if col in out:
+                out[col] += 1
+    return out
+
+
+def library_size(conn: sqlite3.Connection, deck_id: int) -> int:
+    return conn.execute(
+        "SELECT COALESCE(SUM(quantity),0) FROM deck_card WHERE deck_id=? AND zone!='commander'",
+        (deck_id,)).fetchone()[0]
+
+
+def castability(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
+    """Per-spell on-curve castability, worst colour first."""
+    pop = library_size(conn, deck_id)
+    src = source_counts(conn, deck_id)
+    out = []
+    for name, cost, mv, zone in conn.execute(
+            """SELECT c.name, c.mana_cost, c.mana_value, dc.zone
+               FROM deck_card dc JOIN card c USING(oracle_id)
+               WHERE dc.deck_id=? AND c.mana_cost IS NOT NULL AND c.mana_cost != ''
+                 AND c.type_line NOT LIKE '%Land%'""", (deck_id,)):
+        turn = max(1, int(mv or 1))
+        seen = cards_seen(turn)
+        # Evaluate every face; the card is as castable as its EASIEST face.
+        best = None
+        for need in faces(cost):
+            if not need:
+                continue
+            worst = None
+            for col, k in need.items():
+                p = p_have(k, seen, src.get(col, 0), pop)
+                row = {"name": name, "cost": cost, "turn": turn, "color": col,
+                       "pips": k, "have": src.get(col, 0),
+                       "want": sources_needed(k, seen, pop), "p": p,
+                       "is_commander": zone == "commander"}
+                if worst is None or p < worst["p"]:
+                    worst = row
+            if worst and (best is None or worst["p"] > best["p"]):
+                best = worst
+        if best:
+            out.append(best)
+    out.sort(key=lambda r: r["p"])
+    return out

@@ -1,0 +1,30 @@
+# Two services over one volume:
+#   decksmith  -- on-demand CLI (audit, import, annotate)
+#   ingest     -- nightly corpus refresh; the natural second service, since
+#                 ingest is a batch job with a completely different cadence
+#                 from anything interactive.
+services:
+  decksmith:
+    build: .
+    image: decksmith:latest
+    volumes:
+      - decksmith-data:/data
+      - ./ManaBox_Collection 2.csv:/import/collection.csv:ro
+    environment:
+      # Supplied at run time; never baked into the image.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DECKSMITH_MODEL: ${DECKSMITH_MODEL:-claude-opus-5}
+    profiles: ["cli"]
+
+  ingest:
+    build: .
+    image: decksmith:latest
+    volumes:
+      - decksmith-data:/data
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    command: ["ingest", "all"]
+    restart: "no"
+
+volumes:
+  decksmith-data:

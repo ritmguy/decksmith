@@ -1,0 +1,320 @@
+"""Constructed metagame ingest.
+
+Pulls tournament results (with sideboards) from a maintained MTGODecklistCache
+fork. Upstream `Badaro` stopped updating in June 2025; `brossignol` publishes
+daily, and the live data lives under `mtgo.com_limited_data`.
+
+Two API calls per month of data: one to resolve the month's tree SHA, one to
+list it. The decklists themselves come from raw.githubusercontent, which does
+not consume the 60/hour unauthenticated API budget.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+REPO = "brossignol/MTGODecklistCache"
+BACKUP_REPO = "Jiliac/MTGODecklistCache"
+LIVE_PATH = "Tournaments/mtgo.com_limited_data"
+API = "https://api.github.com"
+RAW = "https://raw.githubusercontent.com"
+HEADERS = {"User-Agent": "decksmith/0.1 (personal deck analysis tool)",
+           "Accept": "application/vnd.github+json"}
+DELAY = 0.05
+
+
+def _name_index(conn: sqlite3.Connection) -> dict[str, str]:
+    """Every name a decklist might use, mapped to oracle_id.
+
+    MTGO publishes the FRONT FACE of a modal double-faced card
+    ("Agadeem's Awakening"), while Scryfall stores the joined name
+    ("Agadeem's Awakening // Agadeem, the Undercrypt"). Indexing only the
+    joined form leaves every MDFC and split card unresolved -- which was
+    3,718 of them in a single month of Modern.
+
+    Built in two passes on purpose. A single pass let a front-face ALIAS shadow
+    a real card: "Island" resolved to a reversible art card literally named
+    "Island // Island" (type line "Card // Card") instead of the basic land,
+    because whichever row the table yielded first won. Exact names must always
+    beat aliases.
+    """
+    rows = list(conn.execute(
+        "SELECT name, oracle_id, type_line FROM card"))
+    idx: dict[str, str] = {}
+    for name, oid, _ in rows:                      # pass 1: exact names only
+        idx.setdefault(name.lower(), oid)
+    for name, oid, tl in rows:                     # pass 2: front/back aliases
+        low = name.lower()
+        if " // " not in low:
+            continue
+        # Reversible/art-series printings ("Card // Card") are not playable
+        # cards and must never claim a real card's name.
+        if (tl or "").lower().startswith("card //"):
+            continue
+        front, back = low.split(" // ", 1)
+        idx.setdefault(front, oid)
+        idx.setdefault(back, oid)
+        idx.setdefault(f"{front}/{back}", oid)     # some feeds use "Assault/Battery"
+    return idx
+
+
+def _resolve(idx: dict[str, str], name: str) -> str | None:
+    n = (name or "").strip().lower()
+    if n in idx:
+        return idx[n]
+    for sep in (" // ", "/"):
+        if sep in n:
+            head = n.split(sep, 1)[0].strip()
+            if head in idx:
+                return idx[head]
+    return None
+
+
+def _get(url: str, raw: bool = False):
+    req = urllib.request.Request(url, headers=HEADERS)
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read() if raw else json.load(r)
+
+
+def head_sha(repo: str = REPO) -> tuple[str, str]:
+    """(sha, iso date) of the repo's latest commit -- the staleness signal."""
+    c = _get(f"{API}/repos/{repo}/commits?per_page=1")[0]
+    return c["sha"], c["commit"]["author"]["date"]
+
+
+def month_files(year: int, month: int, repo: str = REPO) -> list[str]:
+    """Every decklist path for one month, in two API calls."""
+    months = _get(f"{API}/repos/{repo}/contents/{LIVE_PATH}/{year}")
+    sha = next((m["sha"] for m in months if m["name"] == f"{month:02d}"), None)
+    if not sha:
+        return []
+    tree = _get(f"{API}/repos/{repo}/git/trees/{sha}?recursive=1")
+    if tree.get("truncated"):
+        # Would silently lose events; better to fail loudly than under-report.
+        raise RuntimeError(f"tree for {year}-{month:02d} was truncated")
+    return [f"{LIVE_PATH}/{year}/{month:02d}/{e['path']}"
+            for e in tree["tree"] if e["type"] == "blob"]
+
+
+def _parse_result(result: str | None) -> tuple[int | None, int | None]:
+    """MTGO publishes '5-0' for leagues and '1st Place' for challenges."""
+    if not result:
+        return None, None
+    parts = result.strip().split("-")
+    if len(parts) == 2 and all(p.strip().isdigit() for p in parts):
+        return int(parts[0]), int(parts[1])
+    return None, None
+
+
+def ingest_month(conn: sqlite3.Connection, year: int, month: int,
+                 fmt: str = "modern", repo: str = REPO) -> dict:
+    sha, sha_date = head_sha(repo)
+    now = datetime.now(timezone.utc).isoformat()
+    # Match the format at the START of the filename, never as a substring:
+    # "modern" is contained in "premodern", which silently pulled 42 Premodern
+    # events (599 decks, 16% of the pool) into a Modern metagame analysis.
+    paths = [p for p in month_files(year, month, repo)
+             if p.rsplit("/", 1)[-1].lower().startswith(fmt.lower() + "-")]
+
+    known = _name_index(conn)
+    have = {r[0] for r in conn.execute("SELECT id FROM meta_event")}
+    stats = {"events": 0, "decks": 0, "cards": 0, "unmatched": 0,
+             "skipped": 0, "sha": sha, "sha_date": sha_date}
+    unmatched_names: set[str] = set()
+
+    for i, path in enumerate(paths, 1):
+        if path in have:
+            stats["skipped"] += 1
+            continue
+        try:
+            data = json.loads(_get(f"{RAW}/{repo}/master/{path}", raw=True))
+        except (urllib.error.HTTPError, json.JSONDecodeError):
+            continue
+        t = data.get("Tournament") or {}
+        decks = data.get("Decks") or []
+        conn.execute(
+            """INSERT OR REPLACE INTO meta_event
+               (id, source, format, name, date, deck_count, source_sha, ingested_at)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (path, LIVE_PATH.split("/")[-1], fmt,
+             t.get("Name") if isinstance(t, dict) else str(t),
+             (decks[0].get("Date") if decks else None), len(decks), sha, now))
+
+        for d in decks:
+            w, l = _parse_result(d.get("Result"))
+            cur = conn.execute(
+                """INSERT INTO meta_deck (event_id, player, result, wins, losses, anchor_uri)
+                   VALUES (?,?,?,?,?,?)""",
+                (path, d.get("Player"), d.get("Result"), w, l, d.get("AnchorUri")))
+            did = cur.lastrowid
+            rows = []
+            for zone in ("Mainboard", "Sideboard"):
+                for c in d.get(zone) or []:
+                    name = c.get("CardName") or ""
+                    oid = _resolve(known, name)
+                    if not oid:
+                        unmatched_names.add(name)
+                        stats["unmatched"] += 1
+                    rows.append((did, name, oid, zone[:4].lower(),
+                                 int(c.get("Count") or 1)))
+            conn.executemany(
+                """INSERT OR REPLACE INTO meta_deck_card
+                   (deck_id, card_name, oracle_id, zone, count) VALUES (?,?,?,?,?)""",
+                rows)
+            stats["decks"] += 1
+            stats["cards"] += len(rows)
+        # Rounds and Standings: dropped on the first pass, which is what kept
+        # sideboard analysis at "popular" instead of "beats archetype X".
+        mrows = []
+        for rnd in data.get("Rounds") or []:
+            for m in rnd.get("Matches") or []:
+                g = (m.get("Result") or "").split("-")
+                p1 = int(g[0]) if len(g) > 0 and g[0].strip().isdigit() else None
+                p2 = int(g[1]) if len(g) > 1 and g[1].strip().isdigit() else None
+                dr = int(g[2]) if len(g) > 2 and g[2].strip().isdigit() else 0
+                win = None
+                if p1 is not None and p2 is not None and p1 != p2:
+                    win = m.get("Player1") if p1 > p2 else m.get("Player2")
+                mrows.append((path, rnd.get("RoundName"), m.get("Player1"),
+                              m.get("Player2"), p1, p2, dr, win))
+        if mrows:
+            conn.executemany(
+                """INSERT INTO meta_match (event_id, round, player1, player2,
+                   p1_games, p2_games, draws, winner) VALUES (?,?,?,?,?,?,?,?)""",
+                mrows)
+            stats["matches"] = stats.get("matches", 0) + len(mrows)
+
+        srows = [(path, st.get("Player"), st.get("Rank"), st.get("Points"),
+                  st.get("Wins"), st.get("Losses"), st.get("Draws"),
+                  st.get("OMWP"), st.get("GWP"))
+                 for st in (data.get("Standings") or []) if st.get("Player")]
+        if srows:
+            conn.executemany(
+                """INSERT OR REPLACE INTO meta_standing (event_id, player, rank,
+                   points, wins, losses, draws, omwp, gwp)
+                   VALUES (?,?,?,?,?,?,?,?,?)""", srows)
+            stats["standings"] = stats.get("standings", 0) + len(srows)
+
+        stats["events"] += 1
+        if i % 20 == 0:
+            conn.commit()
+            print(f"\r    {stats['events']} events, {stats['decks']} decks",
+                  end="", flush=True)
+        time.sleep(DELAY)
+    conn.commit()
+    stats["unmatched_names"] = sorted(unmatched_names)[:15]
+    print(f"\r    {stats['events']} events, {stats['decks']} decks, "
+          f"{stats['cards']:,} card rows ({stats['skipped']} already had)")
+    return stats
+
+
+def staleness(conn: sqlite3.Connection) -> dict:
+    """How old is the newest event we hold, and is the source still moving?"""
+    row = conn.execute(
+        "SELECT MAX(date), COUNT(*), MAX(ingested_at) FROM meta_event").fetchone()
+    try:
+        sha, sha_date = head_sha()
+    except Exception:
+        sha, sha_date = None, None
+    return {"newest_event": row[0], "events": row[1], "last_ingest": row[2],
+            "upstream_sha": sha, "upstream_date": sha_date}
+
+
+# ---------------------------------------------------------------- analysis
+
+def _deck_pool(conn: sqlite3.Connection, fmt: str, winners_only: bool):
+    """Deck ids for a format, optionally only those with a winning record.
+
+    MTGO publishes every 5-0 league deck and the top finishers of challenges,
+    so the raw pool is already selection-biased upward. `winners_only` narrows
+    further to decks that demonstrably beat the field rather than merely
+    appeared in it.
+    """
+    sql = """SELECT d.id FROM meta_deck d JOIN meta_event e ON e.id=d.event_id
+             WHERE e.format=?"""
+    if winners_only:
+        sql += " AND d.wins IS NOT NULL AND d.wins > COALESCE(d.losses,0)"
+    return [r[0] for r in conn.execute(sql, (fmt,))]
+
+
+def playrate(conn: sqlite3.Connection, fmt: str = "modern", zone: str = "side",
+             limit: int = 20, winners_only: bool = False,
+             exclude_lands: bool = True) -> list[dict]:
+    """Cards by share of decks running them, with average copies.
+
+    Share matters more than raw count: "in 46% of decks" is a metagame fact,
+    "appeared 1,700 times" is an artefact of how many events were ingested.
+    """
+    pool = _deck_pool(conn, fmt, winners_only)
+    if not pool:
+        return []
+    q = ",".join("?" * len(pool))
+    # Every deck runs lands, so without this the mainboard list is just a
+    # basic-land census and tells you nothing about the metagame.
+    land_filter = ("" if not exclude_lands else
+                   " AND (c.type_line IS NULL OR c.type_line NOT LIKE '%Land%')")
+    rows = conn.execute(f"""
+        SELECT m.card_name,
+               COUNT(DISTINCT m.deck_id) decks,
+               SUM(m.count) * 1.0 / COUNT(DISTINCT m.deck_id) avg_copies
+        FROM meta_deck_card m
+        LEFT JOIN card c ON c.oracle_id = m.oracle_id
+        WHERE m.zone=? AND m.deck_id IN ({q}){land_filter}
+        GROUP BY m.card_name ORDER BY decks DESC LIMIT ?""",
+        (zone, *pool, limit)).fetchall()
+    n = len(pool)
+    return [{"name": r[0], "decks": r[1], "share": r[1] / n,
+             "avg_copies": round(r[2], 2), "pool": n} for r in rows]
+
+
+def summary(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
+    row = conn.execute("""
+        SELECT COUNT(DISTINCT e.id), COUNT(d.id), MIN(e.date), MAX(e.date)
+        FROM meta_event e LEFT JOIN meta_deck d ON d.event_id=e.id
+        WHERE e.format=?""", (fmt,)).fetchone()
+    winners = len(_deck_pool(conn, fmt, True))
+    return {"format": fmt, "events": row[0], "decks": row[1],
+            "from": row[2], "to": row[3], "winning_decks": winners}
+
+
+# ------------------------------------------------------------ provenance
+
+def verify(conn: sqlite3.Connection, fmt: str = "modern", sample: int = 5) -> dict:
+    """Spot-check ingested events against WotC's own published pages.
+
+    There is exactly ONE live mirror (the Jiliac and Badaro forks no longer
+    carry current files), so mirror-vs-mirror agreement is not available as a
+    check. What IS available is better: every deck carries an `AnchorUri` back
+    to mtgo.com, which is the PRIMARY source. The cache is a convenience layer
+    over WotC's own publication, not an independent authority -- so the useful
+    question is whether the mirror faithfully reflects the primary, and that is
+    checkable per event.
+    """
+    rows = conn.execute("""
+        SELECT e.id, e.name, e.deck_count, MIN(d.anchor_uri), COUNT(d.id)
+        FROM meta_event e JOIN meta_deck d ON d.event_id=e.id
+        WHERE e.format=? AND d.anchor_uri IS NOT NULL
+        GROUP BY e.id ORDER BY RANDOM() LIMIT ?""", (fmt, sample)).fetchall()
+    out = []
+    for eid, name, declared, uri, held in rows:
+        page = (uri or "").split("#")[0]
+        status, size = None, 0
+        try:
+            req = urllib.request.Request(page, headers={"User-Agent": HEADERS["User-Agent"]})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                body = r.read()
+                status, size = r.status, len(body)
+        except urllib.error.HTTPError as e:
+            status = e.code
+        except Exception:
+            status = None
+        out.append({"event": eid.split("/")[-1], "decks_held": held,
+                    "decks_declared": declared, "primary_status": status,
+                    "primary_bytes": size, "primary_url": page})
+        time.sleep(0.3)
+    ok = sum(1 for r in out if r["primary_status"] == 200)
+    return {"checked": len(out), "primary_reachable": ok, "events": out}

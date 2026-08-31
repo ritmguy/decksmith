@@ -1,0 +1,141 @@
+"""Rule-based predicate extraction (v1).
+
+Deliberately built BEFORE the LLM annotation pass so there is a cheap,
+deterministic baseline to measure the model's annotations against.
+Precision over recall: a regex that fires on ambiguity is worse than a miss,
+because a false 'mass_land_denial' misclassifies a whole deck's bracket.
+
+Scope v1 = exactly what Commander bracket detection needs.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from pathlib import Path
+
+VERSION = 1
+SOURCE = "rule:v1"
+
+
+def full_text(oracle_text: str | None, faces: list[str]) -> str:
+    """Oracle text plus every face -- MDFC/split text lives on faces."""
+    return "\n".join(t for t in ([oracle_text] + faces) if t).lower()
+
+
+# Tutors are classified by PARSING the search clause rather than stacking
+# regexes -- "an artifact or enchantment card" and "a Goblin card" both break
+# naive single-type patterns. Creature types come from Scryfall's catalog.
+SEARCH_RE = re.compile(
+    r"search(?:es)? (?:your|their|that player's) library for ([^.;]{0,90})")
+
+SUPERTYPES = ("artifact", "creature", "enchantment", "instant", "sorcery",
+              "planeswalker", "battle", "equipment", "aura", "legendary",
+              "vehicle", "saga")
+LAND_WORDS = ("land", "forest", "island", "mountain", "plains", "swamp",
+              "gate", "desert", "cave", "sphere")
+_CATALOG = Path(__file__).resolve().parent.parent / "data" / "raw" / "catalog"
+
+
+def _creature_types() -> set[str]:
+    try:
+        data = json.loads((_CATALOG / "creature-types.json").read_text())
+        return {t.lower() for t in data["data"]}
+    except (OSError, KeyError, ValueError):
+        return set()
+
+
+CREATURE_TYPES = _creature_types()
+
+
+def classify_search(phrase: str) -> str | None:
+    """Classify a 'search your library for X' clause into a tutor kind.
+
+    Lowercases defensively: extract() passes pre-lowered text, but callers and
+    tests may not, and the creature-type list is lowercase.
+    """
+    p = phrase.strip().lower()
+    has_land = any(re.search(rf"\b{w}s?\b", p) for w in LAND_WORDS)
+    has_super = any(re.search(rf"\b{t}\b", p) for t in SUPERTYPES)
+    has_tribe = any(re.search(rf"\b{t}s?\b", p) for t in CREATURE_TYPES)
+
+    # Land-only search is ramp/fixing, not a bracket-relevant tutor.
+    if has_land and not has_super and not has_tribe:
+        return "tutor_land"
+    if re.match(r"^(a|an|any|up to \w+|two|three|\d+)\s+cards?\b", p):
+        return "tutor_broad"          # no type constraint at all
+    if has_tribe or has_super:
+        return "tutor_typed"
+    return None
+
+
+# Each rule: predicate -> (role, [patterns], [exclusion patterns])
+RULES: dict[str, tuple[str, list[str], list[str]]] = {
+    # --- extra turns ------------------------------------------------------
+    "extra_turn": ("produces", [
+        r"takes? an extra turn",
+    ], []),
+
+    # --- mass land denial -------------------------------------------------
+    # Precision matters most here; spot land destruction must NOT match.
+    "mass_land_denial": ("is", [
+        r"destroy all lands",
+        r"destroy all nonbasic lands",
+        r"each player sacrifices? (a|an|two|three|\d+|all) land",
+        r"sacrifices? all lands",
+        r"lands don't untap",
+        r"lands your opponents control don't untap",
+        r"players can't play lands",
+        r"can't untap more than (one|two|three|\d+) land",
+    ], []),
+
+    # --- soft lock adjacent (informational, not a bracket rule) ----------
+    "stax_tax": ("is", [
+        r"cost \{?\d?\}? more to cast",
+        r"don't untap during (their|your) untap step",
+    ], []),
+}
+
+COMPILED = {
+    k: (role, [re.compile(p) for p in pats], [re.compile(x) for x in excl])
+    for k, (role, pats, excl) in RULES.items()
+}
+
+
+def extract(text: str) -> list[tuple[str, str]]:
+    """Return [(predicate, role)] matched in the given full card text."""
+    out = []
+    for pred, (role, pats, excl) in COMPILED.items():
+        if any(p.search(text) for p in pats):
+            out.append((pred, role))
+    kinds = {k for m in SEARCH_RE.finditer(text)
+             if (k := classify_search(m.group(1)))}
+    out.extend((k, "is") for k in sorted(kinds))
+    return out
+
+
+def annotate_corpus(conn: sqlite3.Connection) -> dict[str, int]:
+    """Run v1 rules over every card, replacing prior v1 annotations."""
+    faces: dict[str, list[str]] = {}
+    for oid, txt in conn.execute(
+            "SELECT oracle_id, oracle_text FROM card_face WHERE oracle_text IS NOT NULL"):
+        faces.setdefault(oid, []).append(txt)
+
+    conn.execute("DELETE FROM card_predicate WHERE version=? AND source=?",
+                 (VERSION, SOURCE))
+
+    rows, counts = [], {}
+    for oid, otext in conn.execute("SELECT oracle_id, oracle_text FROM card"):
+        text = full_text(otext, faces.get(oid, []))
+        if not text:
+            continue
+        for pred, role in extract(text):
+            rows.append((oid, pred, role, None, 1.0, SOURCE, VERSION))
+            counts[pred] = counts.get(pred, 0) + 1
+
+    conn.executemany(
+        "INSERT OR REPLACE INTO card_predicate"
+        " (oracle_id, predicate, role, value, confidence, source, version)"
+        " VALUES (?,?,?,?,?,?,?)", rows)
+    conn.commit()
+    return counts

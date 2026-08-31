@@ -1,0 +1,59 @@
+# --- environments ---------------------------------------------------------
+.venv/
+venv/
+env/
+
+# --- secrets --------------------------------------------------------------
+# compose.yaml passes ANTHROPIC_API_KEY through as ${ANTHROPIC_API_KEY:-},
+# and a .env in this directory is where Docker Compose looks for it.
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# --- caches and build artifacts -------------------------------------------
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# --- databases ------------------------------------------------------------
+# The 480MB working DB lives in data/db/. The extra globs catch a stray copy
+# made anywhere else (dumps, backups, scratch restores).
+data/db/
+*.sqlite
+*.sqlite3
+*.db
+
+# --- bulk downloads and scratch -------------------------------------------
+# 765MB of Scryfall/MTGJSON dumps plus annotation batch scratch files. All of
+# it is re-downloadable with `decksmith ingest`.
+data/raw/
+
+# NOTE: data/eval_set.json is NOT ignored and must stay tracked. It is the
+# pinned 119-card eval set; losing it silently re-draws the sample and makes
+# every past eval score incomparable. Do not widen the rules above to `data/`
+# — git cannot re-include a file whose parent directory is excluded, so a
+# `!data/eval_set.json` negation would not save it.
+
+# --- personal data --------------------------------------------------------
+ManaBox_*.csv
+
+# --- local working notes --------------------------------------------------
+HANDOFF.md
+
+# --- editor / OS ----------------------------------------------------------
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
