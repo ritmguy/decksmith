@@ -7,6 +7,9 @@
   <div class="cardtext">
     <p class="ctype">{{ c.type_line }}</p>
     <p class="oracle">{{ c.oracle_text or '(no rules text)' }}</p>
+    {% if roles %}
+      <p class="note">In this deck for: {{ roles | map('nice') | join(' · ') }}</p>
+    {% endif %}
     {% if print %}
       <p class="note">
         {{ print.set_name }} · #{{ print.collector_number }} · {{ print.rarity }}

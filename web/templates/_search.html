@@ -8,11 +8,11 @@
           <span class="price">{{ c.mana_cost | mana }}</span>
           <button class="btn add" title="add to deck"
                   hx-post="/deck/{{ deck.id }}/cards?user={{ user }}&oracle_id={{ c.oracle_id }}"
-                  hx-target="#cards" hx-swap="outerHTML">{{ 'again' if c.in_deck else 'add' }}</button>
+                  hx-target="#cards" hx-swap="outerHTML">{{ 'Add another' if c.in_deck else 'Add' }}</button>
         </li>
       {% endfor %}
     </ul>
   {% else %}
-    <p class="note">Nothing matches “{{ q }}”.</p>
+    <p class="note">No card called “{{ q }}” — check the spelling?</p>
   {% endif %}
 {% endif %}

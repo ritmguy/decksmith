@@ -8,9 +8,15 @@
      public internet to render; Google Fonts also means a third party sees a
      request for every page view. 374 KB of woff2 in web/static/fonts. -->
 <link href="/static/fonts.css" rel="stylesheet">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <script src="/static/htmx.min.js"></script>
 <style>
+/* The register: card table first, instrument second. Names are serif, data is
+   mono, and EVERYTHING a person is asked to read or press is IBM Plex Sans in
+   sentence case -- the pod plays Magic, it does not read terminals. Mono caps
+   survive only as tiny data labels (stat headings, table heads, breadcrumbs). */
 :root{
+  color-scheme:light dark;
   /* Ground is a cool paper, not cream: this is an instrument, not a storybook. */
   --ground:#FBFAF8; --panel:#FFFFFF; --panel-2:#F4F2ED;
   --ink:#191C20; --ink-2:#5C6470; --ink-3:#8A929E;
@@ -49,10 +55,11 @@ a{color:inherit}
 .mark{font:600 13px/1 "IBM Plex Mono",monospace;letter-spacing:.14em;
   text-transform:uppercase;text-decoration:none}
 .bar .sp{flex:1}
-.navlink{font:400 12px/1 "IBM Plex Mono",monospace;color:var(--ink-2);
+.navlink{font:500 13px/1 "IBM Plex Sans",sans-serif;color:var(--ink-2);
   text-decoration:none;padding:.3rem 0;border-bottom:1px solid transparent}
 .navlink:hover{color:var(--ink);border-bottom-color:var(--rule-2)}
-.who{font:500 12px/1 "IBM Plex Mono",monospace;color:var(--ink-2);
+.navlink[aria-current=page]{color:var(--ink);border-bottom-color:var(--ink-3)}
+.who{font:500 12px/1 "IBM Plex Sans",sans-serif;color:var(--ink-2);
   background:var(--panel-2);border:1px solid var(--rule);
   border-radius:100px;padding:.34rem .7rem;text-decoration:none}
 .who[aria-current=true]{color:var(--ink);border-color:var(--rule-2)}
@@ -70,7 +77,7 @@ a{color:inherit}
 .eyebrow .sep{color:var(--rule-2)}
 .title{font:400 clamp(1.9rem,4.4vw,2.8rem)/1.06 "Instrument Serif",Georgia,serif;
   margin:0 0 var(--s2);letter-spacing:-.01em}
-.meta{font:400 13px/1 "IBM Plex Mono",monospace;color:var(--ink-2);
+.meta{font:400 13px/1.5 "IBM Plex Sans",sans-serif;color:var(--ink-2);
   display:flex;gap:.55rem;align-items:center;flex-wrap:wrap}
 .meta .dot{color:var(--rule-2)}
 /* The pips carry the letter, not just the colour. Magic's identity palette
@@ -85,13 +92,74 @@ a{color:inherit}
   font:600 8px/1 "IBM Plex Sans",sans-serif;color:#16181c}
 .pip[data-c=U],.pip[data-c=B],.pip[data-c=R],.pip[data-c=G]{color:#fff}
 
+/* -------------------------------------------- the commander leads a deck */
+/* The signature device. A deck IS its commander to the pod ("my Aurelia
+   deck"), so the commander's art band fronts the deck everywhere: cropped
+   from the stored card scan -- the art window sits in the upper ~11-55% of a
+   scan -- washed with the deck's identity gradient for legible type. The
+   scan is the ONE sanctioned external fetch, one per deck, lazy. */
+.artcrop{display:block;position:relative;overflow:hidden;background:
+  linear-gradient(120deg,var(--accent),var(--accent-2))}
+.artcrop img{position:absolute;width:119%;left:-9.5%;top:0;display:block;
+  transform:translateY(calc(-1 * var(--arty,14%)))}
+.artcrop .fallback{position:absolute;inset:0;display:flex;align-items:center;
+  justify-content:center;font:400 3rem/1 "Instrument Serif",Georgia,serif;
+  color:rgba(255,255,255,.85)}
+.banner{position:relative;border-radius:6px;overflow:hidden;
+  border:1px solid var(--rule);margin:0 0 var(--s3)}
+.banner .artcrop{--arty:18%;aspect-ratio:3.4;min-height:9.5rem}
+.banner .wash{position:absolute;inset:0;background:
+  linear-gradient(90deg,color-mix(in srgb,var(--accent) 45%,rgba(20,18,14,.65)),
+    rgba(20,18,14,.18) 55%,rgba(20,18,14,.42)),
+  linear-gradient(0deg,rgba(15,14,12,.72),rgba(15,14,12,.08) 55%)}
+.banner .btext{position:absolute;left:1.1rem;right:1.1rem;bottom:.85rem;
+  color:#F6F4EF}
+.banner .eyebrow{color:rgba(246,244,239,.75);margin-bottom:.4rem}
+.banner .eyebrow a{color:rgba(246,244,239,.75)}
+.banner .title{color:#F6F4EF;margin:0;
+  text-shadow:0 1px 10px rgba(0,0,0,.45)}
+@media(max-width:34rem){.banner .artcrop{aspect-ratio:2.1}}
+
+/* ------------------------------------------------------------ deck tiles */
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(13.5rem,1fr));
+  gap:var(--s3)}
+.tile{display:block;border:1px solid var(--rule);border-radius:6px;
+  overflow:hidden;background:var(--panel);text-decoration:none;
+  transition:border-color .12s,box-shadow .12s}
+.tile:hover{border-color:var(--rule-2);box-shadow:0 3px 14px rgba(0,0,0,.09)}
+.tile .artcrop{aspect-ratio:16/9}
+.tile .tbody{padding:.7rem .85rem .8rem}
+.tile .tname{display:block;font:400 1.25rem/1.15 "Instrument Serif",Georgia,serif;
+  margin:0 0 .3rem}
+.tile .tcmdr{display:block;font:400 12px/1.4 "IBM Plex Sans",sans-serif;
+  color:var(--ink-3);margin:0 0 .45rem;min-height:1.1rem}
+.tile .trow{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.tile .sub{font:400 12px/1 "IBM Plex Mono",monospace;color:var(--ink-3);
+  margin-left:auto}
+.tile.newdeck{border-style:dashed;border-color:var(--rule-2);background:none;
+  display:flex;align-items:center;justify-content:center;min-height:11rem}
+.tile.newdeck .inner{text-align:center;color:var(--ink-2);padding:1rem}
+.tile.newdeck .plus{display:block;font:400 2rem/1 "Instrument Serif",Georgia,serif;
+  margin-bottom:.3rem;color:var(--ink-3)}
+.tile.newdeck:hover{border-color:var(--info);color:var(--info)}
+.sev{font:500 11px/1 "IBM Plex Sans",sans-serif;color:var(--ink-3);
+  border:1px solid var(--rule);border-radius:100px;padding:.24rem .55rem}
+.sev.err{color:var(--error);border-color:var(--error);background:var(--error-bg)}
+.sev.wrn{color:var(--warn);border-color:var(--warn);background:var(--warn-bg)}
+.sev.ok{color:var(--info);border-color:var(--rule)}
+
 /* One hue, because these bars are a single series: length carries magnitude
    and every value is direct-labelled, so colour encodes nothing on its own. */
 .shares{display:grid;gap:.3rem;margin:.6rem 0 0}
 .share{display:grid;grid-template-columns:11rem 1fr 5.5rem;gap:.7rem;
   align-items:center}
-@media(max-width:34rem){.share{grid-template-columns:7rem 1fr 4.5rem;gap:.45rem}}
-.share .lbl{font:400 12px/1.3 "IBM Plex Mono",monospace;color:var(--ink-2);
+@media(max-width:34rem){.share{grid-template-columns:1fr;gap:.15rem;
+  padding:.15rem 0}
+  /* Stacked at phone width: `removal_flexible` does not fit a 7rem column
+     and truncating a role name to `removal_flexib…` is worse than a wrap. */
+  .share .lbl{white-space:normal;overflow:visible}
+  .share .amt{text-align:left}}
+.share .lbl{font:400 12px/1.3 "IBM Plex Sans",sans-serif;color:var(--ink-2);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .share .bartrack{height:10px;background:var(--panel-2);border-radius:2px;
   border:1px solid var(--rule);overflow:hidden}
@@ -102,10 +170,7 @@ a{color:inherit}
 .share .amt small{color:var(--ink-3);font-size:11px}
 .unmatched{color:var(--ink-3);margin-left:.3rem;font-weight:600}
 
-/* ONLY on a deck page, where it encodes that deck's colour identity. It was
-   also on the index (grey) and the sideboard (blue), where it meant nothing --
-   the same device carrying information on one page and decoration on two is
-   what made the three read as different products. */
+/* ONLY on a deck page, where it encodes that deck's colour identity. */
 .identity-rule{height:2px;border-radius:2px;margin:var(--s3) 0 0;
   background:linear-gradient(90deg,var(--accent),var(--accent-2))}
 
@@ -125,15 +190,15 @@ a{color:inherit}
   display:block;margin-top:.3rem}
 
 /* --------------------------------------------------------------- layers */
-/* diagnosis -> measurement -> prescription is the engine's own ontology:
-   what is wrong, how much, what to do. It is a real sequence, so it is the
-   page's spine rather than a decorative grouping. */
+/* diagnosis -> measurement -> prescription is the engine's own ontology and
+   stays the page's spine; only the words on it are the reader's. Headers are
+   sentence-case Sans -- section names are asked to be READ, not decoded. */
 .layer{margin:0 0 var(--s5)}
 .layerhead{display:flex;align-items:baseline;gap:.75rem;margin:0 0 var(--s3)}
-.layerhead h2{font:600 11px/1 "IBM Plex Mono",monospace;letter-spacing:.16em;
-  text-transform:uppercase;margin:0;color:var(--ink-2);white-space:nowrap}
+.layerhead h2{font:600 15px/1.2 "IBM Plex Sans",sans-serif;margin:0;
+  color:var(--ink);white-space:nowrap}
 .layerhead .line{flex:1;height:1px;background:var(--rule)}
-.layerhead .n{font:400 11px/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
+.layerhead .n{font:400 12px/1.4 "IBM Plex Sans",sans-serif;color:var(--ink-3)}
 
 /* -------------------------------------------------------------- finding */
 .finding{border:1px solid var(--rule);border-radius:var(--radius);
@@ -163,7 +228,7 @@ a{color:inherit}
   .claim{flex:1 0 100%;order:2}
   .chev{order:1;margin-left:auto}
 }
-.note{font:400 12px/1.5 "IBM Plex Mono",monospace;color:var(--ink-3);
+.note{font:400 12px/1.5 "IBM Plex Sans",sans-serif;color:var(--ink-3);
   margin:.6rem 0 0}
 .new{font:500 10px/1 "IBM Plex Mono",monospace;color:var(--warn);
   border:1px solid var(--warn);border-radius:2px;padding:.15rem .3rem;flex:none}
@@ -193,21 +258,20 @@ td{padding:.3rem .7rem .3rem 0;border-bottom:1px dotted var(--rule);
 tr:last-child td{border-bottom:0}
 
 /* --------------------------------------------- evidence: the band meter */
-/* The signature. A role's count against the p20-p80 of 190 precons, so being
-   out of band is visible as distance rather than read as a number. */
+/* A role's count against the p20-p80 of 190 precons, so being out of band is
+   visible as distance rather than read as a number. */
 .bands{display:grid;gap:.4rem;margin:.6rem 0 0}
 .band{display:grid;grid-template-columns:8.5rem 1fr 3.4rem;gap:.7rem;
   align-items:center}
 @media(max-width:34rem){.band{grid-template-columns:6.5rem 1fr 2.8rem;gap:.45rem}}
-.band .lbl{font:400 12px/1.3 "IBM Plex Mono",monospace;color:var(--ink-2);
+.band .lbl{font:400 12px/1.3 "IBM Plex Sans",sans-serif;color:var(--ink-2);
   overflow:hidden;text-overflow:ellipsis}
 .track{position:relative;height:16px;background:var(--panel-2);
   border-radius:2px;border:1px solid var(--rule)}
 .range{position:absolute;top:0;bottom:0;background:var(--accent);opacity:.20;
   border-left:1px solid var(--accent);border-right:1px solid var(--accent)}
 /* `needle`, not `mark`: `.mark` is the wordmark link, and the later rule won,
-   turning the logo into a 2px black bar down the gutter that clipped every
-   heading behind it. */
+   turning the logo into a 2px black bar down the gutter. */
 .needle{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--ink);
   border-radius:1px}
 .band[data-status=low] .needle,.band[data-status=high] .needle{background:var(--warn)}
@@ -231,30 +295,81 @@ tr:last-child td{border-bottom:0}
 .bullets li{font:400 13px/1.5 "IBM Plex Sans",sans-serif;color:var(--ink-2);
   margin:.15rem 0}
 
-/* ------------------------------------------------------------ deck list */
-.decks{list-style:none;padding:0;margin:0;display:grid;gap:var(--s1)}
-.decks a{display:flex;align-items:center;gap:.85rem;text-decoration:none;
-  border:1px solid var(--rule);border-radius:var(--radius);
-  background:var(--panel);padding:.7rem .9rem}
-.decks a:hover{border-color:var(--rule-2);background:var(--panel-2)}
-.decks .nm{flex:1;font-weight:500}
-.decks .sub{font:400 12px/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
-.sev{font:500 11px/1 "IBM Plex Mono",monospace;color:var(--ink-3);
-  border:1px solid var(--rule);border-radius:2px;padding:.22rem .4rem}
-.sev.err{color:var(--error);border-color:var(--error);background:var(--error-bg)}
-.sev.wrn{color:var(--warn);border-color:var(--warn);background:var(--warn-bg)}
-.sev.ok{color:var(--info);border-color:var(--rule)}
+/* ------------------------------------------------------- the mana curve */
+/* One series, direct-labelled counts, so one hue and no legend. Lands are
+   excluded; the commander is in. */
+.curve{display:flex;gap:.4rem;align-items:flex-end;height:6.2rem;
+  border-bottom:1px solid var(--rule);padding:0 .2rem;margin:0 0 .4rem;
+  max-width:30rem}
+.curvecol{flex:1;display:flex;flex-direction:column;justify-content:flex-end;
+  align-items:center;gap:.25rem;height:100%}
+.curvecol .cnt{font:500 11px/1 "IBM Plex Mono",monospace;color:var(--ink-2)}
+.curvecol .cbar2{width:100%;max-width:2.2rem;background:var(--bar);
+  border-radius:4px 4px 0 0;min-height:2px}
+.curvecol[data-zero] .cbar2{background:var(--panel-2)}
+.curvelabels{display:flex;gap:.4rem;padding:0 .2rem;margin:0 0 var(--s3);
+  max-width:30rem}
+.curvelabels span{flex:1;text-align:center;
+  font:400 11px/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
+
+/* ----------------------------------------------------- the deck's cards */
+/* The sheet is the page now, not a collapsed afterthought: type groups in
+   newspaper columns, the way every deck sheet at the table is written out. */
+.cardcols{columns:19rem 3;column-gap:var(--s4);margin:0 0 var(--s2)}
+.cardgroup{break-inside:avoid;margin:0 0 var(--s3)}
+.ghead{display:flex;align-items:baseline;gap:.5rem;margin:0 0 .2rem;
+  padding:0 0 .3rem;border-bottom:1px solid var(--rule)}
+.ghead h3{font:600 13px/1.2 "IBM Plex Sans",sans-serif;margin:0}
+.ghead .n{font:400 11px/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
+/* A deck row opens to the card itself. The scan is the fastest way to know
+   what a card is -- faster than its own rules text -- so it leads. */
+.cardart{border-bottom:1px dotted var(--rule)}
+.cardart:last-child{border-bottom:0}
+.cards li:has(.cardart){display:block;padding:0;border-bottom:0}
+.cardart>summary{display:flex;gap:.6rem;align-items:baseline;padding:.34rem 0;
+  cursor:pointer;list-style:none}
+.cardart>summary::-webkit-details-marker{display:none}
+.cardart>summary:hover .cname{color:var(--info)}
+.cardart[open]>summary{border-bottom:1px solid var(--rule)}
+.cardbody{display:flex;gap:1rem;padding:.75rem 0 .9rem;align-items:flex-start}
+@media(max-width:34rem){.cardbody{flex-direction:column}}
+/* Inside the column layout the body stacks; a 244px scan beside text does not
+   fit a 19rem column. */
+.cardcols .cardbody{flex-direction:column}
+.scan{width:244px;height:auto;border-radius:11px;flex:none;
+  background:var(--panel-2);box-shadow:0 1px 4px rgba(0,0,0,.16)}
+@media(max-width:34rem){.scan{width:min(244px,70vw)}}
+.cardtext{flex:1;min-width:0;max-width:44rem}
+.ctype{font:500 12px/1.4 "IBM Plex Mono",monospace;color:var(--ink-2);
+  margin:.15rem 0 .4rem}
+.cardrow{padding:.6rem 0;border-bottom:1px dotted var(--rule)}
+.cardrow:last-child{border-bottom:0}
+.cardhead{display:flex;gap:.6rem;align-items:baseline;flex-wrap:wrap}
+.oracle{font:400 12px/1.5 "IBM Plex Sans",sans-serif;color:var(--ink-2);
+  margin:.2rem 0 0;white-space:pre-wrap}
+.views{display:flex;gap:.35rem}
+.views a{font:500 11px/1 "IBM Plex Sans",sans-serif;padding:.35rem .55rem;
+  border:1px solid var(--rule);border-radius:2px;text-decoration:none;
+  color:var(--ink-2);background:var(--ground)}
+.views a[aria-current=true]{background:var(--panel-2);color:var(--ink);
+  border-color:var(--rule-2)}
+.defn{font:400 13px/1.55 "IBM Plex Sans",sans-serif;color:var(--ink-2);
+  border-left:2px solid var(--rule-2);padding:.1rem 0 .1rem .8rem;
+  margin:0 0 var(--s3)}
+.upblock h3{font:600 12px/1.3 "IBM Plex Sans",sans-serif;color:var(--ink-2);
+  margin:.2rem 0 0}
 
 /* -------------------------------------------------------------- upgrade */
 .controls{display:flex;gap:1rem;align-items:center;flex-wrap:wrap;
   border:1px solid var(--rule);border-radius:var(--radius);
   background:var(--panel);padding:.7rem .9rem;margin:0 0 var(--s1)}
-.controls label{display:flex;gap:.45rem;align-items:center}
+.controls label{display:flex;gap:.45rem;align-items:center;
+  font:400 12px/1.4 "IBM Plex Sans",sans-serif;color:var(--ink-2)}
 .controls input,.controls select{font:500 13px/1 "IBM Plex Mono",monospace;
   color:var(--ink);background:var(--ground);border:1px solid var(--rule-2);
   border-radius:2px;padding:.35rem .45rem;width:6rem}
 .controls input:focus-visible,.controls select:focus-visible{outline:2px solid var(--info)}
-.controls .summary{margin-left:auto;font:400 12px/1 "IBM Plex Mono",monospace;
+.controls .summary{margin-left:auto;font:400 12px/1.4 "IBM Plex Sans",sans-serif;
   color:var(--ink-2)}
 .controls .summary b{color:var(--ink);font-weight:600}
 .upblock{border:1px solid var(--rule);border-radius:var(--radius);
@@ -278,9 +393,9 @@ tr:last-child td{border-bottom:0}
 .btn.add,.btn.rm{padding:.25rem .5rem;font-size:11px;flex:none}
 .btn.rm{color:var(--ink-3)}
 .btn.rm:hover{color:var(--error);border-color:var(--error)}
-.listtoggle{font:500 10px/1 "IBM Plex Mono",monospace;letter-spacing:.12em;
-  text-transform:uppercase;color:var(--ink-3);cursor:pointer;padding:.2rem 0}
-.listtoggle:hover{color:var(--ink-2)}
+.listtoggle{font:500 12px/1.4 "IBM Plex Sans",sans-serif;color:var(--ink-2);
+  cursor:pointer;padding:.2rem 0}
+.listtoggle:hover{color:var(--ink)}
 .rolerow{display:grid;grid-template-columns:10rem 5rem 1fr 4rem;gap:.7rem;
   align-items:center;padding:.4rem 0;border-bottom:1px dotted var(--rule);
   text-decoration:none}
@@ -299,60 +414,30 @@ tr:last-child td{border-bottom:0}
 .f1n{font:500 12px/1 "IBM Plex Mono",monospace;text-align:right}
 .f1n.weak{color:var(--warn)}
 .f1n.unscored{color:var(--ink-3)}
-/* A deck row opens to the card itself. The scan is the fastest way to know
-   what a card is -- faster than its own rules text -- so it leads. */
-.cardart{border-bottom:1px dotted var(--rule)}
-.cardart:last-child{border-bottom:0}
-.cards li:has(.cardart){display:block;padding:0;border-bottom:0}
-.cardart>summary{display:flex;gap:.6rem;align-items:baseline;padding:.34rem 0;
-  cursor:pointer;list-style:none}
-.cardart>summary::-webkit-details-marker{display:none}
-.cardart>summary:hover .cname{color:var(--ink)}
-.cardart[open]>summary{border-bottom:1px solid var(--rule)}
-.cardbody{display:flex;gap:1rem;padding:.75rem 0 .9rem;align-items:flex-start}
-@media(max-width:34rem){.cardbody{flex-direction:column}}
-.scan{width:244px;height:auto;border-radius:11px;flex:none;
-  background:var(--panel-2);box-shadow:0 1px 4px rgba(0,0,0,.16)}
-@media(max-width:34rem){.scan{width:min(244px,70vw)}}
-.cardtext{flex:1;min-width:0;max-width:44rem}
-.ctype{font:500 12px/1.4 "IBM Plex Mono",monospace;color:var(--ink-2);
-  margin:.15rem 0 .4rem}
-.cardrow{padding:.6rem 0;border-bottom:1px dotted var(--rule)}
-.cardrow:last-child{border-bottom:0}
-.cardhead{display:flex;gap:.6rem;align-items:baseline;flex-wrap:wrap}
-.oracle{font:400 12px/1.5 "IBM Plex Sans",sans-serif;color:var(--ink-2);
-  margin:.2rem 0 0;white-space:pre-wrap}
-.views{display:flex;gap:.35rem}
-.views a{font:500 11px/1 "IBM Plex Mono",monospace;padding:.35rem .55rem;
-  border:1px solid var(--rule);border-radius:2px;text-decoration:none;
-  color:var(--ink-2);background:var(--ground)}
-.views a[aria-current=true]{background:var(--panel-2);color:var(--ink);
-  border-color:var(--rule-2)}
-.defn{font:400 13px/1.55 "IBM Plex Sans",sans-serif;color:var(--ink-2);
-  border-left:2px solid var(--rule-2);padding:.1rem 0 .1rem .8rem;
-  margin:0 0 var(--s3)}
-.upblock h3{font:600 10px/1 "IBM Plex Mono",monospace;letter-spacing:.12em;
-  text-transform:uppercase;color:var(--ink-3);margin:.2rem 0 0}
 
 /* ----------------------------------------------------------- runs, misc */
-/* A toolbar looks like a toolbar. `runs` and the upgrade `controls` were two
-   different objects doing the same job on the same page. */
+.history{display:inline-block}
+.history .hlist{display:inline-flex;gap:.4rem;flex-wrap:wrap;margin-left:.5rem}
+.history .hlist a{padding:.35rem .5rem}
+.history summary{display:inline;cursor:pointer}
+
 .runs{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;
   border:1px solid var(--rule);border-radius:var(--radius);
   background:var(--panel);padding:.7rem .9rem;margin:0 0 var(--s3);
   font:400 12px/1 "IBM Plex Mono",monospace}
-.runs .tlabel,.controls label{font:500 10px/1 "IBM Plex Mono",monospace;
-  letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3)}
+.runs .tlabel{font:400 12px/1.4 "IBM Plex Sans",sans-serif;color:var(--ink-3)}
 .runs a,.runs .cur{padding:.35rem .5rem;border:1px solid var(--rule);
   border-radius:2px;text-decoration:none;color:var(--ink-2);
   background:var(--ground)}
 .runs a:hover{border-color:var(--rule-2);color:var(--ink)}
 .runs .cur{background:var(--panel-2);color:var(--ink);border-color:var(--rule-2)}
-.btn{font:500 12px/1 "IBM Plex Mono",monospace;padding:.45rem .75rem;
-  border:1px solid var(--rule-2);border-radius:2px;background:var(--panel);
+.btn{font:500 13px/1 "IBM Plex Sans",sans-serif;padding:.5rem .8rem;
+  border:1px solid var(--rule-2);border-radius:3px;background:var(--panel);
   color:var(--ink);cursor:pointer}
 .btn:hover{background:var(--panel-2)}
-.changes{font:400 12px/1.6 "IBM Plex Mono",monospace;color:var(--ink-2);
+.btn.primary{background:var(--ink);border-color:var(--ink);color:var(--ground)}
+.btn.primary:hover{opacity:.88}
+.changes{font:400 13px/1.6 "IBM Plex Sans",sans-serif;color:var(--ink-2);
   border:1px solid var(--rule);border-left:3px solid var(--info);
   border-radius:var(--radius);padding:.7rem .9rem;margin:0 0 var(--s3);
   background:var(--panel)}
@@ -360,6 +445,31 @@ tr:last-child td{border-bottom:0}
 .empty{border:1px dashed var(--rule-2);border-radius:var(--radius);
   padding:2rem;text-align:center;color:var(--ink-2)}
 .htmx-request{opacity:.55}
+
+/* ------------------------------------------------------------ importing */
+.importform{display:grid;gap:var(--s2);max-width:46rem}
+.importform .frow{display:flex;gap:var(--s2);flex-wrap:wrap}
+.importform label{display:grid;gap:.35rem;
+  font:500 12px/1.4 "IBM Plex Sans",sans-serif;color:var(--ink-2)}
+.importform .grow{flex:1;min-width:14rem}
+.importform input,.importform select{font:400 14px/1.4 "IBM Plex Sans",sans-serif;
+  color:var(--ink);background:var(--panel);border:1px solid var(--rule-2);
+  border-radius:3px;padding:.5rem .6rem;width:100%}
+.importform textarea{font:400 13px/1.6 "IBM Plex Mono",monospace;
+  color:var(--ink);background:var(--panel);border:1px solid var(--rule-2);
+  border-radius:3px;padding:.6rem .7rem;min-height:16rem;width:100%;
+  resize:vertical}
+.importform input:focus-visible,.importform select:focus-visible,
+.importform textarea:focus-visible{outline:2px solid var(--info)}
+.importform .actions{display:flex;gap:var(--s2);align-items:center}
+.result{border:1px solid var(--rule);border-left:3px solid var(--info);
+  border-radius:var(--radius);background:var(--panel);
+  padding:1rem 1.1rem;margin:0 0 var(--s3);max-width:46rem}
+.result h2{font:600 15px/1.3 "IBM Plex Sans",sans-serif;margin:0 0 .4rem}
+.result.problem{border-left-color:var(--error)}
+.result ul{margin:.4rem 0 0;padding-left:1.1rem}
+.result li{font:400 13px/1.5 "IBM Plex Mono",monospace;color:var(--ink-2)}
+
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -367,9 +477,10 @@ tr:last-child td{border-bottom:0}
 <div class="wrap">
   <nav class="bar">
     <a class="mark" href="/?user={{ user }}">decksmith</a>
-    <a class="navlink" href="/?user={{ user }}">decks</a>
-    <a class="navlink" href="/sideboard?user={{ user }}">sideboard</a>
-    <a class="navlink" href="/corpus?user={{ user }}">corpus</a>
+    <a class="navlink" href="/?user={{ user }}">Decks</a>
+    <a class="navlink" href="/import?user={{ user }}">Import</a>
+    <a class="navlink" href="/sideboard?user={{ user }}">Sideboard</a>
+    <a class="navlink" href="/corpus?user={{ user }}">Corpus</a>
     <span class="sp"></span>
     {% for u in users %}
       <a class="who" href="/?user={{ u }}" aria-current="{{ 'true' if u == user else 'false' }}">{{ u }}</a>

@@ -2,11 +2,11 @@
 <div id="upgrade">
   <form class="controls" hx-get="/deck/{{ deck.id }}/upgrade?user={{ user }}"
         hx-target="#upgrade" hx-swap="outerHTML" hx-trigger="change, submit">
-    <label>budget
+    <label>Budget
       <input type="number" name="budget" min="0" step="5" placeholder="any"
              value="{{ spend if spend is not none else '' }}">
     </label>
-    <label>bracket ceiling
+    <label>Bracket ceiling
       <select name="bracket">
         <option value="">any</option>
         {% for b in [2,3,4,5] %}
@@ -15,10 +15,10 @@
       </select>
     </label>
     <span class="summary">
-      <b>{{ plan.picks | length }}/{{ plan.slots }}</b> slots ·
-      <b>${{ '%.2f' | format(plan.spend) }}</b> ·
+      <b>{{ plan.picks | length }}</b> of {{ plan.slots }} slots filled ·
+      <b>${{ '%.2f' | format(plan.spend) }}</b> to spend ·
       impact <b>{{ plan.total_impact }}</b>
-      {% if plan.free_upgrades %} · {{ plan.free_upgrades }} owned{% endif %}
+      {% if plan.free_upgrades %} · {{ plan.free_upgrades }} you already own{% endif %}
     </span>
   </form>
 

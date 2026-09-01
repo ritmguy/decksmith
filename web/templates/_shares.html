@@ -4,7 +4,7 @@
   {% set top = rows[0][key] if rows else 1 %}
   {% for r in rows %}
     <div class="share">
-      <span class="lbl" title="{{ r[label] }}">{{ r[label] }}{% if r.kind == 'unmatched' %}<span class="unmatched" title="matched no archetype definition">?</span>{% endif %}</span>
+      <span class="lbl" title="{{ r[label] }}">{{ r[label] | arch | nice }}{% if r.kind == 'unmatched' %}<span class="unmatched" title="matched no archetype definition">?</span>{% endif %}</span>
       <span class="bartrack">
         <span class="bar" style="width:{{ (r[key] / top * 100) | round(1) }}%"
               title="{{ r[label] }}: {{ '{:,}'.format(r[key]) }} {{ unit }}"></span>

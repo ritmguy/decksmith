@@ -232,3 +232,27 @@ def test_card_route_returns_art_and_text():
 
 def test_unknown_card_is_404():
     assert client.get("/card/not-an-oracle-id").status_code == 404
+
+
+def test_import_page_renders():
+    assert "Paste a decklist" in client.get("/import").text
+
+
+def test_import_post_creates_audits_and_reports_typos():
+    r = client.post("/import", content=(
+        "format=commander&name=&decklist="
+        "Commander%0A1%20Aurelia%2C%20Exemplar%20of%20Justice%0A"
+        "Deck%0A1%20Sol%20Ring%0A1%20Lighming%20Bolt%0A30%20Mountain"),
+        headers={"content-type": "application/x-www-form-urlencoded"})
+    assert r.status_code == 200
+    assert "Lighming Bolt" in r.text            # the typo is named, not eaten
+    conn = db.connect()
+    did, name = conn.execute(
+        "SELECT id, name FROM deck ORDER BY id DESC LIMIT 1").fetchone()
+    assert name == "Aurelia"                    # blank name -> the commander's
+    n = conn.execute("SELECT COALESCE(SUM(quantity),0) FROM deck_card"
+                     " WHERE deck_id=?", (did,)).fetchone()[0]
+    assert n == 32
+    assert conn.execute("SELECT COUNT(*) FROM finding WHERE deck_id=?",
+                        (did,)).fetchone()[0] > 0   # audited on arrival
+    conn.execute("DELETE FROM deck WHERE id=?", (did,)); conn.commit()

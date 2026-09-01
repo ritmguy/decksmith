@@ -19,8 +19,8 @@
 </dl>
 
 <section class="layer">
-  <div class="layerhead"><h2>field</h2><span class="line"></span>
-    <span class="n">share of decks</span></div>
+  <div class="layerhead"><h2>The field</h2><span class="line"></span>
+    <span class="n">who you'll sit across from</span></div>
   {% set rows, key, label, unit = field, 'decks', 'archetype', 'decks' %}
   {% include '_shares.html' %}
   <p class="note">Shares are of every deck in the format. Piles that matched no
@@ -29,7 +29,7 @@
 </section>
 
 <section class="layer">
-  <div class="layerhead"><h2>demand</h2><span class="line"></span>
+  <div class="layerhead"><h2>What sideboards want</h2><span class="line"></span>
     <span class="n">share of annotated slots</span></div>
   {% set rows, key, label, unit = demand.roles, 'slots', 'role', 'slots' %}
   {% include '_shares.html' %}
@@ -38,7 +38,7 @@
 </section>
 
 <section class="layer">
-  <div class="layerhead"><h2>available</h2><span class="line"></span>
+  <div class="layerhead"><h2>Cards you could run</h2><span class="line"></span>
     <span class="n">castable in your colours</span></div>
   <form class="controls" hx-get="/sideboard?user={{ user }}&fmt={{ fmt }}"
         hx-target="body" hx-push-url="true" hx-trigger="change">
@@ -55,7 +55,7 @@
   </form>
   {% for g in plan.groups[:8] %}
     <div class="upblock">
-      <h3>{{ g.role }} <span style="color:var(--ink-3)">{{ '%.1f' | format(g.share * 100) }}% of the field</span></h3>
+      <h3>{{ g.role | nice }} <span style="color:var(--ink-3)">{{ '%.1f' | format(g.share * 100) }}% of the field</span></h3>
       <ul class="cards">
         {% for c in g.cards %}
           <li><span class="cname">{{ c.name }}</span>
@@ -64,6 +64,24 @@
       </ul>
     </div>
   {% endfor %}
+  {% if plan.groups | length > 8 %}
+    {# 8 of 19 with no way to see the rest was a named gap; the rest live
+       behind one toggle rather than pushing the page to 3,000px. #}
+    <details>
+      <summary class="listtoggle">Show all {{ plan.groups | length }} roles</summary>
+      {% for g in plan.groups[8:] %}
+        <div class="upblock">
+          <h3>{{ g.role | nice }} <span style="color:var(--ink-3)">{{ '%.1f' | format(g.share * 100) }}% of the field</span></h3>
+          <ul class="cards">
+            {% for c in g.cards %}
+              <li><span class="cname">{{ c.name }}</span>
+                <span class="price">{{ '{:,}'.format(c.slots) }} slots</span></li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endfor %}
+    </details>
+  {% endif %}
 </section>
 
 {% if not matchups.usable %}

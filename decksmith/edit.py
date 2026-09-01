@@ -18,6 +18,7 @@ deck is allowed to be briefly wrong and be told so.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 
 
@@ -186,3 +187,110 @@ def cards(conn: sqlite3.Connection, deck_id: int,
     art = printings(conn, [r["oracle_id"] for r in rows])
     return [dict(r) | {"roles": sorted(roles.get(r["oracle_id"], [])),
                        "print": art.get(r["oracle_id"])} for r in rows]
+
+
+# ------------------------------------------------------------------ import
+# A pasted decklist is how a deck arrives from someone who will never run the
+# CLI. The dialect zoo is real -- Arena appends "(SET) 123", Archidekt appends
+# "*F*" and "[Category]", MTGO prefixes "SB:", Moxfield uses section headers --
+# and every marker is noise around the same two facts: a count and a name.
+
+_SECTIONS = {
+    "commander": "commander", "commanders": "commander",
+    "deck": "main", "mainboard": "main", "main": "main", "maindeck": "main",
+    "sideboard": "side", "side": "side",
+    "maybeboard": "maybe", "maybe": "maybe", "considering": "maybe",
+    # Arena's "About" section holds "Name My Deck", which is not a card.
+    "about": None,
+}
+
+# Order matters: the printing suffix is anchored to the end of the line, so
+# the markers that can trail it ("*F*", "[Ramp]", comments) strip first.
+_LINE_NOISE = (
+    re.compile(r"\s*#.*$"),                    # trailing comment
+    re.compile(r"\*[A-Za-z]{1,4}\*"),          # *F* foil (*CMDR* handled first)
+    re.compile(r"\[[^\]]*\]"),                 # [Ramp] category tags
+    re.compile(r"\(\w{2,6}\)\s*[\w-]*\s*$"),   # (SET) 123  printing suffix
+)
+
+
+def create_deck(conn: sqlite3.Connection, name: str, fmt: str = "commander",
+                source: str = "web") -> int:
+    name = (name or "").strip()
+    if not name:
+        raise EditError("a deck needs a name")
+    if fmt not in ("commander", "modern"):
+        raise EditError(f"unknown format {fmt!r}")
+    from datetime import datetime, timezone
+    cur = conn.execute(
+        "INSERT INTO deck (name, format, source, created_at) VALUES (?,?,?,?)",
+        (name, fmt, source, datetime.now(timezone.utc).isoformat()))
+    conn.commit()
+    return cur.lastrowid
+
+
+def parse_decklist(text: str) -> list[tuple[int, str, str]]:
+    """`(quantity, card name, zone)` per line, tolerant of export dialects.
+
+    Kept separate from resolution so a parse is testable without a corpus.
+    """
+    out: list[tuple[int, str, str]] = []
+    zone = "main"
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", "//")):
+            continue
+        header = _SECTIONS.get(line.rstrip(":").strip().lower(), "")
+        if header != "":
+            zone = header
+            continue
+        if zone is None:                       # inside About: metadata, not cards
+            continue
+        z = zone
+        if line.upper().startswith("SB:"):
+            z, line = "side", line[3:].strip()
+        if "*CMDR*" in line.upper():
+            z = "commander"
+            line = re.sub(r"\*CMDR\*", "", line, flags=re.I).strip()
+        m = re.match(r"^(\d+)\s*[xX]?\s+(.*)$", line)
+        qty, name = (int(m.group(1)), m.group(2)) if m else (1, line)
+        for noise in _LINE_NOISE:
+            name = noise.sub("", name).strip()
+        if name:
+            out.append((qty, name, z))
+    return out
+
+
+def import_text(conn: sqlite3.Connection, name: str, fmt: str,
+                text: str) -> dict:
+    """Create a deck from a pasted list. All-or-nothing it is NOT: unresolved
+    lines are reported back rather than failing the import, because a 99-card
+    deck with one typo should arrive as 99 cards and one named complaint."""
+    entries = parse_decklist(text)
+    if not entries:
+        raise EditError("no cards found in that list")
+
+    # lower(name) -> oracle_id, with the front face of a split card as a
+    # fallback -- the same two-step ManaBox resolution uses.
+    n2o = dict(conn.execute("SELECT lower(name), oracle_id FROM card"))
+    faces = {k.split(" // ")[0]: v for k, v in n2o.items() if " // " in k}
+
+    deck_id = create_deck(conn, name, fmt)
+    merged: dict[tuple[str, str], int] = {}
+    unresolved: list[str] = []
+    commander = None
+    for qty, cname, zone in entries:
+        oid = n2o.get(cname.lower()) or faces.get(cname.lower())
+        if not oid:
+            unresolved.append(cname)
+            continue
+        merged[(oid, zone)] = merged.get((oid, zone), 0) + qty
+        if zone == "commander" and not commander:
+            commander = cname
+    conn.executemany(
+        "INSERT INTO deck_card (deck_id, oracle_id, zone, quantity) VALUES (?,?,?,?)",
+        [(deck_id, o, z, q) for (o, z), q in merged.items()])
+    conn.commit()
+    return {"deck_id": deck_id, "cards": sum(merged.values()),
+            "distinct": len(merged), "unresolved": unresolved,
+            "commander": commander}

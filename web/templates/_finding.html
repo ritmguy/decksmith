@@ -2,7 +2,7 @@
    JavaScript and the whole page still prints and searches. #}
 <details class="finding" data-sev="{{ f.severity }}" {% if f.severity == 'error' %}open{% endif %}>
   <summary class="f-top">
-    <span class="code">{{ f.code }}</span>
+    <span class="code">{{ f.code | lower | nice }}</span>
     <span class="claim">{{ f.claim }}
       {% if p.note and not has_body %}<span class="note">{{ p.note }}</span>{% endif %}
     </span>

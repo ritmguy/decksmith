@@ -5,38 +5,54 @@
 <header class="pagehead">
   <p class="eyebrow"><span>{{ user }}</span></p>
   <h1 class="title">Decks</h1>
+  {% set errs = decks | sum(attribute='errors') %}
+  {% set wrns = decks | sum(attribute='warns') %}
+  <p class="meta">{{ decks | length }} deck{{ '' if decks|length == 1 else 's' }}
+    <span class="dot">·</span> {{ '{:,}'.format(decks | sum(attribute='cards')) }} cards
+    {% if errs or wrns %}<span class="dot">·</span>
+      <span>{% if errs %}{{ errs }} problem{{ '' if errs == 1 else 's' }}{% endif %}{% if errs and wrns %}, {% endif %}{% if wrns %}{{ wrns }} warning{{ '' if wrns == 1 else 's' }}{% endif %} to look at</span>
+    {% endif %}</p>
 </header>
 
-<dl class="stats">
-  <div class="stat"><dt>decks</dt><dd>{{ decks | length }}</dd></div>
-  <div class="stat"><dt>cards</dt>
-    <dd>{{ '{:,}'.format(decks | sum(attribute='cards')) }}</dd></div>
-  <div class="stat"><dt>errors</dt>
-    <dd>{{ decks | sum(attribute='errors') }}<span class="base">across all decks</span></dd></div>
-  <div class="stat"><dt>warnings</dt>
-    <dd>{{ decks | sum(attribute='warns') }}<span class="base">across all decks</span></dd></div>
-</dl>
-
 {% if decks %}
-  <section class="layer">
-    <div class="layerhead"><h2>decks</h2><span class="line"></span>
-      <span class="n">latest audit</span></div>
-    <ul class="decks">
-      {% for d in decks %}
-        <li><a href="/deck/{{ d.id }}?user={{ user }}">
-          <span class="pips">{% for c in d.identity %}<span class="pip" data-c="{{ c }}" style="background:{{ COLOR[c] }}" title="{{ c }}">{{ c }}</span>{% endfor %}</span>
-          <span class="nm">{{ d.name }}</span>
-          {% if d.audited %}
-            {% if d.errors %}<span class="sev err">{{ d.errors }} error{{ '' if d.errors == 1 else 's' }}</span>{% endif %}
-            {% if d.warns %}<span class="sev wrn">{{ d.warns }} warning{{ '' if d.warns == 1 else 's' }}</span>{% endif %}
-            {% if not d.errors and not d.warns %}<span class="sev ok">clean</span>{% endif %}
-          {% else %}<span class="sev">not audited</span>{% endif %}
-          <span class="sub">{{ d.cards }} cards</span>
-        </a></li>
-      {% endfor %}
-    </ul>
-  </section>
+  <div class="tiles">
+    {% for d in decks %}
+      {% set a1 = COLOR[d.identity[0]] if d.identity else 'var(--ink-3)' %}
+      {% set a2 = COLOR[d.identity[-1]] if d.identity else 'var(--rule-2)' %}
+      <a class="tile" href="/deck/{{ d.id }}?user={{ user }}"
+         style="--accent:{{ a1 }};--accent-2:{{ a2 }}">
+        <span class="artcrop">
+          {% if d.art %}
+            <img src="{{ d.art }}" alt="" loading="lazy" decoding="async">
+          {% else %}
+            <span class="fallback">{{ d.name[:1] }}</span>
+          {% endif %}
+        </span>
+        <span class="tbody">
+          <span class="tname">{{ d.name }}</span>
+          <span class="tcmdr">{{ d.commander or d.format | capitalize }}</span>
+          <span class="trow">
+            <span class="pips">{% for c in d.identity %}<span class="pip" data-c="{{ c }}" style="background:{{ COLOR[c] }}" title="{{ c }}">{{ c }}</span>{% endfor %}</span>
+            {% if d.audited %}
+              {% if d.errors %}<span class="sev err">{{ d.errors }} problem{{ '' if d.errors == 1 else 's' }}</span>
+              {% elif d.warns %}<span class="sev wrn">{{ d.warns }} warning{{ '' if d.warns == 1 else 's' }}</span>
+              {% else %}<span class="sev ok">looks good</span>{% endif %}
+            {% else %}<span class="sev">not checked yet</span>{% endif %}
+            <span class="sub">{{ d.cards }} cards</span>
+          </span>
+        </span>
+      </a>
+    {% endfor %}
+    <a class="tile newdeck" href="/import?user={{ user }}">
+      <span class="inner"><span class="plus">+</span>Import a deck<br>
+        <span class="note">paste any decklist</span></span>
+    </a>
+  </div>
 {% else %}
-  <div class="empty"><p>No decks yet. Import one with <code>decksmith import &lt;manabox.csv&gt;</code>.</p></div>
+  <div class="empty">
+    <p>No decks here yet.</p>
+    <p><a class="btn primary" href="/import?user={{ user }}">Import your first deck</a></p>
+    <p class="note">Copy a decklist from Moxfield, Archidekt, Arena or ManaBox and paste it in.</p>
+  </div>
 {% endif %}
 {% endblock %}

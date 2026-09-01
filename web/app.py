@@ -72,8 +72,25 @@ def ago(iso: str) -> str:
     return t.strftime("%d %b")
 
 
+def nice(value) -> str:
+    """`removal_spot` -> `removal spot`. The engine's identifiers are stable
+    API; the pod reading the page is not an audience for underscores."""
+    return str(value).replace("_", " ")
+
+
+_CAMEL = re.compile(r"(?<=[A-Za-z0-9])(?=[A-Z][a-z])|(?<=[a-z0-9])(?=[A-Z])")
+
+
+def arch(value) -> str:
+    """`GoryoReanimator` -> `Goryo Reanimator`, display-only. The canonical
+    MTGOFormatData string stays canonical everywhere but the reader's eye."""
+    return _CAMEL.sub(" ", str(value))
+
+
 templates.env.filters["mana"] = mana
 templates.env.filters["ago"] = ago
+templates.env.filters["nice"] = nice
+templates.env.filters["arch"] = arch
 
 
 def _conn(user: str | None):
@@ -110,6 +127,20 @@ def _decks(conn):
         d["errors"] = counts.get("error", 0)
         d["warns"] = counts.get("warn", 0)
         d["audited"] = bool(counts)
+    # The commander's art is how a player recognises their deck -- one bounded
+    # scan per deck, lazy-loaded, which keeps the Scryfall exception narrow.
+    cmd: dict[int, tuple[str, str]] = {}
+    for did, cname, oid in conn.execute(
+            """SELECT dc.deck_id, c.name, dc.oracle_id FROM deck_card dc
+               JOIN card c USING(oracle_id) WHERE dc.zone='commander'
+               ORDER BY c.name"""):
+        cmd.setdefault(did, (cname, oid))
+    art = E.printings(conn, [oid for _, oid in cmd.values()])
+    for d in decks:
+        cname, oid = cmd.get(d["id"], (None, None))
+        d["commander"] = cname
+        p = art.get(oid)
+        d["art"] = p["image_normal"] if p else None
     return decks
 
 
@@ -157,8 +188,8 @@ def deck(request: Request, deck_id: int, user: str | None = Query(None),
     trim = lambda v: f"{round(v, 1):g}"
     strip = [("lands", st["lands"], trim(base["lands"])),
              ("ramp", st["ramp"], trim(base["ramp"])),
-             ("sources", st["sources"], trim(base["sources"])),
-             ("avg mv", f"{st['avg_mv']:.2f}", f"{base['avg_mv']:.2f}"),
+             ("mana sources", st["sources"], trim(base["sources"])),
+             ("avg cost", f"{st['avg_mv']:.2f}", f"{base['avg_mv']:.2f}"),
              ("tutors", st["tutors"], trim(base["tutors"])),
              ("salt", f"{st['salt']:.1f}", f"{base['salt']:.1f}"),
              ("combos", st["combos"], None)]
@@ -167,10 +198,60 @@ def deck(request: Request, deck_id: int, user: str | None = Query(None),
         identity=sorted(A.deck_identity(conn, deck_id),
                         key=lambda c: "WUBRG".index(c)),
         findings=findings, runs=all_runs, current=current,
-        cards=E.cards(conn, deck_id), q="",
+        cards=(deck_cards := E.cards(conn, deck_id)),
+        groups=_groups(deck_cards), curve=_curve(deck_cards),
+        cmdr=next((c for c in deck_cards if c["zone"] == "commander"), None),
+        q="",
         **_plan(conn, deck_id, None, None),
         compared_to=against or prior, changes=changes,
         layers=["diagnosis", "measurement", "prescription"]))
+
+
+_TYPE_BUCKETS = (("Land", "Lands"), ("Creature", "Creatures"),
+                 ("Planeswalker", "Planeswalkers"), ("Instant", "Instants"),
+                 ("Sorcery", "Sorceries"), ("Artifact", "Artifacts"),
+                 ("Enchantment", "Enchantments"), ("Battle", "Battles"))
+_GROUP_ORDER = ("Commander", "Creatures", "Planeswalkers", "Instants",
+                "Sorceries", "Artifacts", "Enchantments", "Battles", "Other",
+                "Lands", "Sideboard", "Maybeboard")
+
+
+def _bucket(c) -> str:
+    if c["zone"] == "commander":
+        return "Commander"
+    if c["zone"] == "side":
+        return "Sideboard"
+    if c["zone"] == "maybe":
+        return "Maybeboard"
+    # Front face decides, and Land wins over Creature so Dryad Arbor files
+    # where a deck sheet expects it.
+    t = c["type_line"].split("//")[0]
+    for needle, label in _TYPE_BUCKETS:
+        if needle in t:
+            return label
+    return "Other"
+
+
+def _groups(cards) -> list[dict]:
+    """The deck sheet order: commander first, spells by type, lands last."""
+    by: dict[str, list] = {}
+    for c in cards:
+        by.setdefault(_bucket(c), []).append(c)
+    return [{"label": g, "cards": by[g],
+             "n": sum(c["quantity"] for c in by[g])}
+            for g in _GROUP_ORDER if g in by]
+
+
+def _curve(cards) -> dict:
+    """Nonland mana values, mainboard plus commander, 7+ folded together."""
+    buckets = [0] * 8
+    for c in cards:
+        if c["zone"] not in ("main", "commander"):
+            continue
+        if "Land" in c["type_line"].split("//")[0]:
+            continue
+        buckets[min(int(c["mana_value"] or 0), 7)] += c["quantity"]
+    return {"buckets": buckets, "top": max(buckets) or 1}
 
 
 def _plan(conn, deck_id, spend, bracket):
@@ -221,8 +302,10 @@ def _changed(request, user, deck_id, conn):
     the person is looking at, so it returns at once and `deckChanged` sends the
     findings and upgrade blocks to refetch -- and THAT request re-audits.
     """
+    cs = E.cards(conn, deck_id)
     r = templates.TemplateResponse(request, "_cards.html", _ctx(
-        request, user, deck={"id": deck_id}, cards=E.cards(conn, deck_id), q=""))
+        request, user, deck={"id": deck_id}, cards=cs, groups=_groups(cs),
+        curve=_curve(cs), q=""))
     r.headers["HX-Trigger"] = "deckChanged"
     return r
 
@@ -237,8 +320,10 @@ def _writable(user, deck_id):
 @app.get("/deck/{deck_id}/cards", response_class=HTMLResponse)
 def deck_cards(request: Request, deck_id: int, user: str | None = Query(None)):
     conn = _conn(user)
+    cs = E.cards(conn, deck_id)
     return templates.TemplateResponse(request, "_cards.html", _ctx(
-        request, user, deck={"id": deck_id}, cards=E.cards(conn, deck_id), q=""))
+        request, user, deck={"id": deck_id}, cards=cs, groups=_groups(cs),
+        curve=_curve(cs), q=""))
 
 
 @app.get("/deck/{deck_id}/search", response_class=HTMLResponse)
@@ -291,8 +376,15 @@ def card(request: Request, oracle_id: str, user: str | None = Query(None)):
     if not row:
         raise HTTPException(404, "no such card")
     art = E.printings(conn, [oracle_id]).get(oracle_id)
+    # The roles moved off the closed row and into this body: 89 rows of role
+    # hints made the sheet two lines tall per card, and the person who wants
+    # to know WHY a card is here has already opened it.
+    from decksmith.annotate import SEEN, active_version
+    roles = sorted(pred for (pred,) in conn.execute(
+        """SELECT predicate FROM card_predicate WHERE oracle_id=? AND version=?""",
+        (oracle_id, active_version(conn))) if pred != SEEN)
     return templates.TemplateResponse(request, "_card.html", _ctx(
-        request, user, c=dict(row), print=art))
+        request, user, c=dict(row), print=art, roles=roles))
 
 
 @app.get("/deck/{deck_id}/findings", response_class=HTMLResponse)
@@ -308,6 +400,65 @@ def deck_findings(request: Request, deck_id: int, user: str | None = Query(None)
     return templates.TemplateResponse(request, "_findings.html", _ctx(
         request, user, deck={"id": deck_id}, findings=F.for_run(conn, deck_id),
         changes=None, layers=["diagnosis", "measurement", "prescription"]))
+
+
+@app.get("/import", response_class=HTMLResponse)
+def import_page(request: Request, user: str | None = Query(None)):
+    _conn(user)                                # resolve or 400, chrome needs it
+    return templates.TemplateResponse(request, "import.html", _ctx(
+        request, user, result=None, error=None, name="", fmt="commander",
+        decklist=""))
+
+
+@app.post("/import", response_class=HTMLResponse)
+async def import_post(request: Request, user: str | None = Query(None)):
+    """Create a deck from a pasted list, audit it, and report -- including the
+    lines that resolved to nothing, because a typo swallowed silently would
+    surface later as a deck mysteriously one card short."""
+    # Parsed by hand: this Starlette refuses request.form() without the
+    # python-multipart package even for urlencoded bodies, and a stdlib parse
+    # beats a new dependency in a service with three of them.
+    from urllib.parse import parse_qs
+    form = {k: v[0] for k, v in parse_qs((await request.body()).decode()).items()}
+    name = (form.get("name") or "").strip()
+    fmt = form.get("format") or "commander"
+    text = form.get("decklist") or ""
+    conn = db.connect(user)
+    try:
+        result = E.import_text(conn, name or "New deck", fmt, text)
+    except E.EditError as e:
+        return templates.TemplateResponse(request, "import.html", _ctx(
+            request, user, result=None, error=str(e), name=name, fmt=fmt,
+            decklist=text))
+    if result["commander"] and not name:
+        # "Aurelia, Exemplar of Justice" names the deck "Aurelia" -- how the
+        # pod already talks about it.
+        conn.execute("UPDATE deck SET name=? WHERE id=?",
+                     (result["commander"].split(",")[0], result["deck_id"]))
+        conn.commit()
+    A.persist(conn, result["deck_id"], A.audit(conn, result["deck_id"]))
+    dname = conn.execute("SELECT name FROM deck WHERE id=?",
+                         (result["deck_id"],)).fetchone()[0]
+    return templates.TemplateResponse(request, "import.html", _ctx(
+        request, user, result=result | {"name": dname}, error=None, name=name,
+        fmt=fmt, decklist=""))
+
+
+# The five colours on a card back. Inline SVG: no asset, no external request.
+_FAVICON = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    '<rect width="32" height="32" rx="7" fill="#191C20"/>'
+    '<circle cx="16" cy="8.5" r="3.4" fill="#D9CB8F"/>'
+    '<circle cx="23.6" cy="13.7" r="3.4" fill="#3B78C4"/>'
+    '<circle cx="20.8" cy="22.6" r="3.4" fill="#6E6A78"/>'
+    '<circle cx="11.2" cy="22.6" r="3.4" fill="#B8402F"/>'
+    '<circle cx="8.4" cy="13.7" r="3.4" fill="#2F7D52"/></svg>')
+
+
+@app.get("/favicon.svg", include_in_schema=False)
+def favicon():
+    return Response(_FAVICON, media_type="image/svg+xml",
+                    headers={"Cache-Control": "max-age=86400"})
 
 
 @app.get("/sideboard", response_class=HTMLResponse)

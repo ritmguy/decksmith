@@ -1,8 +1,14 @@
+{# The engine's layers, in the reader's words. diagnosis -> measurement ->
+   prescription stays the spine; the display names answer the question each
+   layer actually asks. #}
+{% set LAYER_NAMES = {'diagnosis': 'What we noticed',
+                      'measurement': 'How it measures up',
+                      'prescription': 'Suggested fixes'} %}
 {% if not findings %}
   <div class="empty">
-    <p>No audit yet for this deck.</p>
-    <button class="btn" hx-post="/deck/{{ deck.id }}/audit?user={{ user }}"
-            hx-target="#findings" hx-swap="outerHTML">Run an audit</button>
+    <p>This deck hasn't been checked yet.</p>
+    <button class="btn primary" hx-post="/deck/{{ deck.id }}/audit?user={{ user }}"
+            hx-target="#findings" hx-swap="outerHTML">Check this deck</button>
   </div>
 {% endif %}
 <div id="findings">
@@ -11,7 +17,7 @@
     {% if group %}
       <section class="layer">
         <div class="layerhead">
-          <h2>{{ layer }}</h2><span class="line"></span>
+          <h2>{{ LAYER_NAMES.get(layer, layer) }}</h2><span class="line"></span>
           <span class="n">{{ group | length }} finding{{ '' if group|length == 1 else 's' }}</span>
         </div>
         {% for f in group %}

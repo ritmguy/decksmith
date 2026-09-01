@@ -6,17 +6,35 @@
 {% set a2 = COLOR[identity[-1]] if identity else 'var(--rule)' %}
 <div style="--accent:{{ a1 }};--accent-2:{{ a2 }}">
 
-  <header class="pagehead">
-    <p class="eyebrow"><a href="/?user={{ user }}">{{ user }}</a>
-      <span class="sep">/</span><span>{{ deck.format }}</span></p>
-    <h1 class="title">{{ deck.name }}</h1>
-    <p class="meta">
-      <span class="pips">{% for c in identity %}<span class="pip" data-c="{{ c }}" style="background:{{ COLOR[c] }}" title="{{ c }}">{{ c }}</span>{% endfor %}</span>
-      {% if deck.detected_bracket %}<span>bracket {{ deck.detected_bracket }}</span><span class="dot">·</span>{% endif %}
-      <span>{{ stats.size }} cards</span>
-    </p>
-    <div class="identity-rule"></div>
-  </header>
+  {# The commander fronts the deck: its art band, washed with the deck's own
+     colour identity so the serif name stays legible on any painting. #}
+  {% if cmdr and cmdr.print %}
+    <header class="banner">
+      <span class="artcrop">
+        <img src="{{ cmdr.print.image_normal }}" alt="{{ cmdr.name }}" decoding="async">
+      </span>
+      <span class="wash"></span>
+      <div class="btext">
+        <p class="eyebrow"><a href="/?user={{ user }}">{{ user }}</a>
+          <span class="sep">/</span><span>{{ deck.format }}</span></p>
+        <h1 class="title">{{ deck.name }}</h1>
+      </div>
+    </header>
+  {% else %}
+    <header class="pagehead">
+      <p class="eyebrow"><a href="/?user={{ user }}">{{ user }}</a>
+        <span class="sep">/</span><span>{{ deck.format }}</span></p>
+      <h1 class="title">{{ deck.name }}</h1>
+      <div class="identity-rule"></div>
+    </header>
+  {% endif %}
+
+  <p class="meta" style="margin:0 0 var(--s3)">
+    <span class="pips">{% for c in identity %}<span class="pip" data-c="{{ c }}" style="background:{{ COLOR[c] }}" title="{{ c }}">{{ c }}</span>{% endfor %}</span>
+    {% if cmdr %}<span>{{ cmdr.name }}</span><span class="dot">·</span>{% endif %}
+    {% if deck.detected_bracket %}<span>bracket {{ deck.detected_bracket }}</span><span class="dot">·</span>{% endif %}
+    <span>{{ stats.size }} cards</span>
+  </p>
 
   {# Deck against the 190-precon baseline. The ghosted number is the baseline,
      so a reader compares without being told which direction is good. #}
@@ -31,34 +49,43 @@
 
   {% if runs %}
     <div class="runs">
-      <span class="tlabel">runs</span>
-      {% for r in runs[:6] %}
-        {% if r.run_id == current %}
-          <span class="cur">{{ r.run_id[:6] }} <span class="when">{{ r.created_at | ago }}</span></span>
-        {% else %}
-          <a href="/deck/{{ deck.id }}?user={{ user }}&run={{ r.run_id }}"
-             title="{{ r.created_at }}">{{ r.run_id[:6] }} <span class="when">{{ r.created_at | ago }}</span></a>
-        {% endif %}
-      {% endfor %}
+      {% if current == runs[0].run_id %}
+        <span class="tlabel">Last checked {{ runs[0].created_at | ago }}</span>
+      {% else %}
+        <span class="tlabel">Viewing an older check
+          ({{ (runs | selectattr('run_id', 'equalto', current) | first).created_at | ago }})</span>
+        <a href="/deck/{{ deck.id }}?user={{ user }}">back to the latest</a>
+      {% endif %}
+      {% if runs | length > 1 %}
+        <details class="history">
+          <summary class="listtoggle">older checks</summary>
+          <span class="hlist">
+            {% for r in runs[1:6] %}
+              <a href="/deck/{{ deck.id }}?user={{ user }}&run={{ r.run_id }}"
+                 title="{{ r.created_at }}">{{ r.created_at | ago }} · {{ r.run_id[:6] }}</a>
+            {% endfor %}
+          </span>
+        </details>
+      {% endif %}
       <span class="sp" style="flex:1"></span>
       <button class="btn" hx-post="/deck/{{ deck.id }}/audit?user={{ user }}"
-              hx-target="#findings" hx-swap="outerHTML">Re-run audit</button>
+              hx-target="#findings" hx-swap="outerHTML">Check deck again</button>
     </div>
   {% endif %}
 
   {% if changes and (changes.appeared or changes.resolved) %}
     <p class="changes">
-      Against <b>{{ compared_to[:8] }}</b>:
-      {% if changes.appeared %}<b>{{ changes.appeared | length }} new</b> ({{ changes.appeared | join(', ') }}){% endif %}
+      Since the check before this one:
+      {% if changes.appeared %}<b>{{ changes.appeared | length }} new</b> ({{ changes.appeared | map('lower') | map('nice') | join(', ') }}){% endif %}
       {% if changes.appeared and changes.resolved %} · {% endif %}
-      {% if changes.resolved %}<b>{{ changes.resolved | length }} resolved</b> ({{ changes.resolved | join(', ') }}){% endif %}
+      {% if changes.resolved %}<b>{{ changes.resolved | length }} fixed</b> ({{ changes.resolved | map('lower') | map('nice') | join(', ') }}){% endif %}
     </p>
   {% endif %}
 
   <section class="layer">
     <div class="layerhead">
-      <h2>cards</h2><span class="line"></span>
-      <span class="n">edit and re-audit</span>
+      <h2>Cards</h2><span class="line"></span>
+      <span class="n">tap a card to see it · changes re-check the deck</span>
     </div>
     {% include '_cards.html' %}
   </section>
@@ -70,8 +97,8 @@
 
   <section class="layer">
     <div class="layerhead">
-      <h2>upgrade</h2><span class="line"></span>
-      <span class="n">best use of a budget</span>
+      <h2>Upgrades</h2><span class="line"></span>
+      <span class="n">the best use of a budget</span>
     </div>
     <div hx-get="/deck/{{ deck.id }}/upgrade?user={{ user }}"
          hx-trigger="deckChanged from:body" hx-target="this" hx-swap="innerHTML">
