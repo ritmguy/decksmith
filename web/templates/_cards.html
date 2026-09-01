@@ -1,0 +1,47 @@
+<div id="cards">
+  {# hx-* on the INPUT, not the form: `changed` compares the triggering
+     element's value, and a <form> has none, so the search never fired. #}
+  <form class="controls" onsubmit="return false">
+    <label>add a card
+      <input type="search" name="q" value="{{ q }}" placeholder="card name"
+             autocomplete="off" style="width:14rem"
+             hx-get="/deck/{{ deck.id }}/search?user={{ user }}"
+             hx-target="#searchresults"
+             hx-trigger="keyup changed delay:250ms, search">
+    </label>
+    <span class="summary">{{ cards | sum(attribute='quantity') }} cards ·
+      {{ cards | length }} distinct</span>
+  </form>
+  <div id="searchresults">{% include '_search.html' %}</div>
+
+  <details class="upblock">
+    <summary class="listtoggle">deck list</summary>
+    <ul class="cards">
+      {% for c in cards %}
+        <li>
+          {# The body is fetched on FIRST open. 89 scans is ~7 MB, and a
+             closed <details> does not defer them on its own -- measured. #}
+          <details class="cardart"
+                   hx-get="/card/{{ c.oracle_id }}?user={{ user }}"
+                   hx-trigger="toggle once" hx-target="find .cardbody"
+                   hx-swap="outerHTML">
+            <summary>
+              <span class="qty">{{ c.quantity }}</span>
+              <span class="cname">{{ c.name }}
+                {% if c.zone != 'main' %}<span class="tag">{{ c.zone }}</span>{% endif %}
+                {% if c.roles %}<span class="detail">{{ c.roles | join(' · ') }}</span>{% endif %}
+              </span>
+              <span class="price">{{ c.mana_cost | mana }}</span>
+              {# stopPropagation, or removing a card would also toggle the row #}
+              <button class="btn rm" title="remove one" onclick="event.stopPropagation()"
+                      hx-post="/deck/{{ deck.id }}/cards/remove?user={{ user }}&oracle_id={{ c.oracle_id }}&zone={{ c.zone }}"
+                      hx-target="#cards" hx-swap="outerHTML">−</button>
+            </summary>
+            <div class="cardbody"><span class="note">loading…</span></div>
+          </details>
+        </li>
+      {% endfor %}
+    </ul>
+    <p class="note">Card images and prices from Scryfall.</p>
+  </details>
+</div>

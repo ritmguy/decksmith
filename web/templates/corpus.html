@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}corpus · decksmith{% endblock %}
+{% block body %}
+<header class="pagehead">
+  <p class="eyebrow"><span>annotations</span><span class="sep">/</span><span>v{{ version }}</span></p>
+  <h1 class="title">Corpus</h1>
+</header>
+
+<dl class="stats">
+  <div class="stat"><dt>cards</dt><dd>{{ '{:,}'.format(cards) }}</dd></div>
+  <div class="stat"><dt>judged by hand</dt>
+    <dd>{{ '{:,}'.format(overlap) }}<span class="base">the scoring overlap</span></dd></div>
+  <div class="stat"><dt>micro F1</dt>
+    <dd>{{ '%.3f' | format(micro_f1) }}<span class="base">vs the hand baseline</span></dd></div>
+  <div class="stat"><dt>exact match</dt>
+    <dd>{{ '%.0f' | format(exact * 100) }}%<span class="base">whole-card role sets</span></dd></div>
+</dl>
+
+<section class="layer">
+  <div class="layerhead"><h2>roles</h2><span class="line"></span>
+    <span class="n">agreement with the hand pass</span></div>
+  <div class="upblock">
+    {% for r in roles | sort(attribute='f1') %}
+      <a class="rolerow" href="/corpus/{{ r.role }}?user={{ user }}">
+        <span class="rname">{{ r.role }}</span>
+        <span class="rn">{{ '{:,}'.format(r.count) }}</span>
+        {% if r.scored %}
+          <span class="f1bar {{ 'weak' if r.f1 < 0.85 }}">
+            <span class="f1fill" style="width:{{ (r.f1 * 100) | round(1) }}%"></span></span>
+          <span class="f1n {{ 'weak' if r.f1 < 0.85 }}">{{ '%.2f' | format(r.f1) }}</span>
+        {% else %}
+          <span class="f1bar none" title="not measurable"></span>
+          <span class="f1n unscored">{{ 'n/a' }}</span>
+        {% endif %}
+      </a>
+    {% endfor %}
+  </div>
+  <p class="note">Agreement with the hand pass, not correctness. A role the
+    baseline predates — {{ roles | selectattr('post_baseline') | map(attribute='role') | join(', ') }} —
+    cannot be scored at all: the baseline never ruled on it, so every card a run
+    tags counts as a false positive by construction.</p>
+</section>
+{% endblock %}

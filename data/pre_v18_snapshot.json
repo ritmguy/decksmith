@@ -1,0 +1,119 @@
+{
+ "taken": "2026-09-01 before the v18 corpus run",
+ "definitions": "sac_outlet, tutor, stax rewritten; validated at v17 on the 301-card pin",
+ "eval": {
+  "v14": {
+   "exact": 0.767,
+   "micro_f1": 0.907
+  },
+  "v17": {
+   "exact": 0.774,
+   "micro_f1": 0.907
+  }
+ },
+ "active_version": 15,
+ "baselines": {
+  "lands": 38.0,
+  "ramp": 7.0,
+  "sources": 45.5,
+  "avg_mv": 3.6885245901639343,
+  "tutors": 0.0,
+  "gc": 0.0,
+  "salt": 20.34,
+  "n": 190
+ },
+ "bands": {
+  "ramp": [
+   10,
+   16
+  ],
+  "card_advantage": [
+   13,
+   20
+  ],
+  "removal_spot": [
+   6,
+   10
+  ],
+  "removal_mass": [
+   3,
+   6
+  ],
+  "protection": [
+   1,
+   5
+  ],
+  "recursion": [
+   3,
+   9
+  ],
+  "tutor": [
+   0,
+   1
+  ]
+ },
+ "role_counts_v15": {
+  "anthem": 555,
+  "card_advantage": 5393,
+  "counterspell": 524,
+  "evasion_grant": 1455,
+  "fixing": 1483,
+  "graveyard_hate": 481,
+  "lifegain": 2099,
+  "neutralise": 515,
+  "protection": 1485,
+  "ramp": 2341,
+  "recursion": 2418,
+  "removal_flexible": 1002,
+  "removal_mass": 1195,
+  "removal_spot": 4217,
+  "sac_outlet": 1236,
+  "stax": 812,
+  "theft": 402,
+  "token_maker": 3040,
+  "tutor": 583
+ },
+ "role_f1_v15": {
+  "anthem": 0.8942598187311178,
+  "card_advantage": 0.9012875536480687,
+  "counterspell": 0.9543147208121826,
+  "evasion_grant": 0.896797153024911,
+  "fixing": 0.921443736730361,
+  "graveyard_hate": 0.8878923766816144,
+  "lifegain": 0.9205983889528193,
+  "neutralise": 0.6213592233009708,
+  "protection": 0.8777429467084641,
+  "ramp": 0.926423544465771,
+  "recursion": 0.9060509554140127,
+  "removal_flexible": 0.8958333333333334,
+  "removal_mass": 0.9447852760736196,
+  "removal_spot": 0.9376693766937668,
+  "sac_outlet": 0.7358024691358024,
+  "stax": 0.8390804597701149,
+  "theft": 0.296875,
+  "token_maker": 0.9512807634354594,
+  "tutor": 0.7943262411347518
+ },
+ "sideboard_coverage": 0.980355232184892,
+ "decks": {
+  "191": {
+   "flagged": [
+    "ramp",
+    "card_advantage",
+    "removal_spot",
+    "removal_mass",
+    "protection",
+    "tutor"
+   ]
+  },
+  "192": {
+   "flagged": [
+    "ramp",
+    "card_advantage",
+    "removal_mass",
+    "protection",
+    "recursion"
+   ]
+  }
+ }
+}

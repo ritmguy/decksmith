@@ -64,7 +64,9 @@ def _combo_items(conn: sqlite3.Connection, deck_id: int,
         out.append({
             "kind": "combo", "add": c["add"], "price": c["price"],
             "owned": c["owned"], "impact": min(10, impact),
-            "why": f"completes {c['pieces']} -> {(c['produces'] or '')[:48]}",
+            # Cutting at a fixed width lands mid-word ("Near-infinite dama").
+            # Produced features are `;`-separated, so cut on that boundary.
+            "why": f"completes {c['pieces']} → {_features(c['produces'], 2)}",
             "bracket": c["bracket_floor"], "anchor": c["anchor"],
         })
     return out
@@ -83,6 +85,15 @@ def deck_slots(conn: sqlite3.Connection, deck_id: int, swaps: int = 5) -> tuple[
         return swaps, True
     empty = max(0, 100 - size)
     return (empty, False) if empty else (swaps, True)
+
+
+def _features(produced: str | None, keep: int = 2) -> str:
+    """First `keep` produced features, whole. Never a half word."""
+    parts = [x.strip() for x in (produced or "").split(";") if x.strip()]
+    if not parts:
+        return "an unnamed combo"
+    shown = "; ".join(parts[:keep])
+    return shown + (f" (+{len(parts) - keep} more)" if len(parts) > keep else "")
 
 
 def upgrade_plan(conn: sqlite3.Connection, deck_id: int,

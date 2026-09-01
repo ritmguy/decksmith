@@ -1,0 +1,7 @@
+# The web adapter only. Kept separate so `decksmith/` demonstrably needs none
+# of it -- the engine must not import a web framework, and a shared file makes
+# that easy to violate by accident.
+-r requirements.txt
+fastapi>=0.141
+uvicorn[standard]>=0.52
+jinja2>=3.1

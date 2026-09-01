@@ -21,7 +21,7 @@ def main(argv: list[str]) -> int:
 
     conn = db.connect()
     db.init_schema(conn)
-    print(f"db: {db.DB_PATH}")
+    print(f"corpus: {db.CORPUS_PATH}")
 
     if what in ("oracle", "all"):
         print("[oracle-cards]")

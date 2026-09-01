@@ -16,6 +16,7 @@ import sqlite3
 import time
 from typing import Iterable
 
+from .db import ROOT
 from .roles import SCHEMA, SYSTEM
 
 MODEL = os.environ.get("DECKSMITH_MODEL", "claude-opus-5")
@@ -37,10 +38,10 @@ SCOPES = {
     "modern": """oracle_id IN (SELECT oracle_id FROM legality
           WHERE format='modern' AND status='legal')
         AND type_line NOT LIKE '%Land%'""",
-    "precons": """oracle_id IN (SELECT dc.oracle_id FROM deck_card dc
-          JOIN deck d ON d.id=dc.deck_id JOIN card cd USING(oracle_id)
+    "precons": """oracle_id IN (SELECT dc.oracle_id FROM corpus.deck_card dc
+          JOIN corpus.deck d ON d.id=dc.deck_id JOIN card cd USING(oracle_id)
           WHERE d.source='mtgjson_precon' AND cd.type_line NOT LIKE '%Land%')""",
-    "decks": "oracle_id IN (SELECT oracle_id FROM deck_card)",
+    "decks": "oracle_id IN (SELECT oracle_id FROM deck_card UNION SELECT oracle_id FROM corpus.deck_card)",
     "everything": "1=1",
 }
 # Annotation runs are versioned so they sit ALONGSIDE each other rather than
@@ -88,10 +89,37 @@ def card_block(i: int, row: sqlite3.Row) -> str:
             f"    {txt or '(no rules text)'}")
 
 
-def fetch_cards(conn: sqlite3.Connection, where: str, params: tuple = ()) -> list[sqlite3.Row]:
-    return conn.execute(
+def fetch_cards(conn: sqlite3.Connection, where: str,
+                params: tuple = ()) -> list[dict]:
+    """Cards for annotation, with double-faced text filled in.
+
+    `card.oracle_text` is EMPTY for DFC, split, adventure and Room cards --
+    3,212 of them in the corpus. Sending one blind asks the model to classify a
+    name and a type line, and it correctly answers `[]`; the v5 eval spent four
+    cards that way and scored the model down for all four. The faces are
+    already in `card_face`, so render them rather than paying to annotate a
+    blank. The 711 cards with no faces AND no text are genuinely textless
+    (vanilla creatures, basic lands) and stay empty.
+
+    Returns dicts, not `sqlite3.Row`, because the rendered text is not a column.
+    Every consumer indexes by key, so the two are interchangeable here.
+    """
+    rows = [dict(r) for r in conn.execute(
         f"""SELECT oracle_id, name, mana_cost, type_line, oracle_text
-            FROM card WHERE {where} ORDER BY name""", params).fetchall()
+            FROM card WHERE {where} ORDER BY name""", params).fetchall()]
+    blank = [r["oracle_id"] for r in rows if not (r["oracle_text"] or "").strip()]
+    if not blank:
+        return rows
+    faces: dict[str, list[str]] = {}
+    for oid, nm, tx in conn.execute(
+            "SELECT oracle_id, name, oracle_text FROM card_face WHERE oracle_id IN (%s)"
+            " ORDER BY oracle_id, face_index" % ",".join("?" * len(blank)), tuple(blank)):
+        if (tx or "").strip():
+            faces.setdefault(oid, []).append(f"{nm}: {tx.strip()}")
+    for r in rows:
+        if r["oracle_id"] in faces:
+            r["oracle_text"] = "  //  ".join(faces[r["oracle_id"]])
+    return rows
 
 
 def chunks(rows: list, n: int) -> Iterable[list]:
@@ -171,6 +199,10 @@ def annotate_sync(conn: sqlite3.Connection, rows: list[sqlite3.Row],
 
 # ------------------------------------------------------------------ batch
 
+def _index_path(batch_id: str):
+    return ROOT / "data" / "raw" / f"batch-{batch_id}.json"
+
+
 def submit_batch(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> str:
     from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
     from anthropic.types.messages.batch_create_params import Request
@@ -182,8 +214,13 @@ def submit_batch(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> str:
         reqs.append(Request(custom_id=cid,
                             params=MessageCreateParamsNonStreaming(**_params(batch))))
     b = client().messages.batches.create(requests=reqs)
-    # the custom_id -> oracle_id mapping must survive until results are read
-    with open(f"data/raw/batch-{b.id}.json", "w") as fh:
+    # The custom_id -> oracle_id mapping must survive until results are read,
+    # and it is written AFTER the batch exists -- a relative path that missed
+    # because of the caller's CWD would strand a paid batch with no way to map
+    # results back to cards. Anchor it to the project root.
+    path = _index_path(b.id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w") as fh:
         json.dump({"model": MODEL, "index": index}, fh)
     return b.id
 
@@ -198,7 +235,7 @@ def collect_batch(conn: sqlite3.Connection, batch_id: str, wait: bool = True) ->
               end="", flush=True)
         time.sleep(30)
     print()
-    index = json.load(open(f"data/raw/batch-{batch_id}.json"))["index"]
+    index = json.load(open(_index_path(batch_id)))["index"]
     byid = {r["oracle_id"]: r for r in conn.execute(
         "SELECT oracle_id, name, mana_cost, type_line, oracle_text FROM card")}
     stats = {"predicates": 0, "errored": 0}
@@ -244,6 +281,49 @@ def estimate(rows: list, model: str = MODEL, batch: bool = True) -> dict:
 
 # ------------------------------------------------------- session batching
 
+# ------------------------------------------------------- backup and restore
+
+def export_annotations(conn: sqlite3.Connection, path, versions=None) -> dict:
+    """Write `card_predicate` to a JSON file.
+
+    **The corpus is NOT disposable, and the README used to say it was.** Every
+    other table in it can be rebuilt by `decksmith ingest`; these rows cannot.
+    v2 is 13,648 rows of hand annotation done conversationally, and v15 is a
+    $33 batch run. Deleting corpus.sqlite on the strength of "it is rebuildable"
+    would destroy both, and nothing in the schema says otherwise.
+    """
+    import gzip
+    where, params = "1=1", []
+    if versions:
+        where = "version IN (%s)" % ",".join("?" * len(versions))
+        params = list(versions)
+    rows = [tuple(r) for r in conn.execute(
+        f"""SELECT oracle_id, predicate, role, value, confidence, source, version
+            FROM card_predicate WHERE {where}""", params)]
+    path = str(path)
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "wt") as fh:
+        json.dump({"rows": rows, "n": len(rows)}, fh)
+    return {"rows": len(rows), "path": path,
+            "versions": sorted({r[6] for r in rows})}
+
+
+def import_annotations(conn: sqlite3.Connection, path) -> dict:
+    """Restore from an export. Existing rows with the same key are replaced."""
+    import gzip
+    path = str(path)
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt") as fh:
+        payload = json.load(fh)
+    rows = [tuple(r) for r in payload["rows"]]
+    conn.executemany(
+        """INSERT OR REPLACE INTO card_predicate
+           (oracle_id, predicate, role, value, confidence, source, version)
+           VALUES (?,?,?,?,?,?,?)""", rows)
+    conn.commit()
+    return {"rows": len(rows)}
+
+
 def next_batch(conn: sqlite3.Connection, n: int, scope: str = "precons") -> list[dict]:
     """Next `n` unannotated cards, as a self-describing work unit.
 
@@ -253,10 +333,10 @@ def next_batch(conn: sqlite3.Connection, n: int, scope: str = "precons") -> list
     work now, so a batch can be written in one session and loaded in another.
     """
     where = {
-        "precons": """oracle_id IN (SELECT dc.oracle_id FROM deck_card dc
-            JOIN deck d ON d.id=dc.deck_id JOIN card cd USING(oracle_id)
+        "precons": """oracle_id IN (SELECT dc.oracle_id FROM corpus.deck_card dc
+            JOIN corpus.deck d ON d.id=dc.deck_id JOIN card cd USING(oracle_id)
             WHERE d.source='mtgjson_precon' AND cd.type_line NOT LIKE '%Land%')""",
-        "decks": "oracle_id IN (SELECT oracle_id FROM deck_card)",
+        "decks": "oracle_id IN (SELECT oracle_id FROM deck_card UNION SELECT oracle_id FROM corpus.deck_card)",
         "corpus": "1=1",
     }[scope]
     rows = conn.execute(f"""
@@ -295,10 +375,10 @@ def load_annotations(conn: sqlite3.Connection, payload: dict) -> dict:
 
 def progress(conn: sqlite3.Connection, scope: str = "precons") -> dict:
     where = {
-        "precons": """oracle_id IN (SELECT dc.oracle_id FROM deck_card dc
-            JOIN deck d ON d.id=dc.deck_id JOIN card cd USING(oracle_id)
+        "precons": """oracle_id IN (SELECT dc.oracle_id FROM corpus.deck_card dc
+            JOIN corpus.deck d ON d.id=dc.deck_id JOIN card cd USING(oracle_id)
             WHERE d.source='mtgjson_precon' AND cd.type_line NOT LIKE '%Land%')""",
-        "decks": "oracle_id IN (SELECT oracle_id FROM deck_card)",
+        "decks": "oracle_id IN (SELECT oracle_id FROM deck_card UNION SELECT oracle_id FROM corpus.deck_card)",
         "corpus": "1=1",
     }[scope]
     total = conn.execute(f"SELECT COUNT(*) FROM card WHERE {where}").fetchone()[0]

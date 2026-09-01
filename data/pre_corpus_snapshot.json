@@ -1,0 +1,137 @@
+{
+ "taken": "2026-09-01, after the taxonomy extension (19 roles), before the corpus run",
+ "definitions_frozen_at": "8 fixes + the rulings grep; see HANDOFF.md",
+ "active_version": 2,
+ "v2_cards": 5889,
+ "eval": {
+  "run": 14,
+  "population": "182 unseen",
+  "exact": 0.808,
+  "micro_f1": 0.94
+ },
+ "bands": {
+  "ramp": [
+   10,
+   16,
+   "precon p20-p80, n=190"
+  ],
+  "card_advantage": [
+   12,
+   19,
+   "precon p20-p80, n=190"
+  ],
+  "removal_spot": [
+   6,
+   11,
+   "precon p20-p80, n=190"
+  ],
+  "removal_mass": [
+   3,
+   6,
+   "precon p20-p80, n=190"
+  ],
+  "protection": [
+   1,
+   6,
+   "precon p20-p80, n=190"
+  ],
+  "recursion": [
+   2,
+   8,
+   "precon p20-p80, n=190"
+  ],
+  "tutor": [
+   0,
+   1,
+   "precon p20-p80, n=190"
+  ]
+ },
+ "role_counts": {
+  "removal_spot": 765,
+  "removal_mass": 424,
+  "removal_flexible": 362,
+  "graveyard_hate": 108,
+  "counterspell": 100,
+  "protection": 340,
+  "ramp": 797,
+  "fixing": 484,
+  "card_advantage": 1495,
+  "tutor": 68,
+  "recursion": 592,
+  "evasion_grant": 273,
+  "sac_outlet": 156,
+  "theft": 19,
+  "neutralise": 35,
+  "stax": 155,
+  "anthem": 154,
+  "token_maker": 976,
+  "lifegain": 454
+ },
+ "decks": {
+  "191": {
+   "coverage": 89,
+   "nonland": 65,
+   "flagged": [
+    [
+     "ramp",
+     7,
+     "low"
+    ],
+    [
+     "card_advantage",
+     10,
+     "low"
+    ],
+    [
+     "removal_mass",
+     2,
+     "low"
+    ],
+    [
+     "protection",
+     9,
+     "high"
+    ],
+    [
+     "tutor",
+     3,
+     "high"
+    ]
+   ]
+  },
+  "192": {
+   "coverage": 80,
+   "nonland": 64,
+   "flagged": [
+    [
+     "ramp",
+     5,
+     "low"
+    ],
+    [
+     "card_advantage",
+     8,
+     "low"
+    ],
+    [
+     "removal_mass",
+     1,
+     "low"
+    ]
+   ]
+  }
+ },
+ "roles": 19,
+ "roleless_cards": 959,
+ "new_roles_bet": {
+  "added": [
+   "theft",
+   "neutralise"
+  ],
+  "test": "after the corpus run, if theft is still ~0% of sideboard demand and absent from real decks, it failed its own test -- drop it",
+  "at_snapshot": {
+   "theft_sideboard_slots": 0,
+   "neutralise_sideboard_slots": 41
+  }
+ }
+}

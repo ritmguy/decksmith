@@ -22,9 +22,16 @@ RAMP_SQL = """(c.oracle_text LIKE '%add {%' OR c.oracle_text LIKE '%Add {%'
               AND p.predicate='tutor_land'))"""
 
 
-def deck_stats(conn: sqlite3.Connection, deck_id: int) -> dict:
+def deck_stats(conn: sqlite3.Connection, deck_id: int, src: str = "") -> dict:
+    """Stats for one deck. `src` names which database the deck lives in.
+
+    Bare `deck_card` is the CALLER's deck_card, so a precon id passed without
+    src="corpus." matches nothing and every stat comes back 0 -- with no error.
+    That is not hypothetical: it is what `baselines()` did the moment the
+    databases were split, and `n` stayed at 190 while every median went to zero.
+    """
     one = lambda sql: conn.execute(sql, (deck_id,)).fetchone()[0] or 0
-    base = """FROM deck_card dc JOIN card c USING(oracle_id) WHERE dc.deck_id=?"""
+    base = f"""FROM {src}deck_card dc JOIN card c USING(oracle_id) WHERE dc.deck_id=?"""
     s = {
         "size":   one(f"SELECT SUM(dc.quantity) {base}"),
         "lands":  one(f"SELECT SUM(dc.quantity) {base} AND c.type_line LIKE '%Land%'"),
@@ -39,12 +46,12 @@ def deck_stats(conn: sqlite3.Connection, deck_id: int) -> dict:
     }
     for pred in ("tutor_broad", "tutor_typed", "extra_turn", "mass_land_denial"):
         s[pred] = conn.execute(
-            f"""SELECT COALESCE(SUM(dc.quantity),0) FROM deck_card dc
+            f"""SELECT COALESCE(SUM(dc.quantity),0) FROM {src}deck_card dc
                 JOIN card_predicate p ON p.oracle_id=dc.oracle_id
                 WHERE dc.deck_id=? AND p.predicate=?""", (deck_id, pred)).fetchone()[0]
     s["tutors"] = s["tutor_broad"] + s["tutor_typed"]
     s["sources"] = s["lands"] + s["ramp"]
-    present = combos_present(conn, deck_id)
+    present = combos_present(conn, deck_id, src)
     s["combos"] = len(present)
     # bracket 1-2 forbid two-card infinites; bracket 3 forbids CHEAP ones.
     s["combo_2card_strong"] = sum(1 for k in present
@@ -54,12 +61,71 @@ def deck_stats(conn: sqlite3.Connection, deck_id: int) -> dict:
     return s
 
 
+_BASELINE_CACHE: dict = {}
+
+
 def baselines(conn: sqlite3.Connection) -> dict:
-    """Medians across the 190 labelled bracket-2 precons."""
-    ids = [r[0] for r in conn.execute("SELECT id FROM deck WHERE source='mtgjson_precon'")]
-    rows = [deck_stats(conn, i) for i in ids]
+    """Medians across the 190 labelled bracket-2 precons.
+
+    Cached: this walks `deck_stats` for all 190, each of which runs a handful of
+    queries plus a combo scan, and it came to 2.2s -- the dominant cost of every
+    page and every single-deck audit, spent re-deriving a corpus-wide constant.
+    Keyed on the precon card count so a re-ingest invalidates it rather than
+    leaving a long-running server serving bands from the previous corpus.
+    """
+    key = conn.execute("SELECT COUNT(*) FROM corpus.deck_card").fetchone()[0]
+    if key in _BASELINE_CACHE:
+        return _BASELINE_CACHE[key]
+    # `corpus.deck`, not `deck`: the precons are the reference population and
+    # live in the shared corpus, while bare `deck` resolves to the user's own
+    # decks. Unqualified this returns 0 rows and every band silently vanishes.
+    ids = [r[0] for r in conn.execute(
+        "SELECT id FROM corpus.deck WHERE source='mtgjson_precon'")]
+    if not ids:
+        return {k: 0 for k in
+                ("lands", "ramp", "sources", "avg_mv", "tutors", "gc", "salt")} | {"n": 0}
+
+    # Two grouped queries over the whole population rather than `deck_stats`
+    # once per deck. `deck_stats` also runs a combo scan these medians never
+    # use, and 190 x ~11 queries cost 2.2s on every cold process.
+    marks = ",".join("?" * len(ids))
+    agg = {r[0]: r for r in conn.execute(f"""
+        SELECT dc.deck_id,
+               COALESCE(SUM(CASE WHEN c.type_line LIKE '%Land%'
+                                 THEN dc.quantity END), 0),
+               COALESCE(SUM(CASE WHEN c.type_line NOT LIKE '%Land%' AND {RAMP_SQL}
+                                 THEN dc.quantity END), 0),
+               COALESCE(SUM(CASE WHEN c.is_game_changer=1
+                                 THEN dc.quantity END), 0),
+               COALESCE(SUM(CASE WHEN c.salt IS NOT NULL
+                                  AND c.type_line NOT LIKE '%Land%'
+                                 THEN c.salt * dc.quantity END), 0),
+               COALESCE(AVG(CASE WHEN c.type_line NOT LIKE '%Land%'
+                                 THEN c.mana_value END), 0)
+        FROM corpus.deck_card dc JOIN card c USING(oracle_id)
+        WHERE dc.deck_id IN ({marks})
+        GROUP BY dc.deck_id""", ids)}
+    # tutor_broad and tutor_typed are summed INDEPENDENTLY, so a card carrying
+    # both counts twice -- matching what the per-deck version did.
+    tut = dict(conn.execute(f"""
+        SELECT dc.deck_id, COALESCE(SUM(dc.quantity), 0)
+        FROM corpus.deck_card dc
+        JOIN card_predicate p ON p.oracle_id = dc.oracle_id
+        WHERE dc.deck_id IN ({marks})
+          AND p.predicate IN ('tutor_broad', 'tutor_typed')
+        GROUP BY dc.deck_id""", ids))
+
+    rows = []
+    for i in ids:
+        a = agg.get(i)
+        lands, ramp, gc, salt, avg_mv = (a[1], a[2], a[3], a[4], a[5]) if a else (0, 0, 0, 0, 0)
+        rows.append({"lands": lands, "ramp": ramp, "sources": lands + ramp,
+                     "avg_mv": avg_mv, "tutors": tut.get(i, 0),
+                     "gc": gc, "salt": salt})
     keys = ("lands", "ramp", "sources", "avg_mv", "tutors", "gc", "salt")
-    return {k: st.median(r[k] for r in rows) for k in keys} | {"n": len(rows)}
+    out = {k: st.median(r[k] for r in rows) for k in keys} | {"n": len(rows)}
+    _BASELINE_CACHE[key] = out
+    return out
 
 
 def bracket_limits(conn: sqlite3.Connection) -> dict[int, dict]:
@@ -111,14 +177,14 @@ def deck_identity(conn: sqlite3.Connection, deck_id: int) -> set[str]:
     return out
 
 
-def combos_present(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
-    rows = conn.execute("""
+def combos_present(conn: sqlite3.Connection, deck_id: int, src: str = "") -> list[dict]:
+    rows = conn.execute(f"""
       SELECT k.id, k.bracket_tag, k.card_count, k.mana_value_needed,
              (SELECT group_concat(c2.name,' + ') FROM combo_card cc2
               JOIN card c2 ON c2.oracle_id=cc2.oracle_id WHERE cc2.combo_id=k.id),
              (SELECT group_concat(feature,'; ') FROM combo_produces WHERE combo_id=k.id)
       FROM combo k JOIN combo_card cc ON cc.combo_id=k.id
-      JOIN deck_card dc ON dc.oracle_id=cc.oracle_id AND dc.deck_id=?
+      JOIN {src}deck_card dc ON dc.oracle_id=cc.oracle_id AND dc.deck_id=?
       WHERE k.template_count=0
         AND EXISTS(SELECT 1 FROM combo_legality WHERE combo_id=k.id AND format='commander')
       GROUP BY k.id HAVING COUNT(DISTINCT cc.oracle_id)=k.card_count
@@ -277,9 +343,17 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     if bud["usable"]:
         off = [r for r in bud["rows"] if r["status"] != "ok"]
         if off:
+            # Worded as a COMPARISON, not a prescription. The band is where 190
+            # WotC precons sit, and precons are bracket 2 by definition -- so
+            # "outside it" means unusual for a precon, not wrong. `tutor` reads
+            # 0-1 because precons avoid tutors; running three is a choice, and
+            # "want 0-1" told you it was a fault.
+            src = off[0]["source"]
             add("measurement", "ROLE_BUDGET",
-                "; ".join(f"{r['role']} {r['count']} ({r['status']}, want "
-                          f"{r['low']}-{r['high']})" for r in off),
+                f"vs {src}: " + "; ".join(
+                    f"{r['role']} {r['count']} "
+                    f"({'below' if r['status'] == 'low' else 'above'} "
+                    f"{r['low']}-{r['high']})" for r in off),
                 "warn", coverage=bud["coverage"], nonland=bud["nonland"], rows=off)
     else:
         add("measurement", "ROLE_BUDGET_UNAVAILABLE",
@@ -344,5 +418,13 @@ def persist(conn: sqlite3.Connection, deck_id: int, findings: list[Finding]) -> 
         VALUES (?,?,?,?,?,?,?,?,?,?)""",
         [(deck_id, f["layer"], f["code"], f.get("subject"), f["claim"],
           json.dumps(f["evidence"]), f["severity"], 1.0, run, now) for f in findings])
+    # The audit works the bracket out every run and then threw it away, so
+    # `deck.detected_bracket` stayed NULL and nothing downstream could read it.
+    # Persisting it here keeps the derivation in one place.
+    detected = next((f["evidence"].get("bracket") for f in findings
+                     if f["code"] == "BRACKET_DETECTED"), None)
+    if detected is not None:
+        conn.execute("UPDATE deck SET detected_bracket=? WHERE id=?",
+                     (detected, deck_id))
     conn.commit()
     return run

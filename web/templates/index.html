@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}decks · decksmith{% endblock %}
+{% block body %}
+{% set COLOR = {'W':'var(--W)','U':'var(--U)','B':'var(--B)','R':'var(--R)','G':'var(--G)'} %}
+<header class="pagehead">
+  <p class="eyebrow"><span>{{ user }}</span></p>
+  <h1 class="title">Decks</h1>
+</header>
+
+<dl class="stats">
+  <div class="stat"><dt>decks</dt><dd>{{ decks | length }}</dd></div>
+  <div class="stat"><dt>cards</dt>
+    <dd>{{ '{:,}'.format(decks | sum(attribute='cards')) }}</dd></div>
+  <div class="stat"><dt>errors</dt>
+    <dd>{{ decks | sum(attribute='errors') }}<span class="base">across all decks</span></dd></div>
+  <div class="stat"><dt>warnings</dt>
+    <dd>{{ decks | sum(attribute='warns') }}<span class="base">across all decks</span></dd></div>
+</dl>
+
+{% if decks %}
+  <section class="layer">
+    <div class="layerhead"><h2>decks</h2><span class="line"></span>
+      <span class="n">latest audit</span></div>
+    <ul class="decks">
+      {% for d in decks %}
+        <li><a href="/deck/{{ d.id }}?user={{ user }}">
+          <span class="pips">{% for c in d.identity %}<span class="pip" data-c="{{ c }}" style="background:{{ COLOR[c] }}" title="{{ c }}">{{ c }}</span>{% endfor %}</span>
+          <span class="nm">{{ d.name }}</span>
+          {% if d.audited %}
+            {% if d.errors %}<span class="sev err">{{ d.errors }} error{{ '' if d.errors == 1 else 's' }}</span>{% endif %}
+            {% if d.warns %}<span class="sev wrn">{{ d.warns }} warning{{ '' if d.warns == 1 else 's' }}</span>{% endif %}
+            {% if not d.errors and not d.warns %}<span class="sev ok">clean</span>{% endif %}
+          {% else %}<span class="sev">not audited</span>{% endif %}
+          <span class="sub">{{ d.cards }} cards</span>
+        </a></li>
+      {% endfor %}
+    </ul>
+  </section>
+{% else %}
+  <div class="empty"><p>No decks yet. Import one with <code>decksmith import &lt;manabox.csv&gt;</code>.</p></div>
+{% endif %}
+{% endblock %}

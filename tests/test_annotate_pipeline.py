@@ -13,8 +13,8 @@ from decksmith import annotate, db
 
 # conftest.py redirects DECKSMITH_DB to a throwaway copy; this test deletes
 # rows, so assert the redirect actually took before touching anything.
-assert "decksmith-test-" in str(db.DB_PATH), (
-    f"refusing to run against {db.DB_PATH} -- conftest did not isolate the DB")
+assert "decksmith-test-" in str(db.CORPUS_PATH), (
+    f"refusing to run against {db.CORPUS_PATH} -- conftest did not isolate the DB")
 from decksmith.roles import ROLES, SCHEMA
 
 
@@ -110,6 +110,63 @@ def test_new_runs_do_not_collide_with_the_baseline():
     assert annotate.BASELINE_VERSION > annotate.RULE_VERSION
 
 
+def test_rerunning_a_version_unions_roles_rather_than_replacing():
+    """Why the corpus submit refuses an occupied version.
+
+    `_store` is INSERT OR REPLACE on (oracle_id, predicate, role, version) and
+    never DELETEs, so a second run at the same version cannot take a role away
+    -- the card ends up with the union of both runs. Submitting a corpus run at
+    an eval's version would silently corrupt the 301-card pin it is measured
+    against, so `annotate.py corpus --submit` refuses unless forced.
+    """
+    conn = db.connect()
+    rows = annotate.fetch_cards(conn, "name = 'Sol Ring'")
+    annotate._store(conn, rows, {"cards": [{"index": 0, "roles": ["ramp"], "note": ""}]})
+    annotate._store(conn, rows, {"cards": [{"index": 0, "roles": ["fixing"], "note": ""}]})
+    got = {r[0] for r in conn.execute(
+        "SELECT predicate FROM card_predicate WHERE oracle_id=? AND version=?",
+        (rows[0]["oracle_id"], annotate.VERSION))}
+    assert got == {"ramp", "fixing", annotate.SEEN}, got   # NOT {"fixing", SEEN}
+    conn.execute("DELETE FROM card_predicate WHERE version=?", (annotate.VERSION,))
+    conn.commit()
+    print("  re-running a version unions, as documented")
+
+
 def test_consumers_follow_the_active_version():
     conn = db.connect()
     assert annotate.active_version(conn) >= annotate.BASELINE_VERSION
+
+
+def test_double_faced_cards_are_sent_with_their_rules_text():
+    """`card.oracle_text` is empty for DFC, split, adventure and Room cards.
+    The v5 eval sent four of them blank; three came back `[]`, which is the
+    model correctly refusing to classify a name and a type line, and all four
+    were scored as model error. The faces are in `card_face` -- render them."""
+    conn = db.connect()
+    rows = annotate.fetch_cards(
+        conn, "name = 'Smitten Swordmaster // Curry Favor'")
+    assert rows, "fixture card missing from the corpus"
+    txt = rows[0]["oracle_text"]
+    assert "Lifelink" in txt and "each opponent loses" in txt
+    assert "(no rules text)" not in annotate.card_block(0, rows[0])
+
+
+def test_no_card_with_face_text_is_sent_blank():
+    """The guard the hand pass used: grep the rendered batch for '(no rules
+    text)' and it should only ever hit genuinely textless cards."""
+    conn = db.connect()
+    blank = [r for r in annotate.fetch_cards(conn, "1=1")
+             if not (r["oracle_text"] or "").strip()]
+    recoverable = [r for r in blank if conn.execute(
+        """SELECT 1 FROM card_face WHERE oracle_id=?
+           AND COALESCE(TRIM(oracle_text),'') != ''""", (r["oracle_id"],)).fetchone()]
+    assert not recoverable, f"{len(recoverable)} cards sent blind with text available"
+
+
+def test_genuinely_textless_cards_stay_blank():
+    """Vanilla creatures and art-series `Card // Card` entries have no rules
+    text anywhere. Inventing one would be worse than sending none."""
+    conn = db.connect()
+    rows = annotate.fetch_cards(conn, "name = 'Grizzly Bears'")
+    if rows:
+        assert not (rows[0]["oracle_text"] or "").strip()

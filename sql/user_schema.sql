@@ -1,0 +1,61 @@
+-- Per-user database schema. One file per user; see scripts/split_db.py.
+-- deck_card's REFERENCES card(oracle_id) is deliberately absent: SQLite
+-- enforces foreign keys only within one database, and card lives in the
+-- corpus. deck_id -> deck stays, because that one is intra-database.
+
+CREATE TABLE collection_item (
+    id              INTEGER PRIMARY KEY,
+    scryfall_id     TEXT,           -- specific printing owned
+    oracle_id       TEXT,           -- denormalized: "do I own this card at all"
+    quantity        INTEGER NOT NULL DEFAULT 1,
+    finish          TEXT,           -- normal | foil | etched
+    condition       TEXT,
+    language        TEXT,
+    purchase_price  REAL,
+    purchase_currency TEXT,
+    binder_name     TEXT,
+    binder_type     TEXT,
+    is_misprint     INTEGER DEFAULT 0,
+    is_altered      INTEGER DEFAULT 0,
+    source          TEXT,           -- 'manabox'
+    import_batch    TEXT,
+    imported_at     TEXT
+);
+CREATE TABLE deck (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    format      TEXT NOT NULL,
+    source      TEXT,               -- manabox | moxfield | manual
+    source_ref  TEXT,
+    notes       TEXT,
+    created_at  TEXT
+, target_bracket INTEGER, detected_bracket INTEGER);
+CREATE TABLE deck_card (
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    oracle_id   TEXT NOT NULL,
+    zone        TEXT NOT NULL DEFAULT 'main',  -- main|side|commander|maybe
+    quantity    INTEGER NOT NULL DEFAULT 1,
+    scryfall_id TEXT,               -- specific print, when known
+    PRIMARY KEY (deck_id, oracle_id, zone)
+);
+CREATE TABLE finding (
+    id              INTEGER PRIMARY KEY,
+    deck_id         INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    layer           TEXT NOT NULL,  -- diagnosis | measurement | prescription
+    code            TEXT NOT NULL,  -- MANA_COLOR_SHORT, SYNERGY_ORPHAN, ...
+    subject_oracle_id TEXT,
+    claim           TEXT NOT NULL,
+    evidence        TEXT,           -- JSON
+    severity        TEXT,           -- info | warn | error
+    confidence      REAL DEFAULT 1.0,
+    suggested_action TEXT,          -- JSON: {cut: oid, add: oid, reason: ...}
+    run_id          TEXT,
+    created_at      TEXT
+);
+CREATE TABLE user_meta (
+                     key TEXT PRIMARY KEY, value TEXT);
+CREATE INDEX idx_coll_batch ON collection_item(import_batch);
+CREATE INDEX idx_coll_oracle ON collection_item(oracle_id);
+CREATE INDEX idx_coll_scryfall ON collection_item(scryfall_id);
+CREATE INDEX idx_deckcard_oracle ON deck_card(oracle_id);
+CREATE INDEX idx_finding_deck ON finding(deck_id, run_id);

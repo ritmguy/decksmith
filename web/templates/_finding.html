@@ -1,0 +1,21 @@
+{# One finding. The body is <details>, so progressive disclosure needs no
+   JavaScript and the whole page still prints and searches. #}
+<details class="finding" data-sev="{{ f.severity }}" {% if f.severity == 'error' %}open{% endif %}>
+  <summary class="f-top">
+    <span class="code">{{ f.code }}</span>
+    <span class="claim">{{ f.claim }}
+      {% if p.note and not has_body %}<span class="note">{{ p.note }}</span>{% endif %}
+    </span>
+    {% if is_new %}<span class="new">new</span>{% endif %}
+    {% if has_body %}<span class="chev">▶</span>{% endif %}
+  </summary>
+  {% if has_body %}
+    <div class="f-body">
+      {% if f.kind == 'card_list' %}{% include '_card_list.html' %}
+      {% elif f.kind == 'table' %}{% include '_table.html' %}
+      {% elif f.kind == 'bands' %}{% include '_bands.html' %}
+      {% else %}{% include '_prose.html' %}{% endif %}
+      {% if p.note %}<p class="note">{{ p.note }}</p>{% endif %}
+    </div>
+  {% endif %}
+</details>

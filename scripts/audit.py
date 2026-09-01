@@ -1,55 +1,97 @@
 #!/usr/bin/env python3
-"""Audit decks and render their findings."""
-import sys, json
+"""Audit decks and render their findings.
+
+The renderer is four functions -- one per evidence shape -- not one branch per
+finding code. `decksmith/findings.py` does the sorting, and the web view draws
+the same four shapes from the same normaliser, so a new finding code appears in
+both without either renderer changing.
+"""
+import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from decksmith import db, audit as A
+from decksmith import db, audit as A, findings as F
 
 ICON = {"error": "\033[31m✗\033[0m", "warn": "\033[33m!\033[0m", "info": "\033[36mi\033[0m"}
+DIM, OFF = "\033[2m", "\033[0m"
+PAD = "      "
+LIMIT = 6                      # a terminal is not a scrollback dump
 
-conn = db.connect()
-base = A.baselines(conn)
-print(f"baselines from {base['n']} labelled bracket-2 precons: "
-      f"lands {base['lands']:.0f} | ramp {base['ramp']:.0f} | "
-      f"sources {base['sources']:.0f} | avgMV {base['avg_mv']:.2f} | salt {base['salt']:.1f}\n")
 
-where = "d.source='manabox'" if len(sys.argv) < 2 else f"d.id={int(sys.argv[1])}"
-for did, name in conn.execute(f"SELECT d.id, d.name FROM deck d WHERE {where} ORDER BY d.id"):
-    s = A.deck_stats(conn, did)
-    print(f"\033[1m{name}\033[0m  ({s['size']} cards)")
-    print(f"  lands {s['lands']}  ramp {s['ramp']}  sources {s['sources']}  "
-          f"avgMV {s['avg_mv']:.2f}  tutors {s['tutors']}  GC {s['gc']}  "
-          f"salt {s['salt']:.1f}  combos {s['combos']}")
-    findings = A.audit(conn, did, base)
-    run = A.persist(conn, did, findings)
-    for f in findings:
-        print(f"  {ICON[f['severity']]} [{f['code']}] {f['claim']}")
-        if f["code"] == "COMMANDER_AMBIGUOUS":
-            print(f"      {', '.join(f['evidence']['candidates'][:6])} …")
-        if f["code"] == "COMBO_PRESENT":
-            for k in f["evidence"]["combos"]:
-                print(f"      [{k['tag']}] {k['pieces']} → {(k['produces'] or '')[:60]}")
-        if f["code"] == "MANA_UNCASTABLE":
-            print(f"      sources: {f['evidence']['sources']}")
-            for r in f["evidence"]["spells"][:5]:
-                print(f"      {r['p']:>6.0%}  {r['name']:<28} {r['cost']:<16}"
-                      f" {r['color']}x{r['pips']} have {r['have']} want {r['want']}")
-        if f["code"] == "MANA_PLAN":
-            ev = f["evidence"]
-            for i, x in enumerate(ev["picks"]):
-                tag = "owned" if x["owned"] else (f"${x['price']:.2f}" if x["price"] else "?")
-                line = f"      + {x['name'][:32]:<32} {x['produces']:<3} {tag:>7}"
-                if ev["cuts"] and i < len(ev["cuts"]):
-                    line += f"  << cut {ev['cuts'][i]['name'][:22]} ({ev['cuts'][i]['p']:.0%})"
-                print(line)
-        if f["code"] == "COMBO_ONE_AWAY":
-            for k in f["evidence"]["options"][:6]:
-                tag = "owned" if k["owned"] else (f"${k['price']:.2f}" if k["price"] else "?")
-                print(f"      + {k['add'][:26]:<26} {tag:>8}  [{k['tag']}] b{k['bracket']}+"
-                      f" anchor={k['anchor']}")
-                print(f"          {k['with'][:62]}")
-                print(f"          → {k['produces']}")
-        if f["code"] == "COMBO_OVER_BRACKET":
-            for k in f["evidence"]["options"]:
-                print(f"      x {k['add'][:26]:<26} needs bracket {k['bracket']} [{k['tag']}]")
-    print(f"  \033[2mrun {run} · {len(findings)} findings persisted\033[0m\n")
+def _money(item):
+    if item["owned"]:
+        return "owned"
+    return f"${item['price']:.2f}" if item.get("price") else ""
+
+
+def _card_list(p):
+    for it in p["cards"][:LIMIT]:
+        bits = [f"{PAD}+ {str(it['name'])[:34]:<34}", f"{_money(it):>8}"]
+        if it.get("tag"):
+            bits.append(f" [{it['tag']}]")
+        print("".join(bits))
+        if it.get("detail"):
+            print(f"{PAD}    {DIM}{str(it['detail'])[:66]}{OFF}")
+    if len(p["cards"]) > LIMIT:
+        print(f"{PAD}{DIM}… and {len(p['cards']) - LIMIT} more{OFF}")
+
+
+def _table(p):
+    widths = [max(len(str(c)), *(len(str(r[i])) for r in p["rows"]) if p["rows"] else 0)
+              for i, c in enumerate(p["columns"])]
+    print(PAD + DIM + "  ".join(f"{c:<{w}}" for c, w in zip(p["columns"], widths)) + OFF)
+    for row in p["rows"][:LIMIT]:
+        print(PAD + "  ".join(f"{str(v):<{w}}" for v, w in zip(row, widths)))
+    if len(p["rows"]) > LIMIT:
+        print(f"{PAD}{DIM}… and {len(p['rows']) - LIMIT} more{OFF}")
+
+
+def _bands(p):
+    for b in p["rows"]:
+        rng = (f"{b['low']}-{b['high']}" if b["high"] is not None
+               else f"≥{b['low']}")
+        mark = {"low": "below", "high": "above"}.get(b["status"], "")
+        print(f"{PAD}{b['label']:<18} {b['value']:>4}   {DIM}want {rng}{OFF} {mark}")
+
+
+def _prose(p):
+    for b in p["bullets"][:LIMIT]:
+        print(f"{PAD}{DIM}· {b}{OFF}")
+
+
+DRAW = {F.CARD_LIST: _card_list, F.TABLE: _table, F.BANDS: _bands, F.PROSE: _prose}
+
+
+def render(finding):
+    n = F.normalise(finding)
+    print(f"  {ICON[n['severity']]} [{n['code']}] {n['claim']}")
+    DRAW[n["kind"]](n["payload"])
+    if n["payload"].get("note"):
+        print(f"{PAD}{DIM}{n['payload']['note']}{OFF}")
+
+
+def main():
+    conn = db.connect()
+    base = A.baselines(conn)
+    print(f"baselines from {base['n']} labelled bracket-2 precons: "
+          f"lands {base['lands']:.0f} | ramp {base['ramp']:.0f} | "
+          f"sources {base['sources']:.0f} | avgMV {base['avg_mv']:.2f} | "
+          f"salt {base['salt']:.1f}\n")
+
+    where = "1=1" if len(sys.argv) < 2 else f"d.id={int(sys.argv[1])}"
+    for did, name in conn.execute(
+            f"SELECT d.id, d.name FROM deck d WHERE {where} ORDER BY d.id"):
+        s = A.deck_stats(conn, did)
+        print(f"\033[1m{name}\033[0m  ({s['size']} cards)")
+        print(f"  lands {s['lands']}  ramp {s['ramp']}  sources {s['sources']}  "
+              f"avgMV {s['avg_mv']:.2f}  tutors {s['tutors']}  GC {s['gc']}  "
+              f"salt {s['salt']:.1f}  combos {s['combos']}")
+        findings = A.audit(conn, did, base)
+        run = A.persist(conn, did, findings)
+        for f in findings:
+            render(f)
+        print(f"  {DIM}run {run} · {len(findings)} findings persisted{OFF}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

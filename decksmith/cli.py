@@ -9,9 +9,15 @@
     decksmith annotate [estimate|decks|corpus|collect <id>|validate]
     decksmith meta [ingest YYYY MM [format] | staples [main|side] | archetypes
                     | classify | verify | status]
+    decksmith user [list | add <name>]        one database per person
+    decksmith serve [host] [port]            read-only web view (default :8811)
+    decksmith annotations export [file]      back up the hand pass + paid runs
+    decksmith sideboard [field | profile <archetype> | lift <archetype>
+                        | matchups | demand | plan <colors>] [format]
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -21,7 +27,9 @@ from . import db
 def _ingest(args):
     from . import mtgjson, scryfall, spellbook
     what = args[0] if args else "all"
-    conn = db.connect()
+    # Ingest writes the shared corpus and belongs to no user, so it opens the
+    # corpus as `main` -- bare table names here mean corpus tables.
+    conn = db.connect_corpus()
     db.init_schema(conn)
     for f in Path(__file__).resolve().parent.parent.joinpath("sql").glob("0*.sql"):
         try:
@@ -35,7 +43,7 @@ def _ingest(args):
         print("[printings]"); p, u = scryfall.download("default_cards"); scryfall.ingest_printings(conn, p)
     if what in ("precons", "all"):
         print("[precons]")
-        conn.execute("DELETE FROM deck WHERE source='mtgjson_precon'"); conn.commit()
+        conn.execute("DELETE FROM deck WHERE source='mtgjson_precon'"); conn.commit()  # corpus conn
         mtgjson.ingest_precons(conn)
     if what in ("combos", "all"):
         print("[combos]");    spellbook.ingest(conn)
@@ -210,13 +218,261 @@ def _meta(args):
     return 0
 
 
+MARK = {"archetype": " ", "fallback": "~", "unmatched": "?"}
+
+
+def _sideboard(args):
+    from . import sideboard as S
+    conn = db.connect()
+    sub = args[0] if args else "field"
+    rest = args[1:]
+
+    def _named(argv):
+        """(archetype, format) from `<name...> [format]`.
+
+        Archetype names carry spaces (`Boros Energy`), so an unquoted name
+        arrives as several argv entries. A trailing token is only taken as the
+        format when the name resolves without it.
+        """
+        if not argv:
+            return None, "modern"
+        if len(argv) > 1:
+            head, tail = " ".join(argv[:-1]), argv[-1]
+            if S.resolve(conn, head, tail)[0]:
+                return head, tail
+        return " ".join(argv), "modern"
+
+    if sub == "field":
+        fmt = rest[0] if rest else "modern"
+        rows = S.field_weights(conn, fmt, limit=15)
+        if not rows:
+            print(f"  no {fmt} decks classified — run `decksmith meta classify {fmt}`")
+            return 1
+        held = sum(a["decks"] for a in S.archetypes(conn, fmt))
+        print(f"  {fmt}: {held:,} classified decks, top {len(rows)} of the field\n")
+        print(f"  {'share':>6} {'decks':>6}   archetype")
+        for r in rows:
+            print(f"  {r['share']:6.1%} {r['decks']:>6} {MARK[r['kind']]} {r['archetype'][:42]}")
+        print("\n  ~ colour fallback (similarity bucket)   ? unclassified, colour only")
+        return 0
+
+    if sub == "matchups":
+        fmt = rest[0] if rest else "modern"
+        m = S.matchup_power(conn, fmt)
+        print(f"  {fmt}: {m['matches']:,} matches over {m['pairings']:,} pairings")
+        print(f"  largest pairing  : {m['largest_pairing']} matches")
+        print(f"  usable           : {'yes' if m['usable'] else 'NO'}")
+        print(f"\n  {m['note']}")
+        return 0
+
+    if sub in ("profile", "lift"):
+        name, fmt = _named(rest)
+        if not name:
+            print(f"usage: decksmith sideboard {sub} <archetype> [format]")
+            return 1
+        exact, near = S.resolve(conn, name, fmt)
+        if not exact:
+            print(f"  no {fmt} archetype {name!r}")
+            if near:
+                print("  did you mean: " + ", ".join(near))
+            else:
+                print("  `decksmith sideboard field` lists the top of the field")
+            return 1
+        kind = next(a["kind"] for a in S.archetypes(conn, fmt) if a["archetype"] == exact)
+        tag = {"fallback": "  ~ colour fallback, not a matched definition",
+               "unmatched": "  ? unclassified", "archetype": ""}[kind]
+        if kind != "archetype":
+            # `lift` controls for archetype by comparing within one. A bucket
+            # holding every Dune deck that matched no definition holds nothing
+            # but a colour identity, so the control is not doing its job.
+            print(f"  NOTE: {exact!r} is a colour bucket, not a matched archetype —"
+                  "\n  decks in it share only a colour identity, so comparing"
+                  "\n  within it does not hold strategy constant.\n")
+
+        if sub == "profile":
+            p = S.profile(conn, exact, fmt)
+            print(f"  {exact} — {p['decks']} decks{tag}")
+            if not p["reliable"]:
+                print(f"  under the {S.MIN_DECKS}-deck floor: this is anecdote, not a profile")
+            if not p["cards"]:
+                print("  no sideboard cards recorded"); return 0
+            print(f"\n  {'share':>6} {'copies':>7}  card")
+            for c in p["cards"]:
+                print(f"  {c['share']:6.1%} {c['avg_copies']:>6.2f}x  {c['name'][:40]}")
+            print("\n  share = decks of this archetype running the card at all;"
+                  "\n  copies = average number run BY THOSE DECKS, not by the field")
+            return 0
+
+        l = S.lift(conn, exact, fmt)
+        if not l["reliable"]:
+            print(f"  {exact} — {l['note']}, under the {S.MIN_DECKS}-deck floor")
+            return 1
+        print(f"  {exact} — {l['decks']} decks with recorded results{tag}")
+        print(f"  baseline match win rate {l['baseline_wr']:.1%}")
+        if not l["cards"]:
+            print(f"\n  no card is run by between {S.MIN_CARD_DECKS} and all "
+                  f"{l['decks']} of them — nothing to compare")
+            return 0
+        print(f"\n  {'lift':>7} {'with':>6} {'without':>8} {'decks':>6}  card")
+        for c in l["cards"]:
+            print(f"  {c['lift']*100:>+5.1f}pp {c['wr_with']:6.1%} {c['wr_without']:>8.1%} "
+                  f"{c['decks_with']:>6}  {c['name'][:34]}")
+        print(f"\n  Lift is in points of match win rate, and it is correlational: the"
+              f"\n  floor is {S.MIN_CARD_DECKS} decks, so a top row can rest on a dozen, and a deck"
+              "\n  that runs a card is not the same deck without it.")
+        return 0
+
+    if sub == "demand":
+        fmt = rest[0] if rest else "modern"
+        d = S.role_demand(conn, fmt)
+        if not d["slots"]:
+            print(f"  no {fmt} sideboard data"); return 1
+        print(f"  {fmt}: {d['slots']:,} sideboard slots, {d['coverage']:.0%} of them "
+              f"on annotated cards\n")
+        print(f"  {'share':>6} {'slots':>6}  role")
+        for r in d["roles"]:
+            print(f"  {r['share']:6.1%} {r['slots']:>6}  {r['role']}")
+        print("\n  Share of SLOTS, so four Leylines count four times. A card with"
+              "\n  three roles is counted under each — the column does not sum to 100%.")
+        if d["coverage"] < 0.9:
+            print(f"\n  WARNING: {1-d['coverage']:.0%} of slots are on unannotated cards,"
+                  "\n  which contribute to no role. Every number above is a floor.")
+        return 0
+
+    if sub == "plan":
+        if not rest:
+            print("usage: decksmith sideboard plan <colors> [format]   e.g. plan UB")
+            return 1
+        colors, fmt = rest[0], (rest[1] if len(rest) > 1 else "modern")
+        p = S.plan(conn, colors, fmt)
+        if not p["groups"]:
+            print(f"  nothing castable in {p['colors']}"); return 1
+        print(f"  {p['format']} sideboard for {p['colors']} — what the field's "
+              f"sideboards are FOR,\n  and what you can cast against it\n")
+        for g in p["groups"]:
+            print(f"  {g['share']:5.1%} of field sideboard slots — {g['role']}")
+            for c in g["cards"]:
+                print(f"        {c['name'][:38]:<38} {c['slots']:>6} slots")
+        print("\n  A reading of the metagame, not a solved sideboard: nothing here has"
+              "\n  seen your deck, so it cannot know which of these you already answer.")
+        return 0
+
+    print(f"unknown sideboard subcommand {sub!r}\n"
+          "  field | profile <archetype> | lift <archetype> | matchups\n"
+          "  demand | plan <colors>")
+    return 1
+
+
+def _tailnet_ip(wait: float = 0.0):
+    """This host's Tailscale address, or None if Tailscale is not up.
+
+    Binding the tailnet interface rather than 0.0.0.0 is the point: reaching the
+    host IS the authentication, and listening on every interface would hand the
+    same unauthenticated pages to anything on the LAN.
+
+    `wait` matters at boot. Started by systemd, this races tailscaled -- and
+    losing the race means silently binding loopback and looking like a dead
+    deploy, which is the exact failure this function exists to prevent.
+    """
+    import subprocess
+    import time
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            out = subprocess.run(["tailscale", "ip", "-4"], capture_output=True,
+                                 text=True, timeout=5)
+            ip = out.stdout.strip().splitlines()
+            if out.returncode == 0 and ip:
+                return ip[0].strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(2)
+
+
+def _annotations(args):
+    """Back up or restore the one thing in the corpus that ingest cannot rebuild."""
+    from . import annotate
+    what = args[0] if args else ""
+    if what == "export":
+        path = args[1] if len(args) > 1 else "data/annotations.json.gz"
+        r = annotate.export_annotations(db.connect_corpus(), path)
+        print(f"wrote {r['rows']:,} rows (versions {r['versions']}) -> {r['path']}")
+        return 0
+    if what == "import":
+        if len(args) < 2:
+            print("usage: decksmith annotations import <file>")
+            return 1
+        r = annotate.import_annotations(db.connect_corpus(), args[1])
+        print(f"restored {r['rows']:,} rows")
+        return 0
+    print("usage: decksmith annotations [export [file] | import <file>]")
+    return 1
+
+
+def _serve(args):
+    """Run the read-only web view, on the tailnet interface by default."""
+    try:
+        import uvicorn
+    except ImportError:
+        print("the web adapter needs its own deps:\n"
+              "  .venv/bin/pip install -r requirements-web.txt")
+        return 1
+    port = int(args[1]) if len(args) > 1 else 8811
+    if args:
+        host = args[0]
+    else:
+        # Defaulting to 127.0.0.1 makes the page unreachable from the tailnet,
+        # which looks exactly like a broken deploy. Prefer the Tailscale
+        # address, and say which one was chosen rather than leaving it implied.
+        host = _tailnet_ip(wait=float(os.environ.get("DECKSMITH_TAILNET_WAIT", "0"))) or "127.0.0.1"
+        if host == "127.0.0.1":
+            print("tailscale not detected — binding loopback only, so this will "
+                  "NOT be reachable from other devices")
+    print(f"decksmith on http://{host}:{port}  (users: {', '.join(db.users())})")
+    uvicorn.run("web.app:app", host=host, port=port, log_level="info")
+    return 0
+
+
+def _user(args):
+    """Users are files. Adding one is a file; deleting one is `rm`."""
+    what = args[0] if args else "list"
+    if what == "list":
+        current = db.users()
+        if not current:
+            print(f"no users under {db.USERS_DIR}\n  create one: decksmith user add <name>")
+            return 0
+        for name in current:
+            p = db.user_path(name)
+            n = db.connect(name).execute("SELECT COUNT(*) FROM deck").fetchone()[0]
+            print(f"  {name:<16} {n:>3} decks   {p.stat().st_size/1024:>8.0f} KB   {p}")
+        return 0
+    if what == "add":
+        if len(args) < 2:
+            print("usage: decksmith user add <name>"); return 1
+        path = db.create_user(args[1])
+        print(f"created {args[1]} -> {path}")
+        print(f"  import a collection: DECKSMITH_USER={args[1]} decksmith import <manabox.csv>")
+        return 0
+    print("usage: decksmith user [list | add <name>]")
+    return 1
+
+
 COMMANDS = {"ingest": _ingest, "import": _import, "commander": _commander,
             "decks": _decks, "audit": _audit, "annotate": _annotate,
-            "upgrade": _upgrade, "meta": _meta}
+            "upgrade": _upgrade, "meta": _meta, "sideboard": _sideboard,
+            "user": _user, "serve": _serve, "annotations": _annotations}
 
 
 def main(argv=None) -> int:
     argv = argv if argv is not None else sys.argv[1:]
+    # `--user <name>` anywhere, stripped before dispatch. With one user it is
+    # never needed; with two, db.resolve_user() refuses to guess without it.
+    if "--user" in argv:
+        i = argv.index("--user")
+        os.environ["DECKSMITH_USER"] = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__); return 0
     fn = COMMANDS.get(argv[0])

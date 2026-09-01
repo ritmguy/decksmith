@@ -1,0 +1,16 @@
+{# Ranked magnitude, one series. Length carries the value and every row is
+   direct-labelled, so colour encodes nothing by itself and no legend is due. #}
+<div class="shares">
+  {% set top = rows[0][key] if rows else 1 %}
+  {% for r in rows %}
+    <div class="share">
+      <span class="lbl" title="{{ r[label] }}">{{ r[label] }}{% if r.kind == 'unmatched' %}<span class="unmatched" title="matched no archetype definition">?</span>{% endif %}</span>
+      <span class="bartrack">
+        <span class="bar" style="width:{{ (r[key] / top * 100) | round(1) }}%"
+              title="{{ r[label] }}: {{ '{:,}'.format(r[key]) }} {{ unit }}"></span>
+      </span>
+      <span class="amt">{{ '%.1f' | format(r.share * 100) }}%
+        <small>{{ '{:,}'.format(r[key]) }}</small></span>
+    </div>
+  {% endfor %}
+</div>

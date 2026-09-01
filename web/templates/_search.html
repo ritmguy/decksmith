@@ -1,0 +1,18 @@
+{% if q and q|length >= 2 %}
+  {% if results %}
+    <ul class="cards results">
+      {% for c in results %}
+        <li>
+          <span class="cname">{{ c.name }}
+            <span class="detail">{{ c.type_line }}</span></span>
+          <span class="price">{{ c.mana_cost | mana }}</span>
+          <button class="btn add" title="add to deck"
+                  hx-post="/deck/{{ deck.id }}/cards?user={{ user }}&oracle_id={{ c.oracle_id }}"
+                  hx-target="#cards" hx-swap="outerHTML">{{ 'again' if c.in_deck else 'add' }}</button>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="note">Nothing matches “{{ q }}”.</p>
+  {% endif %}
+{% endif %}

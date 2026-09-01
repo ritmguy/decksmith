@@ -16,6 +16,22 @@ services:
       DECKSMITH_MODEL: ${DECKSMITH_MODEL:-claude-opus-5}
     profiles: ["cli"]
 
+  # The read-only web view. Bind to the tailnet address rather than 0.0.0.0:
+  # reaching the host IS the authentication, so exposing it wider removes the
+  # only thing standing in front of it.
+  web:
+    build: .
+    image: decksmith:latest
+    # Inside the container 0.0.0.0 is correct; the tailnet binding happens on
+    # the host side of the mapping. Set DECKSMITH_BIND to this host's Tailscale
+    # address (`tailscale ip -4`) -- publishing to 127.0.0.1 would make it
+    # unreachable from the tailnet, and 0.0.0.0 would publish it to the LAN.
+    command: ["serve", "0.0.0.0", "8811"]
+    ports: ["${DECKSMITH_BIND:-127.0.0.1}:8811:8811"]
+    volumes:
+      - decksmith-data:/data
+    restart: unless-stopped
+
   ingest:
     build: .
     image: decksmith:latest

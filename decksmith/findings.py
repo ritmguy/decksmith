@@ -1,0 +1,275 @@
+"""Findings, normalised into four shapes any renderer can draw.
+
+**The problem this solves.** `finding.evidence` is a JSON blob whose structure
+is different for every code, and the terminal renderer was a 30-line if/elif
+chain reaching into each one. A card you could add is spelled three ways across
+four codes -- `options[].add`, `picks[].name`, bare strings in `candidates[]` --
+and its price is `price` here and `cost` there. With one consumer that is
+untidy. With two it is a silent bug: rename a key and the web view renders an
+empty box while the terminal keeps working.
+
+Sorting the live codes by what their evidence *is* rather than what it is called,
+there are only four shapes:
+
+    card_list   things you could add or cut, each with a name and maybe a price
+    table       rows of measurements with columns
+    bands       a value against an expected range
+    prose       the claim, optionally with bullets
+
+So every renderer needs four cases, not twenty, and a new finding code needs no
+renderer work anywhere -- it declares a kind and gets drawn.
+
+**Normalising on READ, not on write.** Nothing about the stored format changes,
+so the 360 findings already persisted stay readable and no migration is needed.
+The drift this invites is caught by `test_findings.py`, which asserts every code
+the engine can emit maps to a known kind and produces a non-empty payload.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+
+CARD_LIST, TABLE, BANDS, PROSE = "card_list", "table", "bands", "prose"
+
+# Which shape each finding code draws as. A code absent here renders as prose,
+# but the test suite requires every emitted code to be declared, so absence is
+# a failure rather than a default.
+KINDS = {
+    "COMBO_ONE_AWAY": CARD_LIST,
+    "COMBO_OVER_BRACKET": CARD_LIST,
+    "COMBO_PRESENT": CARD_LIST,
+    "MANA_PLAN": CARD_LIST,
+    "COMMANDER_AMBIGUOUS": CARD_LIST,
+    "ANTI_SYNERGY_SHROUD": CARD_LIST,
+    "MANA_STRAINED": TABLE,
+    "MANA_UNCASTABLE": TABLE,
+    "ROLE_BUDGET": BANDS,
+    "MANA_SOURCES_LOW": BANDS,
+    "DECK_SIZE": BANDS,
+    "BRACKET_DETECTED": PROSE,
+    "COMMANDER": PROSE,
+    "MENTOR_REACH": PROSE,
+    "PLAN_SUPPORTED": PROSE,
+    "PLAN_UNSUPPORTED": PROSE,
+    "ROLE_BUDGET_UNAVAILABLE": PROSE,
+    "COLOR_IDENTITY": PROSE,
+    "CURVE_VS_MANA": PROSE,
+    "SALT_HIGH": PROSE,
+}
+
+SEVERITY_ORDER = {"error": 0, "warn": 1, "info": 2}
+
+
+def _card(name, price=None, owned=None, tag=None, detail=None) -> dict:
+    return {"name": name, "price": price, "owned": owned,
+            "tag": tag, "detail": detail}
+
+
+def _card_list(code: str, ev: dict) -> dict:
+    items, note = [], None
+    if code == "COMBO_ONE_AWAY":
+        for o in ev.get("options", []):
+            items.append(_card(o.get("add"), o.get("price"), o.get("owned"),
+                               o.get("tag"),
+                               f"with {o.get('with','')} → {o.get('produces','')}"))
+        if ev.get("spend") is not None:
+            note = f"${ev['spend']:.2f} to complete all of them"
+    elif code == "COMBO_OVER_BRACKET":
+        for o in ev.get("options", []):
+            items.append(_card(o.get("add"), tag=o.get("tag"),
+                               detail=f"needs bracket {o.get('bracket')}"))
+    elif code == "COMBO_PRESENT":
+        for k in ev.get("combos", []):
+            items.append(_card(k.get("pieces"), tag=k.get("tag"),
+                               detail=k.get("produces")))
+    elif code == "MANA_PLAN":
+        cuts = ev.get("cuts") or []
+        for i, x in enumerate(ev.get("picks", [])):
+            cut = cuts[i]["name"] if i < len(cuts) else None
+            items.append(_card(x.get("name"), x.get("price"), x.get("owned"),
+                               x.get("produces"),
+                               f"cut {cut}" if cut else None))
+        d = ev.get("deficits") or {}
+        if d:
+            note = "short " + ", ".join(f"{v} {k}" for k, v in d.items())
+    elif code == "COMMANDER_AMBIGUOUS":
+        items = [_card(n) for n in ev.get("candidates", [])]
+        note = "more than one card can command this deck"
+    elif code == "ANTI_SYNERGY_SHROUD":
+        items = [_card(n) for n in ev.get("shroud_sources", [])]
+        alts = ev.get("hexproof_alternatives") or []
+        note = ("locks out %d equipment / %d auras" %
+                (ev.get("equipment", 0), ev.get("auras", 0)))
+        if alts:
+            note += " — hexproof instead: " + ", ".join(alts[:3])
+    return {"kind": CARD_LIST, "cards": items, "note": note}
+
+
+def _table(code: str, ev: dict) -> dict:
+    note = None
+    if code == "MANA_UNCASTABLE":
+        cols = ["castable", "card", "cost", "have", "want"]
+        rows = [[f"{r['p']:.0%}", r["name"], r["cost"],
+                 f"{r.get('color','')}×{r.get('pips','')} {r.get('have','')}",
+                 r.get("want", "")]
+                for r in ev.get("spells", [])]
+        src = ev.get("sources") or {}
+        note = "sources: " + ", ".join(f"{k} {v}" for k, v in src.items())
+    else:                                            # MANA_STRAINED
+        cols = ["castable", "card", "cost"]
+        rows = [[f"{r['p']:.0%}", r["name"], r["cost"]]
+                for r in ev.get("spells", [])]
+    return {"kind": TABLE, "columns": cols, "rows": rows, "note": note}
+
+
+def _bands(code: str, ev: dict) -> dict:
+    rows, note = [], None
+    if code == "ROLE_BUDGET":
+        for r in ev.get("rows", []):
+            rows.append({"label": r["role"], "value": r["count"],
+                         "low": r["low"], "high": r["high"],
+                         "status": r.get("status", "ok")})
+        note = ev["rows"][0].get("source") if ev.get("rows") else None
+        if ev.get("nonland"):
+            note = f"{ev.get('coverage')}/{ev['nonland']} annotated · {note}"
+    elif code == "MANA_SOURCES_LOW":
+        base = ev.get("baseline") or 0
+        rows = [{"label": "mana sources", "value": ev.get("have", 0),
+                 "low": round(base), "high": None, "status": "low"}]
+        note = f"{ev.get('lands',0)} lands + {ev.get('ramp',0)} ramp"
+    elif code == "DECK_SIZE":
+        want = ev.get("want")
+        rows = [{"label": f"{ev.get('format','deck')} size",
+                 "value": ev.get("have"), "low": want, "high": want,
+                 "status": "low" if (ev.get("have") or 0) < (want or 0) else "high"}]
+    return {"kind": BANDS, "rows": rows, "note": note}
+
+
+def _prose(code: str, ev: dict) -> dict:
+    bullets = []
+    if code == "BRACKET_DETECTED":
+        bullets = list(ev.get("reasons") or [])
+    elif code == "MENTOR_REACH":
+        bullets = [f"{ev.get('at_base', 0):.0%} of creatures at printed power "
+                   f"{ev.get('base_power')}",
+                   f"{ev.get('at_pumped', 0):.0%} once pumped to "
+                   f"{ev.get('pumped_power')}"]
+    elif code == "PLAN_SUPPORTED":
+        bullets = [f"{ev.get('count')}/{ev.get('of')} cards "
+                   f"({ev.get('density', 0):.0%}), floor {ev.get('floor', 0):.0%}"]
+    return {"kind": PROSE, "bullets": bullets, "note": None}
+
+
+_BUILDERS = {CARD_LIST: _card_list, TABLE: _table, BANDS: _bands, PROSE: _prose}
+
+
+def normalise(row) -> dict:
+    """One finding row -> {code, layer, severity, claim, kind, payload}."""
+    code = row["code"]
+    # Two callers, two representations: rows read back from `finding` carry
+    # evidence as a JSON string, while `audit()` hands over live Finding dicts
+    # that never went through the database. Swallowing the mismatch into an
+    # empty payload would silently blank the terminal renderer.
+    ev = row["evidence"] if "evidence" in row.keys() else {}
+    if isinstance(ev, str):
+        try:
+            ev = json.loads(ev) if ev else {}
+        except ValueError:
+            ev = {}
+    elif not isinstance(ev, dict):
+        ev = {}
+    kind = KINDS.get(code, PROSE)
+    payload = _BUILDERS[kind](code, ev)
+    return {"code": code, "layer": row["layer"], "severity": row["severity"],
+            "claim": row["claim"], "kind": kind, "payload": payload,
+            "id": row["id"] if "id" in row.keys() else None}
+
+
+# ------------------------------------------------------------------ reading
+
+def runs(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
+    """Every audit run for a deck, newest first.
+
+    `run_id` has snapshotted each audit since the table was created, which is
+    what makes run-over-run comparison free rather than a feature to build.
+    """
+    return [dict(r) for r in conn.execute(
+        """SELECT run_id, created_at, COUNT(*) n,
+                  SUM(severity='error') errors, SUM(severity='warn') warns
+           FROM finding WHERE deck_id=? GROUP BY run_id
+           ORDER BY created_at DESC""", (deck_id,))]
+
+
+def for_run(conn: sqlite3.Connection, deck_id: int,
+            run_id: str | None = None) -> list[dict]:
+    """Normalised findings for one run; the latest run when none is named."""
+    if run_id is None:
+        row = conn.execute(
+            "SELECT run_id FROM finding WHERE deck_id=? ORDER BY created_at DESC LIMIT 1",
+            (deck_id,)).fetchone()
+        if not row:
+            return []
+        run_id = row[0]
+    rows = conn.execute(
+        "SELECT * FROM finding WHERE deck_id=? AND run_id=?",
+        (deck_id, run_id)).fetchall()
+    out = [normalise(r) for r in rows]
+    out.sort(key=lambda f: (SEVERITY_ORDER.get(f["severity"], 9), f["code"]))
+    return out
+
+
+def diff(conn: sqlite3.Connection, deck_id: int,
+         run_a: str, run_b: str) -> dict:
+    """What changed between two runs, by finding code.
+
+    Codes only, not claims: a claim carries live numbers ("$59.58") that move on
+    every price refresh, so comparing them would report noise as change.
+    """
+    def codes(rid):
+        return {r[0]: r[1] for r in conn.execute(
+            "SELECT code, claim FROM finding WHERE deck_id=? AND run_id=?",
+            (deck_id, rid))}
+    a, b = codes(run_a), codes(run_b)
+    return {"resolved": sorted(set(a) - set(b)),
+            "appeared": sorted(set(b) - set(a)),
+            "persisting": sorted(set(a) & set(b))}
+
+
+# ---------------------------------------------------------------- upgrades
+
+def upgrade_lists(plan: dict) -> list[dict]:
+    """An upgrade plan as the same `card_list` shape a finding uses.
+
+    `upgrade_plan()` is not a finding -- it optimises a budget across every
+    recommendation rather than reporting one -- but its output IS a list of
+    cards with a price, an owned flag and a reason, so it draws with the
+    renderer that already exists rather than earning a fifth one.
+    """
+    def card(x, cut=None, cut_why=None):
+        why = (x.get("why") or "").strip()
+        if cut:
+            why = f"cut {cut}" + (f" — {cut_why}" if cut_why else "") + (f" · {why}" if why else "")
+        return _card(x.get("add"), x.get("cost", x.get("price")), x.get("owned"),
+                     x.get("kind"), why or None)
+
+    out = []
+    if plan.get("swaps"):
+        out.append({"title": "swaps", "kind": CARD_LIST, "note":
+                    "the deck is full, so each addition names what it replaces",
+                    "cards": [card(s, s.get("cut"), s.get("cut_reason"))
+                              for s in plan["swaps"]]})
+    elif plan.get("picks"):
+        out.append({"title": "picks", "kind": CARD_LIST, "note": None,
+                    "cards": [card(x) for x in plan["picks"]]})
+    if plan.get("over_budget"):
+        # Two different constraints, and conflating them hides which one binds:
+        # a $0.40 card skipped by a $25 plan was crowded out of a SLOT.
+        cap = plan.get("budget")
+        cheap = sum(1 for x in plan["over_budget"]
+                    if cap is None or x["cost"] <= cap)
+        why = ("no slots left" if cheap == len(plan["over_budget"])
+               else "no slots or budget left")
+        out.append({"title": f"next best ({why})", "kind": CARD_LIST,
+                    "note": None,
+                    "cards": [card(x) for x in plan["over_budget"][:8]]})
+    return out

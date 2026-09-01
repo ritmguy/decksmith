@@ -6,7 +6,9 @@
   annotate.py corpus --submit          submit whole corpus as a batch
   annotate.py collect <batch_id>       read a finished batch into the DB
   annotate.py eval [--run]             score the prompt on a stratified 119-card set
-  annotate.py score                    re-score without re-running
+  annotate.py score [all|old|new]      re-score without re-running
+                                       old = the archived 119-card pin,
+                                       comparable to the v3/v4 series
   annotate.py compare <vA> <vB>        two runs against each other
   annotate.py audit <role>             re-audit baseline after a definition change
   annotate.py validate                 compare LLM output against rule baseline
@@ -16,7 +18,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db, annotate, evaluate as E, validate as V
 
-DECK_WHERE = "oracle_id IN (SELECT oracle_id FROM deck_card)"
+DECK_WHERE = ("oracle_id IN (SELECT oracle_id FROM deck_card"
+              " UNION SELECT oracle_id FROM corpus.deck_card)")
 PRECON_WHERE = """oracle_id IN (
     SELECT dc.oracle_id FROM deck_card dc JOIN deck d ON d.id=dc.deck_id
     JOIN card cd USING(oracle_id)
@@ -52,6 +55,22 @@ def main(argv):
             e = annotate.estimate(rows)
             print(f"would submit {e['requests']} requests, ~${e['usd']}. Add --submit.")
             return 0
+        # A version that already holds annotations must not be re-run into.
+        # `_store` is INSERT OR REPLACE and never DELETEs, so a second run at
+        # the same version UNIONS its roles onto the first run's -- a card
+        # keeps roles the new run did not give it. The eval versions each hold
+        # the 301-card pin, and the corpus scope contains those same cards, so
+        # submitting at an eval's version would quietly corrupt the yardstick
+        # the run is measured against.
+        held = conn.execute(
+            "SELECT COUNT(DISTINCT oracle_id) FROM card_predicate WHERE version=?",
+            (annotate.VERSION,)).fetchone()[0]
+        if held and "--force" not in argv:
+            print(f"REFUSING: version {annotate.VERSION} already holds {held:,} "
+                  f"annotated cards.\n  A re-run UNIONS roles onto them rather "
+                  f"than replacing them.\n  Use the next free version, or "
+                  f"--force if you really mean to merge.")
+            return 1
         bid = annotate.submit_batch(conn, rows)
         print(f"submitted batch {bid}\n  collect with: annotate.py collect {bid}")
         return 0
@@ -109,7 +128,28 @@ def main(argv):
         return 0
 
     if cmd == "score":
+        # The pin is a UNION of the archived 119-card set the v3/v4 series was
+        # scored on and a fresh stratified draw. Scoring the whole thing mixes
+        # two populations, so name which one you mean -- `old` is the only
+        # number comparable to the 55.5 / 58.0 / 58.8 / 61.3 / 65.5% series.
+        import json as _j
         ids = E.build_set(conn)
+        # `eval --run` falls through to here with argv[2] == "--run", so a flag
+        # must not be read as a population name.
+        which = (argv[2] if len(argv) > 2 and not argv[2].startswith("--")
+                 else "all")
+        arch = E.PINNED.with_name("eval_set_119.json")
+        if which in ("old", "new"):
+            if not arch.exists():
+                print(f"no archived pin at {arch.name}; only 'all' is available")
+                return 1
+            old_ids = set(_j.loads(arch.read_text())["oracle_ids"])
+            ids = ([o for o in ids if o in old_ids] if which == "old"
+                   else [o for o in ids if o not in old_ids])
+        elif which != "all":
+            print("usage: annotate.py score [all|old|new]")
+            return 1
+        print(f"  population: {which} ({len(ids)} cards of {len(E.build_set(conn))} pinned)")
         sc = E.score(conn, annotate.VERSION, ids)
         if sc.get("error"):
             print(f"  {sc['error']} — run: annotate.py eval --run")

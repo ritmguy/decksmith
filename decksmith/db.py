@@ -1,4 +1,29 @@
-"""SQLite connection + schema management."""
+"""SQLite connection + schema management.
+
+**Two databases, not one.** A shared `corpus.sqlite` holds everything that
+`decksmith ingest` can rebuild -- cards, printings, legalities, combos, the
+metagame, the annotations, and the 190 MTGJSON precons that `budgets` computes
+its bands from. Each person gets their own small file under `users/` holding the
+things that are theirs and irreplaceable: decks, collection, findings.
+
+The user's file is opened as `main` and the corpus is ATTACHed. That ordering is
+the whole design:
+
+  * `card`, `printing`, `combo`, `card_predicate`, `meta_*` exist only in the
+    corpus, so an unqualified name finds them there. The ~40 engine queries that
+    join `deck_card` to `card` needed no changes at all.
+  * `deck`, `deck_card`, `collection_item`, `finding` exist in the user's file,
+    and `main` wins name resolution, so they are always that user's.
+  * Isolation is structural. You cannot read another person's deck because their
+    database is not attached -- not because a `WHERE owner_id=?` was remembered.
+
+**The trap this creates.** `deck` and `deck_card` exist on BOTH sides, so an
+unqualified `SELECT ... FROM deck WHERE source='mtgjson_precon'` silently
+returns ZERO rows rather than 190: it reads the user's decks. Every query that
+means the precon population must say `corpus.deck` explicitly.
+`tests/test_tenancy.py` attaches an EMPTY user database and asserts the
+baselines still find 190, which fails loudly for any site left unqualified.
+"""
 from __future__ import annotations
 
 import os
@@ -6,20 +31,97 @@ import sqlite3
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# Overridable so the container can point at its mounted volume.
-DB_PATH = Path(os.environ.get("DECKSMITH_DB", ROOT / "data" / "db" / "decksmith.sqlite"))
+
+# Overridable so the container can point at its mounted volume, and so the
+# tests can run against a disposable copy.
+DB_DIR = Path(os.environ.get("DECKSMITH_DB_DIR", ROOT / "data" / "db"))
+CORPUS_PATH = Path(os.environ.get("DECKSMITH_CORPUS", DB_DIR / "corpus.sqlite"))
+USERS_DIR = Path(os.environ.get("DECKSMITH_USERS", DB_DIR / "users"))
+
 SCHEMA_PATH = ROOT / "sql" / "schema.sql"
+USER_SCHEMA_PATH = ROOT / "sql" / "user_schema.sql"
 
 
-def connect(path: Path | str = DB_PATH) -> sqlite3.Connection:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+def users() -> list[str]:
+    """Every user, which is just every file in the users directory.
+
+    There is no registry table on purpose: the file IS the account. Adding one
+    is a file, deleting one is `rm`, and backing one up is `cp`. A registry
+    would only add a second place for the two to disagree.
+    """
+    if not USERS_DIR.exists():
+        return []
+    return sorted(p.stem for p in USERS_DIR.glob("*.sqlite"))
+
+
+def resolve_user(name: str | None = None) -> str:
+    """Which user a command means: explicit, then env, then the only one there.
+
+    Falling back to "the only user" keeps single-person use exactly as it was --
+    no flag, no env var. It refuses to guess once a second person exists, which
+    is the moment guessing would start silently reading the wrong decks.
+    """
+    name = name or os.environ.get("DECKSMITH_USER")
+    if name:
+        return name
+    found = users()
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise SystemExit(
+            f"no users yet under {USERS_DIR}\n  create one: decksmith user add <name>")
+    raise SystemExit(
+        f"more than one user ({', '.join(found)}) -- name one\n"
+        f"  decksmith --user <name> ...   or   DECKSMITH_USER=<name>")
+
+
+def user_path(name: str) -> Path:
+    return USERS_DIR / f"{name}.sqlite"
+
+
+def _tune(conn: sqlite3.Connection) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
     return conn
+
+
+def connect(user: str | None = None, corpus_readonly: bool = False) -> sqlite3.Connection:
+    """A user's database as `main`, with the shared corpus attached."""
+    name = resolve_user(user)
+    path = user_path(name)
+    if not path.exists():
+        raise SystemExit(f"no such user: {name}  ({path} does not exist)")
+    conn = _tune(sqlite3.connect(path))
+    if corpus_readonly:
+        # For the web adapter: a reader must not be able to write the shared
+        # corpus through a request. Ingest and annotate use the default.
+        conn.execute("ATTACH DATABASE ? AS corpus",
+                     (f"file:{CORPUS_PATH}?mode=ro",))
+    else:
+        conn.execute("ATTACH DATABASE ? AS corpus", (str(CORPUS_PATH),))
+    return conn
+
+
+def connect_corpus() -> sqlite3.Connection:
+    """The corpus as `main`. For ingest, which builds it and has no user."""
+    CORPUS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    return _tune(sqlite3.connect(CORPUS_PATH))
+
+
+def create_user(name: str) -> Path:
+    """Provision a user: one file, the user-side schema, done."""
+    path = user_path(name)
+    if path.exists():
+        raise SystemExit(f"user already exists: {name} ({path})")
+    USERS_DIR.mkdir(parents=True, exist_ok=True)
+    conn = _tune(sqlite3.connect(path))
+    conn.executescript(USER_SCHEMA_PATH.read_text())
+    conn.execute("INSERT OR REPLACE INTO user_meta VALUES ('username', ?)", (name,))
+    conn.commit()
+    conn.close()
+    return path
 
 
 def init_schema(conn: sqlite3.Connection) -> None:

@@ -1,0 +1,12 @@
+<ul class="cards">
+  {% for it in p.cards %}
+    <li>
+      <span class="cname">{{ it.name }}
+        {% if it.detail %}<span class="detail">{{ it.detail }}</span>{% endif %}
+      </span>
+      {% if it.tag %}<span class="tag">{{ it.tag }}</span>{% endif %}
+      {% if it.owned %}<span class="price owned">owned</span>
+      {% elif it.price %}<span class="price">${{ '%.2f' | format(it.price) }}</span>{% endif %}
+    </li>
+  {% endfor %}
+</ul>

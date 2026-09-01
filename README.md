@@ -13,8 +13,11 @@ decksmith/          pure engine. MUST NOT import a web framework.
   scryfall.py       bulk ingest (gzipped JSONL)
   predicates.py     rule-based semantic annotation (v1 baseline)
 scripts/            thin CLI adapters over the engine
-sql/                schema + migrations
-data/db/            decksmith.sqlite  (the whole database is one file)
+web/                thin HTTP adapter (FastAPI + Jinja + HTMX), read-only
+sql/                schema + migrations (+ user_schema.sql, the per-user side)
+data/db/            corpus.sqlite     shared; rebuildable by `ingest` EXCEPT
+                                      card_predicate — back that up separately
+                    users/<name>.sqlite   decks, collection, findings
 data/raw/           bulk dumps + Scryfall catalogs
 ```
 
@@ -22,13 +25,69 @@ The engine stays web-free on purpose: CLI today and an HTTP API later are both
 *thin adapters over the same functions*. That is what makes the eventual server
 a small job instead of a rewrite.
 
+**One corpus, one file per person.** The user's database opens as `main` and the
+corpus is ATTACHed, so unqualified table names find that user's decks and the
+shared cards without either side knowing about the other. Isolation is
+structural -- another person's decks are not reachable because their file is not
+attached, not because a filter was remembered. The cost is that `deck` and
+`deck_card` exist on both sides: **any query meaning the 190 precons must say
+`corpus.deck`**, or it silently reads the user's own decks and returns nothing.
+`tests/test_tenancy.py` fails loudly if one is left unqualified.
+
+### Annotations are not disposable
+
+Every table in the corpus can be rebuilt by `decksmith ingest` except the one
+that matters. `card_predicate` holds **13,648 rows of hand annotation** — done
+conversationally, reproducible by nothing — and **61,894 rows from a $33 batch
+run**. Back it up before deleting anything:
+
+```sh
+decksmith annotations export            # 85,059 rows -> data/annotations.json.gz, 1.8 MB
+decksmith annotations import <file>     # idempotent restore
+```
+
+### The findings normaliser
+
+`finding.evidence` is a different JSON shape for every code, and a renderer that
+branches per code has to be written once per consumer. Sorting the codes by what
+their evidence *is* rather than what it is called, there are only four shapes --
+`card_list`, `table`, `bands`, `prose` -- so `decksmith/findings.py` normalises
+on read and every renderer needs four cases instead of twenty. The terminal and
+the web view draw the same four, and a new finding code declares a kind and
+appears in both without either renderer changing.
+
+Normalising on read, not on write, means nothing about the stored format changes
+and no migration was needed. `tests/test_findings.py` guards the drift that
+invites: every emitted code must declare a kind, and codes that carry evidence
+must produce visible rows -- because a renamed key still normalises, just to
+nothing.
+
 ### Why no server yet
 Every hard problem left — the predicate ontology, bracket detection, role
 budgets, mana math, synergy scoring — is fully testable from a CLI. Standing up
 FastAPI + nginx + compose now would freeze API shapes before we know what a
 finding looks like, and buy nothing.
 
-### When the server earns its place
+### The server, as built
+
+`decksmith serve` — read-only, on a tailnet, no login. It binds the Tailscale
+address by default (`tailscale ip -4`) rather than 0.0.0.0: reaching the host is
+the authentication, so listening on every interface would hand the same
+unauthenticated pages to the LAN. If Tailscale is down it falls back to loopback
+and says so, rather than starting silently unreachable.
+
+Three pages, one system: a breadcrumb eyebrow, the name of the thing, a stat
+strip, then sections. The display serif carries names only; numbers are always
+mono; the colour-identity rule appears only where it encodes something. Reaching the host is the
+authentication; `?user=` switches whose decks are shown and is a convenience,
+**not a security boundary**. Isolation comes from the databases, not the URL:
+another person's decks are unreachable because their file is not attached.
+
+Every request opens the corpus with `corpus_readonly=True`, so a handler bug
+cannot damage shared card data. Re-auditing is the one write, and it writes only
+the user's own findings.
+
+### The original plan, for reference
 - **Your pod uses it / you want it on your phone at the LGS** → containerize.
 - FastAPI + SQLite in one container; Caddy rather than nginx (automatic TLS,
   far less config for this job).
@@ -65,6 +124,8 @@ python -m decksmith commander 191 "Aurelia, Exemplar of Justice"
 python -m decksmith audit                   # all layers
 python -m decksmith annotate estimate       # LLM cost before you spend
 python -m decksmith annotate decks          # needs ANTHROPIC_API_KEY
+python -m decksmith sideboard field         # what the metagame is
+python -m decksmith sideboard profile Eldrazi
 ```
 
 Container:
@@ -108,6 +169,10 @@ redirect took before it writes anything.
 - [x] Format table (Commander/Modern/...) replacing hardcoded Commander rules
 - [x] Copies optimiser for constructed consistency
 - [x] Modern metagame ingest: 129 events, 3,718 decks, sideboards + standings
+- [x] Sideboard reads: field weights, per-archetype profiles, within-archetype lift
+- [x] Eval v5 on a 301-card union set; DFC/adventure text no longer sent blank
+- [x] Role-aware sideboard: field role demand + colour-filtered plan
+- [x] Role-budget bands are percentiles of the precon distribution, not median ±40%
 
 ## Empirical role baselines beat the heuristics
 
@@ -153,6 +218,23 @@ exact 0/1 knapsack instead.
 It is **two**-dimensional: dollars and deck slots. A 95-card Commander deck has
 room for exactly five cards, and one-dimensional knapsack happily returned
 eleven. When the deck is full, every add is paired with a cut.
+
+## Sideboard numbers are reported only where the sample carries them
+
+405 matches over 273 pairings. The largest single archetype-vs-archetype
+pairing is **9 matches**, so `sideboard matchups` reports the shortfall instead
+of a win rate -- roughly 100 per pairing is the bar, and inventing precision
+below it is worse than saying nothing.
+
+What the sample does carry: field weights (3,119 classified decks), per-archetype
+sideboard profiles (Eldrazi alone has 412 decks), and within-archetype lift over
+the 1,856 decks with recorded W/L.
+
+Lift holds archetype constant so the comparison does not just rediscover that
+good archetypes win -- which is why `? Unknown` buckets carry a warning. They
+are the decks that matched no definition, grouped by colour identity alone, so
+holding one constant holds no strategy constant. `Dune Unknown` is 2.1% of the
+field and sorts into the top 15; it is not an archetype.
 
 ## A single card is never reliable in constructed
 

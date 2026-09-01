@@ -66,6 +66,22 @@ def test_negatives_are_scored():
     assert sc["exact_match"] == 1.0
 
 
+# Roles added AFTER the set was pinned cannot appear in it -- the pin is drawn
+# once and deliberately never re-drawn (see evaluate.build_set). `neutralise`
+# was added in the 2026-09-01 taxonomy extension and none of its 35 cards fell
+# in the 301. That is a property of pinning, not a defect: the alternative is
+# re-drawing, which would break comparability with every prior run.
+#
+# The consequence is real and worth stating: THE EVAL CANNOT SCORE THESE ROLES.
+# They are measured only by the corpus run, or by a future re-draw.
+# NOT the same set as `roles.ADDED_AFTER_BASELINE`, and merging them broke this
+# test. Two populations, two exemptions: this one is about the 301-card PIN
+# (neutralise has no cards in the draw), while ADDED_AFTER_BASELINE is about the
+# 5,889-card hand baseline (which never ruled on theft either, though theft does
+# have 2 cards in the pin).
+ROLES_ADDED_AFTER_THE_PIN = {"neutralise"}
+
+
 def test_eval_set_is_stratified_and_stable():
     conn = db.connect()
     a, b = evaluate.build_set(conn), evaluate.build_set(conn)
@@ -73,9 +89,22 @@ def test_eval_set_is_stratified_and_stable():
     base = evaluate.baseline_roles(conn)
     covered = {r for o in a for r in base.get(o, set())}
     from decksmith.roles import ROLES
-    missing = set(ROLES) - covered
+    missing = set(ROLES) - covered - ROLES_ADDED_AFTER_THE_PIN
     assert not missing, f"roles absent from eval set: {missing}"
     assert sum(1 for o in a if not base.get(o)) >= 10, "too few negatives"
+
+
+def test_roles_added_after_the_pin_are_declared_not_silently_unscored():
+    """If a post-pin role later turns up in the set, stop excusing it -- and if a
+    NEW role is added without being declared, this fails loudly rather than
+    letting it go unmeasured."""
+    conn = db.connect()
+    base = evaluate.baseline_roles(conn)
+    covered = {r for o in evaluate.build_set(conn) for r in base.get(o, set())}
+    from decksmith.roles import ROLES
+    stale = ROLES_ADDED_AFTER_THE_PIN & covered
+    assert not stale, f"now covered by the pin; remove from the exemption: {stale}"
+    assert ROLES_ADDED_AFTER_THE_PIN <= set(ROLES), "exemption names an unknown role"
 
 
 def test_hard_cases_are_included():

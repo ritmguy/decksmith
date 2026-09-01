@@ -1,17 +1,18 @@
-# decksmith -- engine image. No web server yet; this is a CLI + scheduled ingest.
+# decksmith -- engine image: CLI, scheduled ingest, and the read-only web view.
 FROM python:3.12-slim AS base
 
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    DECKSMITH_DB=/data/db/decksmith.sqlite
+    DECKSMITH_DB_DIR=/data/db
 
 WORKDIR /app
 
 # Dependencies first so the layer caches across source edits.
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-web.txt ./
+RUN pip install --no-cache-dir -r requirements-web.txt
 
 COPY decksmith/ ./decksmith/
+COPY web/ ./web/
 COPY scripts/ ./scripts/
 COPY sql/ ./sql/
 

@@ -1,0 +1,26 @@
+{% if not findings %}
+  <div class="empty">
+    <p>No audit yet for this deck.</p>
+    <button class="btn" hx-post="/deck/{{ deck.id }}/audit?user={{ user }}"
+            hx-target="#findings" hx-swap="outerHTML">Run an audit</button>
+  </div>
+{% endif %}
+<div id="findings">
+  {% for layer in layers %}
+    {% set group = findings | selectattr('layer', 'equalto', layer) | list %}
+    {% if group %}
+      <section class="layer">
+        <div class="layerhead">
+          <h2>{{ layer }}</h2><span class="line"></span>
+          <span class="n">{{ group | length }} finding{{ '' if group|length == 1 else 's' }}</span>
+        </div>
+        {% for f in group %}
+          {% set p = f.payload %}
+          {% set has_body = (p.cards or p.rows or p.bullets or []) | length > 0 %}
+          {% set is_new = changes and f.code in changes.appeared %}
+          {% include '_finding.html' %}
+        {% endfor %}
+      </section>
+    {% endif %}
+  {% endfor %}
+</div>

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}{{ deck.name }} · decksmith{% endblock %}
+{% block body %}
+{% set COLOR = {'W':'var(--W)','U':'var(--U)','B':'var(--B)','R':'var(--R)','G':'var(--G)'} %}
+{% set a1 = COLOR[identity[0]] if identity else 'var(--ink-3)' %}
+{% set a2 = COLOR[identity[-1]] if identity else 'var(--rule)' %}
+<div style="--accent:{{ a1 }};--accent-2:{{ a2 }}">
+
+  <header class="pagehead">
+    <p class="eyebrow"><a href="/?user={{ user }}">{{ user }}</a>
+      <span class="sep">/</span><span>{{ deck.format }}</span></p>
+    <h1 class="title">{{ deck.name }}</h1>
+    <p class="meta">
+      <span class="pips">{% for c in identity %}<span class="pip" data-c="{{ c }}" style="background:{{ COLOR[c] }}" title="{{ c }}">{{ c }}</span>{% endfor %}</span>
+      {% if deck.detected_bracket %}<span>bracket {{ deck.detected_bracket }}</span><span class="dot">·</span>{% endif %}
+      <span>{{ stats.size }} cards</span>
+    </p>
+    <div class="identity-rule"></div>
+  </header>
+
+  {# Deck against the 190-precon baseline. The ghosted number is the baseline,
+     so a reader compares without being told which direction is good. #}
+  <dl class="stats">
+    {% for label, val, base in strip %}
+      <div class="stat">
+        <dt>{{ label }}</dt>
+        <dd>{{ val }}<span class="base">{{ ('precon ' ~ base) if base is not none else '&nbsp;' | safe }}</span></dd>
+      </div>
+    {% endfor %}
+  </dl>
+
+  {% if runs %}
+    <div class="runs">
+      <span class="tlabel">runs</span>
+      {% for r in runs[:6] %}
+        {% if r.run_id == current %}
+          <span class="cur">{{ r.run_id[:6] }} <span class="when">{{ r.created_at | ago }}</span></span>
+        {% else %}
+          <a href="/deck/{{ deck.id }}?user={{ user }}&run={{ r.run_id }}"
+             title="{{ r.created_at }}">{{ r.run_id[:6] }} <span class="when">{{ r.created_at | ago }}</span></a>
+        {% endif %}
+      {% endfor %}
+      <span class="sp" style="flex:1"></span>
+      <button class="btn" hx-post="/deck/{{ deck.id }}/audit?user={{ user }}"
+              hx-target="#findings" hx-swap="outerHTML">Re-run audit</button>
+    </div>
+  {% endif %}
+
+  {% if changes and (changes.appeared or changes.resolved) %}
+    <p class="changes">
+      Against <b>{{ compared_to[:8] }}</b>:
+      {% if changes.appeared %}<b>{{ changes.appeared | length }} new</b> ({{ changes.appeared | join(', ') }}){% endif %}
+      {% if changes.appeared and changes.resolved %} · {% endif %}
+      {% if changes.resolved %}<b>{{ changes.resolved | length }} resolved</b> ({{ changes.resolved | join(', ') }}){% endif %}
+    </p>
+  {% endif %}
+
+  <section class="layer">
+    <div class="layerhead">
+      <h2>cards</h2><span class="line"></span>
+      <span class="n">edit and re-audit</span>
+    </div>
+    {% include '_cards.html' %}
+  </section>
+
+  <div hx-get="/deck/{{ deck.id }}/findings?user={{ user }}&reaudit=1"
+       hx-trigger="deckChanged from:body" hx-target="this" hx-swap="innerHTML">
+    {% include '_findings.html' %}
+  </div>
+
+  <section class="layer">
+    <div class="layerhead">
+      <h2>upgrade</h2><span class="line"></span>
+      <span class="n">best use of a budget</span>
+    </div>
+    <div hx-get="/deck/{{ deck.id }}/upgrade?user={{ user }}"
+         hx-trigger="deckChanged from:body" hx-target="this" hx-swap="innerHTML">
+      {% include '_upgrade.html' %}
+    </div>
+  </section>
+</div>
+{% endblock %}
