@@ -1,0 +1,30 @@
+<script lang="ts">
+  import Finding from './Finding.svelte'
+  import { plural } from '../lib/util'
+
+  // The engine's layers, in the reader's words. diagnosis -> measurement ->
+  // prescription stays the spine; only the words on it are the reader's.
+  const LAYER_NAMES: Record<string, string> = {
+    diagnosis: 'What we noticed',
+    measurement: 'How it measures up',
+    prescription: 'Suggested fixes',
+  }
+  const LAYERS = ['diagnosis', 'measurement', 'prescription']
+
+  let { findings, changes = null }: { findings: any[]; changes?: any } = $props()
+</script>
+
+{#each LAYERS as layer (layer)}
+  {@const group = findings.filter(f => f.layer === layer)}
+  {#if group.length}
+    <section class="layer">
+      <div class="layerhead">
+        <h2>{LAYER_NAMES[layer] ?? layer}</h2><span class="line"></span>
+        <span class="n">{plural(group.length, 'finding')}</span>
+      </div>
+      {#each group as f (f.code + f.claim)}
+        <Finding {f} isNew={!!changes?.appeared?.includes(f.code)} />
+      {/each}
+    </section>
+  {/if}
+{/each}

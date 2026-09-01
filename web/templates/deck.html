@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ deck.name }} · decksmith{% endblock %}
+{% block title %}{{ deck.name }} · Whetstone{% endblock %}
 {% block body %}
 {% set COLOR = {'W':'var(--W)','U':'var(--U)','B':'var(--B)','R':'var(--R)','G':'var(--G)'} %}
 {% set a1 = COLOR[identity[0]] if identity else 'var(--ink-3)' %}
@@ -47,6 +47,30 @@
     {% endfor %}
   </dl>
 
+  {# Tabs, with zero JavaScript: three hidden radios drive which panel shows,
+     so the rule "no JS beyond htmx" holds. Everything still renders server-
+     side and hidden panels stay in the DOM -- the deckChanged listeners on
+     findings and upgrades keep firing while their tab is closed. #}
+  {% set n_err = findings | selectattr('severity', 'equalto', 'error') | list | length %}
+  {% set n_warn = findings | selectattr('severity', 'equalto', 'warn') | list | length %}
+  <input type="radio" name="dtab" id="t-cards" class="tabradio" checked>
+  <input type="radio" name="dtab" id="t-findings" class="tabradio">
+  <input type="radio" name="dtab" id="t-upgrades" class="tabradio">
+  <nav class="tabs">
+    <label class="tab" for="t-cards">Cards
+      <span class="tn">{{ stats.size }}</span></label>
+    <label class="tab" for="t-findings">Findings
+      <span class="tn">{{ findings | length }}</span>
+      {% if n_err %}<span class="tdot err" title="{{ n_err }} problem{{ '' if n_err == 1 else 's' }}"></span>
+      {% elif n_warn %}<span class="tdot wrn" title="{{ n_warn }} warning{{ '' if n_warn == 1 else 's' }}"></span>{% endif %}</label>
+    <label class="tab" for="t-upgrades">Upgrades</label>
+  </nav>
+
+  <section class="tabpanel" id="p-cards">
+    {% include '_cards.html' %}
+  </section>
+
+  <section class="tabpanel" id="p-findings">
   {% if runs %}
     <div class="runs">
       {% if current == runs[0].run_id %}
@@ -82,21 +106,14 @@
     </p>
   {% endif %}
 
-  <section class="layer">
-    <div class="layerhead">
-      <h2>Cards</h2><span class="line"></span>
-      <span class="n">tap a card to see it · changes re-check the deck</span>
-    </div>
-    {% include '_cards.html' %}
-  </section>
-
   <div hx-get="/deck/{{ deck.id }}/findings?user={{ user }}&reaudit=1"
        hx-trigger="deckChanged from:body" hx-target="this" hx-swap="innerHTML">
     {% include '_findings.html' %}
   </div>
+  </section>
 
-  <section class="layer">
-    <div class="layerhead">
+  <section class="tabpanel" id="p-upgrades">
+    <div class="layerhead" style="margin-top:.2rem">
       <h2>Upgrades</h2><span class="line"></span>
       <span class="n">the best use of a budget</span>
     </div>

@@ -1,19 +1,86 @@
-# decksmith
+<div align="center">
 
-Deck analysis and construction for Magic: The Gathering. Commander first,
-Modern as the destination.
+# 🪨 Whetstone
 
-## Shape
+**Paste a decklist. Get told the truth about it.**
 
-A **library + CLI**, not a web service — for now.
+Whetstone audits Commander and Modern decks against measured reality — 30,658 cards annotated across 19 roles, baselines drawn from 190 real precons, Karsten mana math — and says what it found in plain words, under the commander's own art. It doesn't guess, and it doesn't flatter.
+
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab.svg?logo=python&logoColor=white)](https://python.org)
+[![Svelte 5](https://img.shields.io/badge/svelte-5-ff3e00.svg?logo=svelte&logoColor=white)](https://svelte.dev)
+[![Docker Compose](https://img.shields.io/badge/docker-compose-2496ED.svg?logo=docker&logoColor=white)](compose.yaml)
+
+<br>
+
+![A deck page — commander banner, stat strip vs precon baselines, mana curve, the sheet in type columns](docs/images/deck-page.png)
+
+<sub>A deck page: the commander's art band up top, every stat ghosted against the 190-precon baseline, the mana curve, and the sheet laid out the way a deck sheet reads. *Findings and upgrades live one tab away.*</sub>
+
+</div>
+
+---
+
+## ✨ What it does
+
+- 🃏 **Any decklist pastes in** — Moxfield sections, Arena `(SET) 123` suffixes, MTGO `SB:`, Archidekt markers, or a plain `1 Sol Ring` per line. Typos are reported **by name**, never swallowed, and a nameless deck names itself after its commander.
+- 🖼️ **The commander leads** — portrait tiles on the deck list, an art-band banner on every deck page, names set in engraved lapidary capitals. Your pod says "my Aurelia deck"; the app agrees.
+- 🩺 **A three-layer audit** — *what we noticed*, *how it measures up*, *suggested fixes*. Every finding renders as one of exactly four shapes, and the deck re-audits the moment a card changes — the findings badge moves while you edit.
+- 📏 **Band meters, not vibes** — each role's count drawn against the p20–p80 of 190 precons, so "too few" reads as *distance*. Castability is Karsten colored-source math: "Invoke Justice at 13%" is a measurement, not an opinion.
+- 💰 **Upgrades that know your collection** — an exact knapsack over budget *and* deck slots, bracket-ceilinged, where cards you already own cost nothing.
+- 🧭 **The field** — Modern metagame from 129 events and 3,718 decks: who you'll sit across from, what sideboards want, and what you could run in your colours.
+- 🔬 **Corpus QA in the open** — the annotation layer scores itself against a 5,843-card hand baseline (micro-F1 **0.908**), with disputed and missed cards browsable per role.
+- 📱 **Tailnet-native** — reaching the host is the authentication. Phone-ready at the game shop; the app makes **zero external requests** — fonts and the UI bundle are self-hosted, and card scans come from Scryfall only when a row is opened.
+
+## 🧱 The stack
+
+A **Svelte 5 SPA** (Vite + TypeScript, in `webapp/`) over a **FastAPI JSON API** (`web/app.py`) over a **pure-Python engine** (`decksmith/`) over **SQLite**. Each layer only looks down:
+
+- the engine **never imports a web framework** — the CLI and the API are thin adapters over the same functions;
+- every API read opens the corpus **read-only**, enforced by test, so no handler bug can touch shared card data;
+- isolation is **structural** — one SQLite file per person, and another person's decks are unreachable because their file is not attached, not because a filter was remembered.
+
+No host Node needed: `./build-npm.sh` runs npm in a container (the smartclaw pattern), and the Docker build compiles the UI in its own stage.
+
+## 🚀 Run it
+
+```sh
+docker compose up -d --build web        # build UI + API, serve on the tailnet
+docker compose logs web --tail 20
+docker compose run --rm ingest          # corpus refresh (behind the cli profile)
+```
+
+Frontend development without touching the host:
+
+```sh
+./build-npm.sh install                  # deps -> webapp/node_modules
+./build-npm.sh run build                # vite build -> web/dist
+```
+
+The CLI drives everything the web does and more:
+
+```sh
+python -m decksmith ingest all              # Scryfall + precons + combos
+python -m decksmith import collection.csv   # ManaBox export
+python -m decksmith audit                   # all layers, in the terminal
+python -m decksmith annotate estimate       # LLM cost before you spend
+python -m decksmith sideboard field         # what the metagame is
+```
+
+The image holds only code; the ~460MB corpus lives on a bind mount of `./data`, shared with the host CLI so there is exactly one copy of the truth.
+
+> Whetstone is a real Urza's Saga artifact — named in the Moxfield/Scryfall tradition of naming tools after cards. The display name is Whetstone; the engine, CLI, package and image all remain `decksmith`.
+
+## 🗺️ Shape
 
 ```
 decksmith/          pure engine. MUST NOT import a web framework.
   db.py             SQLite connection + schema
   scryfall.py       bulk ingest (gzipped JSONL)
   predicates.py     rule-based semantic annotation (v1 baseline)
+  edit.py           deck mutation + decklist import (every dialect)
+webapp/             Svelte 5 SPA (Vite + TS); builds into web/dist
+web/                FastAPI JSON API + the built SPA shell
 scripts/            thin CLI adapters over the engine
-web/                thin HTTP adapter (FastAPI + Jinja + HTMX), read-only
 sql/                schema + migrations (+ user_schema.sql, the per-user side)
 data/db/            corpus.sqlite     shared; rebuildable by `ingest` EXCEPT
                                       card_predicate — back that up separately
@@ -21,18 +88,12 @@ data/db/            corpus.sqlite     shared; rebuildable by `ingest` EXCEPT
 data/raw/           bulk dumps + Scryfall catalogs
 ```
 
-The engine stays web-free on purpose: CLI today and an HTTP API later are both
-*thin adapters over the same functions*. That is what makes the eventual server
-a small job instead of a rewrite.
-
 **One corpus, one file per person.** The user's database opens as `main` and the
 corpus is ATTACHed, so unqualified table names find that user's decks and the
-shared cards without either side knowing about the other. Isolation is
-structural -- another person's decks are not reachable because their file is not
-attached, not because a filter was remembered. The cost is that `deck` and
-`deck_card` exist on both sides: **any query meaning the 190 precons must say
-`corpus.deck`**, or it silently reads the user's own decks and returns nothing.
-`tests/test_tenancy.py` fails loudly if one is left unqualified.
+shared cards without either side knowing about the other. The cost is that
+`deck` and `deck_card` exist on both sides: **any query meaning the 190 precons
+must say `corpus.deck`**, or it silently reads the user's own decks and returns
+nothing. `tests/test_tenancy.py` fails loudly if one is left unqualified.
 
 ### Annotations are not disposable
 
@@ -61,40 +122,6 @@ and no migration was needed. `tests/test_findings.py` guards the drift that
 invites: every emitted code must declare a kind, and codes that carry evidence
 must produce visible rows -- because a renamed key still normalises, just to
 nothing.
-
-### Why no server yet
-Every hard problem left — the predicate ontology, bracket detection, role
-budgets, mana math, synergy scoring — is fully testable from a CLI. Standing up
-FastAPI + nginx + compose now would freeze API shapes before we know what a
-finding looks like, and buy nothing.
-
-### The server, as built
-
-`decksmith serve` — read-only, on a tailnet, no login. It binds the Tailscale
-address by default (`tailscale ip -4`) rather than 0.0.0.0: reaching the host is
-the authentication, so listening on every interface would hand the same
-unauthenticated pages to the LAN. If Tailscale is down it falls back to loopback
-and says so, rather than starting silently unreachable.
-
-Three pages, one system: a breadcrumb eyebrow, the name of the thing, a stat
-strip, then sections. The display serif carries names only; numbers are always
-mono; the colour-identity rule appears only where it encodes something. Reaching the host is the
-authentication; `?user=` switches whose decks are shown and is a convenience,
-**not a security boundary**. Isolation comes from the databases, not the URL:
-another person's decks are unreachable because their file is not attached.
-
-Every request opens the corpus with `corpus_readonly=True`, so a handler bug
-cannot damage shared card data. Re-auditing is the one write, and it writes only
-the user's own findings.
-
-### The original plan, for reference
-- **Your pod uses it / you want it on your phone at the LGS** → containerize.
-- FastAPI + SQLite in one container; Caddy rather than nginx (automatic TLS,
-  far less config for this job).
-- **compose** once ingest becomes a scheduled worker separate from the API —
-  that is the natural second service, since ingest is a nightly batch job.
-- **Postgres** only when concurrent writers appear. The schema was kept
-  portable so that migration stays mechanical.
 
 ## Key design decisions
 

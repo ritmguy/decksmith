@@ -57,3 +57,9 @@ HANDOFF.md
 *.swp
 .DS_Store
 Thumbs.db
+
+# --- webapp ---------------------------------------------------------------
+# node_modules is restored by `./build-npm.sh install`; web/dist is the vite
+# build output (rebuilt by `./build-npm.sh run build` or the Docker build).
+webapp/node_modules/
+web/dist/
