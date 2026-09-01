@@ -1,14 +1,21 @@
-# Two services over one volume:
+# Three services over one BIND MOUNT of ./data:
 #   decksmith  -- on-demand CLI (audit, import, annotate)
-#   ingest     -- nightly corpus refresh; the natural second service, since
-#                 ingest is a batch job with a completely different cadence
-#                 from anything interactive.
+#   web        -- the tailnet web view (the always-on one)
+#   ingest     -- corpus refresh; a batch job with a completely different
+#                 cadence from anything interactive.
+#
+# ./data is bind-mounted, NOT a named volume, on purpose: the host venv's CLI
+# and tests read the same databases at data/db, and a named volume would fork
+# them -- two diverging copies of the corpus is exactly the kind of silent
+# split this project's handoff warns about. `user: 1000` keeps every file the
+# containers write owned by the login user instead of root.
 services:
   decksmith:
     build: .
     image: decksmith:latest
+    user: "1000:1000"
     volumes:
-      - decksmith-data:/data
+      - ./data:/data
       - ./ManaBox_Collection 2.csv:/import/collection.csv:ro
     environment:
       # Supplied at run time; never baked into the image.
@@ -22,25 +29,35 @@ services:
   web:
     build: .
     image: decksmith:latest
-    # Inside the container 0.0.0.0 is correct; the tailnet binding happens on
-    # the host side of the mapping. Set DECKSMITH_BIND to this host's Tailscale
-    # address (`tailscale ip -4`) -- publishing to 127.0.0.1 would make it
-    # unreachable from the tailnet, and 0.0.0.0 would publish it to the LAN.
+    user: "1000:1000"
+    # Inside the container 0.0.0.0 is correct; the tailnet scoping happens on
+    # the host side of the mapping. DECKSMITH_BIND lives in .env and holds this
+    # host's Tailscale address (`tailscale ip -4`) -- publishing to 127.0.0.1
+    # would make it unreachable from the tailnet, and 0.0.0.0 would publish it
+    # to the LAN. At boot this publish can race tailscaled for the address;
+    # dockerd's restart policy retries it, and `docker compose up -d web` is
+    # the manual fix if a reboot ever wins that race.
     command: ["serve", "0.0.0.0", "8811"]
     ports: ["${DECKSMITH_BIND:-127.0.0.1}:8811:8811"]
     volumes:
-      - decksmith-data:/data
+      - ./data:/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8811/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   ingest:
     build: .
     image: decksmith:latest
+    user: "1000:1000"
     volumes:
-      - decksmith-data:/data
+      - ./data:/data
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     command: ["ingest", "all"]
     restart: "no"
-
-volumes:
-  decksmith-data:
+    profiles: ["cli"]

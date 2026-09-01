@@ -1,9 +1,12 @@
 # decksmith -- engine image: CLI, scheduled ingest, and the read-only web view.
 FROM python:3.12-slim AS base
 
+# DECKSMITH_RAW rides along with DB_DIR: without it the 765MB of bulk dumps
+# default to /app/data/raw -- inside the container layer, gone on recreate.
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    DECKSMITH_DB_DIR=/data/db
+    DECKSMITH_DB_DIR=/data/db \
+    DECKSMITH_RAW=/data/raw
 
 WORKDIR /app
 
