@@ -16,8 +16,6 @@ not become one without real sessions in front of it.
 
 **The UI is a Svelte SPA** built from `webapp/` into `web/dist` (see
 `build-npm.sh`); this module serves its static shell for every non-API path.
-The Jinja templates it replaced remain under `web/templates/` for reference
-until a cleanup pass removes them.
 """
 from __future__ import annotations
 

@@ -1,8 +1,0 @@
-<div class="tblwrap">
-  <table>
-    <thead><tr>{% for c in p.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
-    <tbody>
-      {% for row in p.rows %}<tr>{% for v in row %}<td>{{ v | mana }}</td>{% endfor %}</tr>{% endfor %}
-    </tbody>
-  </table>
-</div>
