@@ -19,17 +19,18 @@ not become one without real sessions in front of it.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from decksmith import (audit as A, budget as B, corpus as CO, db, edit as E,  # noqa: E402
-                       findings as F, sideboard as S)
+from decksmith import (advisor, audit as A, budget as B, corpus as CO, db,  # noqa: E402
+                       edit as E, findings as F, sheet, sideboard as S)
 
 app = FastAPI(title="whetstone (decksmith)")
 
@@ -67,7 +68,9 @@ def _writable(user, deck_id):
 
 
 def _base(user):
-    return {"user": user or db.resolve_user(user), "users": db.users()}
+    return {"user": user or db.resolve_user(user), "users": db.users(),
+            # The UI renders LLM affordances only when this is true.
+            "llm": advisor.available()}
 
 
 # --------------------------------------------------------------- deck data
@@ -116,53 +119,6 @@ def _decks(conn):
     return decks
 
 
-_TYPE_BUCKETS = (("Land", "Lands"), ("Creature", "Creatures"),
-                 ("Planeswalker", "Planeswalkers"), ("Instant", "Instants"),
-                 ("Sorcery", "Sorceries"), ("Artifact", "Artifacts"),
-                 ("Enchantment", "Enchantments"), ("Battle", "Battles"))
-_GROUP_ORDER = ("Commander", "Creatures", "Planeswalkers", "Instants",
-                "Sorceries", "Artifacts", "Enchantments", "Battles", "Other",
-                "Lands", "Sideboard", "Maybeboard")
-
-
-def _bucket(c) -> str:
-    if c["zone"] == "commander":
-        return "Commander"
-    if c["zone"] == "side":
-        return "Sideboard"
-    if c["zone"] == "maybe":
-        return "Maybeboard"
-    # Front face decides, and Land wins over Creature so Dryad Arbor files
-    # where a deck sheet expects it.
-    t = c["type_line"].split("//")[0]
-    for needle, label in _TYPE_BUCKETS:
-        if needle in t:
-            return label
-    return "Other"
-
-
-def _groups(cards) -> list[dict]:
-    """The deck sheet order: commander first, spells by type, lands last."""
-    by: dict[str, list] = {}
-    for c in cards:
-        by.setdefault(_bucket(c), []).append(c)
-    return [{"label": g, "cards": by[g],
-             "n": sum(c["quantity"] for c in by[g])}
-            for g in _GROUP_ORDER if g in by]
-
-
-def _curve(cards) -> dict:
-    """Nonland mana values, mainboard plus commander, 7+ folded together."""
-    buckets = [0] * 8
-    for c in cards:
-        if c["zone"] not in ("main", "commander"):
-            continue
-        if "Land" in c["type_line"].split("//")[0]:
-            continue
-        buckets[min(int(c["mana_value"] or 0), 7)] += c["quantity"]
-    return {"buckets": buckets, "top": max(buckets) or 1}
-
-
 def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
                  against: str | None = None) -> dict:
     """Everything the deck page shows, in one payload. Mutations return the
@@ -201,7 +157,7 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
         "runs": all_runs, "current": current,
         "compared_to": against or prior, "changes": changes,
         "findings": findings,
-        "groups": _groups(cards), "curve": _curve(cards),
+        "groups": sheet.groups(cards), "curve": sheet.curve(cards),
         "cmdr": next((c for c in cards if c["zone"] == "commander"), None),
     })
 
@@ -325,6 +281,37 @@ async def api_import(request: Request, user: str | None = Query(None)):
     dname = conn.execute("SELECT name FROM deck WHERE id=?",
                          (result["deck_id"],)).fetchone()[0]
     return _j(result | {"name": dname})
+
+
+@app.post("/api/deck/{deck_id}/ask")
+async def api_ask(deck_id: int, request: Request, user: str | None = Query(None)):
+    """Stream advice about one deck as SSE.
+
+    All database reads happen in advisor.ask() before streaming starts --
+    the response generator runs on another thread, and SQLite connections
+    do not cross threads.
+    """
+    if not advisor.available():
+        raise HTTPException(503, "no LLM provider is configured")
+    body = await request.json()
+    conn = _conn(user)                         # read-only; advice never writes
+    if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
+        raise HTTPException(404, f"no deck {deck_id} for this user")
+    try:
+        stream = advisor.ask(conn, deck_id, body.get("question"),
+                             body.get("history"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    def sse():
+        try:
+            for delta in stream:
+                yield f"data: {json.dumps({'delta': delta})}\n\n"
+            yield 'data: {"done": true}\n\n'
+        except Exception as e:                 # surfaced in the drawer, not a 500
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+    return StreamingResponse(sse(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/sideboard")

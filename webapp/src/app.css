@@ -477,3 +477,22 @@ tr:last-child td{border-bottom:0}
 .tab .tdot.wrn{background:var(--warn)}
 .busy{opacity:.55;pointer-events:none}
 [hidden]{display:none!important}
+
+/* ---------------------------------------------------------- the ask tab */
+.chat{max-width:46rem}
+.chatstart .starters{display:flex;gap:.6rem;flex-wrap:wrap;margin:.8rem 0 1.2rem}
+.chatlog{display:grid;gap:.8rem;margin:0 0 1rem}
+.msg{white-space:pre-wrap;font:400 15px/1.6 "Alegreya Sans",sans-serif}
+.msg.user{justify-self:end;max-width:85%;background:var(--panel-2);
+  border:1px solid var(--rule);border-radius:8px 8px 2px 8px;
+  padding:.5rem .8rem}
+.msg.assistant{border-left:2px solid var(--rule-2);padding:.1rem 0 .1rem .8rem;
+  color:var(--ink)}
+.msg .cursor{color:var(--ink-3);animation:blink 1s step-end infinite}
+@keyframes blink{50%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.msg .cursor{animation:none}}
+.chatinput{display:flex;gap:.6rem}
+.chatinput input{flex:1;font:400 15px/1.4 "Alegreya Sans",sans-serif;
+  color:var(--ink);background:var(--panel);border:1px solid var(--rule-2);
+  border-radius:3px;padding:.55rem .7rem}
+.chatinput input:focus-visible{outline:2px solid var(--info)}

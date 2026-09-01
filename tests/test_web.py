@@ -164,3 +164,24 @@ def test_one_users_url_cannot_reach_anothers_deck():
     """Tenancy is structural: an unknown user is refused, not defaulted."""
     assert client.get("/api/decks?user=nobody-here").status_code == 400
     assert client.get(f"/api/deck/{_a_deck()}?user=nobody-here").status_code == 400
+
+
+def test_ask_streams_sse_and_hides_without_a_key(monkeypatch):
+    """The ask route is SSE over the provider seam; without a key it is a
+    clean 503 and the UI never shows the tab (llm=false in every bundle)."""
+    from web import app as webapp
+
+    monkeypatch.setattr(webapp.advisor, "available", lambda: False)
+    assert client.get("/api/meta").json()["llm"] is False
+    assert client.post(f"/api/deck/{_a_deck()}/ask",
+                       json={"question": "hi"}).status_code == 503
+
+    monkeypatch.setattr(webapp.advisor, "available", lambda: True)
+    monkeypatch.setattr(webapp.advisor, "ask",
+                        lambda conn, did, q, h: iter(["an ", "answer"]))
+    r = client.post(f"/api/deck/{_a_deck()}/ask", json={"question": "hi"})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    lines = [l for l in r.text.split("\n\n") if l.startswith("data: ")]
+    assert '{"delta": "an "}' in lines[0]
+    assert '"done": true' in lines[-1]

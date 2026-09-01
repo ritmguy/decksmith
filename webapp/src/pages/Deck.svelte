@@ -6,6 +6,7 @@
   import DeckCards from '../components/DeckCards.svelte'
   import Findings from '../components/Findings.svelte'
   import Upgrade from '../components/Upgrade.svelte'
+  import AskDeck from '../components/AskDeck.svelte'
 
   let { id }: { id: number } = $props()
   let bundle = $state<any | null>(null)
@@ -81,6 +82,10 @@
       </button>
       <button class="tab" class:active={tab === 'upgrades'} onclick={() => (tab = 'upgrades')}>
         Upgrades</button>
+      {#if bundle.llm}
+        <button class="tab" class:active={tab === 'ask'} onclick={() => (tab = 'ask')}>
+          Ask</button>
+      {/if}
     </nav>
 
     {#if tab === 'cards'}
@@ -130,12 +135,14 @@
           <button class="btn primary" onclick={recheck}>Check this deck</button>
         </div>
       {/if}
-    {:else}
+    {:else if tab === 'upgrades'}
       <div class="layerhead" style="margin-top:.2rem">
         <h2>Upgrades</h2><span class="line"></span>
         <span class="n">the best use of a budget</span>
       </div>
       <Upgrade deckId={id} {stamp} />
+    {:else}
+      <AskDeck deckId={id} />
     {/if}
   </div>
 {/if}

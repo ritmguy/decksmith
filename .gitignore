@@ -63,3 +63,7 @@ Thumbs.db
 # build output (rebuilt by `./build-npm.sh run build` or the Docker build).
 webapp/node_modules/
 web/dist/
+
+# --- local planning docs --------------------------------------------------
+# Session-spanning work plans; solo developer, local-only for now.
+plans/

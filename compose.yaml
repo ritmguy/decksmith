@@ -39,6 +39,11 @@ services:
     # the manual fix if a reboot ever wins that race.
     command: ["serve", "0.0.0.0", "8811"]
     ports: ["${DECKSMITH_BIND:-127.0.0.1}:8811:8811"]
+    environment:
+      # Powers the Ask tab; absent, the UI hides every LLM affordance.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DECKSMITH_MODEL: ${DECKSMITH_MODEL:-claude-opus-5}
+      DECKSMITH_CHAT_EFFORT: ${DECKSMITH_CHAT_EFFORT:-medium}
     volumes:
       - ./data:/data
     restart: unless-stopped
