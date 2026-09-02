@@ -226,7 +226,10 @@ def declare(conn: sqlite3.Connection, deck_id: int, archetype: str | None,
         known = {c["archetype"] for c in candidates(conn, fmt)}
         if archetype not in known:
             raise ValueError(f"no {fmt} archetype named {archetype!r} in the field")
-    conn.execute("UPDATE deck SET archetype=? WHERE id=?", (archetype, deck_id))
+    # Also not a deck_card write, so the trigger cannot see it either.
+    from datetime import datetime, timezone
+    conn.execute("UPDATE deck SET archetype=?, updated_at=? WHERE id=?",
+                 (archetype, datetime.now(timezone.utc).isoformat(), deck_id))
     conn.commit()
     return classify_deck(conn, deck_id, fmt)
 

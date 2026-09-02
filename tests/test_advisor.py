@@ -137,6 +137,17 @@ def _fixture_deck(conn) -> tuple[str, int, str]:
     return _decklist_of(conn, did), n, cmdr
 
 
+def _stages(events):
+    """Just the stage transitions.
+
+    The stream interleaves `{"delta": ...}` events now — the model's list
+    arriving token by token, so the page can show the wait instead of naming a
+    stage and going quiet for minutes. These tests are about the SEQUENCE of
+    stages, which is unchanged.
+    """
+    return [e["stage"] for e in events if "stage" in e]
+
+
 def test_build_lands_a_verified_deck_audited_and_marked_llm():
     conn = db.connect()
     good, count, cmdr = _fixture_deck(conn)
@@ -144,8 +155,10 @@ def test_build_lands_a_verified_deck_audited_and_marked_llm():
     events = list(advisor.build_deck(
         conn, {"commander": cmdr, "format": "commander"}, provider=fake))
 
-    stages = [e["stage"] for e in events]
+    stages = _stages(events)
     assert stages == ["drafting", "verifying", "landing", "done"], stages
+    assert "".join(e["delta"] for e in events if "delta" in e) == good, (
+        "the draft must reach the page as it arrives, not only as a finished list")
     done = events[-1]
     deck_id = done["deck_id"]
     try:
@@ -174,9 +187,12 @@ def test_build_revises_once_when_the_engine_finds_problems():
     events = list(advisor.build_deck(
         conn, {"commander": cmdr, "format": "commander"}, provider=fake))
 
-    stages = [e["stage"] for e in events]
+    stages = _stages(events)
     assert stages == ["drafting", "verifying", "revising", "landing", "done"]
-    problems = events[2]["problems"]
+    # BOTH calls stream. Going quiet again on "revising" would be the same dead
+    # air the first call had, and it is a second full-length generation.
+    assert "".join(e["delta"] for e in events if "delta" in e) == bad + good
+    problems = next(e for e in events if e.get("stage") == "revising")["problems"]
     assert any("Sword of Feast and Nonsense" in p for p in problems)
     deck_id = events[-1]["deck_id"]
     try:
@@ -197,8 +213,14 @@ def test_build_writes_nothing_until_landing():
     before = conn.execute("SELECT COUNT(*) FROM deck").fetchone()[0]
     gen = advisor.build_deck(conn, {"commander": "Killian, Decisive Mentor"},
                              provider=ScriptedProvider("1 Nothing Real"))
-    assert next(gen) == {"stage": "drafting"}
-    assert next(gen)["stage"] == "verifying"
+    # The stage, not the whole dict: each yield also carries `ms` now, and
+    # pinning the exact shape made a timing field look like a regression.
+    assert next(gen)["stage"] == "drafting"
+    # then the draft streams, and only after it does verification begin
+    ev = next(gen)
+    while "delta" in ev:
+        ev = next(gen)
+    assert ev["stage"] == "verifying"
     assert conn.execute("SELECT COUNT(*) FROM deck").fetchone()[0] == before
     gen.close()
     assert conn.execute("SELECT COUNT(*) FROM deck").fetchone()[0] == before
@@ -496,3 +518,94 @@ def test_the_context_tells_a_clean_deck_from_an_unchecked_one():
     finally:
         conn.execute("DELETE FROM deck WHERE id=?", (did,))
         conn.commit()
+
+
+def test_every_build_stage_reports_how_long_it_took():
+    """A build makes up to two sequential model calls, each producing an
+    8k-token decklist, so "why did that take four minutes" is a fair question.
+    It was unanswerable: nothing recorded a duration, so the logs had nothing
+    to show even before a container restart threw them away."""
+    conn = db.connect()
+    gen = advisor.build_deck(conn, {"commander": "Killian, Decisive Mentor"},
+                             provider=ScriptedProvider("1 Nothing Real"))
+    stages = [ev for ev in (next(gen) for _ in range(6)) if "stage" in ev]
+    assert stages, "no stage events at all"
+    for ev in stages:
+        assert isinstance(ev.get("ms"), int), ev
+    gen.close()
+
+
+# ---------------------------------------- reasoning, the widened seam (g2, g9)
+
+class ThinkingProvider:
+    """A provider that reasons before it writes -- the real shape.
+
+    MEASURED on a live build: 64.6s total, first output token at 61.2s. The
+    model thinks for a minute and then writes 100 cards in under two seconds,
+    which is why streaming the OUTPUT alone left the page blank for 95% of the
+    wait.
+    """
+    name = "thinker"
+
+    def __init__(self, thoughts, text):
+        self.thoughts, self.text = thoughts, text
+
+    def stream_events(self, system, messages, max_tokens=0):
+        for t in self.thoughts:
+            yield {"type": "thinking", "text": t}
+        for c in self.text:
+            yield {"type": "text", "text": c}
+
+    def stream(self, system, messages, max_tokens=0):
+        yield from self.text
+
+
+def test_events_wraps_a_provider_that_only_streams_text():
+    """`stream_events` is optional. Every test double here, and any provider
+    whose API has no notion of thinking, must keep working untouched."""
+    got = list(advisor.events(ScriptedProvider("a b"), [], [], 16))
+    assert got and all(e["type"] == "text" for e in got)
+    assert "".join(e["text"] for e in got) == "a b"
+
+
+def test_reasoning_never_reaches_the_decklist():
+    """The build concatenates `delta` events into a decklist and parses them.
+    Reasoning riding on `delta` would put prose in the deck -- which is why it
+    could not simply reuse the existing event type."""
+    conn = db.connect()
+    good, count, cmdr = _fixture_deck(conn)
+    fake = ThinkingProvider(["Let me consider ramp. ", "Aurelia wants haste."],
+                            [good])
+    events = list(advisor.build_deck(
+        conn, {"commander": cmdr, "format": "commander"}, provider=fake))
+    try:
+        assert "".join(e["delta"] for e in events if "delta" in e) == good
+        thought = "".join(e["thinking"] for e in events if "thinking" in e)
+        assert "Let me consider ramp" in thought
+        assert "Let me consider ramp" not in "".join(
+            e.get("delta", "") for e in events)
+        done = next(e for e in events if e.get("stage") == "done")
+        assert done["cards"] == count and not done["unresolved"]
+    finally:
+        did = next((e["deck_id"] for e in events if e.get("stage") == "done"), None)
+        if did:
+            conn.execute("DELETE FROM deck WHERE id=?", (did,))
+            conn.commit()
+
+
+def test_a_chain_falls_through_a_provider_that_only_thought():
+    """`started` tracks TEXT, not thinking. The no-splice rule exists so a
+    failure after text has reached the reader cannot join two answers
+    mid-sentence; a provider that reasoned for a minute and then died has shown
+    the reader nothing to splice, so falling through is still correct."""
+    class ThoughtThenBoom:
+        name = "boom"
+        def stream_events(self, system, messages, max_tokens=0):
+            yield {"type": "thinking", "text": "hmm"}
+            raise RuntimeError("boom")
+        def stream(self, system, messages, max_tokens=0):
+            raise RuntimeError("boom")
+
+    chain = advisor.FallbackProvider([ThoughtThenBoom(), OKProvider()])
+    out = list(chain.stream_events([], [], 16))
+    assert "".join(e["text"] for e in out if e["type"] == "text") == "the answer"

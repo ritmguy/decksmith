@@ -319,6 +319,15 @@ def _deck_pool(conn: sqlite3.Connection, fmt: str, winners_only: bool):
     return [r[0] for r in conn.execute(sql, (fmt,))]
 
 
+# Playrate is a corpus-wide constant -- `/api/sideboard` says so itself ("the
+# constructed field, not your deck; identical for every user") -- and it is a
+# GROUP BY over ~500k meta_deck_card rows, so it costs ~630ms every time it is
+# recomputed. The Sideboard page asked for it THREE times per request.
+# Keyed on the row count, the same fingerprint the other caches here use: an
+# ingest changes it and invalidates this rather than serving a stale field.
+_PLAYRATE_CACHE: dict = {}
+
+
 def playrate(conn: sqlite3.Connection, fmt: str = "modern", zone: str = "side",
              limit: int = 20, winners_only: bool = False,
              exclude_lands: bool = True) -> list[dict]:
@@ -327,10 +336,27 @@ def playrate(conn: sqlite3.Connection, fmt: str = "modern", zone: str = "side",
     Share matters more than raw count: "in 46% of decks" is a metagame fact,
     "appeared 1,700 times" is an artefact of how many events were ingested.
     """
-    pool = _deck_pool(conn, fmt, winners_only)
-    if not pool:
-        return []
-    q = ",".join("?" * len(pool))
+    ck = (fmt, zone, limit, winners_only, exclude_lands,
+          conn.execute("SELECT COUNT(*) FROM meta_deck_card").fetchone()[0])
+    if ck in _PLAYRATE_CACHE:
+        # Fresh row dicts, not the cached ones. `/api/sideboard` writes
+        # `win_share` onto every returned row, which would otherwise be a write
+        # into the cache -- harmless while the value is the same each time, and
+        # a silent cross-request leak the moment it is not. A caller should not
+        # have to know it is holding shared state.
+        return [dict(r) for r in _PLAYRATE_CACHE[ck]]
+    # JOIN to the format rather than pulling every deck id into Python and
+    # binding it back as `IN (?,?,...)` -- 13,277 placeholders for Modern,
+    # against SQLite's ceiling of 32,766. Same fix `_field_baselines` needed,
+    # and here it is also 3x faster, because the planner can use the event
+    # index instead of matching a 13k-element list per row.
+    win = (" AND d.wins IS NOT NULL AND d.wins > COALESCE(d.losses, 0)"
+           if winners_only else "")
+    n = conn.execute(f"""SELECT COUNT(*) FROM meta_deck d
+        JOIN meta_event e ON e.id = d.event_id
+        WHERE e.format = ?{win}""", (fmt,)).fetchone()[0]
+    if not n:
+        return []          # not cached: an empty field means "not ingested yet"
     # Every deck runs lands, so without this the mainboard list is just a
     # basic-land census and tells you nothing about the metagame.
     land_filter = ("" if not exclude_lands else
@@ -340,13 +366,20 @@ def playrate(conn: sqlite3.Connection, fmt: str = "modern", zone: str = "side",
                COUNT(DISTINCT m.deck_id) decks,
                SUM(m.count) * 1.0 / COUNT(DISTINCT m.deck_id) avg_copies
         FROM meta_deck_card m
+        JOIN meta_deck d ON d.id = m.deck_id
+        JOIN meta_event e ON e.id = d.event_id
         LEFT JOIN card c ON c.oracle_id = m.oracle_id
-        WHERE m.zone=? AND m.deck_id IN ({q}){land_filter}
+        WHERE e.format = ? AND m.zone = ?{win}{land_filter}
         GROUP BY m.card_name ORDER BY decks DESC LIMIT ?""",
-        (zone, *pool, limit)).fetchall()
-    n = len(pool)
-    return [{"name": r[0], "decks": r[1], "share": r[1] / n,
-             "avg_copies": round(r[2], 2), "pool": n} for r in rows]
+        (fmt, zone, limit)).fetchall()
+    out = [{"name": r[0], "decks": r[1], "share": r[1] / n,
+            "avg_copies": round(r[2], 2), "pool": n} for r in rows]
+    _PLAYRATE_CACHE[ck] = out
+    # Copy on the MISS path too. The first caller would otherwise be handed the
+    # very list that was just cached, so the protection would apply to every
+    # request except the one that populated it -- which is both the hardest
+    # case to notice and the one a test written after the fact would miss.
+    return [dict(r) for r in out]
 
 
 def trend(conn: sqlite3.Connection, fmt: str = "modern",

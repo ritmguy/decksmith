@@ -226,9 +226,12 @@ def create_deck(conn: sqlite3.Connection, name: str, fmt: str = "commander",
         # window -- exactly the difference formats.py exists to hold.
         raise EditError(f"unknown format {fmt!r}")
     from datetime import datetime, timezone
+    # `updated_at` too: the trigger only fires on deck_card, so a deck created
+    # and not yet filled would sort as NULL forever.
+    now = datetime.now(timezone.utc).isoformat()
     cur = conn.execute(
-        "INSERT INTO deck (name, format, source, created_at) VALUES (?,?,?,?)",
-        (name, fmt, source, datetime.now(timezone.utc).isoformat()))
+        "INSERT INTO deck (name, format, source, created_at, updated_at)"
+        " VALUES (?,?,?,?,?)", (name, fmt, source, now, now))
     conn.commit()
     return cur.lastrowid
 
@@ -292,7 +295,10 @@ def rename_deck(conn: sqlite3.Connection, deck_id: int, name: str) -> dict:
     was = row["name"]
     if name == was:
         return {"deck_id": deck_id, "name": name, "was": was, "changed": False}
-    conn.execute("UPDATE deck SET name=? WHERE id=?", (name, deck_id))
+    # Renaming does not touch deck_card, so the trigger cannot see it.
+    from datetime import datetime, timezone
+    conn.execute("UPDATE deck SET name=?, updated_at=? WHERE id=?",
+                 (name, datetime.now(timezone.utc).isoformat(), deck_id))
     conn.commit()
     return {"deck_id": deck_id, "name": name, "was": was, "changed": True}
 

@@ -58,6 +58,9 @@ BASELINE_VERSION = 2
 RULE_VERSION = 1
 
 
+_VERSION_CACHE: dict[int, int] = {}
+
+
 def active_version(conn: sqlite3.Connection) -> int:
     """Broadest annotation version present -- what consumers should read.
 
@@ -68,11 +71,25 @@ def active_version(conn: sqlite3.Connection) -> int:
     coverage and refused to compute against a finished 5,692-card hand pass.
     Rank by how many cards a version actually covers, newest wins a tie.
     """
+    # CACHED, because this is called several times per deck by coverage(),
+    # role_counts() and evaluate(), and the query is a GROUP BY with a
+    # COUNT(DISTINCT) over every row of card_predicate -- 74ms each, ~35 times
+    # on one Command Zone render. That was 2.6s of the page, and it read as
+    # "Python is slow" rather than as one uncached helper.
+    #
+    # Keyed on the predicate row count, the same pattern `_BASELINE_CACHE` and
+    # `_SUMMARY_CACHE` use: a run that writes annotations changes the count and
+    # invalidates this, which is what the annotation tests rely on. The key
+    # costs 2ms against the 74ms it guards.
+    key = conn.execute("SELECT COUNT(*) FROM card_predicate").fetchone()[0]
+    if key in _VERSION_CACHE:
+        return _VERSION_CACHE[key]
     row = conn.execute(
         """SELECT version FROM card_predicate WHERE version >= ?
            GROUP BY version ORDER BY COUNT(DISTINCT oracle_id) DESC, version DESC
            LIMIT 1""", (BASELINE_VERSION,)).fetchone()
-    return row[0] if row else BASELINE_VERSION
+    _VERSION_CACHE[key] = row[0] if row else BASELINE_VERSION
+    return _VERSION_CACHE[key]
 CARDS_PER_REQUEST = 20
 MAX_TOKENS = 4000
 EFFORT = os.environ.get("DECKSMITH_EFFORT", "low")

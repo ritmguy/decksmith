@@ -183,6 +183,43 @@ a{color:inherit}
 .identity-rule{height:2px;border-radius:2px;margin:var(--s3) 0 0;
   background:linear-gradient(90deg,var(--accent),var(--accent-2))}
 
+/* Reasoning: quieter than the answer, deliberately. It is the model working,
+   not the model's output, and it must not read as the decklist. Clipped to a
+   tail so a minute of thinking cannot push the page around. */
+.thinkfeed{font:400 12px/1.55 "Alegreya Sans",sans-serif;font-style:italic;
+  color:var(--ink-3);background:var(--panel-2);border:1px solid var(--rule);
+  border-radius:var(--radius);padding:.5rem .7rem;margin:.4rem 0 0;
+  max-height:7.5rem;overflow:hidden;display:flex;flex-direction:column-reverse}
+
+.waited{font-family:"IBM Plex Mono",monospace;font-style:normal;
+  color:var(--ink-2)}
+.thinkfeed.waitonly{font-style:normal;display:block;max-height:none}
+
+/* ------------------------------------------- the deck builder's live draft */
+.draftfeed{list-style:none;margin:.4rem 0 0;padding:.5rem .7rem;
+  border:1px solid var(--rule);border-radius:var(--radius);
+  background:var(--panel-2);font:400 12px/1.6 "IBM Plex Mono",monospace;
+  color:var(--ink-2);max-height:11rem;overflow:hidden;
+  display:flex;flex-direction:column-reverse}
+.draftfeed li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Newest at the bottom while reading top-to-bottom: the list is reversed by
+   flex, so the DOM order stays chronological and the newest line is the one
+   that never scrolls out. */
+.draftfeed li:first-child{color:var(--ink)}
+
+/* ------------------------------------------------ decks, grouped by format */
+/* Reuses `.layerhead`'s shape so the Decks page reads like the deck page's
+   sections rather than inventing a second heading style. */
+.fmthead{display:flex;align-items:baseline;gap:var(--s2);margin:var(--s4) 0 var(--s2)}
+.fmthead:first-of-type{margin-top:var(--s3)}
+.fmthead h2{font:600 .95rem/1.2 "Alegreya Sans",sans-serif;color:var(--ink);
+  margin:0;letter-spacing:.02em}
+.fmthead .line{flex:1;height:1px;background:var(--rule)}
+.fmthead .n{font:400 12px/1 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+
+.tiles.addrow{margin-top:var(--s4);border-top:1px solid var(--rule);
+  padding-top:var(--s3)}
+
 /* ---------------------------------------------------- source freshness */
 /* Reuses `.rolerow`, which is a 4-column GRID -- so this widens the columns
    rather than switching to flex. Setting `display:flex` here silently lost to

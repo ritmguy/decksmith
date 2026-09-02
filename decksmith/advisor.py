@@ -48,10 +48,39 @@ properly. Nothing else does -- no tables, no links, no code fences.
 
 
 class Provider(Protocol):
-    """The seam multi-provider support will widen. One method on purpose."""
+    """The seam. `stream` is the contract every caller may rely on.
+
+    WIDENED 2026-09-02 with Chris's explicit OK (guardrail 2 required it).
+    MEASURED first: a Commander build took 64.6s, and the FIRST output token
+    arrived at 61.2s -- the model thinks for a minute at `effort=high`, then
+    writes 100 cards in under two seconds. Streaming the output text therefore
+    fixed almost none of the perceived wait, because during the wait there is
+    no output text. The reasoning is the only thing happening, so it is the
+    only thing worth showing.
+
+    `stream_events` is OPTIONAL. Anything that only implements `stream` -- the
+    test doubles, and any future provider whose API has no notion of thinking
+    -- keeps working through `events()` below, which wraps it. `stream` stays
+    exactly what it was so no existing caller changed.
+    """
 
     def stream(self, system: list[dict], messages: list[dict],
                max_tokens: int) -> Iterator[str]: ...
+
+
+def events(provider: Provider, system: list[dict], messages: list[dict],
+           max_tokens: int) -> Iterator[dict]:
+    """Typed chunks: `{"type": "text"|"thinking", "text": str}`.
+
+    The one place that knows a provider might not implement `stream_events`,
+    so no caller has to check.
+    """
+    fn = getattr(provider, "stream_events", None)
+    if fn is not None:
+        yield from fn(system, messages, max_tokens)
+        return
+    for chunk in provider.stream(system, messages, max_tokens):
+        yield {"type": "text", "text": chunk}
 
 
 # Every one of these speaks the OpenAI chat-completions dialect, so they share
@@ -136,6 +165,31 @@ class AnthropicProvider:
                 output_config={"effort": self.effort}) as s:
             yield from s.text_stream
 
+    def stream_events(self, system: list[dict], messages: list[dict],
+                      max_tokens: int = MAX_ANSWER_TOKENS) -> Iterator[dict]:
+        """The same call, with the thinking kept rather than filtered out.
+
+        `text_stream` yields only `text_delta`; iterating the stream itself
+        gives both, and `delta.type` says which. Nothing else about the request
+        changes -- in particular the `thinking` parameter is still omitted, so
+        opus-5 stays adaptive per guardrail 7.
+        """
+        import anthropic
+        client = anthropic.Anthropic()
+        with client.messages.stream(
+                model=self.model, max_tokens=max_tokens,
+                system=system, messages=messages,
+                output_config={"effort": self.effort}) as s:
+            for event in s:
+                if getattr(event, "type", None) != "content_block_delta":
+                    continue
+                delta = event.delta
+                kind = getattr(delta, "type", "")
+                if kind == "text_delta":
+                    yield {"type": "text", "text": delta.text}
+                elif kind == "thinking_delta":
+                    yield {"type": "thinking", "text": delta.thinking}
+
 
 class OpenAICompatProvider:
     """Every non-Anthropic provider, because they all speak one dialect.
@@ -197,6 +251,41 @@ class OpenAICompatProvider:
                 if delta.get("content"):
                     yield delta["content"]
 
+    def stream_events(self, system: list[dict], messages: list[dict],
+                      max_tokens: int = MAX_ANSWER_TOKENS) -> Iterator[dict]:
+        """Same request; `reasoning` kept instead of dropped.
+
+        Not hypothetical for this dialect: groq's `openai/gpt-oss-120b` emits
+        `reasoning` and `channel` alongside `content`, MEASURED 2026-09-02 --
+        and at a tight `max_tokens` the reasoning consumes the whole budget and
+        no content arrives at all. This is the same stream that behaviour comes
+        from. Providers that send no `reasoning` simply yield text events.
+        """
+        import httpx2 as httpx
+        with httpx.stream(
+                "POST", f"{self.base.rstrip('/')}/chat/completions",
+                json=self.payload(system, messages, max_tokens),
+                headers={"Authorization": f"Bearer {self.key}",
+                         "Content-Type": "application/json"},
+                timeout=httpx.Timeout(600.0, connect=10.0)) as r:
+            if r.status_code >= 400:
+                r.read()
+                raise RuntimeError(f"{self.name}: {r.status_code} {r.text[:200]}")
+            for line in r.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                body = line[5:].strip()
+                if body == "[DONE]":
+                    return
+                try:
+                    delta = json.loads(body)["choices"][0]["delta"]
+                except (json.JSONDecodeError, KeyError, IndexError):
+                    continue          # keepalives and non-content frames
+                if delta.get("reasoning"):
+                    yield {"type": "thinking", "text": delta["reasoning"]}
+                if delta.get("content"):
+                    yield {"type": "text", "text": delta["content"]}
+
 
 class FallbackProvider:
     """Try each provider in turn, but only until the first token.
@@ -209,6 +298,35 @@ class FallbackProvider:
 
     def __init__(self, providers: list[Provider]):
         self.providers = providers
+
+    def stream_events(self, system: list[dict], messages: list[dict],
+                      max_tokens: int = MAX_ANSWER_TOKENS) -> Iterator[dict]:
+        """Same fall-through rule, applied to TEXT only.
+
+        `started` deliberately ignores thinking. The rule exists so a failure
+        after text has reached the reader cannot splice two different answers
+        together mid-sentence -- and thinking is not the answer. A provider
+        that reasons for a minute and then 500s has shown the reader nothing to
+        splice, so falling through to the next one is still correct.
+        """
+        last: Exception | None = None
+        for provider in self.providers:
+            started = False
+            try:
+                for ev in events(provider, system, messages, max_tokens):
+                    started = started or ev.get("type") == "text"
+                    yield ev
+            except Exception as e:
+                if started:
+                    raise
+                last = e
+                continue
+            if started:
+                return
+            last = RuntimeError(
+                f"{getattr(provider, 'name', type(provider).__name__)} "
+                f"produced no content")
+        raise last or RuntimeError("no provider produced an answer")
 
     def stream(self, system: list[dict], messages: list[dict],
                max_tokens: int = MAX_ANSWER_TOKENS) -> Iterator[str]:
@@ -332,11 +450,38 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
 def ask(conn: sqlite3.Connection, deck_id: int, question: str,
         history: list[dict] | None = None,
         provider: Provider | None = None) -> Iterator[str]:
-    """Stream an answer about one deck.
+    """Stream an answer about one deck, as text.
 
-    All database work happens HERE, eagerly, before the iterator is returned:
-    the web layer hands the stream to a response running on another thread,
-    and SQLite connections do not cross threads.
+    Unchanged: `ask_events` is the richer view, and this stays the plain one
+    for anything that only wants the answer.
+    """
+    provider, system, messages = _ask_setup(conn, deck_id, question, history,
+                                            provider)
+    return provider.stream(system, messages, MAX_ANSWER_TOKENS)
+
+
+def ask_events(conn: sqlite3.Connection, deck_id: int, question: str,
+               history: list[dict] | None = None,
+               provider: Provider | None = None) -> Iterator[dict]:
+    """The same answer, with the reasoning kept.
+
+    The drawer has the build's problem in miniature: opus-5 is adaptive, so a
+    question that makes it think shows a bare cursor until the first word
+    lands. `Prose.svelte` already renders that cursor alone for exactly this
+    reason -- now there is something to put beside it.
+    """
+    provider, system, messages = _ask_setup(conn, deck_id, question, history,
+                                            provider)
+    return events(provider, system, messages, MAX_ANSWER_TOKENS)
+
+
+def _ask_setup(conn: sqlite3.Connection, deck_id: int, question: str,
+               history: list[dict] | None, provider: Provider | None):
+    """Everything that touches the DATABASE, done eagerly (guardrail 10).
+
+    Both entry points return an iterator that the web layer consumes on another
+    thread, and a SQLite connection must not cross one. Splitting this out is
+    what keeps that true for the second entry point as well as the first.
     """
     question = (question or "").strip()
     if not question:
@@ -356,7 +501,7 @@ def ask(conn: sqlite3.Connection, deck_id: int, question: str,
         if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip():
             messages.append({"role": m["role"], "content": m["content"]})
     messages.append({"role": "user", "content": question})
-    return provider.stream(system, messages, MAX_ANSWER_TOKENS)
+    return provider, system, messages
 
 
 # ------------------------------------------------------------------- build
@@ -803,13 +948,56 @@ def build_deck(conn: sqlite3.Connection, spec: dict,
                                         bool(spec.get("prefer_owned"))))
     messages = [{"role": "user", "content": brief}]
 
-    yield {"stage": "drafting"}
-    draft = "".join(provider.stream(system, messages, MAX_DRAFT_TOKENS))
+    # TIMED, and printed. A build makes up to two sequential model calls, each
+    # producing an 8k-token decklist, so "why did that take four minutes" is a
+    # real question -- and it was unanswerable, because nothing recorded how
+    # long any stage took. `docker compose logs web` now answers it.
+    import time as _time
+    t0 = _time.perf_counter()
+    marks: list[tuple[str, float]] = []
 
-    yield {"stage": "verifying"}
+    def _mark(stage: str) -> dict:
+        at = _time.perf_counter() - t0
+        prev = marks[-1][1] if marks else 0.0
+        marks.append((stage, at))
+        print(f"[build] {stage} at {at:6.1f}s (+{at - prev:5.1f}s)", flush=True)
+        # `ms` rides along so the page can show the wait rather than only
+        # naming it -- a stage label with no elapsed time reads as a hang.
+        return {"stage": stage, "ms": round(at * 1000)}
+
+    def _streamed():
+        """Yield the model's chunks onward AND return the whole draft.
+
+        The draft used to be `"".join(provider.stream(...))`, which buffers the
+        entire call before the next stage is yielded -- so the page sat on
+        "Drafting a list…" for minutes with nothing moving. The model genuinely
+        needs that time; the UI was the part that was lying about it.
+        """
+        parts: list[str] = []
+        for ev in events(provider, system, messages, MAX_DRAFT_TOKENS):
+            if ev["type"] == "thinking":
+                # The whole reason this exists. At effort=high the model
+                # reasons for about a minute before the first card appears, so
+                # the reasoning IS the wait -- showing the output text alone
+                # left the page blank for 95% of the build.
+                yield {"thinking": ev["text"]}
+            else:
+                parts.append(ev["text"])
+                yield {"delta": ev["text"]}
+        yield {"draft": "".join(parts)}
+
+    yield _mark("drafting")
+    draft = ""
+    for ev in _streamed():
+        if "draft" in ev:
+            draft = ev["draft"]
+        else:
+            yield ev
+
+    yield _mark("verifying")
     check = verify_draft(conn, spec, draft)
     if check["problems"]:
-        yield {"stage": "revising", "problems": check["problems"]}
+        yield _mark("revising") | {"problems": check["problems"]}
         messages += [
             {"role": "assistant", "content": draft},
             {"role": "user", "content":
@@ -818,10 +1006,16 @@ def build_deck(conn: sqlite3.Connection, spec: dict,
                 + "\n\nOutput the COMPLETE corrected decklist, same format, "
                   "nothing else."},
         ]
-        draft = "".join(provider.stream(system, messages, MAX_DRAFT_TOKENS))
+        # The revision streams too: it is a second full-length call, and going
+        # quiet again on "revising" is the same dead air the first one had.
+        for ev in _streamed():
+            if "draft" in ev:
+                draft = ev["draft"]
+            else:
+                yield ev
         check = verify_draft(conn, spec, draft)   # second draft lands as-is
 
-    yield {"stage": "landing"}
+    yield _mark("landing")
     name = (spec.get("name") or "").strip()
     result = E.import_text(conn, name or "New deck", fmt, _fenced(draft))
     if not name:
@@ -838,7 +1032,10 @@ def build_deck(conn: sqlite3.Connection, spec: dict,
     conn.commit()
     A.persist(conn, result["deck_id"], A.audit(conn, result["deck_id"]))
 
+    print(f"[build] done in {_time.perf_counter() - t0:.1f}s "
+          f"({' -> '.join(f'{n} {t:.0f}s' for n, t in marks)})", flush=True)
     yield {"stage": "done", "deck_id": result["deck_id"],
+           "elapsed_ms": round((_time.perf_counter() - t0) * 1000),
            "name": conn.execute("SELECT name FROM deck WHERE id=?",
                                 (result["deck_id"],)).fetchone()[0],
            "cards": result["cards"], "unresolved": result["unresolved"],

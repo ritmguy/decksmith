@@ -34,22 +34,49 @@ def _fresh(path: Path) -> sqlite3.Connection:
     return conn
 
 
-def test_a_provisioned_user_and_a_migrated_one_have_the_same_schema():
+def test_a_new_user_and_an_old_one_converge_on_the_same_schema():
+    """Both routes end at `_migrate_user`, so both are run here.
+
+    `create_user()` writes user_schema.sql and the FIRST `connect()` migrates;
+    an existing database just migrates. The test used to compare a raw
+    provisioned file against a migrated one, which only held while everything
+    in db.py was also mirrored in the SQL. The triggers are deliberately
+    defined once, in `_USER_TRIGGERS`, so that comparison started failing for a
+    reason that was not a bug. What must be true is that the two paths CONVERGE.
+    """
     with tempfile.TemporaryDirectory() as d:
         new = _fresh(Path(d) / "new.sqlite")
-        migrated = _fresh(Path(d) / "old.sqlite")
-        # Rewind it to the shape it had before the newest migration, then let
-        # the migration bring it forward -- the actual upgrade path.
+        old = _fresh(Path(d) / "old.sqlite")
+        # Rewind one to the shape it had before the newest migration.
         for table, column, _ in db._USER_COLUMNS:
-            cols = [r[1] for r in migrated.execute(f"PRAGMA table_info({table})")]
+            cols = [r[1] for r in old.execute(f"PRAGMA table_info({table})")]
             if column in cols:
-                migrated.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+                old.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
         for ddl in db._USER_TABLES:
-            name = ddl.split("EXISTS", 1)[1].split("(", 1)[0].strip()
-            migrated.execute(f"DROP TABLE IF EXISTS {name}")
-        migrated.commit()
-        db._migrate_user(migrated)
-        assert _schema(migrated) == _schema(new)
+            old.execute("DROP TABLE IF EXISTS "
+                        + ddl.split("EXISTS", 1)[1].split("(", 1)[0].strip())
+        for ddl in db._USER_TRIGGERS:
+            old.execute("DROP TRIGGER IF EXISTS "
+                        + ddl.split("EXISTS", 1)[1].split("\n", 1)[0].strip())
+        old.commit()
+        db._migrate_user(new)
+        db._migrate_user(old)
+        assert _schema(old) == _schema(new)
+
+
+def test_the_migration_creates_everything_it_is_the_only_source_of():
+    """The triggers exist ONLY in `_USER_TRIGGERS`, so nothing else can catch a
+    migration that quietly stopped creating them -- and a missing
+    `deck_touch_*` is silent: edits still work, `updated_at` just stops moving
+    and the Decks page sorts by a frozen timestamp."""
+    with tempfile.TemporaryDirectory() as d:
+        conn = _fresh(Path(d) / "u.sqlite")
+        db._migrate_user(conn)
+        got = {r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger'")}
+        assert got == {"deck_touch_insert", "deck_touch_update", "deck_touch_delete"}
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(deck)")}
+        assert "updated_at" in cols
 
 
 def test_the_migration_is_idempotent():

@@ -15,6 +15,33 @@
   let problems = $state<string[]>([])
   let error = $state('')
   let busy = $state(false)
+  // The model's list as it arrives. The wait is real -- two full-length calls
+  // -- so the honest fix is to make the work visible rather than to name a
+  // stage and go quiet for minutes.
+  let draft = $state('')
+  // Reasoning, not the answer. At effort=high the model thinks for about a
+  // minute before the first card appears, so this is what fills the wait --
+  // and it must never join `draft`, which is parsed as a decklist.
+  let thinking = $state('')
+
+  // A clock, because the wait is real and nothing else moves during it.
+  // MEASURED: a build spends ~61s of its 65s thinking, and opus-5 returns its
+  // reasoning signed but empty, so there is genuinely nothing to show but the
+  // time. Ticked in the BROWSER rather than sent from the server: during that
+  // minute the server generator is blocked inside provider.stream() and cannot
+  // yield anything, so a server heartbeat would need a thread pumping a queue
+  // to tell the page something it already knows.
+  let stageSince = $state(0)
+  let now = $state(0)
+  const waited = $derived(stageSince ? Math.floor((now - stageSince) / 1000) : 0)
+  // Only for the stages that WAIT on the model. "Checking every card" is
+  // measured in milliseconds; a clock beside it would imply a problem.
+  const SLOW = new Set(['drafting', 'revising'])
+  const lines = $derived(
+    draft.split('\n').map(l => l.trim())
+         .filter(l => /^\d+\s+\S/.test(l)))
+  const drafted = $derived(
+    lines.reduce((n, l) => n + (parseInt(l, 10) || 0), 0))
 
   // The engine's own words for what it is doing. A build takes a minute or
   // two, so saying nothing is not an option.
@@ -31,6 +58,11 @@
     e.preventDefault()
     if (busy || needsBrief) return
     busy = true; error = ''; problems = []; stage = 'drafting'
+    draft = ''; thinking = ''
+    stageSince = Date.now(); now = Date.now()
+    // Cleared in the `finally` below, without exception: an interval that
+    // outlives its request keeps a dead clock ticking on the page.
+    const tick = setInterval(() => (now = Date.now()), 1000)
     try {
       const user = route.params.get('user')
       const r = await fetch(`/api/build${user ? `?user=${encodeURIComponent(user)}` : ''}`, {
@@ -58,7 +90,12 @@
           if (!chunk.startsWith('data: ')) continue
           const d = JSON.parse(chunk.slice(6))
           if (d.error) throw new Error(d.error)
-          if (d.stage) stage = d.stage
+          if (d.thinking) thinking += d.thinking
+          if (d.delta) draft += d.delta
+          // A revision restarts the list from scratch, so the panel must too
+          // or the two drafts concatenate into a 200-card deck on screen.
+          if (d.stage === 'revising') { draft = ''; thinking = '' }
+          if (d.stage && d.stage !== stage) { stage = d.stage; stageSince = Date.now() }
           if (d.problems) problems = d.problems
           if (d.stage === 'done') { onresult(d); commander = ''; theme = '' }
         }
@@ -66,7 +103,8 @@
     } catch (err: any) {
       error = String(err.message ?? err)
     } finally {
-      busy = false; stage = ''
+      clearInterval(tick)
+      busy = false; stage = ''; stageSince = 0
     }
   }
 </script>
@@ -116,7 +154,26 @@
   </div>
 
   {#if busy}
-    <p class="note stageline"><span class="cursor">▋</span> {SAYS[stage] ?? 'Working…'}</p>
+    <p class="note stageline"><span class="cursor">▋</span> {SAYS[stage] ?? 'Working…'}
+      <!-- `.stageline` is a <p>, not a flex row, so the gap that separates
+           `.dot` elsewhere does not apply here: without explicit spaces this
+           renders as "…list…·12 cards so far". -->
+      {#if SLOW.has(stage) && waited >= 2}{' '}<span class="dot">·</span>{' '}<span
+        class="waited">{waited}s</span>{/if}
+      {#if drafted}{' '}<span class="dot">·</span>{' '}<span>{drafted} cards so far</span>{/if}</p>
+    <!-- Reasoning while it lasts; the card list replaces it the moment real
+         output starts, because by then the thinking is finished and the cards
+         are what the reader wants. -->
+    {#if thinking && !lines.length}
+      <p class="thinkfeed">{thinking.slice(-420)}</p>
+    {/if}
+    {#if lines.length}
+      <!-- The tail, not the whole list: 100 lines would push the controls off
+           the screen, and the interesting part is always what just arrived. -->
+      <ul class="draftfeed">
+        {#each lines.slice(-8) as l, i (i + l)}<li>{l}</li>{/each}
+      </ul>
+    {/if}
     {#if problems.length}
       <ul class="bullets">{#each problems as p}<li>{p}</li>{/each}</ul>
     {/if}

@@ -212,6 +212,18 @@ def _identity(raw: str | None) -> set[str]:
     return set((raw or "").replace('"', "").strip("[]").replace(",", " ").split())
 
 
+# Both of these read the whole ingested field and are the same for every user;
+# `/api/sideboard` requested them once per page load and paid ~530ms for it.
+# Fingerprinted on the meta_deck_card row count AND the annotation count, since
+# a role reading changes when either the decks or the annotations do.
+_DEMAND_CACHE: dict = {}
+
+
+def _field_key(conn: sqlite3.Connection) -> tuple:
+    return (conn.execute("SELECT COUNT(*) FROM meta_deck_card").fetchone()[0],
+            conn.execute("SELECT COUNT(*) FROM card_predicate").fetchone()[0])
+
+
 def role_demand(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
     """Share of sideboard SLOTS the field devotes to each role.
 
@@ -228,6 +240,9 @@ def role_demand(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
     corpus run annotates, which is the opposite of what this number is for.
     """
     from .annotate import active_version
+    ck = ("demand", fmt) + _field_key(conn)
+    if ck in _DEMAND_CACHE:
+        return _DEMAND_CACHE[ck]
     rows = conn.execute("""
         SELECT m.card_name, SUM(m.count) FROM meta_deck_card m
         JOIN meta_deck d ON d.id=m.deck_id JOIN meta_event e ON e.id=d.event_id
@@ -258,8 +273,10 @@ def role_demand(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
             tally[r] = tally.get(r, 0) + n
     out = [{"role": r, "slots": n, "share": n / covered if covered else 0}
            for r, n in sorted(tally.items(), key=lambda x: -x[1])]
-    return {"format": fmt, "slots": total, "annotated": covered,
+    out = {"format": fmt, "slots": total, "annotated": covered,
             "coverage": covered / total if total else 0.0, "roles": out}
+    _DEMAND_CACHE[ck] = out
+    return out
 
 
 def plan(conn: sqlite3.Connection, colors: str, fmt: str = "modern",
@@ -272,6 +289,10 @@ def plan(conn: sqlite3.Connection, colors: str, fmt: str = "modern",
     It does not know your deck's own weaknesses -- nothing here has seen it.
     """
     from .annotate import active_version
+    ck = ("plan", fmt, "".join(sorted(set(colors.upper()) & set("WUBRG"))),
+          per_role) + _field_key(conn)
+    if ck in _DEMAND_CACHE:
+        return _DEMAND_CACHE[ck]
     want = set(colors.upper()) & set("WUBRG")
     dem = role_demand(conn, fmt)
     slots = dict(conn.execute("""
@@ -307,5 +328,7 @@ def plan(conn: sqlite3.Connection, colors: str, fmt: str = "modern",
             # which is exactly what it was doing.
             groups.append({**r, "cards": [{"name": c["name"], "slots": c["slots"]}
                                           for c in picks]})
-    return {"colors": "".join(sorted(want, key="WUBRG".index)) or "colorless",
+    out = {"colors": "".join(sorted(want, key="WUBRG".index)) or "colorless",
             "format": fmt, "coverage": dem["coverage"], "groups": groups}
+    _DEMAND_CACHE[ck] = out
+    return out

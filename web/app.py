@@ -88,9 +88,11 @@ def _decks(conn):
     # ones -- provenance the tile shows, and the reason it is selected here.
     decks = [dict(r) for r in conn.execute(
         """SELECT d.id, d.name, d.format, d.detected_bracket, d.source,
+                  COALESCE(d.updated_at, d.created_at) updated_at,
                   COALESCE(SUM(dc.quantity), 0) cards
            FROM deck d LEFT JOIN deck_card dc ON dc.deck_id = d.id
-           GROUP BY d.id ORDER BY d.name""")]
+           GROUP BY d.id
+           ORDER BY COALESCE(d.updated_at, d.created_at) DESC, d.name""")]
     sev = {}
     for did, s, n in conn.execute(
             """SELECT f.deck_id, f.severity, COUNT(*) FROM finding f
@@ -392,15 +394,19 @@ async def api_ask(deck_id: int, request: Request, user: str | None = Query(None)
     if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
         raise HTTPException(404, f"no deck {deck_id} for this user")
     try:
-        stream = advisor.ask(conn, deck_id, body.get("question"),
-                             body.get("history"))
+        stream = advisor.ask_events(conn, deck_id, body.get("question"),
+                                    body.get("history"))
     except ValueError as e:
         raise HTTPException(400, str(e))
 
     def sse():
         try:
-            for delta in stream:
-                yield f"data: {json.dumps({'delta': delta})}\n\n"
+            for ev in stream:
+                # Reasoning is never part of the answer, so it never rides on
+                # `delta` -- the drawer appends deltas into the reply it
+                # renders, and thinking there would print as the answer.
+                key = "thinking" if ev["type"] == "thinking" else "delta"
+                yield f"data: {json.dumps({key: ev['text']})}\n\n"
             yield 'data: {"done": true}\n\n'
         except Exception as e:                 # surfaced in the drawer, not a 500
             yield f"data: {json.dumps({'error': str(e)})}\n\n"
@@ -488,11 +494,11 @@ def api_sideboard(user: str | None = Query(None), fmt: str = Query("modern"),
     # A wide limit, because these are looked up BY NAME: the top-20 by overall
     # play rate are not the top-20 among winners, and a short list would leave
     # holes in the column.
-    wshare = {r["name"]: r["share"]
-              for r in MG.playrate(conn, fmt, zone="main", limit=400,
-                                   winners_only=True)}
-    wpool = next(iter(MG.playrate(conn, fmt, zone="main", limit=1,
-                                  winners_only=True)), {}).get("pool", 0)
+    winners = MG.playrate(conn, fmt, zone="main", limit=400, winners_only=True)
+    wshare = {r["name"]: r["share"] for r in winners}
+    # `pool` rides on every row, so a third query for it was re-running the
+    # whole winners-only scan to read one integer -- 271ms of a 1.8s page.
+    wpool = winners[0]["pool"] if winners else 0
     for r in staples:
         r["win_share"] = wshare.get(r["name"])
 

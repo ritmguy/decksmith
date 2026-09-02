@@ -222,14 +222,23 @@ def test_ask_streams_sse_and_hides_without_a_key(monkeypatch):
                        json={"question": "hi"}).status_code == 503
 
     monkeypatch.setattr(webapp.advisor, "available", lambda: True)
-    monkeypatch.setattr(webapp.advisor, "ask",
-                        lambda conn, did, q, h: iter(["an ", "answer"]))
+    # The route consumes `ask_events` now: typed chunks, so reasoning can be
+    # shown without becoming part of the answer.
+    monkeypatch.setattr(webapp.advisor, "ask_events",
+                        lambda conn, did, q, h: iter([
+                            {"type": "thinking", "text": "weighing ramp"},
+                            {"type": "text", "text": "an "},
+                            {"type": "text", "text": "answer"}]))
     r = client.post(f"/api/deck/{_a_deck()}/ask", json={"question": "hi"})
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
     lines = [l for l in r.text.split("\n\n") if l.startswith("data: ")]
-    assert '{"delta": "an "}' in lines[0]
+    assert '{"thinking": "weighing ramp"}' in lines[0]
+    assert '{"delta": "an "}' in lines[1]
     assert '"done": true' in lines[-1]
+    # The drawer appends deltas into the reply it renders, so reasoning
+    # arriving as a delta would print as the answer.
+    assert "weighing ramp" not in "".join(l for l in lines if '"delta"' in l)
 
 
 def test_deleting_a_deck_takes_its_cards_and_findings_with_it():

@@ -219,3 +219,42 @@ def test_reresolve_is_idempotent_and_leaves_nothing_it_can_fix():
     second = metagame.reresolve(conn)
     assert second["names_fixed"] == 0, "a second pass still found work to do"
     assert second["slots_left"] == first["slots_left"]
+
+
+# ------------------------------------------------ caches, and their invalidation
+
+def test_playrate_callers_cannot_write_into_the_cache():
+    """`/api/sideboard` sets `win_share` on every row it gets back. Handing out
+    the cached dicts would make that a write into shared state -- benign while
+    the value is identical every request, and a cross-request leak as soon as
+    it is not."""
+    conn = db.connect()
+    first = metagame.playrate(conn, "modern", zone="main", limit=5)
+    if not first:
+        pytest.skip("no ingested Modern field")
+    first[0]["injected"] = True
+    second = metagame.playrate(conn, "modern", zone="main", limit=5)
+    assert "injected" not in second[0]
+
+
+def test_active_version_cache_invalidates_when_annotations_change():
+    """The most load-bearing cache in the codebase: every coverage and role
+    count reads it. Serving a stale version after an annotation run would make
+    budgets read the wrong pass entirely -- the exact failure its docstring
+    describes, arriving silently."""
+    from decksmith import annotate
+    conn = db.connect()
+    before = annotate.active_version(conn)
+    ver = 99
+    conn.execute("""INSERT INTO card_predicate
+        (oracle_id, predicate, role, value, confidence, source, version)
+        SELECT oracle_id, '_annotated', 'is', NULL, 1.0, 'test', ?
+        FROM card LIMIT ?""", (ver, 60000))
+    conn.commit()
+    try:
+        assert annotate.active_version(conn) == ver, (
+            "a version with the widest coverage did not displace the cached one")
+    finally:
+        conn.execute("DELETE FROM card_predicate WHERE version=?", (ver,))
+        conn.commit()
+    assert annotate.active_version(conn) == before

@@ -9,6 +9,10 @@
   // before the pending question below is consumed.
   focus(deckId)
 
+  let askSince = $state(0)
+  let now = $state(0)
+  const waited = $derived(askSince ? Math.floor((now - askSince) / 1000) : 0)
+
   const STARTERS = [
     "What's this deck's game plan?",
     'What should I cut?',
@@ -27,6 +31,11 @@
     // would write to the raw copy and nothing would render.
     const reply = askbus.messages[askbus.messages.push({ role: 'assistant', content: '' }) - 1]
     askbus.busy = true
+    // Same clock as the builder, same reason: opus-5 thinks before it writes
+    // and returns its reasoning signed but empty, so until the first word
+    // arrives the elapsed time is the only true thing to show.
+    askSince = Date.now(); now = Date.now()
+    const tick = setInterval(() => (now = Date.now()), 1000)
     try {
       const user = route.params.get('user')
       const url = `/api/deck/${deckId}/ask${user ? `?user=${encodeURIComponent(user)}` : ''}`
@@ -49,6 +58,10 @@
           buf = buf.slice(i + 2)
           if (!chunk.startsWith('data: ')) continue
           const d = JSON.parse(chunk.slice(6))
+          // Reasoning, kept apart from the answer. Svelte 5: after
+          // `arr.push(obj)` the reactive object is the one taken BACK OUT, so
+          // this writes to `reply`, not to a detached literal.
+          if (d.thinking) reply.thinking = (reply.thinking ?? '') + d.thinking
           if (d.delta) reply.content += d.delta
           if (d.error) throw new Error(d.error)
         }
@@ -60,6 +73,11 @@
       askbus.error = String(e.message ?? e)
       if (!reply.content) askbus.messages.pop()
     } finally {
+      // Unconditional, unlike the busy flag: the interval belongs to THIS
+      // request, so it must stop even when the answer arrived for a deck the
+      // reader has since navigated away from.
+      clearInterval(tick)
+      askSince = 0
       if (askbus.deckId === mine) askbus.busy = false
     }
   }
@@ -90,6 +108,17 @@
     {#each askbus.messages as m, i (i)}
       <div class="msg {m.role}">
         {#if m.role === 'assistant'}
+          <!-- Only while the answer is still empty. opus-5 is adaptive, so a
+               question that makes it think shows a bare cursor until the first
+               word lands; once words arrive the reasoning has served its
+               purpose and the answer is what the reader wants. -->
+          {#if m.thinking && !m.content}
+            <p class="thinkfeed">{m.thinking.slice(-420)}</p>
+          {/if}
+          <!-- The clock stops being useful the instant real words arrive. -->
+          {#if askbus.busy && !m.content && i === askbus.messages.length - 1 && waited >= 2}
+            <p class="thinkfeed waitonly">thinking… <span class="waited">{waited}s</span></p>
+          {/if}
           <Prose text={m.content} cursor={askbus.busy && i === askbus.messages.length - 1} />
         {:else}{m.content}{/if}
       </div>

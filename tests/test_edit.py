@@ -236,3 +236,59 @@ def test_rename_does_not_disturb_the_deck():
     finally:
         conn.execute("DELETE FROM deck WHERE id=?", (did,))
         conn.commit()
+
+
+# ------------------------------------------------- updated_at, via triggers
+
+def _stamp(conn, did):
+    return conn.execute("SELECT updated_at FROM deck WHERE id=?", (did,)).fetchone()[0]
+
+
+def _age(conn, did):
+    """Force a distinguishable baseline. The trigger uses millisecond
+    precision, and two edits in the same millisecond are indistinguishable --
+    which made the first version of this test report a working trigger as
+    broken."""
+    conn.execute("UPDATE deck SET updated_at='2000-01-01T00:00:00Z' WHERE id=?", (did,))
+    conn.commit()
+
+
+def test_every_card_edit_bumps_updated_at_however_it_arrives():
+    """Nine write paths across six modules touch a user's deck_card, and a
+    tenth will appear. A trigger fires whichever one did the writing -- which
+    is why this asserts a RAW SQL edit too, not just the edit.py helpers."""
+    from decksmith import edit as E
+    conn = db.connect()
+    did = E.create_deck(conn, "touch probe", "modern")
+    oid = conn.execute("SELECT oracle_id FROM card LIMIT 1").fetchone()[0]
+    try:
+        assert _stamp(conn, did), "a new deck must not start with a NULL stamp"
+        for label, act in (
+                ("add_card", lambda: E.add_card(conn, did, oid)),
+                ("raw UPDATE deck_card", lambda: (conn.execute(
+                    "UPDATE deck_card SET zone='commander' WHERE deck_id=?", (did,)),
+                    conn.commit())),
+                ("remove_card", lambda: E.remove_card(conn, did, oid, zone="commander")),
+                ("rename_deck", lambda: E.rename_deck(conn, did, "touched"))):
+            _age(conn, did)
+            act()
+            assert _stamp(conn, did) != "2000-01-01T00:00:00Z", label
+    finally:
+        conn.execute("DELETE FROM deck WHERE id=?", (did,))
+        conn.commit()
+
+
+def test_a_derived_write_does_not_count_as_an_edit():
+    """`audit.persist` writes `detected_bracket` on every run. If that bumped
+    the stamp, the nightly cron would make every deck look freshly worked on
+    each morning and the Decks page would sort by when the audit last ran."""
+    from decksmith import audit as A, edit as E
+    conn = db.connect()
+    did = E.create_deck(conn, "derived probe", "modern")
+    try:
+        _age(conn, did)
+        A.persist(conn, did, A.audit(conn, did))
+        assert _stamp(conn, did) == "2000-01-01T00:00:00Z"
+    finally:
+        conn.execute("DELETE FROM deck WHERE id=?", (did,))
+        conn.commit()

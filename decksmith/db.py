@@ -115,7 +115,26 @@ _USER_COLUMNS = (
     # the field's decks, not here; this is the override, and its absence means
     # "use the guess".
     ("deck", "archetype", "TEXT"),
+    # When the deck last CHANGED, as opposed to when it was created. Backfilled
+    # from created_at below, so an existing deck sorts by something sensible
+    # rather than by NULL.
+    ("deck", "updated_at", "TEXT"),
 )
+
+# Kept honest by TRIGGERS, not by remembering to call a helper. Nine separate
+# write paths across six modules touch a user's deck_card -- edit.py, cli.py,
+# advisor.py, manabox.py, scripts/set_commander.py -- and a tenth will appear.
+# A trigger fires whichever one did the writing.
+#
+# `audit.persist`'s write to `detected_bracket` is deliberately NOT a trigger:
+# it is derived, not edited, and the nightly cron would otherwise make every
+# deck look freshly worked on every morning.
+_USER_TRIGGERS = tuple(f"""
+CREATE TRIGGER IF NOT EXISTS deck_touch_{event.lower()}
+AFTER {event} ON deck_card BEGIN
+    UPDATE deck SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE id = {'OLD' if event == 'DELETE' else 'NEW'}.deck_id;
+END""" for event in ("INSERT", "UPDATE", "DELETE"))
 
 # Tables added the same way. Kept BYTE-IDENTICAL to sql/user_schema.sql, which
 # is what provisions a new user; tests/test_user_schema.py fails if a database
@@ -135,6 +154,11 @@ def _migrate_user(conn: sqlite3.Connection) -> None:
             conn.commit()
     for ddl in _USER_TABLES:
         conn.execute(ddl)
+    for ddl in _USER_TRIGGERS:
+        conn.execute(ddl)
+    # A deck that predates the column has never been "updated"; created_at is
+    # the honest stand-in, and leaving NULL would sort it arbitrarily.
+    conn.execute("UPDATE deck SET updated_at = created_at WHERE updated_at IS NULL")
     # Runs used to exist only as a run_id repeated across finding rows, so a
     # database written before deck_run has history that would otherwise vanish
     # from the page the moment runs() started reading the new table.

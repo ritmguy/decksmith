@@ -29,7 +29,7 @@ CREATE TABLE deck (
     source_ref  TEXT,
     notes       TEXT,
     created_at  TEXT
-, target_bracket INTEGER, detected_bracket INTEGER, archetype TEXT);
+, target_bracket INTEGER, detected_bracket INTEGER, archetype TEXT, updated_at TEXT);
 CREATE TABLE deck_card (
     deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
     oracle_id   TEXT NOT NULL,
@@ -58,6 +58,10 @@ CREATE TABLE finding (
 -- no rows, `runs()` never saw it, and the page went on showing the previous
 -- run's findings with its timestamp. A deck that had just been fixed looked
 -- broken. Kept byte-identical to db._USER_TABLES; a test asserts it.
+-- `deck.updated_at` is maintained by triggers on deck_card, defined in
+-- db._USER_TRIGGERS and created by _migrate_user. Kept there rather than here
+-- so the trigger bodies have one definition; tests/test_user_schema.py asserts
+-- a provisioned database and a migrated one end up identical either way.
 CREATE TABLE IF NOT EXISTS deck_run (
     run_id      TEXT PRIMARY KEY,
     deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
