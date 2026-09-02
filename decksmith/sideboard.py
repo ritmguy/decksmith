@@ -302,6 +302,10 @@ def plan(conn: sqlite3.Connection, colors: str, fmt: str = "modern",
         picks = sorted((c for c in cards.values() if r["role"] in c.get("roles", ())),
                        key=lambda c: -c["slots"])[:per_role]
         if picks:
-            groups.append({**r, "cards": picks})
+            # `roles` is the working set this function selects WITH; naming the
+            # two fields the caller gets keeps it from riding out to the API,
+            # which is exactly what it was doing.
+            groups.append({**r, "cards": [{"name": c["name"], "slots": c["slots"]}
+                                          for c in picks]})
     return {"colors": "".join(sorted(want, key="WUBRG".index)) or "colorless",
             "format": fmt, "coverage": dem["coverage"], "groups": groups}

@@ -94,6 +94,10 @@ a{color:inherit}
 .artcrop .fallback{position:absolute;inset:0;display:flex;align-items:center;
   justify-content:center;font:600 2.2rem/1 "Cinzel",Georgia,serif;
   color:rgba(255,255,255,.85)}
+/* A deck with no commander has no art. A format set across the gradient reads
+   as deliberate where a single huge initial read as a placeholder. */
+.artcrop .fallback.fmt{font-size:1rem;letter-spacing:.2em;text-indent:.2em;
+  text-transform:uppercase;color:rgba(255,255,255,.9)}
 .banner{position:relative;border-radius:6px;overflow:hidden;
   border:1px solid var(--rule);margin:0 0 var(--s3)}
 .banner .artcrop{--arty:18%;aspect-ratio:3.4;min-height:9.5rem}
@@ -123,6 +127,7 @@ a{color:inherit}
 .tile .tcmdr{display:block;font:400 12px/1.4 "Alegreya Sans",sans-serif;
   color:var(--ink-3);margin:0 0 .45rem;min-height:1.1rem}
 .tile .trow{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.tile .trow .brk{flex-basis:100%;height:0;margin:0}
 .tile .sub{font:400 12px/1 "IBM Plex Mono",monospace;color:var(--ink-3);
   margin-left:auto}
 .tile.newdeck{border-style:dashed;border-color:var(--rule-2);background:none;
@@ -158,6 +163,21 @@ a{color:inherit}
   color:var(--ink)}
 .share .amt small{color:var(--ink-3);font-size:11px}
 .unmatched{color:var(--ink-3);margin-left:.3rem;font-weight:600}
+/* A second measured column: share is who you'll face, win rate is who is
+   beating people. Two numbers side by side need naming, hence .sharehead. */
+.share.rated{grid-template-columns:11rem 1fr 5.5rem 4rem}
+.share .rate{font:500 12px/1 "IBM Plex Mono",monospace;text-align:right;
+  color:var(--ink-2)}
+.sharehead{display:grid;grid-template-columns:11rem 1fr 5.5rem 4rem;gap:.7rem;
+  font:500 10px/1 "IBM Plex Mono",monospace;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--ink-3);margin:.7rem 0 -.1rem}
+.sharehead span:nth-child(3),.sharehead span:nth-child(4){text-align:right}
+@media(max-width:34rem){.share.rated{grid-template-columns:1fr}
+  /* The header row is gone at this width, so the number has to name itself.
+     Kept right-aligned, under the share it belongs beside. */
+  .share .rate::before{content:"win rate ";color:var(--ink-3);font-size:10px;
+    letter-spacing:.08em;text-transform:uppercase}
+  .sharehead{display:none}}
 
 /* ONLY on a deck page, where it encodes that deck's colour identity. */
 .identity-rule{height:2px;border-radius:2px;margin:var(--s3) 0 0;
@@ -245,6 +265,13 @@ th{font-weight:500;font-size:10px;letter-spacing:.1em;text-transform:uppercase;
 td{padding:.3rem .7rem .3rem 0;border-bottom:1px dotted var(--rule);
   white-space:nowrap}
 tr:last-child td{border-bottom:0}
+th.num,td.num{text-align:right}
+/* The trend table's header is two rows -- month, then the deck count that
+   month's shares were computed on -- so the rule belongs under the pair. */
+table.trend thead th{border-bottom:0}
+table.trend thead .subhead td{border-bottom:1px solid var(--rule);
+  padding-top:0;font:400 10px/1.4 "IBM Plex Mono",monospace;color:var(--ink-3)}
+table.trend td.delta{color:var(--ink-2)}
 
 /* --------------------------------------------- evidence: the band meter */
 /* A role's count against the p20-p80 of 190 precons, so being out of band is
@@ -337,6 +364,7 @@ tr:last-child td{border-bottom:0}
 .oracle{font:400 12px/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
   margin:.2rem 0 0;white-space:pre-wrap}
 .views{display:flex;gap:.35rem}
+.pagehead .views{margin:.9rem 0 0}
 .views a{font:500 11px/1 "Alegreya Sans",sans-serif;padding:.35rem .55rem;
   border:1px solid var(--rule);border-radius:2px;text-decoration:none;
   color:var(--ink-2);background:var(--ground)}

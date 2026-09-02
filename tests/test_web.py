@@ -127,9 +127,54 @@ def test_import_creates_audits_and_reports_typos():
     conn.execute("DELETE FROM deck WHERE id=?", (b["deck_id"],)); conn.commit()
 
 
+def test_decks_carry_their_provenance():
+    """The tile marks decks the model drafted. Without `source` in the SELECT
+    the field is simply absent and the mark silently never renders."""
+    r = client.get("/api/decks").json()
+    for d in r["decks"]:
+        assert "source" in d
+    assert {d["source"] for d in r["decks"]} <= {"web", "llm", "manabox", None}
+
+
+def test_command_zone_names_its_population_and_places_every_deck():
+    b = client.get("/api/command-zone").json()
+    assert b["baseline"]["label"], "a band with no named population is a number"
+    assert b["bands"] and all(
+        {"label", "low", "high", "source"} <= r.keys() for r in b["bands"])
+    conn = db.connect()
+    commander = {n for n, f in conn.execute("SELECT name, format FROM deck")
+                 if f in ("commander", "brawl")}
+    assert {d["name"] for d in b["decks"]} == commander, (
+        "a constructed deck was measured against the precon bands")
+    for d in b["decks"]:
+        # Already in the band meter's shape, so the page translates no keys.
+        assert all({"label", "value", "low", "high", "status"} <= r.keys()
+                   for r in d["rows"])
+
+
+def test_command_zone_survives_a_user_with_no_commander_decks(monkeypatch, tmp_path):
+    """The yardstick IS the page; an empty pod still gets it, not a 500."""
+    monkeypatch.setattr(db, "USERS_DIR", tmp_path)
+    db.create_user("nobody")
+    r = client.get("/api/command-zone?user=nobody")
+    assert r.status_code == 200
+    assert r.json()["decks"] == [] and r.json()["bands"]
+
+
 def test_sideboard_and_corpus_serialize():
     sb = client.get("/api/sideboard").json()
-    assert {"field", "demand", "plan", "matchups"} <= sb.keys()
+    assert {"field", "demand", "plan", "matchups",
+            "trend", "staples", "formats"} <= sb.keys()
+    # Win rate is derived here because `winning` is a COUNT; a rate that came
+    # back above 1.0 would mean the count was being read as one.
+    assert all(0 <= f["win_rate"] <= 1 for f in sb["field"])
+    assert "commander" not in sb["formats"], (
+        "Commander has no sideboard and no field; it must not be offered here")
+    # `plan()` selects with a `roles` set and used to ship it. The wire shape
+    # is exactly two keys.
+    for g in sb["plan"]["groups"]:
+        for c in g["cards"]:
+            assert c.keys() == {"name", "slots"}
     co = client.get("/api/corpus").json()
     assert co["cards"] > 30_000 and co["roles"]
     role = co["roles"][0]["role"]

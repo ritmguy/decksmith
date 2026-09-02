@@ -1,7 +1,7 @@
 <script lang="ts">
   import { get, post, del } from '../lib/api'
   import { link, withUser, route, setParams, navigate } from '../lib/router.svelte'
-  import { COLOR, ago, plural, nice } from '../lib/util'
+  import { COLOR, ago, plural, nice, titleCase } from '../lib/util'
   import Pips from '../components/Pips.svelte'
   import DeckCards from '../components/DeckCards.svelte'
   import Findings from '../components/Findings.svelte'
@@ -61,14 +61,14 @@
         <div class="btext">
           <p class="eyebrow"><a href={withUser('/')} use:link>{bundle.user}</a>
             <span class="sep">/</span><span>{bundle.deck.format}</span></p>
-          <h1 class="title">{bundle.deck.name}</h1>
+          <h1 class="title">{titleCase(bundle.deck.name)}</h1>
         </div>
       </header>
     {:else}
       <header class="pagehead">
         <p class="eyebrow"><a href={withUser('/')} use:link>{bundle.user}</a>
           <span class="sep">/</span><span>{bundle.deck.format}</span></p>
-        <h1 class="title">{bundle.deck.name}</h1>
+        <h1 class="title">{titleCase(bundle.deck.name)}</h1>
         <div class="identity-rule"></div>
       </header>
     {/if}

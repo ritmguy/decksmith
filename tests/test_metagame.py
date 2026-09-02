@@ -54,3 +54,46 @@ def test_shares_are_fractions_and_ordered():
     assert rows, "no metagame data ingested"
     assert all(0 < r["share"] <= 1 for r in rows)
     assert [r["share"] for r in rows] == sorted((r["share"] for r in rows), reverse=True)
+
+
+# ------------------------------------------------------------------- trend
+
+def test_trend_shares_sum_to_one_within_each_month():
+    """Each month is its own denominator. Without that a share would be of the
+    whole ingest, and a month with 900 decks would dwarf one with 40 for
+    reasons that have nothing to do with the format."""
+    conn = db.connect()
+    t = metagame.trend(conn, "modern", limit=500)
+    assert t["months"], "no metagame data ingested"
+    for i, m in enumerate(t["months"]):
+        total = sum(r["shares"][i] for r in t["rows"])
+        assert abs(total - 1.0) < 1e-9, f"{m['month']} sums to {total}"
+
+
+def test_trend_limit_trims_rows_not_the_denominator():
+    """`limit` chooses which archetypes come back. If it also narrowed what
+    they were divided by, every share would inflate as the limit dropped."""
+    conn = db.connect()
+    few = metagame.trend(conn, "modern", limit=3)
+    everything = metagame.trend(conn, "modern", limit=500)
+    assert len(few["rows"]) == 3
+    assert ([r["archetype"] for r in few["rows"]]
+            == [r["archetype"] for r in everything["rows"][:3]])
+    assert few["rows"][0]["shares"] == everything["rows"][0]["shares"]
+
+
+def test_trend_rows_align_with_the_month_columns():
+    """The page indexes shares by column position, so a short row would slide
+    a month's number under the wrong heading."""
+    conn = db.connect()
+    t = metagame.trend(conn, "modern", limit=6)
+    for r in t["rows"]:
+        assert len(r["shares"]) == len(r["counts"]) == len(t["months"])
+        assert r["change"] == r["shares"][-1] - r["shares"][0]
+
+
+def test_trend_on_a_format_with_no_events_is_empty():
+    """Nothing ingested means no months to divide by -- empty, not a crash."""
+    conn = db.connect()
+    assert metagame.trend(conn, "pauper") == {
+        "format": "pauper", "months": [], "rows": []}

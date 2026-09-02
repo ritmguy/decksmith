@@ -124,13 +124,22 @@ def _table(code: str, ev: dict) -> dict:
     return {"kind": TABLE, "columns": cols, "rows": rows, "note": note}
 
 
+def band_rows(rows: list[dict]) -> list[dict]:
+    """`budgets.evaluate()` rows -> the shape the band meter renders.
+
+    The two disagree on names -- `role`/`count` there, `label`/`value` in the
+    meter -- and two callers now need the translation: the ROLE_BUDGET finding
+    and the Command Zone page. One definition, so they cannot drift apart.
+    """
+    return [{"label": r["role"], "value": r["count"],
+             "low": r["low"], "high": r["high"],
+             "status": r.get("status", "ok")} for r in rows]
+
+
 def _bands(code: str, ev: dict) -> dict:
     rows, note = [], None
     if code == "ROLE_BUDGET":
-        for r in ev.get("rows", []):
-            rows.append({"label": r["role"], "value": r["count"],
-                         "low": r["low"], "high": r["high"],
-                         "status": r.get("status", "ok")})
+        rows = band_rows(ev.get("rows", []))
         note = ev["rows"][0].get("source") if ev.get("rows") else None
         if ev.get("nonland"):
             note = f"{ev.get('coverage')}/{ev['nonland']} annotated · {note}"

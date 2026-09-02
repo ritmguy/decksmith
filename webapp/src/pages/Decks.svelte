@@ -1,7 +1,7 @@
 <script lang="ts">
   import { get } from '../lib/api'
   import { link, withUser } from '../lib/router.svelte'
-  import { COLOR, plural } from '../lib/util'
+  import { COLOR, plural, titleCase } from '../lib/util'
   import Pips from '../components/Pips.svelte'
 
   let data = $state<any | null>(null)
@@ -21,7 +21,9 @@
     <p class="meta">{plural(data.decks.length, 'deck')}
       <span class="dot">·</span> {cards.toLocaleString()} cards
       {#if errs || wrns}<span class="dot">·</span>
-        <span>{#if errs}{plural(errs, 'problem')}{/if}{#if errs && wrns}, {/if}{#if wrns}{plural(wrns, 'warning')}{/if} to look at</span>
+        <!-- `{', '}` rather than a literal: the trailing space inside the
+             block is collapsed away, printing "3 problems,9 warnings". -->
+        <span>{#if errs}{plural(errs, 'problem')}{/if}{#if errs && wrns}{', '}{/if}{#if wrns}{plural(wrns, 'warning')}{/if} to look at</span>
       {/if}</p>
   </header>
 
@@ -34,14 +36,23 @@
             {#if d.art}
               <img src={d.art} alt="" loading="lazy" decoding="async" />
             {:else}
-              <span class="fallback">{d.name[0]}</span>
+              <!-- Every constructed deck lacks a commander by definition, so
+                   this is the normal case there, not an edge case. -->
+              <span class="fallback fmt">{titleCase(d.format)}</span>
             {/if}
           </span>
           <span class="tbody">
-            <span class="tname">{d.name}</span>
-            <span class="tcmdr">{d.commander ?? d.format[0].toUpperCase() + d.format.slice(1)}</span>
+            <span class="tname">{titleCase(d.name)}</span>
+            <span class="tcmdr">{d.commander ?? ''}</span>
             <span class="trow">
               <Pips identity={d.identity} />
+              <span class="tag">{titleCase(d.format)}</span>
+              {#if d.source === 'llm'}<span class="tag">built</span>{/if}
+              <!-- A deliberate break. Five items do not fit a 13.5rem column,
+                   so without it the row wraps only on SOME tiles and the grid
+                   goes ragged again -- which is the thing being fixed here.
+                   Line one is what the deck is, line two is how it is doing. -->
+              <span class="brk"></span>
               {#if d.audited}
                 {#if d.errors}<span class="sev err">{plural(d.errors, 'problem')}</span>
                 {:else if d.warns}<span class="sev wrn">{plural(d.warns, 'warning')}</span>

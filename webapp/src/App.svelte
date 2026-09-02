@@ -5,6 +5,7 @@
   import Deck from './pages/Deck.svelte'
   import Import from './pages/Import.svelte'
   import Sideboard from './pages/Sideboard.svelte'
+  import CommandZone from './pages/CommandZone.svelte'
   import Corpus from './pages/Corpus.svelte'
   import CorpusRole from './pages/CorpusRole.svelte'
 
@@ -22,6 +23,8 @@
     <Import />
   {:else if route.path === '/sideboard'}
     <Sideboard />
+  {:else if route.path === '/command-zone'}
+    <CommandZone />
   {:else if route.path === '/corpus'}
     <Corpus />
   {:else if roleMatch}

@@ -271,6 +271,67 @@ def playrate(conn: sqlite3.Connection, fmt: str = "modern", zone: str = "side",
              "avg_copies": round(r[2], 2), "pool": n} for r in rows]
 
 
+def trend(conn: sqlite3.Connection, fmt: str = "modern",
+          limit: int = 8) -> dict:
+    """Archetype share per month, for the archetypes biggest overall.
+
+    Every other reading in this module is a SNAPSHOT: who is out there now.
+    This is the only one that says which way the format is MOVING, which is
+    what months of ingested events are actually for -- Modern's Eldrazi
+    7.6% -> 13.2% while Mardu Energy went 9.7% -> 3.7% is a fact no
+    single-month view can state.
+
+    The per-month deck count travels WITH the shares rather than being
+    summarised away: a share computed on 40 decks must not read as
+    authoritatively as one computed on 900, and only a caller holding the
+    denominator can show that.
+
+    Shares are of the CLASSIFIED decks in that month, so within one month they
+    sum to 1.0 across every archetype -- `limit` trims which rows come back,
+    never the denominator they were computed against.
+    """
+    # A NULL event date would group every undated event under one nameless
+    # column; there is no month to place them in, so they are left out.
+    where = ("WHERE e.format = ? AND d.archetype IS NOT NULL "
+             "AND e.date IS NOT NULL")
+    months = conn.execute(f"""
+        SELECT substr(e.date,1,7) mo, COUNT(*) n
+        FROM meta_deck d JOIN meta_event e ON e.id = d.event_id
+        {where} GROUP BY mo ORDER BY mo""", (fmt,)).fetchall()
+    if not months:
+        return {"format": fmt, "months": [], "rows": []}
+
+    order = [m for m, _ in months]
+    at = {m: i for i, m in enumerate(order)}
+    rows = conn.execute(f"""
+        WITH per_month AS (
+          SELECT substr(e.date,1,7) AS mo, d.archetype AS arch, COUNT(*) n
+          FROM meta_deck d JOIN meta_event e ON e.id = d.event_id
+          {where}
+          GROUP BY mo, arch),
+        totals AS (SELECT mo, SUM(n) tot FROM per_month GROUP BY mo)
+        SELECT p.arch, p.mo, p.n, 1.0 * p.n / t.tot AS share
+        FROM per_month p JOIN totals t USING(mo)
+        WHERE p.arch IN (SELECT arch FROM per_month GROUP BY arch
+                         ORDER BY SUM(n) DESC LIMIT ?)
+        ORDER BY p.arch, p.mo""", (fmt, limit)).fetchall()
+
+    series: dict[str, dict] = {}
+    for arch, mo, n, share in rows:
+        s = series.setdefault(arch, {
+            "archetype": arch, "decks": 0,
+            "counts": [0] * len(order), "shares": [0.0] * len(order)})
+        s["decks"] += n
+        s["counts"][at[mo]] = n
+        s["shares"][at[mo]] = share
+    out = sorted(series.values(), key=lambda s: -s["decks"])
+    for s in out:
+        s["change"] = s["shares"][-1] - s["shares"][0]
+    return {"format": fmt,
+            "months": [{"month": m, "decks": n} for m, n in months],
+            "rows": out}
+
+
 def summary(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
     row = conn.execute("""
         SELECT COUNT(DISTINCT e.id), COUNT(d.id), MIN(e.date), MAX(e.date)
