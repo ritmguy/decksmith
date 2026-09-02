@@ -231,14 +231,22 @@ def test_plan_only_returns_cards_castable_in_the_given_colors():
 
 
 def test_plan_admits_colorless_cards_to_every_deck():
-    """A colourless card is castable in any deck. Checked with a wide per_role
-    so the assertion is about ADMISSIBILITY, not about surviving the top-N cut
-    -- in mono-white the white cards outrank Disruptor Flute and truncate it."""
+    """A colourless card is castable in any deck. The assertion is about
+    ADMISSIBILITY, not about surviving the top-N cut -- in mono-white the
+    white cards outrank Disruptor Flute and truncate it.
+
+    `per_role` is therefore set high enough that it CANNOT truncate, rather
+    than merely wide. It was 50, which held until the metagame grew from one
+    month to four and two more white cards outranked `Phyrexian Revoker` and
+    `God-Pharaoh's Statue` past the cut -- a green test that was measuring
+    the sample size, not the property.
+    """
     conn = db.connect()
-    wide = {c["name"] for g in S.plan(conn, "W", "modern", per_role=50)["groups"]
+    no_cut = 100_000
+    wide = {c["name"] for g in S.plan(conn, "W", "modern", per_role=no_cut)["groups"]
             for c in g["cards"]}
     assert wide, "no cards for mono-white"
-    colorless = {c["name"] for g in S.plan(conn, "", "modern", per_role=50)["groups"]
+    colorless = {c["name"] for g in S.plan(conn, "", "modern", per_role=no_cut)["groups"]
                  for c in g["cards"]}
     assert colorless, "no colourless sideboard cards found at all"
     assert colorless <= wide, sorted(colorless - wide)[:5]

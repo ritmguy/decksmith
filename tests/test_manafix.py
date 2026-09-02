@@ -80,3 +80,37 @@ def test_cuts_never_target_a_live_combo_piece():
         for name in cut_names:
             oid = conn.execute("SELECT oracle_id FROM card WHERE name=?", (name,)).fetchone()
             assert not oid or oid[0] not in protected, f"{name} is a combo piece"
+
+
+def test_the_land_plan_reads_the_format_table():
+    """Three Commander assumptions lived here: a hardcoded 100-card size, a
+    deck size summed across every zone (so a 60-card Modern deck measured 75
+    with its sideboard), and a `format='commander'` legality filter that
+    offered Modern decks lands that are not legal in Modern."""
+    from decksmith import db as _db, edit as E, mana
+    conn = _db.connect()
+    # 50 maindeck + a 15-card sideboard: 65 rows, but only 50 count.
+    text = "\n".join(["Deck", "26 Mountain", "24 Lightning Bolt",
+                      "Sideboard", "15 Plains"])
+    did = E.import_text(conn, "Zone probe", "modern", text)["deck_id"]
+    try:
+        assert mana.library_size(conn, did) == 50
+        p = manafix.plan(conn, did)
+        # 60 - 50 = 10 empty slots, from the format table rather than 100.
+        assert p["mode"] == "fill" and p["empty_slots"] == 10, p
+        # Any land it offers must be legal in MODERN, not merely in Commander.
+        for pick in p["picks"]:
+            legal = conn.execute(
+                """SELECT 1 FROM legality WHERE oracle_id=? AND format='modern'
+                   AND status='legal'""", (pick["oracle_id"],)).fetchone()
+            assert legal, f"{pick['name']} is not Modern-legal"
+    finally:
+        conn.execute("DELETE FROM deck WHERE id=?", (did,))
+        conn.commit()
+
+
+def test_the_source_cap_scales_with_deck_size():
+    """24 sources of one colour is a quarter of a Commander deck and 40% of a
+    60-card one. The cap is a ratio so it reproduces 24 at 99 and shrinks."""
+    assert round(99 * manafix.SOURCE_CAP_RATIO) == 24
+    assert round(60 * manafix.SOURCE_CAP_RATIO) == 15

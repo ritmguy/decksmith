@@ -137,10 +137,16 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
     changes = (F.diff(conn, deck_id, against or prior, current)
                if (against or prior) and current else None)
 
-    # The baselines are MEASURED from the 190 precons, never typed in.
-    st = A.deck_stats(conn, deck_id)
-    base = A.baselines(conn)
+    # The baselines are MEASURED, never typed in -- from the 190 precons for
+    # Commander and from the ingested tournament field for constructed. A deck
+    # is only ever shown against its own format's population.
+    st = A.deck_stats(conn, deck_id, fmt=row["format"])
+    base = A.baselines(conn, row["format"])
     trim = lambda v: f"{round(v, 1):g}"   # "lands 38.0" is noise as precision
+    # The word under each number names the population it is drawn from. It was
+    # the literal "precon" in the template, which went on saying "precon" while
+    # a Modern deck was being compared to 13,000 tournament decks.
+    word = "precon" if A.formats.get(row["format"]).has_commander else "field"
     strip = [("lands", st["lands"], trim(base["lands"])),
              ("ramp", st["ramp"], trim(base["ramp"])),
              ("mana sources", st["sources"], trim(base["sources"])),
@@ -148,12 +154,16 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
              ("tutors", st["tutors"], trim(base["tutors"])),
              ("salt", f"{st['salt']:.1f}", f"{base['salt']:.1f}"),
              ("combos", st["combos"], None)]
+    if not base["n"]:                 # nothing to compare against: show no ghost
+        strip = [(label, val, None) for label, val, _ in strip]
     cards = E.cards(conn, deck_id)
     return _j(_base(user) | {
         "deck": dict(row),
         "identity": sorted(A.deck_identity(conn, deck_id),
                            key=lambda c: "WUBRG".index(c)),
         "stats": st, "strip": strip,
+        # What the ghosted numbers are drawn from, so the page can name it.
+        "baseline": {"word": word, "label": base["label"], "n": base["n"]},
         "runs": all_runs, "current": current,
         "compared_to": against or prior, "changes": changes,
         "findings": findings,

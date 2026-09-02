@@ -84,7 +84,8 @@
       {#each bundle.strip as [label, val, base]}
         <div class="stat">
           <dt>{label}</dt>
-          <dd>{val}<span class="base">{base !== null ? `precon ${base}` : ' '}</span></dd>
+          <dd>{val}<span class="base" title={bundle.baseline?.label ?? ''}
+            >{base !== null ? `${bundle.baseline?.word ?? 'precon'} ${base}` : ' '}</span></dd>
         </div>
       {/each}
     </dl>

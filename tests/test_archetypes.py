@@ -65,11 +65,28 @@ def test_classification_coverage_is_high():
     assert total and unmatched / total < 0.15, f"unmatched {unmatched}/{total}"
 
 
-def test_no_ingested_deck_runs_a_banned_card():
-    """Cross-validates the metagame ingest against Scryfall's ban list."""
+def test_no_RECENT_ingested_deck_runs_a_banned_card():
+    """Cross-validates the metagame ingest against Scryfall's ban list.
+
+    Scoped to the most recent month on purpose. The original assertion was a
+    flat zero, which only held while the ingest window happened to sit after
+    the last ban announcement: ingesting May-August 2026 turned up 524 rows,
+    all of them `Phlage, Titan of Fire's Fury` and `Lotus Field` in events
+    dated 2026-05-01 to 05-18 -- decks that were legal on the day they were
+    played, against a legality table that is necessarily current.
+
+    The invariant that actually catches the bug this guards against (pulling
+    the wrong format's events, or joining legality wrong) is that the NEWEST
+    events run no banned cards, because those postdate every known ban.
+    """
     conn = db.connect()
-    n = conn.execute("""SELECT COUNT(*) FROM meta_deck_card m
+    latest = conn.execute(
+        "SELECT MAX(date) FROM meta_event WHERE format='modern'").fetchone()[0]
+    assert latest, "no modern events ingested"
+    cutoff = latest[:8] + "01"                     # the first of the latest month
+    rows = conn.execute("""SELECT m.card_name, COUNT(*) FROM meta_deck_card m
         JOIN legality l ON l.oracle_id=m.oracle_id
         JOIN meta_deck d ON d.id=m.deck_id JOIN meta_event e ON e.id=d.event_id
-        WHERE e.format='modern' AND l.format='modern' AND l.status='banned'""").fetchone()[0]
-    assert n == 0
+        WHERE e.format='modern' AND l.format='modern' AND l.status='banned'
+          AND e.date >= ? GROUP BY m.card_name""", (cutoff,)).fetchall()
+    assert not rows, f"banned cards in events since {cutoff}: {[tuple(r) for r in rows]}"

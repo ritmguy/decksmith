@@ -55,6 +55,8 @@ KINDS = {
     "COLOR_IDENTITY": PROSE,
     "CURVE_VS_MANA": PROSE,
     "SALT_HIGH": PROSE,
+    # Emitted when a format has no reference population to compare against.
+    "NO_BASELINE": PROSE,
 }
 
 SEVERITY_ORDER = {"error": 0, "warn": 1, "info": 2}

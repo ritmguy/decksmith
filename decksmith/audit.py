@@ -3,8 +3,18 @@
 Layers, in dependency order (see README): diagnosis -> measurement.
 Prescription waits on the synergy graph.
 
-Baselines are EMPIRICAL, derived from the 190 MTGJSON Commander precons,
-which WotC's own definition makes a labelled bracket-2 corpus.
+Baselines are EMPIRICAL and PER FORMAT. Commander is measured against the 190
+MTGJSON precons, which WotC's own definition makes a labelled bracket-2
+corpus; constructed is measured against the ingested tournament field. They
+are not interchangeable: applying the precon medians to a 60-card deck called
+its 22 lands "24 short of baseline 46" at ERROR severity, which is not a
+strict measurement but a category error.
+
+Findings gate on two separate questions. `formats.get(fmt).has_commander`
+asks whether a finding MEANS anything here -- brackets, salt and the
+commander findings are Commander constructs. `baselines()["n"]` asks whether
+there is a population to compare against at all.
+
 Bracket limits are read from `bracket_rule` -- rules are data, not code.
 """
 from __future__ import annotations
@@ -22,7 +32,8 @@ RAMP_SQL = """(c.oracle_text LIKE '%add {%' OR c.oracle_text LIKE '%Add {%'
               AND p.predicate='tutor_land'))"""
 
 
-def deck_stats(conn: sqlite3.Connection, deck_id: int, src: str = "") -> dict:
+def deck_stats(conn: sqlite3.Connection, deck_id: int, src: str = "",
+               fmt: str = "commander") -> dict:
     """Stats for one deck. `src` names which database the deck lives in.
 
     Bare `deck_card` is the CALLER's deck_card, so a precon id passed without
@@ -51,7 +62,7 @@ def deck_stats(conn: sqlite3.Connection, deck_id: int, src: str = "") -> dict:
                 WHERE dc.deck_id=? AND p.predicate=?""", (deck_id, pred)).fetchone()[0]
     s["tutors"] = s["tutor_broad"] + s["tutor_typed"]
     s["sources"] = s["lands"] + s["ramp"]
-    present = combos_present(conn, deck_id, src)
+    present = combos_present(conn, deck_id, src, fmt)
     s["combos"] = len(present)
     # bracket 1-2 forbid two-card infinites; bracket 3 forbids CHEAP ones.
     s["combo_2card_strong"] = sum(1 for k in present
@@ -63,17 +74,39 @@ def deck_stats(conn: sqlite3.Connection, deck_id: int, src: str = "") -> dict:
 
 _BASELINE_CACHE: dict = {}
 
+# Below this a population is an anecdote, not a baseline. `n=0` is the signal
+# audit() reads to skip every comparison rather than compare against nothing.
+MIN_POPULATION = 30
 
-def baselines(conn: sqlite3.Connection) -> dict:
-    """Medians across the 190 labelled bracket-2 precons.
+_EMPTY_BASELINE = {k: 0 for k in ("lands", "ramp", "sources", "avg_mv",
+                                  "tutors", "gc", "salt")} | {"n": 0, "label": ""}
 
-    Cached: this walks `deck_stats` for all 190, each of which runs a handful of
-    queries plus a combo scan, and it came to 2.2s -- the dominant cost of every
-    page and every single-deck audit, spent re-deriving a corpus-wide constant.
-    Keyed on the precon card count so a re-ingest invalidates it rather than
-    leaving a long-running server serving bands from the previous corpus.
+
+def baselines(conn: sqlite3.Connection, fmt: str = "commander") -> dict:
+    """Medians across the reference population FOR THIS FORMAT.
+
+    There are two populations, because there are two games. Commander compares
+    against the 190 MTGJSON precons, which WotC's own definition makes a
+    labelled bracket-2 corpus. Constructed compares against the ingested
+    tournament field -- 13,000+ Modern decks, 5,000+ Standard -- which is the
+    only honest answer to "what does a deck in this format actually run".
+
+    This used to take no format at all, and the precon medians were applied to
+    everything. A Modern deck was told its 22 lands were "24 short" of a
+    baseline of 46 -- an ERROR-severity finding on a completely normal mana
+    base, because the yardstick was 100-card singleton. Measure the right
+    population or do not measure.
     """
-    key = conn.execute("SELECT COUNT(*) FROM corpus.deck_card").fetchone()[0]
+    if not formats.get(fmt).has_commander:
+        return _field_baselines(conn, fmt)
+
+    # Cached: this walks `deck_stats` for all 190, each of which runs a handful of
+    # queries plus a combo scan, and it came to 2.2s -- the dominant cost of every
+    # page and every single-deck audit, spent re-deriving a corpus-wide constant.
+    # Keyed on the precon card count so a re-ingest invalidates it rather than
+    # leaving a long-running server serving bands from the previous corpus.
+    key = ("commander",
+           conn.execute("SELECT COUNT(*) FROM corpus.deck_card").fetchone()[0])
     if key in _BASELINE_CACHE:
         return _BASELINE_CACHE[key]
     # `corpus.deck`, not `deck`: the precons are the reference population and
@@ -82,8 +115,7 @@ def baselines(conn: sqlite3.Connection) -> dict:
     ids = [r[0] for r in conn.execute(
         "SELECT id FROM corpus.deck WHERE source='mtgjson_precon'")]
     if not ids:
-        return {k: 0 for k in
-                ("lands", "ramp", "sources", "avg_mv", "tutors", "gc", "salt")} | {"n": 0}
+        return dict(_EMPTY_BASELINE)
 
     # Two grouped queries over the whole population rather than `deck_stats`
     # once per deck. `deck_stats` also runs a combo scan these medians never
@@ -123,7 +155,69 @@ def baselines(conn: sqlite3.Connection) -> dict:
                      "avg_mv": avg_mv, "tutors": tut.get(i, 0),
                      "gc": gc, "salt": salt})
     keys = ("lands", "ramp", "sources", "avg_mv", "tutors", "gc", "salt")
-    out = {k: st.median(r[k] for r in rows) for k in keys} | {"n": len(rows)}
+    out = {k: st.median(r[k] for r in rows) for k in keys} | {
+        "n": len(rows), "label": f"{len(rows)} Commander precons"}
+    _BASELINE_CACHE[key] = out
+    return out
+
+
+def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
+    """Medians across the ingested tournament field for a constructed format.
+
+    The maindeck only, and only lists that look complete: a truncated import
+    would drag every median down, and `size >= 55` costs two decks out of
+    13,277 while removing that whole class of error. Sideboards are excluded
+    because the deck being audited is compared on its maindeck.
+
+    A format with no ingested events returns n=0, which audit() reads as "do
+    not compare" -- far better than comparing against zero and reporting every
+    deck as infinitely over baseline.
+    """
+    key = (fmt, conn.execute(
+        "SELECT COUNT(*) FROM meta_deck_card").fetchone()[0])
+    if key in _BASELINE_CACHE:
+        return _BASELINE_CACHE[key]
+
+    ids = [r[0] for r in conn.execute(
+        """SELECT d.id FROM meta_deck d JOIN meta_event e ON e.id = d.event_id
+           WHERE e.format = ?""", (fmt,))]
+    if len(ids) < MIN_POPULATION:
+        return dict(_EMPTY_BASELINE)
+
+    marks = ",".join("?" * len(ids))
+    agg = conn.execute(f"""
+        SELECT m.deck_id,
+          COALESCE(SUM(CASE WHEN c.type_line LIKE '%Land%' THEN m.count END), 0),
+          COALESCE(SUM(CASE WHEN c.type_line NOT LIKE '%Land%' AND {RAMP_SQL}
+                            THEN m.count END), 0),
+          COALESCE(SUM(CASE WHEN c.is_game_changer = 1 THEN m.count END), 0),
+          COALESCE(SUM(CASE WHEN c.salt IS NOT NULL
+                             AND c.type_line NOT LIKE '%Land%'
+                            THEN c.salt * m.count END), 0),
+          COALESCE(AVG(CASE WHEN c.type_line NOT LIKE '%Land%'
+                            THEN c.mana_value END), 0),
+          COALESCE(SUM(m.count), 0)
+        FROM meta_deck_card m JOIN card c ON c.oracle_id = m.oracle_id
+        WHERE m.deck_id IN ({marks}) AND m.zone = 'main'
+        GROUP BY m.deck_id""", ids).fetchall()
+    tut = dict(conn.execute(f"""
+        SELECT m.deck_id, COALESCE(SUM(m.count), 0)
+        FROM meta_deck_card m
+        JOIN card_predicate p ON p.oracle_id = m.oracle_id
+        WHERE m.deck_id IN ({marks}) AND m.zone = 'main'
+          AND p.predicate IN ('tutor_broad', 'tutor_typed')
+        GROUP BY m.deck_id""", ids))
+
+    rows = [{"lands": a[1], "ramp": a[2], "sources": a[1] + a[2],
+             "avg_mv": a[5], "tutors": tut.get(a[0], 0), "gc": a[3], "salt": a[4]}
+            for a in agg if a[6] >= 55]
+    if len(rows) < MIN_POPULATION:
+        return dict(_EMPTY_BASELINE)
+
+    keys = ("lands", "ramp", "sources", "avg_mv", "tutors", "gc", "salt")
+    out = {k: st.median(r[k] for r in rows) for k in keys} | {
+        "n": len(rows),
+        "label": f"{len(rows):,} {formats.get(fmt).name} tournament decks"}
     _BASELINE_CACHE[key] = out
     return out
 
@@ -177,7 +271,13 @@ def deck_identity(conn: sqlite3.Connection, deck_id: int) -> set[str]:
     return out
 
 
-def combos_present(conn: sqlite3.Connection, deck_id: int, src: str = "") -> list[dict]:
+def combos_present(conn: sqlite3.Connection, deck_id: int, src: str = "",
+                   fmt: str = "commander") -> list[dict]:
+    """Combos fully assembled in the deck, legal IN THIS FORMAT.
+
+    The format was hardcoded to commander, so a Modern deck was scored on
+    combos that are only legal in Commander. `combo_legality` carries every
+    format, so the fix is to ask it the right question."""
     rows = conn.execute(f"""
       SELECT k.id, k.bracket_tag, k.card_count, k.mana_value_needed,
              (SELECT group_concat(c2.name,' + ') FROM combo_card cc2
@@ -186,13 +286,14 @@ def combos_present(conn: sqlite3.Connection, deck_id: int, src: str = "") -> lis
       FROM combo k JOIN combo_card cc ON cc.combo_id=k.id
       JOIN {src}deck_card dc ON dc.oracle_id=cc.oracle_id AND dc.deck_id=?
       WHERE k.template_count=0
-        AND EXISTS(SELECT 1 FROM combo_legality WHERE combo_id=k.id AND format='commander')
+        AND EXISTS(SELECT 1 FROM combo_legality WHERE combo_id=k.id AND format=?)
       GROUP BY k.id HAVING COUNT(DISTINCT cc.oracle_id)=k.card_count
-      ORDER BY k.popularity DESC""", (deck_id,)).fetchall()
+      ORDER BY k.popularity DESC""", (deck_id, fmt)).fetchall()
     return [dict(zip(("id", "tag", "n", "mv", "pieces", "produces"), r)) for r in rows]
 
 
-def combos_one_away(conn: sqlite3.Connection, deck_id: int, limit: int = 10) -> list[dict]:
+def combos_one_away(conn: sqlite3.Connection, deck_id: int, limit: int = 10,
+                    fmt: str = "commander") -> list[dict]:
     """Combos missing exactly one card, filtered to the deck's colour identity."""
     ident = deck_identity(conn, deck_id)
     rows = conn.execute("""
@@ -206,9 +307,9 @@ def combos_one_away(conn: sqlite3.Connection, deck_id: int, limit: int = 10) -> 
       FROM combo k JOIN combo_card cc ON cc.combo_id=k.id
       JOIN deck_card dc ON dc.oracle_id=cc.oracle_id AND dc.deck_id=?
       WHERE k.template_count=0 AND k.card_count<=3
-        AND EXISTS(SELECT 1 FROM combo_legality WHERE combo_id=k.id AND format='commander')
+        AND EXISTS(SELECT 1 FROM combo_legality WHERE combo_id=k.id AND format=?)
       GROUP BY k.id HAVING COUNT(DISTINCT cc.oracle_id)=k.card_count-1
-      ORDER BY k.popularity DESC LIMIT 200""", (deck_id, deck_id)).fetchall()
+      ORDER BY k.popularity DESC LIMIT 200""", (deck_id, deck_id, fmt)).fetchall()
     out = []
     for r in rows:
         if set(r[2] or "") <= ident:      # colour-identity legal for this deck
@@ -223,9 +324,17 @@ class Finding(dict):
 
 
 def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> list[Finding]:
-    s = deck_stats(conn, deck_id)
-    b = base or baselines(conn)
     fmt = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0]
+    rules = formats.get(fmt)
+    s = deck_stats(conn, deck_id, fmt=fmt)
+    b = base or baselines(conn, fmt)
+    # Two gates, and they answer different questions. `rules.has_commander`
+    # decides whether a finding is even MEANINGFUL here -- brackets, salt and
+    # the commander findings are Commander concepts, and emitting them against
+    # a 60-card deck is a category error, not a strict measurement. `b["n"]`
+    # decides whether there is a population to compare against at all.
+    cmdr_format = rules.has_commander
+    measured = b["n"] >= MIN_POPULATION
     F: list[Finding] = []
 
     def add(layer, code, claim, severity="warn", subject=None, **ev):
@@ -233,53 +342,71 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
                          subject=subject, evidence=ev))
 
     # ---- diagnosis -----------------------------------------------------
-    bracket, why = detect_bracket(conn, s)
-    label = "1-2" if bracket == 1 else str(bracket)
-    add("diagnosis", "BRACKET_DETECTED",
-        f"Plays as bracket {label} by hard rules"
-        + (f" — {'; '.join(why)}" if why else ""),
-        "info", bracket=bracket, label=label, reasons=why)
+    # Brackets are a Commander construct end to end: the rules table, the
+    # ceilings, the whole 1-5 scale. A Modern deck has no bracket.
+    if cmdr_format:
+        bracket, why = detect_bracket(conn, s)
+        label = "1-2" if bracket == 1 else str(bracket)
+        add("diagnosis", "BRACKET_DETECTED",
+            f"Plays as bracket {label} by hard rules"
+            + (f" — {'; '.join(why)}" if why else ""),
+            "info", bracket=bracket, label=label, reasons=why)
 
-    cmd = conn.execute("""SELECT c.name FROM deck_card dc JOIN card c USING(oracle_id)
-        WHERE dc.deck_id=? AND dc.zone='commander'""", (deck_id,)).fetchone()
-    if cmd:
-        add("diagnosis", "COMMANDER", f"Commander: {cmd[0]}", "info", name=cmd[0])
-    else:
-        cands = conn.execute("""SELECT c.name FROM deck_card dc JOIN card c USING(oracle_id)
-            WHERE dc.deck_id=? AND c.can_command=1""", (deck_id,)).fetchall()
-        if len(cands) > 1:
-            add("diagnosis", "COMMANDER_AMBIGUOUS",
-                f"{len(cands)} cards could legally be the commander; none assigned",
-                "warn", candidates=[r[0] for r in cands][:15])
+        cmd = conn.execute("""SELECT c.name FROM deck_card dc JOIN card c USING(oracle_id)
+            WHERE dc.deck_id=? AND dc.zone='commander'""", (deck_id,)).fetchone()
+        if cmd:
+            add("diagnosis", "COMMANDER", f"Commander: {cmd[0]}", "info", name=cmd[0])
+        else:
+            cands = conn.execute("""SELECT c.name FROM deck_card dc JOIN card c USING(oracle_id)
+                WHERE dc.deck_id=? AND c.can_command=1""", (deck_id,)).fetchall()
+            if len(cands) > 1:
+                # "2 cards could legally be the commander" is useful advice in
+                # Commander and nonsense in Modern, where Ragavan is just a
+                # one-drop.
+                add("diagnosis", "COMMANDER_AMBIGUOUS",
+                    f"{len(cands)} cards could legally be the commander; none assigned",
+                    "warn", candidates=[r[0] for r in cands][:15])
 
     # ---- measurement ---------------------------------------------------
-    rules = formats.get(fmt)
     problem = formats.size_error(rules, s["size"])
     if problem:
         add("measurement", "DECK_SIZE", problem, "error",
             have=s["size"], want=rules.deck_size, format=rules.name)
 
+    # Every comparison below needs a population. Without one, say so once
+    # rather than measuring against zero.
+    if not measured:
+        add("measurement", "NO_BASELINE",
+            f"No reference population for {rules.name} yet, so this deck is not "
+            f"compared on mana, curve or salt — ingest a metagame for it "
+            f"(`decksmith meta ingest YYYY MM {fmt}`)", "info", format=rules.name)
+
     deficit = b["sources"] - s["sources"]
-    if deficit >= 4:
+    if measured and deficit >= 4:
         add("measurement", "MANA_SOURCES_LOW",
             f"{s['sources']} effective mana sources ({s['lands']} lands + {s['ramp']} ramp)"
-            f" vs baseline {b['sources']:.0f} — {deficit:.0f} short",
+            f" vs {b['label']} median {b['sources']:.0f} — {deficit:.0f} short",
             "error" if deficit >= 8 else "warn",
-            have=s["sources"], baseline=b["sources"], lands=s["lands"], ramp=s["ramp"])
+            have=s["sources"], baseline=b["sources"], lands=s["lands"],
+            ramp=s["ramp"], population=b["label"])
 
-    if s["avg_mv"] > b["avg_mv"] + 0.25 and deficit > 0:
+    if measured and s["avg_mv"] > b["avg_mv"] + 0.25 and deficit > 0:
         add("measurement", "CURVE_VS_MANA",
-            f"Average mana value {s['avg_mv']:.2f} is above baseline {b['avg_mv']:.2f}"
-            f" while mana sources are below it — the worst pairing for consistency",
-            "error", avg_mv=s["avg_mv"], baseline=b["avg_mv"])
+            f"Average mana value {s['avg_mv']:.2f} is above the {b['label']} median "
+            f"{b['avg_mv']:.2f} while mana sources are below it — the worst "
+            f"pairing for consistency",
+            "error", avg_mv=s["avg_mv"], baseline=b["avg_mv"], population=b["label"])
 
-    if s["salt"] > b["salt"] * 1.25:
+    # Salt is an EDHREC measure of how a card reads at a CASUAL COMMANDER
+    # table. Scoring a tournament Modern deck on it says only that tournament
+    # Modern is unfriendly, which is not news and not a defect.
+    if cmdr_format and measured and s["salt"] > b["salt"] * 1.25:
         add("measurement", "SALT_HIGH",
             f"Total salt {s['salt']:.1f} vs casual baseline {b['salt']:.1f}"
             f" — reads as more oppressive than its bracket suggests",
             "warn", salt=s["salt"], baseline=b["salt"])
 
-    present = combos_present(conn, deck_id)
+    present = combos_present(conn, deck_id, fmt=fmt)
     if present:
         add("diagnosis", "COMBO_PRESENT",
             f"{len(present)} assembled combo(s) in the list; "
@@ -288,7 +415,10 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
             combos=[{"pieces": k["pieces"], "tag": TAG.get(k["tag"], k["tag"]),
                      "produces": k["produces"]} for k in present[:8]])
 
-    cp = combos.plan(conn, deck_id, limit=6)
+    # `combos.plan` is bracket-ceilinged, and brackets are Commander's. The
+    # assembled-combo finding above is format-correct and stays for everyone.
+    cp = combos.plan(conn, deck_id, limit=6) if cmdr_format else {
+        "picks": [], "over_bracket": []}
     if cp["picks"]:
         ceil = (f" within bracket {cp['bracket_ceiling']}"
                 if cp["bracket_ceiling"] else "")
@@ -339,8 +469,18 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
             "warn", **anti)
 
     # ---- role budget (requires LLM annotations) ----
-    bud = budgets.evaluate(conn, deck_id)
-    if bud["usable"]:
+    # The bands are percentiles of the 190 PRECONS. Against a 60-card deck
+    # they read "ramp 2 (below 10-16)" at a format that runs no ramp on
+    # purpose. Deriving constructed bands from the tournament field is real
+    # work -- the same per-deck coverage gate the precon path uses, because
+    # partial annotation biases every role count downward -- so until that is
+    # measured, say there is no band rather than print the wrong one.
+    if not cmdr_format:
+        add("measurement", "ROLE_BUDGET_UNAVAILABLE",
+            f"Role bands are measured from 190 Commander precons and do not "
+            f"describe {rules.name}; this deck's roles are not compared",
+            "info", format=rules.name)
+    elif (bud := budgets.evaluate(conn, deck_id))["usable"]:
         off = [r for r in bud["rows"] if r["status"] != "ok"]
         if off:
             # Worded as a COMPARISON, not a prescription. The band is where 190
@@ -386,9 +526,15 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     lp = manafix.plan(conn, deck_id)
     if lp["picks"]:
         verb = "fill the empty slots" if lp["mode"] == "fill" else "swap in"
+        # Only promise cuts when there ARE cuts. A full deck whose spells are
+        # all comfortably castable yields no cut candidates, and the sentence
+        # went on saying "cutting the least castable spells" over an empty
+        # list -- which only became reachable once source counting was fixed.
         add(("prescription"), "MANA_PLAN",
             f"{verb} with {len(lp['picks'])} land(s) for ${lp['spend']:.2f}"
-            + (f", cutting the least castable spells" if lp["mode"] == "swap" else ""),
+            + (", cutting the least castable spells" if lp["cuts"] else
+               ", but nothing here is a clear cut — the spells all cast"
+               if lp["mode"] == "swap" else ""),
             "info", mode=lp["mode"], spend=lp["spend"],
             deficits=lp["deficits"],
             picks=[{"name": p["name"], "produces": p["produces"],
@@ -421,10 +567,12 @@ def persist(conn: sqlite3.Connection, deck_id: int, findings: list[Finding]) -> 
     # The audit works the bracket out every run and then threw it away, so
     # `deck.detected_bracket` stayed NULL and nothing downstream could read it.
     # Persisting it here keeps the derivation in one place.
+    # Cleared, not just skipped, when the run emits no bracket: a deck that
+    # was audited as Commander and is now Modern would otherwise keep wearing
+    # its old bracket forever, and the page prints whatever is in the column.
     detected = next((f["evidence"].get("bracket") for f in findings
                      if f["code"] == "BRACKET_DETECTED"), None)
-    if detected is not None:
-        conn.execute("UPDATE deck SET detected_bracket=? WHERE id=?",
-                     (detected, deck_id))
+    conn.execute("UPDATE deck SET detected_bracket=? WHERE id=?",
+                 (detected, deck_id))
     conn.commit()
     return run

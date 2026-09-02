@@ -25,9 +25,12 @@ Whetstone audits Commander and Modern decks against measured reality — 30,658 
 - 🃏 **Any decklist pastes in** — Moxfield sections, Arena `(SET) 123` suffixes, MTGO `SB:`, Archidekt markers, or a plain `1 Sol Ring` per line. Typos are reported **by name**, never swallowed, and a nameless deck names itself after its commander.
 - 🖼️ **The commander leads** — portrait tiles on the deck list, an art-band banner on every deck page, names set in engraved lapidary capitals. Your pod says "my Aurelia deck"; the app agrees.
 - 🩺 **A three-layer audit** — *what we noticed*, *how it measures up*, *suggested fixes*. Every finding renders as one of exactly four shapes, and the deck re-audits the moment a card changes — the findings badge moves while you edit.
-- 📏 **Band meters, not vibes** — each role's count drawn against the p20–p80 of 190 precons, so "too few" reads as *distance*. Castability is Karsten colored-source math: "Invoke Justice at 13%" is a measurement, not an opinion.
+- 📏 **Band meters, not vibes** — each role's count drawn against the p20–p80 of 190 precons, so "too few" reads as *distance*. Castability is Karsten colored-source math over sources that count *copies* and *fetchlands* — a fetch is worth the colours it can actually find in your list.
+- ⚖️ **Every format judged by its own population** — Commander against the 190 precons, constructed against the ingested tournament field. A Modern deck's 22 lands is the field median, not "24 short"; brackets, salt and commander findings simply do not fire where they mean nothing.
 - 💰 **Upgrades that know your collection** — an exact knapsack over budget *and* deck slots, bracket-ceilinged, where cards you already own cost nothing.
-- 🧭 **The field** — Modern metagame from 129 events and 3,718 decks: who you'll sit across from, what sideboards want, and what you could run in your colours.
+- 🧭 **The field** — tournament metagame from 654 events and 19,003 decks over four months (Modern 372/13,277, Standard 282/5,726): who you'll sit across from, what sideboards want, and what you could run in your colours.
+- 💬 **Ask the deck anything** — a chat tab grounded in *this* deck's own audit. It answers with the engine's numbers ("39 mana sources against a baseline of 46") and says so when the data cannot answer. Every finding carries an **Explain this** button that hands the question straight to it.
+- 🏗️ **"Build me a deck"** — name a commander or a theme, add a budget and a bracket, and the model drafts a list the **engine then verifies**: every card resolved against the corpus, colour identity, copy limits, format size and price all checked *before anything is written*. Hallucinated cards fail exactly like typos. One revision, then it lands audited — the findings are the quality report.
 - 🔬 **Corpus QA in the open** — the annotation layer scores itself against a 5,843-card hand baseline (micro-F1 **0.908**), with disputed and missed cards browsable per role.
 - 📱 **Tailnet-native** — reaching the host is the authentication. Phone-ready at the game shop; the app makes **zero external requests** — fonts and the UI bundle are self-hosted, and card scans come from Scryfall only when a row is opened.
 
@@ -44,10 +47,18 @@ No host Node needed: `./build-npm.sh` runs npm in a container (the smartclaw pat
 ## 🚀 Run it
 
 ```sh
+cp .env.example .env                    # bind address, and a key if you want the LLM features
 docker compose up -d --build web        # build UI + API, serve on the tailnet
 docker compose logs web --tail 20
 docker compose run --rm ingest          # corpus refresh (behind the cli profile)
 ```
+
+`.env.example` documents every variable the code reads, in three parts: what
+Compose itself uses, what is passed **into** the containers, and what is host
+CLI only. That last part matters — a path set in `.env` does not reach a
+container unless `compose.yaml` names it. With no API key set, `advisor.
+available()` is false, the API reports `llm: false`, and the UI renders no LLM
+affordances at all; nothing breaks, the features simply are not there.
 
 Frontend development without touching the host:
 
@@ -141,6 +152,24 @@ nothing.
    handles paraphrase.
 7. **Findings are typed objects.** All three audit layers emit the same shape.
    The engine produces findings; the LLM only narrates them, never invents them.
+8. **A baseline belongs to a format.** `audit.baselines(conn, fmt)` measures
+   Commander against the 190 precons and constructed against the tournament
+   field, and findings gate on two separate questions: does this finding MEAN
+   anything in this format (brackets and salt are Commander constructs), and
+   is there a population to compare against at all. Taking no format was the
+   bug: precon medians told a Modern deck its 22 lands were "24 short of 46",
+   at error severity.
+9. **The model proposes, the engine verifies.** The extension of #7 to
+   generation. A drafted deck is checked against the corpus *in memory* —
+   names resolved, colour identity, copy limits, format size, price — and
+   nothing is written until it passes. A card the model invented fails
+   resolution the same way a typo in a pasted list does, so the feature reuses
+   the import parser rather than trusting the output.
+10. **The provider is a seam, one method wide.** `Provider.stream(system,
+   messages, max_tokens)`. Anthropic is native; nine OpenAI-dialect providers
+   share one class behind the same seam, with an ordered fallback chain. The
+   annotation pipeline stays deliberately outside it — it leans on the
+   Batches API at half price and its evals are calibrated per model.
 
 ## Usage
 
@@ -153,6 +182,8 @@ python -m decksmith annotate estimate       # LLM cost before you spend
 python -m decksmith annotate decks          # needs ANTHROPIC_API_KEY
 python -m decksmith sideboard field         # what the metagame is
 python -m decksmith sideboard profile Eldrazi
+python -m decksmith meta ingest 2026 8 standard   # any format, one month
+python -m decksmith meta classify standard        # archetype definitions + labels
 ```
 
 Container:
@@ -167,7 +198,7 @@ the data changes daily and the code does not.
 
 ## Testing
 
-`tests/conftest.py` redirects `DECKSMITH_DB` to a throwaway copy before any test
+`tests/conftest.py` redirects `DECKSMITH_DB_DIR` to a throwaway copy before any test
 imports the engine. This is not hygiene theatre: the annotation test deletes
 `card_predicate` rows as cleanup, and pointed at the real database it silently
 destroyed a live annotation run. `test_annotate_pipeline.py` asserts the
@@ -195,11 +226,20 @@ redirect took before it writes anything.
 - [x] Collection-aware budgeting: exact knapsack over budget AND deck slots
 - [x] Format table (Commander/Modern/...) replacing hardcoded Commander rules
 - [x] Copies optimiser for constructed consistency
-- [x] Modern metagame ingest: 129 events, 3,718 decks, sideboards + standings
+- [x] Modern metagame ingest: 372 events, 13,277 decks, sideboards + standings
 - [x] Sideboard reads: field weights, per-archetype profiles, within-archetype lift
 - [x] Eval v5 on a 301-card union set; DFC/adventure text no longer sent blank
 - [x] Role-aware sideboard: field role demand + colour-filtered plan
 - [x] Role-budget bands are percentiles of the precon distribution, not median ±40%
+- [x] Svelte 5 SPA over a JSON API; every mutation returns the whole re-audited bundle
+- [x] Standard metagame ingest: 282 events, 5,726 decks, 84.5% archetype-classified
+- [x] Ask-this-deck chat, grounded in the deck's own audit, streamed over SSE
+- [x] Explain-a-finding, handing the question from any finding into that chat
+- [x] Deck builder: draft → verify in memory → one revision → land audited
+- [x] Multi-provider seam: Anthropic native + 9 OpenAI-dialect providers, fallback chain
+- [x] Delete a deck from the web, with the schema cascade asserted by test
+- [x] Format-aware baselines: constructed measured against 19,003 tournament decks
+- [x] Colour sources count copies AND fetchlands (both were Commander-singleton bugs)
 
 ## Empirical role baselines beat the heuristics
 

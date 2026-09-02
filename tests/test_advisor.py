@@ -254,6 +254,27 @@ def test_verify_reads_the_format_table_not_a_hardcoded_shape():
     assert any("No commander" in p for p in cmdr["problems"])
 
 
+def test_baselines_are_measured_per_format():
+    """Commander and constructed are different games and get different
+    yardsticks. Applying the 190-precon medians to a 60-card deck reported 22
+    lands as '24 short of baseline 46' at error severity."""
+    from decksmith import audit as A
+    conn = db.connect()
+    cmdr = A.baselines(conn, "commander")
+    assert cmdr["n"] >= 100 and "precon" in cmdr["label"]
+    assert cmdr["sources"] > 40                      # ~46 for 100-card singleton
+
+    modern = A.baselines(conn, "modern")
+    if modern["n"]:                                  # only when a field is ingested
+        assert "tournament" in modern["label"]
+        assert modern["sources"] < 30, modern        # ~23 for a 60-card deck
+        assert modern["lands"] < cmdr["lands"]
+
+    # A format with no ingested field must say so rather than compare to zero.
+    empty = A.baselines(conn, "vintage")
+    assert empty["n"] == 0 and empty["sources"] == 0
+
+
 def test_verify_catches_a_card_outside_the_commanders_identity():
     conn = db.connect()
     text = ("Commander\n1 Killian, Decisive Mentor\n"    # WB

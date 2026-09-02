@@ -46,3 +46,53 @@ def test_plain_cost():
 def test_cards_seen():
     assert mana.cards_seen(1) == 7
     assert mana.cards_seen(4) == 10
+
+
+# --- source counting: two Commander-singleton bugs, both roughly halving it ---
+
+def test_fetch_types_reads_what_a_land_can_search_out():
+    assert mana.fetch_types(
+        "{T}, Pay 1 life, Sacrifice this land: Search your library for a "
+        "Mountain or Plains card, put it onto the battlefield, then shuffle."
+    ) == (["Plains", "Mountain"], False)
+    # "basic land card" means every basic type, basics only
+    types, basics = mana.fetch_types(
+        "{T}, Sacrifice this land: Search your library for a basic land card, "
+        "put it onto the battlefield tapped, then shuffle.")
+    assert set(types) == set(mana.BASIC_TYPES) and basics is True
+    # a land that taps for mana is not a fetch, and neither is a search to hand
+    assert mana.fetch_types("({T}: Add {R} or {W}.)") is None
+    assert mana.fetch_types(
+        "Search your library for a land card, reveal it, put it into your "
+        "hand, then shuffle.") is None
+
+
+def test_source_counts_counts_copies_and_fetchlands():
+    """`11x Plains` is eleven white sources, and a fetch is worth what it can
+    actually find HERE. Counting rows and ignoring fetches reported this deck
+    at W 14 / B 14 when a hand count says 26 of each."""
+    from decksmith import db as _db, edit as E
+    conn = _db.connect()
+    text = "\n".join(["Deck", "11 Plains", "4 Arid Mesa", "4 Sacred Foundry",
+                      "1 Lightning Bolt"])
+    did = E.import_text(conn, "Source counting probe", "modern", text)["deck_id"]
+    try:
+        src = mana.source_counts(conn, did)
+        # 11 Plains + 4 Sacred Foundry = 15 white, + 4 Arid Mesa that can find
+        # either a Plains or Sacred Foundry (a Mountain Plains) = 19.
+        assert src["W"] == 19, src
+        # No red producer but Sacred Foundry, plus the fetches that reach it.
+        assert src["R"] == 8, src
+        assert src["U"] == src["B"] == src["G"] == 0, src
+
+        # A fetch that can reach nothing in the deck is worth nothing.
+        plain = E.import_text(conn, "No targets probe", "modern",
+                              "Deck\n4 Arid Mesa\n10 Island")["deck_id"]
+        try:
+            assert mana.source_counts(conn, plain)["R"] == 0
+            assert mana.source_counts(conn, plain)["U"] == 10   # copies counted
+        finally:
+            conn.execute("DELETE FROM deck WHERE id=?", (plain,))
+    finally:
+        conn.execute("DELETE FROM deck WHERE id=?", (did,))
+        conn.commit()

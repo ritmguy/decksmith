@@ -38,10 +38,18 @@ def test_more_budget_never_buys_less_impact():
 
 
 def test_full_deck_pairs_every_add_with_a_cut():
+    """Every add is either paired with a cut or counted as unpaired.
+
+    This asserted `len(swaps) == len(picks)`, which held only while there were
+    always enough badly-castable cards to cut. Once source counting stopped
+    undercounting basics and fetchlands, this deck had just two spells under
+    75% castable against five recommendations — and `unpaired` is exactly the
+    field the planner keeps for that. Nothing may be silently dropped.
+    """
     conn = db.connect()
     p = budget.upgrade_plan(conn, 192, budget=25)
     assert p["needs_cut"]
-    assert len(p["swaps"]) == len(p["picks"])
+    assert len(p["swaps"]) + p["unpaired"] == len(p["picks"])
     assert all(s["cut"] for s in p["swaps"])
 
 

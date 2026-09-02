@@ -241,8 +241,8 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
     deck = conn.execute("SELECT * FROM deck WHERE id=?", (deck_id,)).fetchone()
     if not deck:
         raise ValueError(f"no deck {deck_id}")
-    st = A.deck_stats(conn, deck_id)
-    base = A.baselines(conn)
+    st = A.deck_stats(conn, deck_id, fmt=deck["format"])
+    base = A.baselines(conn, deck["format"])
     cards = E.cards(conn, deck_id)
     identity = "".join(sorted(A.deck_identity(conn, deck_id),
                               key=lambda c: "WUBRG".index(c)))
@@ -563,7 +563,7 @@ def _field_shortlists(conn: sqlite3.Connection, spec: dict, fmt: str) -> str:
     return "\n".join(out)
 
 
-def _spec_text(spec: dict, identity: str) -> str:
+def _spec_text(spec: dict, identity: str, owned_marked: bool) -> str:
     """The brief, in the words the model has to satisfy."""
     fmt = spec.get("format") or "commander"
     lines = [f"FORMAT: {fmt}"]
@@ -583,9 +583,16 @@ def _spec_text(spec: dict, identity: str) -> str:
         lines.append(f"BRACKET: {spec['bracket']} on the 1-5 Commander scale "
                      "(1-2 casual/precon, 3 upgraded, 4 optimised, 5 cEDH).")
     if spec.get("prefer_owned"):
+        # Only the Commander shortlists carry ownership marks; the metagame
+        # lists a constructed build gets do not, so promising them there
+        # pointed the model at something that was not in the prompt.
         lines.append("PREFER CARDS ALREADY OWNED -- they are marked *owned* in "
                      "the candidate lists. Reach outside the collection only "
-                     "where the deck genuinely needs it.")
+                     "where the deck genuinely needs it."
+                     if owned_marked else
+                     "PREFER CARDS ALREADY OWNED where you can, but the "
+                     "candidate lists below do not mark ownership -- do not "
+                     "guess at what is owned.")
     return "\n".join(lines)
 
 
@@ -735,7 +742,7 @@ def build_deck(conn: sqlite3.Connection, spec: dict,
     identity = _identity_of(conn, commander) if commander else ""
     system = [{"type": "text", "text": BUILD_PREAMBLE + "\n" + _shape_rules(fmt),
                "cache_control": {"type": "ephemeral"}}]
-    brief = _spec_text(spec, identity)
+    brief = _spec_text(spec, identity, owned_marked=FM.get(fmt).has_commander)
     # Two different anchors, because the formats give the engine two different
     # kinds of knowledge. Commander: the role annotations, filtered by the
     # commander's identity. Constructed: the metagame. A theme-only Commander
@@ -776,11 +783,16 @@ def build_deck(conn: sqlite3.Connection, spec: dict,
     yield {"stage": "landing"}
     name = (spec.get("name") or "").strip()
     result = E.import_text(conn, name or "New deck", fmt, _fenced(draft))
-    if result["commander"] and not name:
+    if not name:
         # "Aurelia, Exemplar of Justice" names the deck "Aurelia" -- how the
-        # pod already talks about it. Same rule the paste import uses.
-        name = result["commander"].split(",")[0]
-        conn.execute("UPDATE deck SET name=? WHERE id=?", (name, result["deck_id"]))
+        # pod already talks about it. Same rule the paste import uses. A
+        # constructed deck has no commander to name it, so the theme does the
+        # job; without that fallback every Modern build landed as "New deck".
+        name = (result["commander"].split(",")[0] if result["commander"]
+                else theme[:60])
+        if name:
+            conn.execute("UPDATE deck SET name=? WHERE id=?",
+                         (name, result["deck_id"]))
     conn.execute("UPDATE deck SET source='llm' WHERE id=?", (result["deck_id"],))
     conn.commit()
     A.persist(conn, result["deck_id"], A.audit(conn, result["deck_id"]))

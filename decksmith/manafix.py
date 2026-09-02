@@ -78,6 +78,13 @@ def _tapped_penalty(text: str | None) -> float:
     return 0.5 if any(c in t for c in CONDITIONAL) else 1.0
 
 
+# The cap on how many sources of one colour it is sane to ask for, as a share
+# of the library. 24 of 99 was hardcoded and is right for Commander; as a flat
+# number it asks a 60-card deck for 40% of its cards in one colour. Expressed
+# as a ratio it reproduces 24 at 99 cards and lands on 15 at 60.
+SOURCE_CAP_RATIO = 24 / 99
+
+
 def deficits(conn: sqlite3.Connection, deck_id: int) -> dict[str, int]:
     """How many more sources of each colour the deck's own spells demand.
 
@@ -85,6 +92,8 @@ def deficits(conn: sqlite3.Connection, deck_id: int) -> dict[str, int]:
     an average: the mana base has to cast the hardest card, not the median one.
     """
     src = mana.source_counts(conn, deck_id)
+    pop = mana.library_size(conn, deck_id) or 99
+    cap = max(1, round(pop * SOURCE_CAP_RATIO))
     want: dict[str, int] = {}
     for row in mana.castability(conn, deck_id):
         if row["p"] < 0.90:
@@ -94,12 +103,17 @@ def deficits(conn: sqlite3.Connection, deck_id: int) -> dict[str, int]:
     # runs. Target the baseline shortfall, not the theoretical requirement.
     out = {}
     for col, need in want.items():
-        out[col] = max(0, min(need, 24) - src.get(col, 0))
+        out[col] = max(0, min(need, cap) - src.get(col, 0))
     return {c: n for c, n in out.items() if n > 0}
 
 
-def candidates(conn: sqlite3.Connection, deck_id: int, limit: int = 25) -> list[dict]:
-    """Legal, in-identity lands that produce the colours this deck lacks."""
+def candidates(conn: sqlite3.Connection, deck_id: int, limit: int = 25,
+               fmt: str = "commander") -> list[dict]:
+    """Lands legal IN THIS FORMAT, in identity, producing what the deck lacks.
+
+    The legality filter said `format='commander'` outright, so a Modern deck
+    was offered lands that are not legal in Modern.
+    """
     ident = set()
     for (ci,) in conn.execute("""SELECT c.color_identity FROM deck_card dc
             JOIN card c USING(oracle_id) WHERE dc.deck_id=?""", (deck_id,)):
@@ -120,8 +134,8 @@ def candidates(conn: sqlite3.Connection, deck_id: int, limit: int = 25) -> list[
         FROM card c
         WHERE c.type_line LIKE '%Land%'
           AND EXISTS(SELECT 1 FROM legality l WHERE l.oracle_id=c.oracle_id
-                     AND l.format='commander' AND l.status='legal')
-          AND c.produced_mana IS NOT NULL""").fetchall()
+                     AND l.format=? AND l.status='legal')
+          AND c.produced_mana IS NOT NULL""", (fmt,)).fetchall()
 
     out = []
     for r in rows:
@@ -180,6 +194,12 @@ def cut_candidates(conn: sqlite3.Connection, deck_id: int, n: int) -> list[dict]
     and still be load-bearing. Role and synergy annotation is what turns this
     from a shortlist into a recommendation.
     """
+    # Asking for zero cuts must yield zero. The loop appends before it checks
+    # its limit, so `n=0` returned ONE cut -- "remove this card" paired with
+    # nothing to put in its place. Unreachable until source counting was fixed
+    # and a deck could finally need no lands at all.
+    if n <= 0:
+        return []
     protected = _combo_pieces(conn, deck_id)
     rows = [r for r in mana.castability(conn, deck_id)
             if not r["is_commander"] and r["p"] < 0.75]
@@ -203,15 +223,23 @@ def plan(conn: sqlite3.Connection, deck_id: int, budget: float | None = None,
     has none, so the only honest recommendation is a SWAP -- and proposing adds
     without cuts there was a bug that happily spent $343 on a full deck.
     """
-    size = conn.execute("SELECT COALESCE(SUM(quantity),0) FROM deck_card WHERE deck_id=?",
-                        (deck_id,)).fetchone()[0]
-    fmt = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0]
-    empty = max(0, 100 - size) if fmt == "commander" else 0
+    # The MAINDECK, and the size that format actually wants. This read every
+    # zone (so a 60-card Modern deck measured 75 with its sideboard) against a
+    # hardcoded 100, and gave every non-Commander deck zero empty slots.
+    from . import formats
+    rules = formats.get(conn.execute(
+        "SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0])
+    fmt = rules.name.lower()
+    size = conn.execute(
+        """SELECT COALESCE(SUM(quantity),0) FROM deck_card
+           WHERE deck_id=? AND zone IN ('main','commander')""",
+        (deck_id,)).fetchone()[0]
+    empty = max(0, rules.deck_size - size)
     take = empty if empty else swaps
     need = deficits(conn, deck_id)
 
     picks, spend = [], 0.0
-    for c in candidates(conn, deck_id, limit=80):
+    for c in candidates(conn, deck_id, limit=80, fmt=fmt):
         if len(picks) >= take:
             break
         cost = 0.0 if c["owned"] else (c["price"] or 0.0)

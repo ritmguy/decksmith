@@ -104,3 +104,29 @@ def test_diff_compares_codes_not_claims():
     d = F.diff(conn, did, rs[0]["run_id"], rs[0]["run_id"])
     assert d["resolved"] == [] and d["appeared"] == []
     assert d["persisting"], "a run compared with itself must persist everything"
+
+
+def test_a_modern_deck_is_not_audited_by_commander_rules():
+    """The category errors, asserted as absences.
+
+    A 60-card deck used to come back with MANA_SOURCES_LOW at error severity
+    (22 lands vs a 46 precon median), COMMANDER_AMBIGUOUS, SALT_HIGH and
+    precon ROLE_BUDGET bands. None of those mean anything in Modern.
+    """
+    from decksmith import audit as A, db as _db, edit as E
+    conn = _db.connect()
+    text = "\n".join(["Deck"] + [f"4 {n}" for n in (
+        "Lightning Bolt", "Monastery Swiftspear", "Lava Spike")]
+        + ["24 Mountain", "24 Plains"])
+    did = E.import_text(conn, "Format gate probe", "modern", text)["deck_id"]
+    try:
+        codes = {f["code"] for f in A.audit(conn, did)}
+        for banned in ("MANA_SOURCES_LOW", "COMMANDER_AMBIGUOUS", "SALT_HIGH",
+                       "BRACKET_DETECTED", "ROLE_BUDGET"):
+            assert banned not in codes, f"{banned} emitted for a Modern deck"
+        # ... and it still says WHY the role bands are absent, rather than
+        # silently dropping them.
+        assert "ROLE_BUDGET_UNAVAILABLE" in codes
+    finally:
+        conn.execute("DELETE FROM deck WHERE id=?", (did,))
+        conn.commit()
