@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { post } from '../lib/api'
+  import { get, post } from '../lib/api'
   import { link, withUser } from '../lib/router.svelte'
+  import BuildDeck from '../components/BuildDeck.svelte'
 
   let name = $state('')
   let fmt = $state('commander')
@@ -8,8 +9,11 @@
   let result = $state<any | null>(null)
   let error = $state('')
   let busy = $state(false)
+  let llm = $state(false)
 
   $effect(() => { document.title = 'import · Whetstone' })
+  // This page has no bundle of its own, so it asks whether the builder exists.
+  $effect(() => { get('/api/meta').then(m => (llm = m.llm)).catch(() => (llm = false)) })
 
   async function submit(e: SubmitEvent) {
     e.preventDefault()
@@ -72,3 +76,7 @@
     <span class="note">The deck is checked automatically as soon as it lands.</span>
   </div>
 </form>
+
+{#if llm}
+  <BuildDeck onresult={(r) => { result = r; error = ''; window.scrollTo({ top: 0 }) }} />
+{/if}

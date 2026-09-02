@@ -17,10 +17,20 @@ services:
     volumes:
       - ./data:/data
       - ./ManaBox_Collection 2.csv:/import/collection.csv:ro
+    # List form, not the mapping the web service uses, for one reason: a bare
+    # name passes a variable through ONLY IF IT IS SET. `VAR: ${VAR:-}` would
+    # set it to the empty string instead, and annotate.py parses its version
+    # with int() -- an empty string is a ValueError at import, which breaks
+    # every annotation command. Repeating the default here would drift.
     environment:
-      # Supplied at run time; never baked into the image.
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      DECKSMITH_MODEL: ${DECKSMITH_MODEL:-claude-opus-5}
+      # Supplied at run time; never baked into the image. This service runs
+      # the ANNOTATION pipeline, which is Anthropic-native by design and knows
+      # nothing about the multi-provider chain -- so the provider variables
+      # the web service takes are deliberately absent here.
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - DECKSMITH_MODEL=${DECKSMITH_MODEL:-claude-opus-5}
+      - DECKSMITH_EFFORT=${DECKSMITH_EFFORT:-low}
+      - DECKSMITH_ANNOTATION_VERSION
     profiles: ["cli"]
 
   # The read-only web view. Bind to the tailnet address rather than 0.0.0.0:
@@ -40,10 +50,37 @@ services:
     command: ["serve", "0.0.0.0", "8811"]
     ports: ["${DECKSMITH_BIND:-127.0.0.1}:8811:8811"]
     environment:
-      # Powers the Ask tab; absent, the UI hides every LLM affordance.
+      # Powers the Ask tab, "Explain this finding" and the deck builder;
+      # with none of these set the UI hides every LLM affordance. Values live
+      # in .env (see .env.example) and are never baked into the image.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_AUTH_TOKEN: ${ANTHROPIC_AUTH_TOKEN:-}
       DECKSMITH_MODEL: ${DECKSMITH_MODEL:-claude-opus-5}
+      DECKSMITH_CHAT_MODEL: ${DECKSMITH_CHAT_MODEL:-}
       DECKSMITH_CHAT_EFFORT: ${DECKSMITH_CHAT_EFFORT:-medium}
+      # Multi-provider. Unset means Anthropic, which is every deployment so
+      # far; a name or a comma-separated fallback chain overrides it.
+      DECKSMITH_PROVIDER: ${DECKSMITH_PROVIDER:-}
+      DECKSMITH_PROVIDERS: ${DECKSMITH_PROVIDERS:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      DEEPINFRA_API_KEY: ${DEEPINFRA_API_KEY:-}
+      TOGETHER_API_KEY: ${TOGETHER_API_KEY:-}
+      FIREWORKS_API_KEY: ${FIREWORKS_API_KEY:-}
+      BASETEN_API_KEY: ${BASETEN_API_KEY:-}
+      HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY:-}
+      CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
+      DECKSMITH_MODEL_OPENAI: ${DECKSMITH_MODEL_OPENAI:-}
+      DECKSMITH_MODEL_GROQ: ${DECKSMITH_MODEL_GROQ:-}
+      DECKSMITH_MODEL_OPENROUTER: ${DECKSMITH_MODEL_OPENROUTER:-}
+      DECKSMITH_MODEL_DEEPINFRA: ${DECKSMITH_MODEL_DEEPINFRA:-}
+      DECKSMITH_MODEL_TOGETHER: ${DECKSMITH_MODEL_TOGETHER:-}
+      DECKSMITH_MODEL_FIREWORKS: ${DECKSMITH_MODEL_FIREWORKS:-}
+      DECKSMITH_MODEL_BASETEN: ${DECKSMITH_MODEL_BASETEN:-}
+      DECKSMITH_MODEL_HUGGINGFACE: ${DECKSMITH_MODEL_HUGGINGFACE:-}
+      DECKSMITH_MODEL_CEREBRAS: ${DECKSMITH_MODEL_CEREBRAS:-}
     volumes:
       - ./data:/data
     restart: unless-stopped

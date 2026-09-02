@@ -21,3 +21,4 @@ async function req(method: string, path: string, body?: unknown) {
 
 export const get = (path: string) => req('GET', path)
 export const post = (path: string, body?: unknown) => req('POST', path, body)
+export const del = (path: string) => req('DELETE', path)

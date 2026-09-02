@@ -385,6 +385,10 @@ tr:last-child td{border-bottom:0}
 .listtoggle{font:500 12px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2);
   cursor:pointer;padding:.2rem 0}
 .listtoggle:hover{color:var(--ink)}
+/* The one LLM affordance inside a finding: text under the evidence, not a
+   button competing with it. Needs the reset — .listtoggle was written for
+   <summary>, which has no chrome of its own. */
+.explain{background:none;border:0;margin-top:.6rem;font-style:italic}
 .rolerow{display:grid;grid-template-columns:10rem 5rem 1fr 4rem;gap:.7rem;
   align-items:center;padding:.4rem 0;border-bottom:1px dotted var(--rule);
   text-decoration:none}
@@ -449,7 +453,18 @@ tr:last-child td{border-bottom:0}
   resize:vertical}
 .importform input:focus-visible,.importform select:focus-visible,
 .importform textarea:focus-visible{outline:2px solid var(--info)}
-.importform .actions{display:flex;gap:var(--s2);align-items:center}
+.importform .actions{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
+/* The builder's one non-text control, and its progress line. */
+.importform .check{display:flex;gap:.45rem;align-items:center;align-self:end;
+  padding-bottom:.5rem;white-space:nowrap}
+.importform .check input{width:auto}
+.stageline{display:flex;gap:.4rem;align-items:center;margin:.2rem 0 0}
+/* The only destructive control in the app: far down the page, quiet until
+   asked, and never one click from gone. */
+.deckfoot{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap;
+  margin:var(--s4) 0 var(--s2);padding-top:var(--s2);
+  border-top:1px solid var(--rule)}
+.deckfoot .note{margin:0}
 .result{border:1px solid var(--rule);border-left:3px solid var(--info);
   border-radius:var(--radius);background:var(--panel);
   padding:1rem 1.1rem;margin:0 0 var(--s3);max-width:46rem}
@@ -486,8 +501,18 @@ tr:last-child td{border-bottom:0}
 .msg.user{justify-self:end;max-width:85%;background:var(--panel-2);
   border:1px solid var(--rule);border-radius:8px 8px 2px 8px;
   padding:.5rem .8rem}
+/* The advisor writes markdown and Prose.svelte renders it as real elements,
+   so this half of the log styles blocks instead of preserving newlines. */
 .msg.assistant{border-left:2px solid var(--rule-2);padding:.1rem 0 .1rem .8rem;
-  color:var(--ink)}
+  color:var(--ink);white-space:normal}
+.msg.assistant p{margin:0 0 .7rem}
+.msg.assistant p:last-child,.msg.assistant .pul:last-child{margin-bottom:0}
+.msg.assistant .ph{font-weight:600}
+.msg.assistant .pul{margin:0 0 .7rem;padding-left:1.1rem}
+.msg.assistant li{margin:.2rem 0}
+.msg.assistant strong{font-weight:600}
+.msg.assistant em{font-style:italic;color:var(--ink-2)}
+.msg.assistant code{font:400 13px/1.5 "IBM Plex Mono",monospace;color:var(--ink-2)}
 .msg .cursor{color:var(--ink-3);animation:blink 1s step-end infinite}
 @keyframes blink{50%{opacity:0}}
 @media(prefers-reduced-motion:reduce){.msg .cursor{animation:none}}

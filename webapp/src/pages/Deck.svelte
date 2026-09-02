@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { get, post } from '../lib/api'
-  import { link, withUser, route, setParams } from '../lib/router.svelte'
+  import { get, post, del } from '../lib/api'
+  import { link, withUser, route, setParams, navigate } from '../lib/router.svelte'
   import { COLOR, ago, plural, nice } from '../lib/util'
   import Pips from '../components/Pips.svelte'
   import DeckCards from '../components/DeckCards.svelte'
   import Findings from '../components/Findings.svelte'
   import Upgrade from '../components/Upgrade.svelte'
   import AskDeck from '../components/AskDeck.svelte'
+  import { askbus } from '../lib/askbus.svelte'
 
   let { id }: { id: number } = $props()
   let bundle = $state<any | null>(null)
@@ -21,8 +22,24 @@
       .catch(e => (error = String(e.message ?? e)))
   })
 
+  // "Explain this" fires from a finding; the chat lives in another tab. The
+  // question waits on the bus, AskDeck consumes it when it mounts here.
+  $effect(() => { if (askbus.pending) tab = 'ask' })
+
   function fresh(b: any) { bundle = b; stamp += 1 }
   async function recheck() { fresh(await post(`/api/deck/${id}/audit`)) }
+
+  // Deleting is two clicks, never one: the confirm state is the guard, since
+  // there is no undo and a deck is somebody's evening.
+  let confirming = $state(false)
+  async function remove() {
+    try {
+      await del(`/api/deck/${id}`)
+      navigate(withUser('/'))
+    } catch (e: any) {
+      error = String(e.message ?? e)
+    }
+  }
 
   const a1 = $derived(bundle?.identity[0] ? COLOR[bundle.identity[0]] : 'var(--ink-3)')
   const a2 = $derived(bundle?.identity.length ? COLOR[bundle.identity[bundle.identity.length - 1]] : 'var(--rule)')
@@ -128,7 +145,7 @@
         </p>
       {/if}
       {#if bundle.findings.length}
-        <Findings findings={bundle.findings} changes={bundle.changes} />
+        <Findings findings={bundle.findings} changes={bundle.changes} llm={bundle.llm} />
       {:else}
         <div class="empty">
           <p>This deck hasn't been checked yet.</p>
@@ -144,5 +161,18 @@
     {:else}
       <AskDeck deckId={id} />
     {/if}
+
+    <footer class="deckfoot">
+      {#if confirming}
+        <span class="note">Delete <b>{bundle.deck.name}</b> and its
+          {bundle.stats.size} cards? This cannot be undone.</span>
+        <button class="btn rm" onclick={remove}>Yes, delete it</button>
+        <button class="listtoggle explain" style="font-style:normal"
+                onclick={() => (confirming = false)}>Keep it</button>
+      {:else}
+        <button class="listtoggle explain" style="font-style:normal"
+                onclick={() => (confirming = true)}>Delete this deck</button>
+      {/if}
+    </footer>
   </div>
 {/if}

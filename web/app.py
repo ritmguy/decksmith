@@ -191,6 +191,17 @@ def api_audit(deck_id: int, user: str | None = Query(None)):
     return _deck_bundle(_conn(user), user, deck_id)
 
 
+@app.delete("/api/deck/{deck_id}")
+def api_delete_deck(deck_id: int, user: str | None = Query(None)):
+    """Remove a deck. The one destructive route, and it is deliberately not a
+    POST: a DELETE cannot be reached by a stray form or a prefetch."""
+    conn = _writable(user, deck_id)
+    try:
+        return _j(E.delete_deck(conn, deck_id))
+    except E.EditError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/deck/{deck_id}/search")
 def api_search(deck_id: int, user: str | None = Query(None), q: str = Query("")):
     conn = _conn(user)
@@ -310,6 +321,52 @@ async def api_ask(deck_id: int, request: Request, user: str | None = Query(None)
             yield 'data: {"done": true}\n\n'
         except Exception as e:                 # surfaced in the drawer, not a 500
             yield f"data: {json.dumps({'error': str(e)})}\n\n"
+    return StreamingResponse(sse(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/build")
+async def api_build(request: Request, user: str | None = Query(None)):
+    """Have the model draft a deck; the engine verifies and lands it.
+
+    The connection is opened INSIDE the generator on purpose. `ask` can hoist
+    every read ahead of the iterator, but a build writes AFTER the model
+    answers, so the writes cannot be lifted out -- and a connection made on
+    the request thread would then be used on the streaming one. Making it
+    where it is used keeps the rule that matters: a SQLite connection never
+    crosses a thread. Everything that can fail cheaply (unknown user, missing
+    brief, unknown format) is checked here first, so those stay real HTTP
+    errors instead of arriving as text inside a 200.
+    """
+    if not advisor.available():
+        raise HTTPException(503, "no LLM provider is configured")
+    body = await request.json()
+    spec = {
+        "commander": (body.get("commander") or "").strip(),
+        "theme": (body.get("theme") or "").strip(),
+        "format": (body.get("format") or "commander").lower(),
+        "budget": body.get("budget"),
+        "bracket": body.get("bracket"),
+        "prefer_owned": bool(body.get("prefer_owned")),
+        "name": (body.get("name") or "").strip(),
+    }
+    if not spec["commander"] and not spec["theme"]:
+        raise HTTPException(400, "name a commander or a theme to build around")
+    from decksmith import formats as FM
+    if spec["format"] not in FM.FORMATS:
+        raise HTTPException(400, f"unknown format {spec['format']!r}")
+    _conn(user)                                # a stranger's ?user= is a 400 here
+
+    def sse():
+        conn = db.connect(user)                # writable: the landing writes
+        try:
+            for event in advisor.build_deck(conn, spec):
+                yield f"data: {json.dumps(_j(event))}\n\n"
+            yield 'data: {"done": true}\n\n'
+        except Exception as e:                 # surfaced in the page, not a 500
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+        finally:
+            conn.close()
     return StreamingResponse(sse(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store"})
 

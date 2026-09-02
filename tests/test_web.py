@@ -185,3 +185,52 @@ def test_ask_streams_sse_and_hides_without_a_key(monkeypatch):
     lines = [l for l in r.text.split("\n\n") if l.startswith("data: ")]
     assert '{"delta": "an "}' in lines[0]
     assert '"done": true' in lines[-1]
+
+
+def test_deleting_a_deck_takes_its_cards_and_findings_with_it():
+    """The cascade is declared in the schema, so this asserts it is actually
+    ON -- a deck deleted with foreign keys off would orphan every row."""
+    from decksmith import db, edit as E
+    conn = db.connect()
+    did = E.import_text(conn, "Delete me", "commander",
+                        "Commander\n1 Sol Ring\nDeck\n1 Lightning Bolt")["deck_id"]
+    conn.execute("""INSERT INTO finding (deck_id, layer, code, claim, severity, run_id,
+                    created_at) VALUES (?,'diagnosis','TEST','x','info','r','now')""", (did,))
+    conn.commit()
+
+    assert client.delete(f"/api/deck/{did}").json()["name"] == "Delete me"
+    assert client.get(f"/api/deck/{did}").status_code == 404
+    assert client.delete(f"/api/deck/{did}").status_code == 404      # gone stays gone
+    for table in ("deck_card", "finding"):
+        assert conn.execute(f"SELECT COUNT(*) FROM {table} WHERE deck_id=?",
+                            (did,)).fetchone()[0] == 0, table
+
+
+def test_build_streams_stages_and_validates_the_brief(monkeypatch):
+    """POST /api/build is the same SSE contract carrying `stage` events, and
+    everything that can be refused cheaply is refused as HTTP, not as text
+    inside a 200."""
+    from web import app as webapp
+
+    monkeypatch.setattr(webapp.advisor, "available", lambda: False)
+    assert client.post("/api/build", json={"commander": "x"}).status_code == 503
+
+    monkeypatch.setattr(webapp.advisor, "available", lambda: True)
+    # neither a commander nor a theme, and an unknown format: both 400
+    assert client.post("/api/build", json={}).status_code == 400
+    assert client.post("/api/build",
+                       json={"commander": "x", "format": "pinochle"}).status_code == 400
+    assert client.post("/api/build?user=nobody-here",
+                       json={"commander": "x"}).status_code == 400
+
+    monkeypatch.setattr(webapp.advisor, "build_deck", lambda conn, spec: iter([
+        {"stage": "drafting"}, {"stage": "landing"},
+        {"stage": "done", "deck_id": 1, "name": "Test", "cards": 100,
+         "unresolved": [], "commander": "Someone"}]))
+    r = client.post("/api/build", json={"commander": "Someone", "budget": 150})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    lines = [l for l in r.text.split("\n\n") if l.startswith("data: ")]
+    assert '"stage": "drafting"' in lines[0]
+    assert '"deck_id": 1' in lines[-2]
+    assert '"done": true' in lines[-1]

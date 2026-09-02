@@ -116,8 +116,12 @@ def field_weights(conn: sqlite3.Connection, fmt: str = "modern",
 
 
 def profile(conn: sqlite3.Connection, archetype: str, fmt: str = "modern",
-            limit: int = 15) -> dict:
-    """What decks of this archetype actually bring, by share of decks."""
+            limit: int = 15, zone: str = "side") -> dict:
+    """What decks of this archetype actually bring, by share of decks.
+
+    `zone` defaults to the sideboard because that is what this page asks; the
+    deck builder passes `main` to read the archetype's actual maindeck.
+    """
     n = conn.execute("""SELECT COUNT(*) FROM meta_deck d JOIN meta_event e ON e.id=d.event_id
         WHERE e.format=? AND d.archetype=?""", (fmt, archetype)).fetchone()[0]
     rows = conn.execute("""
@@ -125,9 +129,9 @@ def profile(conn: sqlite3.Connection, archetype: str, fmt: str = "modern",
                SUM(m.count)*1.0/COUNT(DISTINCT m.deck_id) avg
         FROM meta_deck_card m JOIN meta_deck d ON d.id=m.deck_id
         JOIN meta_event e ON e.id=d.event_id
-        WHERE e.format=? AND d.archetype=? AND m.zone='side'
+        WHERE e.format=? AND d.archetype=? AND m.zone=?
         GROUP BY m.card_name ORDER BY decks DESC LIMIT ?""",
-        (fmt, archetype, limit)).fetchall()
+        (fmt, archetype, zone, limit)).fetchall()
     return {"archetype": archetype, "decks": n, "reliable": n >= MIN_DECKS,
             "cards": [{"name": r[0], "decks": r[1],
                        "share": r[1] / n if n else 0, "avg_copies": round(r[2], 2)}

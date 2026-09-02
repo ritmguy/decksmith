@@ -219,7 +219,11 @@ def create_deck(conn: sqlite3.Connection, name: str, fmt: str = "commander",
     name = (name or "").strip()
     if not name:
         raise EditError("a deck needs a name")
-    if fmt not in ("commander", "modern"):
+    from .formats import FORMATS
+    if fmt not in FORMATS:
+        # The format table is the allowlist. It was a hardcoded pair until the
+        # builder needed Standard, which is Modern with a different legality
+        # window -- exactly the difference formats.py exists to hold.
         raise EditError(f"unknown format {fmt!r}")
     from datetime import datetime, timezone
     cur = conn.execute(
@@ -261,6 +265,48 @@ def parse_decklist(text: str) -> list[tuple[int, str, str]]:
     return out
 
 
+def delete_deck(conn: sqlite3.Connection, deck_id: int) -> dict:
+    """Remove a deck and everything hanging off it.
+
+    One statement is enough: `deck_card` and `finding` both declare
+    `ON DELETE CASCADE` and `db._tune` turns foreign keys on, so the rows go
+    with it. The counts are read FIRST so the caller can say what it removed
+    rather than reporting a bare success.
+    """
+    row = _deck(conn, deck_id)
+    n = conn.execute("SELECT COALESCE(SUM(quantity), 0) FROM deck_card WHERE deck_id=?",
+                     (deck_id,)).fetchone()[0]
+    conn.execute("DELETE FROM deck WHERE id=?", (deck_id,))
+    conn.commit()
+    return {"deck_id": deck_id, "name": row["name"], "cards": n}
+
+
+def resolve_entries(conn: sqlite3.Connection,
+                    entries: list[tuple[int, str, str]]
+                    ) -> tuple[list[tuple[int, str, str, str]], list[str]]:
+    """`(quantity, oracle_id, zone, name)` for the lines the corpus knows, and
+    the names it does not.
+
+    Split out of `import_text` so a list can be checked WITHOUT writing
+    anything. That is what lets the LLM builder verify a draft in memory: a
+    card the model invented fails resolution here in exactly the same way a
+    typo does, before any deck exists.
+    """
+    # lower(name) -> oracle_id, with the front face of a split card as a
+    # fallback -- the same two-step ManaBox resolution uses.
+    n2o = dict(conn.execute("SELECT lower(name), oracle_id FROM card"))
+    faces = {k.split(" // ")[0]: v for k, v in n2o.items() if " // " in k}
+    resolved: list[tuple[int, str, str, str]] = []
+    unresolved: list[str] = []
+    for qty, cname, zone in entries:
+        oid = n2o.get(cname.lower()) or faces.get(cname.lower())
+        if oid:
+            resolved.append((qty, oid, zone, cname))
+        else:
+            unresolved.append(cname)
+    return resolved, unresolved
+
+
 def import_text(conn: sqlite3.Connection, name: str, fmt: str,
                 text: str) -> dict:
     """Create a deck from a pasted list. All-or-nothing it is NOT: unresolved
@@ -270,20 +316,12 @@ def import_text(conn: sqlite3.Connection, name: str, fmt: str,
     if not entries:
         raise EditError("no cards found in that list")
 
-    # lower(name) -> oracle_id, with the front face of a split card as a
-    # fallback -- the same two-step ManaBox resolution uses.
-    n2o = dict(conn.execute("SELECT lower(name), oracle_id FROM card"))
-    faces = {k.split(" // ")[0]: v for k, v in n2o.items() if " // " in k}
+    resolved, unresolved = resolve_entries(conn, entries)
 
     deck_id = create_deck(conn, name, fmt)
     merged: dict[tuple[str, str], int] = {}
-    unresolved: list[str] = []
     commander = None
-    for qty, cname, zone in entries:
-        oid = n2o.get(cname.lower()) or faces.get(cname.lower())
-        if not oid:
-            unresolved.append(cname)
-            continue
+    for qty, oid, zone, cname in resolved:
         merged[(oid, zone)] = merged.get((oid, zone), 0) + qty
         if zone == "commander" and not commander:
             commander = cname

@@ -1,10 +1,12 @@
 <script lang="ts">
   import { nice } from '../lib/util'
+  import { askbus } from '../lib/askbus.svelte'
   import CardListShape from './CardListShape.svelte'
   import TableShape from './TableShape.svelte'
   import BandsShape from './BandsShape.svelte'
 
-  let { f, isNew = false }: { f: any; isNew?: boolean } = $props()
+  let { f, isNew = false, llm = false }:
+    { f: any; isNew?: boolean; llm?: boolean } = $props()
   const p = $derived(f.payload ?? {})
   const hasBody = $derived(
     (p.cards?.length ?? 0) + (p.rows?.length ?? 0) + (p.bullets?.length ?? 0) > 0)
@@ -29,6 +31,12 @@
         <ul class="bullets">{#each p.bullets as b}<li>{b}</li>{/each}</ul>
       {/if}
       {#if p.note}<p class="note">{p.note}</p>{/if}
+      {#if llm}
+        <button class="listtoggle explain"
+                onclick={() => (askbus.pending =
+                  `Explain the "${nice(f.code)}" finding — ${f.claim} — and what I should do about it.`)}>
+          Explain this →</button>
+      {/if}
     </div>
   {/if}
 </details>

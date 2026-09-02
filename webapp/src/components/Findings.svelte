@@ -11,7 +11,8 @@
   }
   const LAYERS = ['diagnosis', 'measurement', 'prescription']
 
-  let { findings, changes = null }: { findings: any[]; changes?: any } = $props()
+  let { findings, changes = null, llm = false }:
+    { findings: any[]; changes?: any; llm?: boolean } = $props()
 </script>
 
 {#each LAYERS as layer (layer)}
@@ -23,7 +24,7 @@
         <span class="n">{plural(group.length, 'finding')}</span>
       </div>
       {#each group as f (f.code + f.claim)}
-        <Finding {f} isNew={!!changes?.appeared?.includes(f.code)} />
+        <Finding {f} isNew={!!changes?.appeared?.includes(f.code)} {llm} />
       {/each}
     </section>
   {/if}

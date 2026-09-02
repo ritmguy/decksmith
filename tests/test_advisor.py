@@ -3,6 +3,7 @@
 No test here touches the network. The provider is the seam, so a fake
 provider IS the test double -- which is the point of having the seam.
 """
+import json
 import sys
 from pathlib import Path
 
@@ -65,9 +66,312 @@ def test_ask_refuses_an_empty_question():
         advisor.ask(db.connect(), _deck(), "   ", provider=FakeProvider())
 
 
+# ------------------------------------------------------------------- build
+
+def _decklist_of(conn, deck_id: int) -> str:
+    """A real deck, rendered back into the paste dialect.
+
+    The scripted "draft" is an EXISTING deck rather than a hand-written list:
+    it is guaranteed to resolve, to sit inside its commander's identity and to
+    be exactly 100 cards, so when the verifier complains the complaint is
+    about the code and not about a typo in the fixture.
+    """
+    rows = conn.execute(
+        """SELECT c.name, dc.quantity, dc.zone FROM deck_card dc
+           JOIN card c USING(oracle_id) WHERE dc.deck_id=? ORDER BY dc.zone, c.name""",
+        (deck_id,)).fetchall()
+    cmd = [r for r in rows if r["zone"] == "commander"]
+    main = [r for r in rows if r["zone"] == "main"]
+    out = []
+    if cmd:
+        out += ["Commander"] + [f"{r['quantity']} {r['name']}" for r in cmd]
+    out += ["Deck"] + [f"{r['quantity']} {r['name']}" for r in main]
+    return "\n".join(out)
+
+
+class ScriptedProvider:
+    """Returns each scripted draft in turn; records what it was asked."""
+
+    def __init__(self, *drafts):
+        self.drafts = list(drafts)
+        self.calls: list[tuple] = []
+
+    def stream(self, system, messages, max_tokens):
+        self.calls.append((system, messages))
+        yield self.drafts[min(len(self.calls) - 1, len(self.drafts) - 1)]
+
+
+def _cleanup(conn, deck_id):
+    conn.execute("DELETE FROM finding WHERE deck_id=?", (deck_id,))
+    conn.execute("DELETE FROM deck_card WHERE deck_id=?", (deck_id,))
+    conn.execute("DELETE FROM deck WHERE id=?", (deck_id,))
+    conn.commit()
+
+
+def _fixture_deck(conn) -> tuple[str, int, str]:
+    """(decklist text, card count, commander name) for a real, LEGAL deck.
+
+    It has to be a 100-card one: the whole point of the clean-draft test is
+    that a valid list is not revised, and the verifier is right to complain
+    about the 95-card deck that also lives in this database.
+    """
+    row = conn.execute(
+        """SELECT dc.deck_id FROM deck_card dc
+           WHERE EXISTS(SELECT 1 FROM deck_card x WHERE x.deck_id=dc.deck_id
+                        AND x.zone='commander')
+           GROUP BY dc.deck_id HAVING SUM(dc.quantity) = 100
+           ORDER BY dc.deck_id LIMIT 1""").fetchone()
+    if not row:
+        import pytest as _p
+        _p.skip("no 100-card commander deck in the fixture database")
+    did = row[0]
+    n = conn.execute("SELECT SUM(quantity) FROM deck_card WHERE deck_id=?",
+                     (did,)).fetchone()[0]
+    cmdr = conn.execute(
+        """SELECT c.name FROM deck_card dc JOIN card c USING(oracle_id)
+           WHERE dc.deck_id=? AND dc.zone='commander'""", (did,)).fetchone()[0]
+    return _decklist_of(conn, did), n, cmdr
+
+
+def test_build_lands_a_verified_deck_audited_and_marked_llm():
+    conn = db.connect()
+    good, count, cmdr = _fixture_deck(conn)
+    fake = ScriptedProvider(good)
+    events = list(advisor.build_deck(
+        conn, {"commander": cmdr, "format": "commander"}, provider=fake))
+
+    stages = [e["stage"] for e in events]
+    assert stages == ["drafting", "verifying", "landing", "done"], stages
+    done = events[-1]
+    deck_id = done["deck_id"]
+    try:
+        assert done["cards"] == count and not done["unresolved"]
+        row = conn.execute("SELECT source, name FROM deck WHERE id=?",
+                           (deck_id,)).fetchone()
+        assert row["source"] == "llm"
+        # named after the commander, the way the paste import names decks
+        assert row["name"] == done["commander"].split(",")[0]
+        # the audit ran on landing -- the findings ARE the quality report
+        assert conn.execute("SELECT COUNT(*) FROM finding WHERE deck_id=?",
+                            (deck_id,)).fetchone()[0] > 0
+        # one call: a clean draft is not revised
+        assert len(fake.calls) == 1
+    finally:
+        _cleanup(conn, deck_id)
+
+
+def test_build_revises_once_when_the_engine_finds_problems():
+    conn = db.connect()
+    good, count, cmdr = _fixture_deck(conn)
+    # A card that does not exist, in place of three that do.
+    lines = good.splitlines()
+    bad = "\n".join(lines[:-3] + ["1 Sword of Feast and Nonsense"])
+    fake = ScriptedProvider(bad, good)
+    events = list(advisor.build_deck(
+        conn, {"commander": cmdr, "format": "commander"}, provider=fake))
+
+    stages = [e["stage"] for e in events]
+    assert stages == ["drafting", "verifying", "revising", "landing", "done"]
+    problems = events[2]["problems"]
+    assert any("Sword of Feast and Nonsense" in p for p in problems)
+    deck_id = events[-1]["deck_id"]
+    try:
+        # exactly one revision, and the problems were handed back to the model
+        assert len(fake.calls) == 2
+        followup = fake.calls[1][1]
+        assert [m["role"] for m in followup] == ["user", "assistant", "user"]
+        assert "Sword of Feast and Nonsense" in followup[-1]["content"]
+        # the second draft landed clean
+        assert events[-1]["cards"] == count and not events[-1]["unresolved"]
+    finally:
+        _cleanup(conn, deck_id)
+
+
+def test_build_writes_nothing_until_landing():
+    """A build that never reaches the landing stage leaves no deck behind."""
+    conn = db.connect()
+    before = conn.execute("SELECT COUNT(*) FROM deck").fetchone()[0]
+    gen = advisor.build_deck(conn, {"commander": "Killian, Decisive Mentor"},
+                             provider=ScriptedProvider("1 Nothing Real"))
+    assert next(gen) == {"stage": "drafting"}
+    assert next(gen)["stage"] == "verifying"
+    assert conn.execute("SELECT COUNT(*) FROM deck").fetchone()[0] == before
+    gen.close()
+    assert conn.execute("SELECT COUNT(*) FROM deck").fetchone()[0] == before
+
+
+def test_build_refuses_an_empty_brief_and_an_unknown_format():
+    conn = db.connect()
+    for spec in ({}, {"commander": "  "},
+                 {"commander": "Killian, Decisive Mentor", "format": "pinochle"}):
+        with pytest.raises(ValueError):
+            next(advisor.build_deck(conn, spec, provider=ScriptedProvider("x")))
+
+
+def test_shortlists_reserve_slots_for_cards_you_do_not_own():
+    """A deep collection must not crowd out everything new.
+
+    This is a regression test for a MEASURED defect: sorting owned to the top
+    under a 15-card cap returned `protection` as 15 owned and zero new, so a
+    build was shown nothing it did not already have.
+    """
+    conn = db.connect()
+    text = advisor._shortlists(conn, "RW", "commander", 200, prefer_owned=True)
+    lines = [l for l in text.splitlines() if ":" in l and not l.startswith("\n")]
+    roles = {l.split(":", 1)[0]: l.split(": ", 1)[1].split("; ")
+             for l in lines if l.split(":", 1)[0] in
+             __import__("decksmith.budgets", fromlist=["TARGETS"]).TARGETS}
+    assert roles, text
+    for role, items in roles.items():
+        owned = [i for i in items if "*owned*" in i]
+        assert len(owned) <= advisor.OWNED_SLOTS, f"{role} crowded: {len(owned)} owned"
+        # and the slate is still full -- a shallow pool backfills from the other
+        assert len(items) == advisor.SHORTLIST_PER_ROLE, f"{role} short: {items}"
+
+
+def test_verify_reads_the_format_table_not_a_hardcoded_shape():
+    """Commander and the 60-card formats are checked by different rules, and
+    both come from formats.py rather than from a branch in the verifier."""
+    conn = db.connect()
+    names = [r[0] for r in conn.execute(
+        """SELECT c.name FROM card c JOIN legality l USING(oracle_id)
+           WHERE l.format='modern' AND l.status='legal'
+             AND c.type_line NOT LIKE '%Land%' AND c.name NOT LIKE '%//%'
+           ORDER BY c.name LIMIT 15""")]
+    four_ofs = "\n".join(["Deck"] + [f"4 {n}" for n in names])   # 60 cards
+
+    modern = advisor.verify_draft(conn, {"format": "modern"}, four_ofs)
+    assert modern["size"] == 60
+    # legal playsets at the right size: the sideboard is the only complaint
+    assert not any("copy limit" in p for p in modern["problems"])
+    assert not any("requires" in p for p in modern["problems"]), modern["problems"]
+    assert any("sideboard" in p.lower() for p in modern["problems"])
+
+    # The same 60 cards are three different problems under Commander's rules.
+    cmdr = advisor.verify_draft(conn, {"format": "commander"}, four_ofs)
+    assert any("singleton" in p.lower() for p in cmdr["problems"]), cmdr["problems"]
+    assert any("requires exactly 100" in p for p in cmdr["problems"])
+    assert any("No commander" in p for p in cmdr["problems"])
+
+
+def test_verify_catches_a_card_outside_the_commanders_identity():
+    conn = db.connect()
+    text = ("Commander\n1 Killian, Decisive Mentor\n"    # WB
+            "Deck\n1 Llanowar Elves\n1 Sol Ring\n")      # G, and colourless
+    out = advisor.verify_draft(conn, {"format": "commander"}, text)
+    off = [p for p in out["problems"] if "colour identity" in p]
+    assert off and "Llanowar Elves" in off[0] and "Sol Ring" not in off[0]
+
+
 def test_availability_follows_the_key(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("DECKSMITH_PROVIDERS", raising=False)
+    monkeypatch.delenv("DECKSMITH_PROVIDER", raising=False)
     assert advisor.available() is False
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     assert advisor.available() is True
+
+
+# --------------------------------------------------------------- providers
+
+def _clear_providers(monkeypatch):
+    for name, (key, _) in advisor.OPENAI_COMPAT.items():
+        monkeypatch.delenv(key, raising=False)
+        monkeypatch.delenv(f"DECKSMITH_MODEL_{name.upper()}", raising=False)
+    for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_BASE_URL",
+                "DECKSMITH_PROVIDERS", "DECKSMITH_PROVIDER", "DECKSMITH_CHAT_MODEL"):
+        monkeypatch.delenv(var, raising=False)
+
+
+def test_the_chain_defaults_to_anthropic_and_reads_the_environment(monkeypatch):
+    _clear_providers(monkeypatch)
+    assert advisor.chain() == ["anthropic"]
+    monkeypatch.setenv("DECKSMITH_PROVIDER", "groq")
+    assert advisor.chain() == ["groq"]
+    # a chain wins over the singular, is lower-cased, and de-duplicates
+    monkeypatch.setenv("DECKSMITH_PROVIDERS", "Anthropic, openrouter ,anthropic")
+    assert advisor.chain() == ["anthropic", "openrouter"]
+
+
+def test_availability_and_the_factory_follow_the_whole_chain(monkeypatch):
+    _clear_providers(monkeypatch)
+    monkeypatch.setenv("DECKSMITH_PROVIDERS", "anthropic,groq")
+    assert advisor.available() is False          # neither key present
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-test")
+    assert advisor.available() is True           # the second one is enough
+    with pytest.raises(ValueError):              # ... but it needs a model named
+        advisor.default_provider()
+
+    monkeypatch.setenv("DECKSMITH_MODEL_GROQ", "llama-3.3-70b")
+    only = advisor.default_provider()            # anthropic unconfigured: skipped
+    assert isinstance(only, advisor.OpenAICompatProvider) and only.name == "groq"
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    both = advisor.default_provider()
+    assert isinstance(both, advisor.FallbackProvider)
+    assert [type(p).__name__ for p in both.providers] == \
+        ["AnthropicProvider", "OpenAICompatProvider"]
+
+
+def test_openai_translation_flattens_system_and_drops_cache_control(monkeypatch):
+    """The two things the dialect cannot carry, asserted rather than assumed."""
+    _clear_providers(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-x")
+    monkeypatch.setenv("DECKSMITH_MODEL_OPENAI", "gpt-4o")
+    p = advisor.OpenAICompatProvider("openai")
+    body = p.payload(
+        [{"type": "text", "text": "PREAMBLE", "cache_control": {"type": "ephemeral"}},
+         {"type": "text", "text": "DECK CONTEXT", "cache_control": {"type": "ephemeral"}}],
+        [{"role": "user", "content": "hi"}], 512)
+
+    assert body["model"] == "gpt-4o" and body["stream"] is True
+    assert body["messages"][0] == {"role": "system",
+                                   "content": "PREAMBLE\n\nDECK CONTEXT"}
+    assert body["messages"][1] == {"role": "user", "content": "hi"}
+    assert "cache_control" not in json.dumps(body)
+
+
+def test_a_local_endpoint_needs_no_key(monkeypatch):
+    _clear_providers(monkeypatch)
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("DECKSMITH_MODEL_OPENAI", "qwen3")
+    assert advisor.configured("openai") is True
+    assert advisor.OpenAICompatProvider("openai").base == "http://localhost:11434/v1"
+
+
+class Boom:
+    """Fails before the first token, or after it, on demand."""
+
+    def __init__(self, after: int = 0):
+        self.after = after
+
+    def stream(self, system, messages, max_tokens):
+        for i in range(self.after):
+            yield f"chunk{i} "
+        raise RuntimeError("provider died")
+
+
+def test_fallback_advances_before_the_first_token():
+    fb = advisor.FallbackProvider([Boom(), Boom(), FakeProvider()])
+    assert "".join(fb.stream([], [], 10)) == "grounded answer"
+
+
+def test_fallback_refuses_to_splice_two_answers_together():
+    """Once text has reached the reader, a silent restart would join two
+    different answers mid-sentence. The error propagates instead."""
+    fb = advisor.FallbackProvider([Boom(after=2), FakeProvider()])
+    out, err = [], None
+    try:
+        for chunk in fb.stream([], [], 10):
+            out.append(chunk)
+    except RuntimeError as e:
+        err = e
+    assert err is not None and out == ["chunk0 ", "chunk1 "]
+
+
+def test_fallback_raises_the_last_error_when_every_provider_fails():
+    fb = advisor.FallbackProvider([Boom(), Boom()])
+    with pytest.raises(RuntimeError):
+        list(fb.stream([], [], 10))
