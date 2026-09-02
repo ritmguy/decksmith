@@ -13,8 +13,18 @@ from decksmith import budgets, db
 
 
 def _dist(conn):
-    emp = budgets.empirical_baselines(conn)
-    assert emp, "no precon clears the coverage gate"
+    """The distribution the bands are ACTUALLY derived from.
+
+    This read the precons unconditionally, which silently became the wrong
+    population when the Commander bands moved to the 812-deck player sample:
+    every property here compares a band against its own population, so reading
+    a different one turns "does this band describe its population" into a
+    question about two unrelated things.
+    """
+    emp = budgets.empirical_baselines(conn, budgets.ROLE_SOURCE)
+    if not emp or emp["n"] < budgets.MIN_N:
+        emp = budgets.empirical_baselines(conn)
+    assert emp, "no deck in either population clears the coverage gate"
     return emp
 
 
@@ -64,12 +74,17 @@ def test_band_brackets_the_median():
         assert lo <= emp["median"][role] <= hi, role
 
 
-def test_bands_are_labelled_as_precon_percentiles_not_as_a_target():
-    """The source string is load-bearing: `audit` prints it, and the whole
-    point is that this is where precons sit, not what a good deck needs."""
+def test_bands_are_labelled_as_percentiles_of_a_named_population():
+    """The source string is load-bearing: `audit` prints it verbatim, and the
+    whole point is that this is where some population SITS, not what a good
+    deck needs. It must name which one -- the bands moved from 190 precons to
+    812 player decks, and a claim that still said "precon" would be a lie of
+    exactly the kind this file exists to catch."""
     conn = db.connect()
     for role, (lo, hi, src) in budgets.effective_targets(conn).items():
-        assert "precon" in src and "p20-p80" in src, (role, src)
+        assert "p20-p80" in src, (role, src)
+        assert ("player decks" in src) or ("precon" in src), (role, src)
+        assert "n=" in src, (role, src)
 
 
 def test_low_median_roles_get_a_band_wider_than_the_old_fixed_fraction():

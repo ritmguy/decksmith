@@ -16,6 +16,7 @@ not absence of the role.
 """
 from __future__ import annotations
 
+from . import formats
 from .annotate import active_version
 
 import sqlite3
@@ -104,7 +105,7 @@ def empirical_baselines(conn: sqlite3.Connection,
     for did in usable:
         for role in TARGETS:
             per_role.setdefault(role, []).append(tally[did].get(role, 0))
-    out = {"n": len(usable), "of": len(ids),
+    out = {"n": len(usable), "of": len(ids), "source": source,
            "median": {r: st.median(v) for r, v in per_role.items()},
             "mean": {r: round(st.mean(v), 1) for r, v in per_role.items()},
             "range": {r: (min(v), max(v)) for r, v in per_role.items()},
@@ -115,23 +116,206 @@ def empirical_baselines(conn: sqlite3.Connection,
     return out
 
 
-def coverage(conn: sqlite3.Connection, deck_id: int, src: str = "") -> tuple[int, int]:
+# ---------------------------------------------------------------- constructed
+#
+# Commander bands come from 190 precons and mean nothing in a 60-card format:
+# `ramp 2 (below 10-16)` at a format that runs no ramp on purpose. The
+# tournament field is the right population, but three things had to be
+# MEASURED before reading bands out of it (2026-09-02, 13,277 Modern / 5,726
+# Standard maindecks, annotation v18):
+#
+# 1. THE COVERAGE WORRY WAS AN ARTEFACT. The handoff put annotation coverage
+#    over metagame maindecks at 82% (Modern) / 87% (Standard) and called it the
+#    blocker. That figure counts DISTINCT CARDS INCLUDING LANDS, and the
+#    annotation pipeline never annotates a land -- 270 of Modern's ~1,490
+#    distinct cards are lands, which is the whole of the shortfall. Measured
+#    the way a role budget actually reads its numbers, as the annotated share
+#    of NONLAND MAINDECK COPIES, coverage is 99.9% / 98.8%, and 98.7% of Modern
+#    decks clear COVERAGE_GATE. The gate stays anyway -- it costs 1.3% of the
+#    population and is the difference between a measurement and an assumption.
+#
+# 2. A FORMAT-WIDE BAND IS USELESS, and that is the real obstacle. p20-p80 of
+#    `ramp` across Modern is 0-18: Eldrazi runs 17-22, Temur Aggro runs 0-0,
+#    and a band a third of the deck wide describes neither. Conditioning on the
+#    archetype the engine already assigns shrinks band width by 75-100%.
+#
+# 3. THE FIELD IS NETDECKED, so the precon rule overcorrects the other way.
+#    p20-p80 per archetype is DEGENERATE on 47% of role/archetype pairs -- a
+#    0-0 band that flags a single tutor as "above band". Widening to p10-p90
+#    and padding by one card in each direction leaves no zero-width band and
+#    contains 97.7% (Modern) / 98.3% (Standard) of the decks it came from.
+#    That is a much higher containment than the precons' 64-88% target, and it
+#    should be: against near-identical lists, a band has to be loose before
+#    falling outside it means anything. A deck that does fall out is out by a
+#    median of 1-2 cards and a p90 of 3.
+FIELD_BAND_LO, FIELD_BAND_HI = 0.10, 0.90
+
+# Padding, in cards, added to each edge. This is what stops a netdecked
+# archetype producing a band with no width at all.
+FIELD_BAND_PAD = 1
+
+# Below this an archetype's role distribution is anecdote, not a population.
+# n>=30 covers 80% of the field in both formats.
+MIN_FIELD_N = 30
+
+
+def field_baselines(conn: sqlite3.Connection, fmt: str,
+                    archetype: str) -> dict | None:
+    """Role distributions for one archetype of one constructed format.
+
+    Counted in COPIES, not distinct cards. The precon path counts distinct
+    oracle_ids because Commander is singleton and the two are the same number;
+    in a 60-card deck `4x Fatal Push` is four slots of removal and one distinct
+    card, and only the first of those is a role budget.
+
+    Maindeck only. A constructed sideboard is a different question with its own
+    page, and folding 15 cards of it into the maindeck's roles would compare a
+    75-card shape against a 60-card population.
+    """
+    ver = active_version(conn)
+    key = ("field", fmt, archetype, ver, conn.execute(
+        "SELECT COUNT(*) FROM card_predicate WHERE version=?", (ver,)).fetchone()[0])
+    if key in _BASELINE_CACHE:
+        return _BASELINE_CACHE[key]
+
+    # Only decks the matcher placed CONFIDENTLY. A colour fallback ("Azorius
+    # Unknown") is a similarity bucket, not an archetype, and pooling its role
+    # counts would rebuild the format-wide band that measurement 2 rejected.
+    ids = [r[0] for r in conn.execute("""
+        SELECT d.id FROM meta_deck d JOIN meta_event e ON e.id = d.event_id
+        WHERE e.format = ? AND d.archetype = ? AND d.archetype_kind = 'archetype'
+    """, (fmt, archetype))]
+    if len(ids) < MIN_FIELD_N:
+        return None
+    marks = ",".join("?" * len(ids))
+
+    # Coverage per deck, in copies, over nonland maindeck cards. An unresolved
+    # card name (oracle_id NULL) joins nothing and so counts as uncovered,
+    # which is correct: a card we cannot identify is a card we cannot judge.
+    cov = {r[0]: (r[1], r[2]) for r in conn.execute(f"""
+        SELECT m.deck_id, SUM(m.count),
+               SUM(CASE WHEN EXISTS(SELECT 1 FROM card_predicate p
+                                    WHERE p.oracle_id = m.oracle_id AND p.version = ?)
+                        THEN m.count ELSE 0 END)
+        FROM meta_deck_card m LEFT JOIN card c ON c.oracle_id = m.oracle_id
+        WHERE m.deck_id IN ({marks}) AND m.zone = 'main'
+          AND (c.type_line IS NULL OR c.type_line NOT LIKE '%Land%')
+        GROUP BY m.deck_id""", (ver, *ids))}
+    usable = [i for i in ids
+              if cov.get(i, (0, 0))[0] and cov[i][1] / cov[i][0] >= COVERAGE_GATE]
+    if len(usable) < MIN_FIELD_N:
+        return None
+
+    umarks = ",".join("?" * len(usable))
+    tally: dict[int, dict[str, int]] = {i: {} for i in usable}
+    for did, role, n in conn.execute(f"""
+            SELECT m.deck_id, p.predicate, SUM(m.count)
+            FROM meta_deck_card m
+            JOIN card c ON c.oracle_id = m.oracle_id
+            JOIN card_predicate p ON p.oracle_id = m.oracle_id
+            WHERE m.deck_id IN ({umarks}) AND m.zone = 'main'
+              AND c.type_line NOT LIKE '%Land%'
+              AND p.version = ? AND p.predicate != '_annotated'
+            GROUP BY m.deck_id, p.predicate""", (*usable, ver)):
+        tally[did][role] = n
+
+    dist = {role: sorted(tally[d].get(role, 0) for d in usable) for role in TARGETS}
+    out = {"n": len(usable), "of": len(ids), "format": fmt,
+           "archetype": archetype, "dist": dist}
+    _BASELINE_CACHE[key] = out
+    return out
+
+
+def field_targets(conn: sqlite3.Connection, fmt: str,
+                  archetype: str) -> dict[str, tuple[int, int, str]] | None:
+    """p10-p90 of the archetype's field, padded by a card each way."""
+    base = field_baselines(conn, fmt, archetype)
+    if not base:
+        return None
+    src = (f"{archetype} in the {formats.get(fmt).name} field, "
+           f"p{FIELD_BAND_LO*100:.0f}-p{FIELD_BAND_HI*100:.0f} "
+           f"±{FIELD_BAND_PAD}, n={base['n']}")
+    out = {}
+    for role, v in base["dist"].items():
+        lo = max(0, int(round(percentile(v, FIELD_BAND_LO))) - FIELD_BAND_PAD)
+        hi = int(round(percentile(v, FIELD_BAND_HI))) + FIELD_BAND_PAD
+        out[role] = (lo, hi, src)
+    return out
+
+
+def evaluate_field(conn: sqlite3.Connection, deck_id: int, fmt: str,
+                   archetype: str) -> dict | None:
+    """A constructed deck's maindeck roles against its archetype's field."""
+    targets = field_targets(conn, fmt, archetype)
+    if not targets:
+        return None
+    counts = role_counts(conn, deck_id, copies=True, zone="main")
+    seen, total = coverage(conn, deck_id, zone="main", copies=True)
+    rows = []
+    for role, (lo, hi, src) in targets.items():
+        n = counts.get(role, 0)
+        status = "ok" if lo <= n <= hi else ("low" if n < lo else "high")
+        rows.append({"role": role, "count": n, "low": lo, "high": hi,
+                     "status": status, "source": src})
+    return {"coverage": seen, "nonland": total, "usable": seen > 0,
+            "rows": rows, "counts": counts, "archetype": archetype,
+            "n": field_baselines(conn, fmt, archetype)["n"]}
+
+
+def coverage(conn: sqlite3.Connection, deck_id: int, src: str = "",
+             zone: str = "", copies: bool = False) -> tuple[int, int]:
     """(annotated, total) nonland cards -- how much of the deck we can judge.
 
     `src` selects the database: "" for the user's decks, "corpus." for precons.
+    `zone` restricts to one zone; "" means every zone, which is right for
+    Commander (there is no sideboard) and wrong for constructed, where the
+    maindeck is the thing being budgeted.
+
+    `copies` must MATCH the unit the role counts were taken in. The finding
+    prints coverage as the note above the band rows -- "12/12 annotated" beside
+    a `removal_spot 15` read off 4-ofs is not a small inconsistency, it is two
+    different units in one panel, and the reader has no way to tell.
     """
-    total = conn.execute(f"""SELECT COUNT(*) FROM {src}deck_card dc JOIN card c USING(oracle_id)
-        WHERE dc.deck_id=? AND c.type_line NOT LIKE '%Land%'""", (deck_id,)).fetchone()[0]
-    seen = conn.execute(f"""SELECT COUNT(DISTINCT dc.oracle_id) FROM {src}deck_card dc
+    z = " AND dc.zone=?" if zone else ""
+    za = (zone,) if zone else ()
+    tot_expr = "SUM(dc.quantity)" if copies else "COUNT(*)"
+    seen_expr = ("SUM(dc.quantity)" if copies else "COUNT(DISTINCT dc.oracle_id)")
+    total = conn.execute(f"""SELECT COALESCE({tot_expr}, 0) FROM {src}deck_card dc
         JOIN card c USING(oracle_id)
-        WHERE dc.deck_id=? AND c.type_line NOT LIKE '%Land%'
+        WHERE dc.deck_id=?{z} AND c.type_line NOT LIKE '%Land%'""",
+        (deck_id, *za)).fetchone()[0]
+    seen = conn.execute(f"""SELECT COALESCE({seen_expr}, 0) FROM {src}deck_card dc
+        JOIN card c USING(oracle_id)
+        WHERE dc.deck_id=?{z} AND c.type_line NOT LIKE '%Land%'
           AND EXISTS(SELECT 1 FROM card_predicate p
                      WHERE p.oracle_id=dc.oracle_id AND p.version=?)""",
-        (deck_id, active_version(conn))).fetchone()[0]
+        (deck_id, *za, active_version(conn))).fetchone()[0]
     return seen, total
 
 
-def role_counts(conn: sqlite3.Connection, deck_id: int, src: str = "") -> dict[str, int]:
+def role_counts(conn: sqlite3.Connection, deck_id: int, src: str = "",
+                copies: bool = False, zone: str = "") -> dict[str, int]:
+    """Role -> how much of the deck fills it.
+
+    `copies=False` counts DISTINCT CARDS, which is what the Commander path
+    wants and has always done: under singleton the two agree, and the deck's
+    basic lands would otherwise arrive as `11x Plains`. `copies=True` sums
+    quantity and is the only honest unit in constructed, where four copies of a
+    removal spell occupy four slots. It excludes lands for the same reason the
+    coverage query does -- the analysis universe is the nonland deck, and a
+    future annotation version that labelled a utility land would otherwise
+    swing a Commander count by eleven.
+    """
+    if copies:
+        z = " AND dc.zone=?" if zone else ""
+        za = (zone,) if zone else ()
+        return dict(conn.execute(f"""SELECT p.predicate, SUM(dc.quantity)
+            FROM {src}deck_card dc JOIN card c ON c.oracle_id=dc.oracle_id
+            JOIN card_predicate p ON p.oracle_id=dc.oracle_id
+            WHERE dc.deck_id=?{z} AND c.type_line NOT LIKE '%Land%'
+              AND p.version=? AND p.predicate!='_annotated'
+            GROUP BY p.predicate""",
+            (deck_id, *za, active_version(conn))).fetchall())
     return dict(conn.execute(f"""SELECT p.predicate, COUNT(DISTINCT dc.oracle_id)
         FROM {src}deck_card dc JOIN card_predicate p ON p.oracle_id=dc.oracle_id
         WHERE dc.deck_id=? AND p.version=? AND p.predicate!='_annotated'
@@ -169,15 +353,45 @@ def percentile(values: list[float], p: float) -> float:
     return v[f] + (v[c] - v[f]) * (k - f)
 
 
-def effective_targets(conn: sqlite3.Connection) -> dict[str, tuple[int, int, str]]:
-    """Empirical bands when enough complete decks exist, else the heuristics.
+# The Commander role population. Precons were the only one available, and they
+# are a designed product line: built to a price, deliberately light on salt and
+# tutors. MEASURED 2026-09-02 against 812 fully-annotated player decks, every
+# role band differs at at least one edge, and the bootstrap 95% intervals on
+# p20/p80 (2,000 resamples) put the precon edge outside the player interval:
+#
+#   role             precon      players     what the precon band was saying
+#   ramp             10-16       10-21       precons cap their ramp
+#   card_advantage   13-20       11-21       ...and their draw
+#   removal_spot     6-10        5-10        (upper edge agrees)
+#   removal_mass     3-6         1-5         precons run more wraths
+#   protection       1-6         1-8
+#   recursion        3-8         2-7
+#   tutor            0-1         0-4         THE one the audit already doubted
+#
+# `tutor` is why this mattered: the audit flagged a second tutor as "above
+# band" because precons avoid tutors, not because running three is a fault --
+# and its own comment said so before there was any data to check it against.
+#
+# The two selection effects DO NOT GO AWAY with more decks: this samples
+# Archidekt users who saved a deck that week, and only the finished fraction.
+# Anything printed from these bands has to say whose decks they are.
+ROLE_SOURCE = "archidekt"
 
-    These are DESCRIPTIVE: they say where a deck sits against 190 WotC precons,
-    which are bracket 2 by definition. They are not a specification for a good
-    deck, and `audit` words them that way deliberately -- `tutor` p20-p80 is
-    0-1 because precons avoid tutors, not because running three is a fault.
+
+def effective_targets(conn: sqlite3.Connection) -> dict[str, tuple[int, int, str]]:
+    """Empirical bands from the player population, falling back to the precons
+    and then to the heuristics.
+
+    These are DESCRIPTIVE: they say where a deck sits against decks people
+    actually built, and `audit` words them as a comparison rather than a
+    prescription for exactly that reason.
     """
-    emp = empirical_baselines(conn)
+    emp = empirical_baselines(conn, ROLE_SOURCE)
+    if not emp or emp["n"] < MIN_N:
+        # No player sample ingested (a fresh corpus). The precons are a worse
+        # population, not no population -- and saying nothing here would drop
+        # the role budget entirely rather than degrade it.
+        emp = empirical_baselines(conn)
     if not emp or emp["n"] < MIN_N:
         return TARGETS
     dist = emp.get("dist") or {}
@@ -187,9 +401,10 @@ def effective_targets(conn: sqlite3.Connection) -> dict[str, tuple[int, int, str
         if not v:                      # no distribution kept: fall back
             out[role] = TARGETS[role]
             continue
+        who = "player decks" if emp.get("source") == ROLE_SOURCE else "precon"
         out[role] = (max(0, int(round(percentile(v, BAND_LO)))),
                      int(round(percentile(v, BAND_HI))),
-                     f"precon p{BAND_LO*100:.0f}-p{BAND_HI*100:.0f}, n={emp['n']}")
+                     f"{who} p{BAND_LO*100:.0f}-p{BAND_HI*100:.0f}, n={emp['n']}")
     return out
 
 

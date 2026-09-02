@@ -205,18 +205,26 @@ def runs(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
     what makes run-over-run comparison free rather than a feature to build.
     """
     return [dict(r) for r in conn.execute(
-        """SELECT run_id, created_at, COUNT(*) n,
-                  SUM(severity='error') errors, SUM(severity='warn') warns
-           FROM finding WHERE deck_id=? GROUP BY run_id
-           ORDER BY created_at DESC""", (deck_id,))]
+        """SELECT r.run_id, r.created_at,
+                  COUNT(f.id) n,
+                  COALESCE(SUM(f.severity='error'), 0) errors,
+                  COALESCE(SUM(f.severity='warn'), 0) warns
+           FROM deck_run r LEFT JOIN finding f ON f.run_id = r.run_id
+           WHERE r.deck_id=? GROUP BY r.run_id, r.created_at
+           ORDER BY r.created_at DESC""", (deck_id,))]
 
 
 def for_run(conn: sqlite3.Connection, deck_id: int,
             run_id: str | None = None) -> list[dict]:
-    """Normalised findings for one run; the latest run when none is named."""
+    """Normalised findings for one run; the latest run when none is named.
+
+    "Latest" comes from deck_run, not from the newest finding row: a clean run
+    has no finding rows at all, and asking the finding table which run is
+    newest would answer with the last run that happened to find something.
+    """
     if run_id is None:
         row = conn.execute(
-            "SELECT run_id FROM finding WHERE deck_id=? ORDER BY created_at DESC LIMIT 1",
+            "SELECT run_id FROM deck_run WHERE deck_id=? ORDER BY created_at DESC LIMIT 1",
             (deck_id,)).fetchone()
         if not row:
             return []

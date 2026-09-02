@@ -29,6 +29,36 @@
       <dd>{Math.round(data.exact * 100)}%<span class="base">whole-card role sets</span></dd></div>
   </dl>
 
+  <!-- Nothing refreshes itself unless the cron service is running, and the
+       failure mode is silent: numbers keep rendering, they are just older than
+       they look. `printings` carries PRICES, so a stale row here is why an
+       upgrade costs what it says it costs. -->
+  {#if data.freshness?.length}
+    <section class="layer">
+      <div class="layerhead"><h2>Sources</h2><span class="line"></span>
+        <span class="n">when each last refreshed</span></div>
+      <div class="upblock">
+        {#each data.freshness as f (f.source)}
+          <div class="rolerow freshrow" class:stale={f.stale}>
+            <span class="rname">{f.source}</span>
+            <span class="rn">{f.rows ? f.rows.toLocaleString() : ''}</span>
+            <span class="fage">
+              {#if f.last}
+                {f.age_days < 1 ? 'today' : `${f.age_days}d ago`}
+              {:else}
+                never recorded
+              {/if}
+            </span>
+            <span class="flimit">{f.limit_days ? `want ≤ ${f.limit_days}d` : ''}</span>
+          </div>
+        {/each}
+      </div>
+      <p class="note">Refreshed by the <code>cron</code> service in the
+        container (America/New_York). “never recorded” means the source has not
+        run since it began logging — not that it has no data.</p>
+    </section>
+  {/if}
+
   <section class="layer">
     <div class="layerhead"><h2>Roles</h2><span class="line"></span>
       <span class="n">agreement with the hand pass</span></div>

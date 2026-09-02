@@ -12,6 +12,17 @@
   // Search-to-add, debounced like the htmx version was.
   let q = $state('')
   let results = $state<any[]>([])
+
+  // `Sideboard` and `Artifacts & Enchantments` both have to become a usable id.
+  const slug = (label: string) =>
+    label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+
+  // scrollIntoView rather than letting the anchor navigate: the router owns
+  // the URL, and a bare #hash would push a history entry that Back then has
+  // to unwind before it leaves the deck.
+  function jump(id: string) {
+    document.getElementById(`g-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
   let timer: ReturnType<typeof setTimeout>
   let busy = $state(false)
   function typed() {
@@ -64,11 +75,27 @@
   {/if}
 {/if}
 
+<!-- A jump index, and only where it earns its place. Measured: the Cards tab
+     is 2.6 screens at 1100px, where the groups sit side by side in columns and
+     everything is already in view -- but 5.5 screens at 390px, where they
+     stack. So it is mobile-only, and it doubles as the group summary the
+     stacked layout otherwise makes you scroll to assemble. Hidden below three
+     groups, where scrolling past two headings is not a navigation problem. -->
+{#if bundle.groups.length >= 3}
+  <nav class="groupjump" aria-label="Jump to a card group">
+    {#each bundle.groups as g (g.label)}
+      <a href="#g-{slug(g.label)}"
+         onclick={e => { e.preventDefault(); jump(slug(g.label)) }}
+        >{g.label}<span class="n">{g.n}</span></a>
+    {/each}
+  </nav>
+{/if}
+
 <div class:busy>
   <Curve curve={bundle.curve} />
   <div class="cardcols">
     {#each bundle.groups as g (g.label)}
-      <div class="cardgroup">
+      <div class="cardgroup" id="g-{slug(g.label)}">
         <div class="ghead"><h3>{g.label}</h3><span class="n">{g.n}</span></div>
         <ul class="cards">
           {#each g.cards as c (c.oracle_id + c.zone)}

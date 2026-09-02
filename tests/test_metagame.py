@@ -1,6 +1,8 @@
 """Metagame ingest. The name-resolution cases are the ones that actually broke."""
 import sys
 from pathlib import Path
+
+import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db, metagame
 
@@ -97,3 +99,123 @@ def test_trend_on_a_format_with_no_events_is_empty():
     conn = db.connect()
     assert metagame.trend(conn, "pauper") == {
         "format": "pauper", "months": [], "rows": []}
+
+
+def test_field_baselines_do_not_bind_one_parameter_per_deck():
+    """The query used to pull every deck id into Python and bind them back as
+    `IN (?,?,...)` -- 13,277 placeholders, twice. SQLite's parameter ceiling is
+    32,766, so this was not a slow path that would get slower: at ~2.5x the
+    current Modern field it stops working, and the failure arrives as a hard
+    error on a page that used to load.
+
+    Pinning the parameter count rather than the runtime, because the runtime
+    never was the problem -- the rewrite measured the same 1.3s, dominated by
+    the grouped scan. What changed is that it no longer scales with n.
+    """
+    from decksmith import audit as A, db as _db
+
+    class Counting:
+        """Records the widest parameter list any query binds."""
+        def __init__(self, conn):
+            self._conn, self.widest = conn, 0
+
+        def execute(self, sql, params=()):
+            self.widest = max(self.widest, len(params))
+            return self._conn.execute(sql, params)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+    A._BASELINE_CACHE.clear()
+    spy = Counting(_db.connect())
+    base = A.baselines(spy, "modern")
+    A._BASELINE_CACHE.clear()
+    if not base["n"]:
+        pytest.skip("no ingested Modern field")
+    assert base["n"] > 1000, "expected the real field, not a stub"
+    assert spy.widest <= 8, (
+        f"a query bound {spy.widest} parameters; it is scaling with the "
+        f"population again")
+
+
+# ------------------------------------------- MTGO's own names for UB cards
+
+def test_mtgo_printed_names_resolve_to_the_real_card():
+    """MTGO has no Universes Beyond licence, so those cards ship there in
+    digital-only sets under in-universe names: `om1` ("Through the Omenpaths")
+    prints Marvel's Spider-Man cards, and its `Detect Intrusion` IS the card
+    Scryfall names `Spider-Sense` -- same oracle_id, different printed name.
+
+    Decklists come from MTGO, so they carry those names. Indexing only oracle
+    names left 34 distinct cards and 4,360 maindeck slots unresolvable, one of
+    them played in 753 decks.
+    """
+    conn = db.connect()
+    idx = metagame._name_index(conn)
+    row = conn.execute(
+        """SELECT p.printed_name, c.name FROM printing p JOIN card c USING(oracle_id)
+           WHERE p.printed_name IS NOT NULL AND p.lang='en'
+             AND p.set_code='om1' AND p.printed_name NOT LIKE '% // %' LIMIT 1""").fetchone()
+    if not row:
+        pytest.skip("no om1 aliases in this corpus")
+    printed, real = row
+    oid = metagame._resolve(idx, printed)
+    assert oid, f"{printed!r} did not resolve"
+    assert conn.execute("SELECT name FROM card WHERE oracle_id=?",
+                        (oid,)).fetchone()[0] == real
+
+
+def test_a_double_faced_printed_name_resolves_by_its_front_face():
+    """Scryfall puts `printed_name` on each FACE of a DFC, not at the top
+    level, and MTGO writes the front face alone. Three cards stayed unresolved
+    after the first fix for exactly this reason."""
+    conn = db.connect()
+    idx = metagame._name_index(conn)
+    row = conn.execute(
+        """SELECT printed_name FROM printing WHERE printed_name LIKE '% // %'
+           AND lang='en' AND set_code='om1' LIMIT 1""").fetchone()
+    if not row:
+        pytest.skip("no double-faced om1 aliases in this corpus")
+    front = row[0].split(" // ")[0]
+    assert metagame._resolve(idx, front), f"front face {front!r} did not resolve"
+
+
+def test_foreign_printed_names_are_not_indexed():
+    """2,358 of the 2,626 printed names in the corpus are Spanish, Japanese,
+    French or Italian printings of ordinary cards. Indexing those would map
+    foreign names onto English decklists and INVENT matches -- fixing one
+    resolution bug by building a worse one. English only, and this is the test
+    that says so."""
+    conn = db.connect()
+    idx = metagame._name_index(conn)
+    foreign = conn.execute(
+        """SELECT p.printed_name FROM printing p
+           WHERE p.printed_name IS NOT NULL AND p.lang != 'en'
+             AND LOWER(p.printed_name) NOT IN (SELECT LOWER(name) FROM card)
+           LIMIT 25""").fetchall()
+    if not foreign:
+        pytest.skip("no foreign printed names in this corpus")
+    leaked = [f[0] for f in foreign if f[0].lower() in idx]
+    assert not leaked, f"foreign names reached the index: {leaked[:5]}"
+
+
+def test_a_real_card_name_still_beats_every_alias():
+    """The trap this index was already built around: "Island" once resolved to
+    a reversible art card named "Island // Island". A printed-name alias must
+    not reintroduce it from the other direction."""
+    conn = db.connect()
+    idx = metagame._name_index(conn)
+    for name in ("Island", "Forest", "Lightning Bolt", "Anger"):
+        oid = metagame._resolve(idx, name)
+        if oid is None:
+            continue
+        assert conn.execute("SELECT name FROM card WHERE oracle_id=?",
+                            (oid,)).fetchone()[0] == name
+
+
+def test_reresolve_is_idempotent_and_leaves_nothing_it_can_fix():
+    conn = db.connect()
+    first = metagame.reresolve(conn)
+    second = metagame.reresolve(conn)
+    assert second["names_fixed"] == 0, "a second pass still found work to do"
+    assert second["slots_left"] == first["slots_left"]

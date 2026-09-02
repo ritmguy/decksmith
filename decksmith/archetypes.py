@@ -137,6 +137,135 @@ def colour_name(colors: set[str]) -> str:
     return GUILD.get(key, key or "Colorless")
 
 
+def definitions(conn: sqlite3.Connection, fmt: str) -> tuple[list, list]:
+    """(specific, fallback) definitions for a format, each `(name, inc, defn)`."""
+    rows = conn.execute(
+        "SELECT name, kind, include_color, definition FROM archetype WHERE format=?",
+        (fmt,)).fetchall()
+    return ([(r["name"], r["include_color"], json.loads(r["definition"]))
+             for r in rows if r["kind"] == "archetype"],
+            [(r["name"], r["include_color"], json.loads(r["definition"]))
+             for r in rows if r["kind"] == "fallback"])
+
+
+def assign(specific: list, fallbacks: list, main: set[str], side: set[str],
+           colors: set[str]) -> tuple[str, str]:
+    """One deck's (archetype, kind). Specific first, then colour fallbacks.
+
+    Extracted so a USER's deck is classified by exactly the code that labelled
+    the 19,003 ingested ones. Role bands are read out of the field per
+    archetype, so a user deck landing in a different bucket than an identical
+    tournament deck would compare it against the wrong population -- the
+    quietest possible way to be wrong.
+    """
+    for nm, inc, d in specific:
+        if matches(d, main, side):
+            return (f"{colour_name(colors)} {nm}" if inc else nm), "archetype"
+    if fallbacks:
+        best = max(fallbacks, key=lambda f: fallback_score(f[2], main, side))
+        if fallback_score(best[2], main, side) >= 2:
+            nm, inc = best[0], best[1]
+            return (f"{colour_name(colors)} {nm}" if inc else nm), "fallback"
+    return f"{colour_name(colors)} Unknown", "unmatched"
+
+
+def _aliases(name: str) -> set[str]:
+    """Every spelling of a card name a definition might use, lowercased.
+
+    The field path compares definitions against `meta_deck_card.card_name` --
+    raw MTGO/melee spellings, the same family the definitions are written in.
+    A user's deck has corpus names instead, and the two disagree on exactly the
+    cases sideboard._name_key exists for: the corpus writes `Wear // Tear`
+    where a definition writes `Wear/Tear`, and a decklist names a DFC by its
+    front face alone. Expanding the DECK side to every spelling keeps this
+    contained to the user path -- folding the definitions instead would change
+    how 19,003 already-classified decks match.
+    """
+    n = name.strip().lower()
+    out = {n}
+    if "//" in n:
+        parts = [p.strip() for p in n.split("//")]
+        out.add("/".join(parts))
+        out.add("//".join(parts))
+        out.add(parts[0])          # decklists name a DFC by its front face
+    return out
+
+
+def candidates(conn: sqlite3.Connection, fmt: str,
+               min_decks: int = 0) -> list[dict]:
+    """Archetypes a person could pick from, most-played first.
+
+    Only the ones the matcher placed CONFIDENTLY in the field: a colour
+    fallback is a similarity bucket, and offering "Azorius Unknown" as a choice
+    would let someone opt in to a population that is not an archetype.
+    """
+    return [{"archetype": r[0], "decks": r[1]} for r in conn.execute("""
+        SELECT d.archetype, COUNT(*) n FROM meta_deck d
+        JOIN meta_event e ON e.id = d.event_id
+        WHERE e.format = ? AND d.archetype_kind = 'archetype'
+          AND d.archetype IS NOT NULL
+        GROUP BY d.archetype HAVING n >= ? ORDER BY n DESC""",
+        (fmt, min_decks))]
+
+
+def declared(conn: sqlite3.Connection, deck_id: int) -> str | None:
+    row = conn.execute("SELECT archetype FROM deck WHERE id=?", (deck_id,)).fetchone()
+    return (row[0] or None) if row else None
+
+
+def declare(conn: sqlite3.Connection, deck_id: int, archetype: str | None,
+            fmt: str) -> dict:
+    """Record what a PERSON says this deck is, or clear it back to the guess.
+
+    Validated against the field rather than accepted as free text. The whole
+    point of the override is to read a band out of a real population, and a
+    name with no decks behind it would silently produce no band at all -- the
+    same dead end it was set to escape, one step further from the cause.
+    """
+    if archetype:
+        known = {c["archetype"] for c in candidates(conn, fmt)}
+        if archetype not in known:
+            raise ValueError(f"no {fmt} archetype named {archetype!r} in the field")
+    conn.execute("UPDATE deck SET archetype=? WHERE id=?", (archetype, deck_id))
+    conn.commit()
+    return classify_deck(conn, deck_id, fmt)
+
+
+def classify_deck(conn: sqlite3.Connection, deck_id: int,
+                  fmt: str = "modern") -> dict:
+    """What archetype one of the USER's decks is, and how confidently.
+
+    `kind` is the whole point of the return: "declared" (a person said so),
+    "archetype" (the matcher is sure), "fallback" (a colour bucket, which is
+    not an archetype), "unmatched", or "unavailable" (no definitions ingested
+    for this format at all). Only the first two are safe to read a role band
+    from, and the last three want different things said to the reader.
+
+    `deck` and `deck_card` exist on both sides of the attach, so this reads
+    main.deck -- the user's -- deliberately and without a prefix.
+    """
+    said = declared(conn, deck_id)
+    if said:
+        return {"archetype": said, "kind": "declared"}
+    specific, fallbacks = definitions(conn, fmt)
+    if not specific and not fallbacks:
+        return {"archetype": None, "kind": "unavailable"}
+    main: set[str] = set()
+    side: set[str] = set()
+    colors: set[str] = set()
+    for name, zone, ci in conn.execute("""
+            SELECT c.name, dc.zone, c.color_identity
+            FROM deck_card dc JOIN card c ON c.oracle_id = dc.oracle_id
+            WHERE dc.deck_id = ?""", (deck_id,)):
+        if zone == "maybe":
+            continue
+        (side if zone == "side" else main).update(_aliases(name))
+        if ci:
+            colors |= set(json.loads(ci))
+    hit, kind = assign(specific, fallbacks, main, side, colors)
+    return {"archetype": hit, "kind": kind}
+
+
 def classify_all(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
     """Assign every ingested deck of `fmt` an archetype.
 
@@ -144,13 +273,7 @@ def classify_all(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
     recorded separately: a rising fallback/unmatched share is the signal that
     the definitions have gone stale relative to the format.
     """
-    rows = conn.execute(
-        "SELECT name, kind, include_color, definition FROM archetype WHERE format=?",
-        (fmt,)).fetchall()
-    specific = [(r["name"], r["include_color"], json.loads(r["definition"]))
-                for r in rows if r["kind"] == "archetype"]
-    fallbacks = [(r["name"], r["include_color"], json.loads(r["definition"]))
-                 for r in rows if r["kind"] == "fallback"]
+    specific, fallbacks = definitions(conn, fmt)
 
     decks = conn.execute("""SELECT d.id FROM meta_deck d
         JOIN meta_event e ON e.id=d.event_id WHERE e.format=?""", (fmt,)).fetchall()
@@ -165,18 +288,7 @@ def classify_all(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
             (main if zone == "main" else side).add(name.lower())
             if ci:
                 colors |= set(json.loads(ci))
-        hit = kind = None
-        for nm, inc, d in specific:
-            if matches(d, main, side):
-                hit, kind = (f"{colour_name(colors)} {nm}" if inc else nm), "archetype"
-                break
-        if not hit and fallbacks:
-            best = max(fallbacks, key=lambda f: fallback_score(f[2], main, side))
-            if fallback_score(best[2], main, side) >= 2:
-                nm, inc = best[0], best[1]
-                hit, kind = (f"{colour_name(colors)} {nm}" if inc else nm), "fallback"
-        if not hit:
-            hit, kind = f"{colour_name(colors)} Unknown", "unmatched"
+        hit, kind = assign(specific, fallbacks, main, side, colors)
         stats[kind] += 1
         updates.append((hit, kind, did))
     conn.executemany("UPDATE meta_deck SET archetype=?, archetype_kind=? WHERE id=?",

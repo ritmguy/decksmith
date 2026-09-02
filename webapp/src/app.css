@@ -183,6 +183,65 @@ a{color:inherit}
 .identity-rule{height:2px;border-radius:2px;margin:var(--s3) 0 0;
   background:linear-gradient(90deg,var(--accent),var(--accent-2))}
 
+/* ---------------------------------------------------- source freshness */
+/* Reuses `.rolerow`, which is a 4-column GRID -- so this widens the columns
+   rather than switching to flex. Setting `display:flex` here silently lost to
+   `.rolerow` (same specificity, defined later) and the row kept its grid, at
+   which point a `min-width` on the last span overflowed the 4rem track by 5px
+   and put a horizontal scrollbar on the page. Work with the grid. */
+.rolerow.freshrow{grid-template-columns:11rem 6rem 1fr auto}
+.freshrow .fage{font:400 12px/1.4 "IBM Plex Mono",monospace;color:var(--ink-2);
+  text-align:right}
+.freshrow .flimit{font:400 11px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3);
+  text-align:right;white-space:nowrap}
+.freshrow.stale .fage{color:var(--warn);font-weight:600}
+.freshrow.stale .rname{color:var(--ink)}
+@media(max-width:40rem){.rolerow.freshrow{grid-template-columns:1fr auto auto}
+  .freshrow .rn{display:none}}
+
+/* ------------------------------------------------------- renaming a deck */
+/* The input inherits `.title` so the name does not jump size or face when it
+   becomes editable -- Cinzel has no lowercase and sets as small caps, so a
+   fallback font here would resize the whole heading mid-edit. */
+.titleedit{display:block;width:100%;max-width:100%;box-sizing:border-box;
+  background:var(--panel);color:var(--ink);border:1px solid var(--rule-2);
+  border-radius:var(--radius);padding:.1em .3em;margin:0 0 var(--s2)}
+.titleedit:focus{outline:2px solid var(--info);outline-offset:1px}
+.renamebtn{font:400 12px/1.5 "Alegreya Sans",sans-serif;background:none;
+  border:0;padding:0;margin-left:.6rem;color:var(--info);cursor:pointer;
+  text-decoration:underline;text-underline-offset:2px;vertical-align:middle;
+  letter-spacing:0;opacity:0;transition:opacity .12s}
+.title:hover .renamebtn,.renamebtn:focus{opacity:1}
+/* Hover cannot be the only way to find it. On touch there is no hover, so the
+   control would simply not exist. */
+@media (hover:none){.renamebtn{opacity:1}}
+
+/* ------------------------------------------ the archetype a deck is read against */
+/* Constructed only. It sits on the meta line rather than behind the failure
+   case, because a WRONG automatic match is the quiet problem -- the bands come
+   from a real population that is not this deck's, and nothing on the page
+   would have said so. */
+.arch{display:inline-flex;align-items:baseline;gap:.4rem}
+.arch .unmatched{color:var(--ink-3);font-style:italic}
+.arch .said{font:500 10px/1.4 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-3);border:1px solid var(--rule);
+  border-radius:var(--radius);padding:.05rem .3rem}
+.archbtn{font:400 12px/1.5 "Alegreya Sans",sans-serif;background:none;border:0;
+  padding:0;color:var(--info);cursor:pointer;text-decoration:underline;
+  text-underline-offset:2px}
+.archbtn:hover{color:var(--ink)}
+.archpick{border:1px solid var(--rule);border-radius:var(--radius);
+  background:var(--panel);padding:var(--s2) var(--s3);margin:0 0 var(--s3)}
+.archwhy{font:400 13px/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
+  margin:0 0 var(--s2);max-width:62ch}
+.archrow{display:flex;flex-wrap:wrap;gap:var(--s1);align-items:center}
+.archrow select{font:400 13px/1 "Alegreya Sans",sans-serif;padding:.5rem;
+  background:var(--panel);color:var(--ink);border:1px solid var(--rule-2);
+  border-radius:var(--radius);max-width:100%;flex:1 1 18rem}
+
+.empty .clean{font:600 1.05rem/1.4 "Alegreya Sans",sans-serif;color:var(--ink);
+  margin:0 0 .35rem}
+
 /* ----------------------------------------------------------- stat strip */
 /* The gap used to be 1px of container background showing through, which turns
    the unfilled cells of the last row into a grey void whenever the count does
@@ -389,6 +448,30 @@ table.trend td.delta{color:var(--ink-2)}
 .controls .summary{margin-left:auto;font:400 12px/1.4 "Alegreya Sans",sans-serif;
   color:var(--ink-2)}
 .controls .summary b{color:var(--ink);font-weight:600}
+/* `.brk` is defined for the deck tiles as `.tile .trow .brk`, so it does
+   nothing here without its own rule -- an inert span that looks like it works
+   is worse than no span at all. */
+.controls{row-gap:.55rem}
+.controls .brk{flex-basis:100%;height:0;margin:0}
+
+/* Mobile-only jump index for the Cards tab. At 1100px the groups are columns
+   and there is nothing to jump to; at 390px they stack to 5.5 screens. */
+.groupjump{display:none}
+@media (max-width:720px){
+  .groupjump{display:flex;flex-wrap:wrap;gap:.35rem;margin:0 0 var(--s2)}
+  .groupjump a{font:400 12px/1 "Alegreya Sans",sans-serif;color:var(--ink-2);
+    text-decoration:none;border:1px solid var(--rule);border-radius:var(--radius);
+    padding:.35rem .5rem;display:inline-flex;gap:.35rem;align-items:center;
+    background:var(--panel)}
+  .groupjump a:hover,.groupjump a:focus-visible{color:var(--ink);
+    border-color:var(--rule-2)}
+  .groupjump .n{color:var(--ink-3);font-family:"IBM Plex Mono",monospace;
+    font-size:11px}
+  /* The heading must not land under the sticky top chrome when jumped to. */
+  .cardgroup{scroll-margin-top:var(--s3)}
+}
+.controls .upsummary{margin-left:0;padding-top:.15rem}
+.blocknote{border-top:1px solid var(--rule);padding-top:.5rem;margin-top:.7rem}
 .upblock{border:1px solid var(--rule);border-radius:var(--radius);
   background:var(--panel);padding:.7rem .9rem .8rem;margin:0 0 var(--s1)}
 .colorpick{display:inline-flex;gap:.3rem}

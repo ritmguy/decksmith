@@ -217,7 +217,8 @@ redirect took before it writes anything.
 - [x] Karsten colored-source math -> MANA_UNCASTABLE / MANA_STRAINED
 - [x] Commander coherence (plan support, mentor reach) + shroud anti-synergy
 - [x] LLM role annotation pass (18 roles, batch + sync, cost-estimated)
-- [x] Role budgets over annotated roles
+- [x] Role budgets over annotated roles (Commander vs 190 precons; constructed
+      vs the tournament field, per archetype)
 - [x] Unified `decksmith` CLI, 21 tests, Dockerfile + compose
 - [x] Empirical role baselines from 10 fully-annotated precons
 - [x] Resumable cross-session annotation batching (`annotate next` / `load`)
@@ -256,6 +257,41 @@ deckbuilding wisdom turned out to be wrong:
 
 `budgets.effective_targets()` uses the empirical band once `MIN_N` complete
 decks exist, and falls back to the heuristics before that.
+
+## A constructed role band is meaningless until it is conditioned on archetype
+
+The same method applied to the tournament field gives `ramp` p20-p80 = **0-18**
+across 13,277 Modern maindecks -- a third of the deck, and it fits no deck at
+all: Eldrazi runs 17-22, Temur Aggro runs 0-0. Commander does not have this
+problem because 190 precons are all roughly one shape; a constructed format is
+several strategies sharing a card pool, and the population has to say which.
+Conditioning on archetype shrinks band width by 75-100%.
+
+Then the opposite failure appears, because the field is **netdecked**: decks of
+one archetype are near-copies, so the precon rule (p20-p80) yields a band with
+NO WIDTH on 47% of role/archetype pairs -- `tutor 0-0` flags a single tutor.
+
+| rule | mean containment | median width | zero-width bands |
+|---|---|---|---|
+| p20-p80 (the precon rule) | 87.6% | 1 | 47.2% |
+| p10-p90 | 94.2% | 2 | 37.2% |
+| **p10-p90 ±1 card** | **97.7%** | **3** | **0%** |
+
+`budgets.field_targets()` ships the third, n>=30. Containing 97.7% of its own
+population is far looser than the precons' 64-88%, and deliberately so: against
+near-identical lists, a band has to be loose before falling outside it means
+anything.
+
+Two units change with the format, and both were Commander-singleton
+assumptions. Roles are counted in **copies**, not distinct cards -- `4x Fatal
+Push` is four slots of removal and one card, and only the first is a budget --
+and **maindeck only**, because a sideboard is a different question with its own
+page.
+
+The annotation-coverage worry that held this up was an artefact of counting
+lands: coverage over metagame maindecks reads 82% as a share of distinct cards
+of all types, and **99.9%** as the share of nonland copies, which is what a
+role budget actually reads. The pipeline never annotates a land.
 
 ## Prescriptions must agree with each other
 

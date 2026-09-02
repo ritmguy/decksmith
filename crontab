@@ -1,0 +1,35 @@
+# decksmith scheduled refreshes. Run by the `cron` compose service via
+# supercronic, as uid 1000, in America/New_York.
+#
+# WHY supercronic AND NOT Debian cron: classic cron runs each job with a
+# STRIPPED environment, so DOPPLER_TOKEN, DECKSMITH_DB_DIR and everything
+# Doppler injected would be absent -- the job would run against the wrong
+# database with no API key and report success. It also wants to be root, while
+# every service here runs as 1000:1000 so the ./data bind mount stays owned by
+# the login user. supercronic inherits the parent environment, runs as any
+# user, and logs to stdout where `docker compose logs` can see it.
+#
+# Times are deliberately staggered: these all write the same SQLite corpus.
+#
+# PRICES are the reason `printings` runs daily. They come down with
+# default_cards and drive every dollar figure in the upgrade block.
+15 4 * * *   python -m decksmith ingest printings
+
+# Oracle text changes with errata and new sets; weekly is plenty.
+40 4 * * 0   python -m decksmith ingest oracle
+
+# Tournament data lands continuously. `meta ingest` with no date means the
+# current month, so this line does not rot when the month rolls over.
+# Classification follows the ingest because a new deck with no archetype is
+# invisible to every per-archetype band.
+10 5 * * *   python -m decksmith meta ingest modern
+25 5 * * *   python -m decksmith meta ingest standard
+40 5 * * *   python -m decksmith meta classify modern
+45 5 * * *   python -m decksmith meta classify standard
+
+# Combos come from Commander Spellbook and move slowly.
+0 6 * * 0    python -m decksmith ingest combos
+
+# Precons change only when WotC ships a product, and the ingest is 190
+# sequential requests, so this is monthly rather than weekly.
+0 7 1 * *    python -m decksmith ingest precons

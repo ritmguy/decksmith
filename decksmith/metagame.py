@@ -36,11 +36,24 @@ def _name_index(conn: sqlite3.Connection) -> dict[str, str]:
     joined form leaves every MDFC and split card unresolved -- which was
     3,718 of them in a single month of Modern.
 
-    Built in two passes on purpose. A single pass let a front-face ALIAS shadow
-    a real card: "Island" resolved to a reversible art card literally named
-    "Island // Island" (type line "Card // Card") instead of the basic land,
-    because whichever row the table yielded first won. Exact names must always
-    beat aliases.
+    Built in three passes on purpose. A single pass let a front-face ALIAS
+    shadow a real card: "Island" resolved to a reversible art card literally
+    named "Island // Island" (type line "Card // Card") instead of the basic
+    land, because whichever row the table yielded first won. Exact names must
+    always beat aliases.
+
+    Pass 3 is `printing.printed_name`, which is what MTGO calls a card when it
+    cannot use the name Scryfall stores. MTGO has no Universes Beyond licence,
+    so those cards ship in digital-only sets under in-universe names: `om1`
+    ("Through the Omenpaths") prints Marvel's Spider-Man cards, and its
+    `Detect Intrusion` is the card Scryfall names `Spider-Sense`. Tournament
+    decklists come FROM MTGO, so they use those names -- 34 distinct cards and
+    4,360 maindeck slots that resolved to nothing, one of them in 753 decks.
+
+    ENGLISH ONLY, and that is not a detail: 2,358 of the 2,626 printed names in
+    the corpus are Spanish, Japanese, French or Italian printings of ordinary
+    cards. Indexing those would map foreign names onto English decklists and
+    invent matches -- fixing one resolution bug by building a worse one.
     """
     rows = list(conn.execute(
         "SELECT name, oracle_id, type_line FROM card"))
@@ -59,7 +72,58 @@ def _name_index(conn: sqlite3.Connection) -> dict[str, str]:
         idx.setdefault(front, oid)
         idx.setdefault(back, oid)
         idx.setdefault(f"{front}/{back}", oid)     # some feeds use "Assault/Battery"
+    # pass 3: MTGO's own names. `setdefault` for the same reason as pass 2 --
+    # 29 of these are Secret Lair typographic stylings ("ANGER") that collapse
+    # onto a real card once lowercased, which is harmless because a printing
+    # carries its card's oracle_id, but exact names still go first on purpose.
+    for pname, oid in conn.execute(
+            """SELECT DISTINCT p.printed_name, p.oracle_id FROM printing p
+               WHERE p.printed_name IS NOT NULL AND p.lang = 'en'"""):
+        low = pname.lower()
+        idx.setdefault(low, oid)
+        # A double-faced card's printed name is joined the same way its real
+        # name is, and MTGO writes the front face alone -- so the alias needs
+        # the same splitting pass 2 gives real names, or every DFC in `om1`
+        # stays unresolved for the same reason every MDFC once did.
+        if " // " in low:
+            front, back = low.split(" // ", 1)
+            idx.setdefault(front, oid)
+            idx.setdefault(back, oid)
+            idx.setdefault(f"{front}/{back}", oid)
     return idx
+
+
+def reresolve(conn: sqlite3.Connection) -> dict:
+    """Fill in oracle_ids for rows whose name did not resolve when ingested.
+
+    Names are kept raw on purpose (`meta_deck_card.card_name`), so a row that
+    failed to resolve stays fixable forever. That matters because the index
+    gets BETTER over time and the data does not change: when `printed_name`
+    arrived it turned 4,360 dead slots into real cards without re-fetching a
+    single tournament.
+
+    Idempotent, and safe to run after every ingest -- which is where it is
+    called from, so the corpus heals itself rather than waiting for someone to
+    notice a number drifting.
+    """
+    idx = _name_index(conn)
+    rows = conn.execute(
+        "SELECT DISTINCT card_name FROM meta_deck_card WHERE oracle_id IS NULL"
+    ).fetchall()
+    fixed, still = [], []
+    for (name,) in rows:
+        oid = _resolve(idx, name)
+        (fixed if oid else still).append((name, oid))
+    if fixed:
+        conn.executemany(
+            "UPDATE meta_deck_card SET oracle_id=? WHERE card_name=? AND oracle_id IS NULL",
+            [(oid, name) for name, oid in fixed])
+        conn.commit()
+    slots = conn.execute(
+        "SELECT COALESCE(SUM(count), 0) FROM meta_deck_card WHERE oracle_id IS NULL"
+    ).fetchone()[0]
+    return {"names_fixed": len(fixed), "names_left": len(still),
+            "slots_left": slots, "left": [n for n, _ in still]}
 
 
 def _resolve(idx: dict[str, str], name: str) -> str | None:
@@ -206,9 +270,23 @@ def ingest_month(conn: sqlite3.Connection, year: int, month: int,
                   end="", flush=True)
         time.sleep(DELAY)
     conn.commit()
+    # Heal before reporting. A name that failed against a stale index may
+    # resolve against the current one, and the alternative is a number nobody
+    # revisits until someone asks what "unmatched 380" was actually made of.
+    healed = reresolve(conn)
+    from .scryfall import log as _log, _now
+    # `updated_at` carries the UPSTREAM commit date, not ours -- that is the
+    # number `staleness()` compares against, so recording it makes "are we
+    # behind?" answerable from ingest_log alone.
+    _log(conn, f"metagame:{fmt}", f"{year}-{month:02d}", sha_date,
+         stats["decks"], now)
     stats["unmatched_names"] = sorted(unmatched_names)[:15]
+    stats["reresolved"] = healed["names_fixed"]
+    stats["unresolved_slots"] = healed["slots_left"]
     print(f"\r    {stats['events']} events, {stats['decks']} decks, "
           f"{stats['cards']:,} card rows ({stats['skipped']} already had)")
+    if healed["names_fixed"]:
+        print(f"    re-resolved {healed['names_fixed']} previously-unmatched names")
     return stats
 
 

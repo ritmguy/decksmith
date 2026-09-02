@@ -71,16 +71,29 @@ def render(finding):
 
 def main():
     conn = db.connect()
-    base = A.baselines(conn)
-    print(f"baselines from {base['n']} labelled bracket-2 precons: "
-          f"lands {base['lands']:.0f} | ramp {base['ramp']:.0f} | "
-          f"sources {base['sources']:.0f} | avgMV {base['avg_mv']:.2f} | "
-          f"salt {base['salt']:.1f}\n")
+
+    # PER FORMAT, and cached rather than hoisted. Hoisting one `baselines(conn)`
+    # out of this loop is how a Modern deck came to be told its 22 lands were
+    # "24 short" of 46: the default format is commander, and the 190 precons
+    # are a 100-card singleton yardstick. `baselines()` fixed this internally
+    # (see its docstring); passing it a precomputed Commander dict puts the bug
+    # straight back, because `audit()` uses `base or baselines(conn, fmt)`.
+    seen: dict[str, dict] = {}
+
+    def baseline_for(fmt: str) -> dict:
+        if fmt not in seen:
+            b = seen[fmt] = A.baselines(conn, fmt)
+            print(f"baselines from {b['label']}: "
+                  f"lands {b['lands']:.0f} | ramp {b['ramp']:.0f} | "
+                  f"sources {b['sources']:.0f} | avgMV {b['avg_mv']:.2f} | "
+                  f"salt {b['salt']:.1f}\n")
+        return seen[fmt]
 
     where = "1=1" if len(sys.argv) < 2 else f"d.id={int(sys.argv[1])}"
-    for did, name in conn.execute(
-            f"SELECT d.id, d.name FROM deck d WHERE {where} ORDER BY d.id"):
-        s = A.deck_stats(conn, did)
+    for did, name, fmt in conn.execute(
+            f"SELECT d.id, d.name, d.format FROM deck d WHERE {where} ORDER BY d.id"):
+        base = baseline_for(fmt)
+        s = A.deck_stats(conn, did, fmt=fmt)
         print(f"\033[1m{name}\033[0m  ({s['size']} cards)")
         print(f"  lands {s['lands']}  ramp {s['ramp']}  sources {s['sources']}  "
               f"avgMV {s['avg_mv']:.2f}  tutors {s['tutors']}  GC {s['gc']}  "

@@ -265,6 +265,38 @@ def parse_decklist(text: str) -> list[tuple[int, str, str]]:
     return out
 
 
+# A deck name is a heading, not free-form storage: it goes in a page title,
+# a browser tab and a tile. Long enough for any real name, short enough that
+# the grid cannot be broken by one entry.
+MAX_DECK_NAME = 120
+
+
+def rename_deck(conn: sqlite3.Connection, deck_id: int, name: str) -> dict:
+    """Change a deck's name. Returns the old and new, so the caller can say so.
+
+    `_deck` first: renaming a deck that is not this user's must be a 404 from
+    the same guard every other mutation uses, not an UPDATE that quietly
+    matches no rows and reports success.
+
+    Newlines are stripped rather than rejected, because the way a name gets one
+    is a paste, and failing a paste teaches nothing. Everything else is the
+    caller's to type.
+    """
+    row = _deck(conn, deck_id)
+    name = " ".join((name or "").split())
+    if not name:
+        raise EditError("a deck needs a name")
+    if len(name) > MAX_DECK_NAME:
+        raise EditError(f"a deck name is at most {MAX_DECK_NAME} characters "
+                        f"({len(name)} given)")
+    was = row["name"]
+    if name == was:
+        return {"deck_id": deck_id, "name": name, "was": was, "changed": False}
+    conn.execute("UPDATE deck SET name=? WHERE id=?", (name, deck_id))
+    conn.commit()
+    return {"deck_id": deck_id, "name": name, "was": was, "changed": True}
+
+
 def delete_deck(conn: sqlite3.Connection, deck_id: int) -> dict:
     """Remove a deck and everything hanging off it.
 

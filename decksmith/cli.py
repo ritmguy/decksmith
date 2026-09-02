@@ -37,16 +37,39 @@ def _ingest(args):
         except Exception:
             pass                      # migrations are idempotent-by-intent
     conn.commit()
+
+    # EVERY source logs, and this path especially: the compose `ingest` service
+    # runs `ingest all` through here, while `scripts/ingest.py` is the one that
+    # used to do the logging -- so the two Scryfall rows in `ingest_log` came
+    # from the script, and precons, combos and archetypes had no recorded
+    # cadence at all. "When did this last refresh?" was unanswerable from the
+    # data for three of the four sources.
+    def run(label, fn, bulk_type=None, updated=None):
+        started = scryfall._now()
+        print(f"[{label}]")
+        try:
+            n = fn()
+        except Exception as e:
+            scryfall.log(conn, label, bulk_type, updated, None, started, "failed")
+            raise
+        scryfall.log(conn, label, bulk_type, updated() if callable(updated) else updated,
+                     n if isinstance(n, int) else None, started)
+        return n
+
     if what in ("oracle", "all"):
-        print("[oracle]");    p, u = scryfall.download("oracle_cards"); scryfall.ingest_oracle(conn, p)
+        p, u = scryfall.download("oracle_cards")
+        run("oracle", lambda: scryfall.ingest_oracle(conn, p), "oracle_cards", u)
     if what in ("printings", "all"):
-        print("[printings]"); p, u = scryfall.download("default_cards"); scryfall.ingest_printings(conn, p)
+        p, u = scryfall.download("default_cards")
+        run("printings", lambda: scryfall.ingest_printings(conn, p), "default_cards", u)
     if what in ("precons", "all"):
-        print("[precons]")
-        conn.execute("DELETE FROM deck WHERE source='mtgjson_precon'"); conn.commit()  # corpus conn
-        mtgjson.ingest_precons(conn)
+        def _precons():
+            conn.execute("DELETE FROM deck WHERE source='mtgjson_precon'")
+            conn.commit()             # corpus conn
+            return mtgjson.ingest_precons(conn).get("decks")
+        run("precons", _precons, "mtgjson_precon")
     if what in ("combos", "all"):
-        print("[combos]");    spellbook.ingest(conn)
+        run("combos", lambda: spellbook.ingest(conn).get("combos"), "spellbook")
     return 0
 
 
@@ -153,11 +176,31 @@ def _meta(args):
     sub = args[0] if args else "status"
 
     if sub == "ingest":
-        y, m = int(args[1]), int(args[2])
-        fmt = args[3] if len(args) > 3 else "modern"
+        # `meta ingest <fmt>` with no date means the CURRENT month, so a
+        # scheduled job can be written once instead of being rewritten every
+        # time the month rolls over -- which is the failure mode of every cron
+        # line that hardcodes a date.
+        if len(args) > 2 and args[1].isdigit() and args[2].isdigit():
+            y, m = int(args[1]), int(args[2])
+            fmt = args[3] if len(args) > 3 else "modern"
+        else:
+            from datetime import datetime, timezone
+            now = datetime.now(timezone.utc)
+            y, m = now.year, now.month
+            fmt = args[1] if len(args) > 1 else "modern"
         print(f"[{fmt}, {y}-{m:02d}]")
         st = metagame.ingest_month(conn, y, m, fmt)
         print(f"  source {st['sha'][:8]} @ {st['sha_date']}   unmatched {st['unmatched']}")
+        return 0
+
+    if sub == "reresolve":
+        # The index improves; the raw names never change. Re-running this after
+        # a corpus refresh is how a name that was unknowable becomes a card.
+        r = metagame.reresolve(conn)
+        print(f"  resolved {r['names_fixed']} previously-unmatched names; "
+              f"{r['names_left']} still unknown ({r['slots_left']} slots)")
+        for n in r["left"][:20]:
+            print(f"    {n}")
         return 0
 
     if sub == "staples":
@@ -181,7 +224,11 @@ def _meta(args):
         fmt = args[1] if len(args) > 1 else "modern"
         defs, sha = A.fetch(fmt.capitalize())
         A.store(conn, defs, sha, fmt)
+        from .scryfall import log as _log, _now
+        _started = _now()
         st = A.classify_all(conn, fmt)
+        _log(conn, f"archetypes:{fmt}", "classify", None,
+             sum(st.values()), _started)
         tot = sum(st.values()) or 1
         print(f"  {len(defs)} definitions @ {sha[:8]}")
         for k in ("archetype", "fallback", "unmatched"):

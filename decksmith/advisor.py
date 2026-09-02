@@ -219,11 +219,25 @@ class FallbackProvider:
                 for chunk in provider.stream(system, messages, max_tokens):
                     started = True
                     yield chunk
-                return
             except Exception as e:
                 if started:
                     raise
                 last = e
+                continue
+            if started:
+                return
+            # A provider that ends cleanly having yielded NOTHING used to
+            # count as success, and the reader got silence with no error and
+            # no fallback. It is reachable, not theoretical: a reasoning model
+            # spends `max_tokens` on reasoning before any `content` delta, so
+            # a cap that is merely tight produces a well-formed empty stream.
+            # Verified live on groq's openai/gpt-oss-120b -- at max_tokens=24
+            # the deltas carry `reasoning` and zero content; at 120 the answer
+            # arrives. Falling through is strictly better: a genuinely empty
+            # answer is worth nothing, so trying the next provider cannot lose.
+            last = RuntimeError(
+                f"{getattr(provider, 'name', type(provider).__name__)} "
+                f"produced no content")
         raise last or RuntimeError("no provider produced an answer")
 
 
@@ -252,7 +266,15 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
            + (f", detected bracket {deck['detected_bracket']}"
               if deck["detected_bracket"] else "")]
 
-    out.append("\nSTATS (deck vs precon baseline): "
+    # NAME the population. This said "precon baseline" for every format, so a
+    # Modern deck's grounding document asserted its numbers came from 190
+    # Commander precons while they came from 13,275 tournament decks -- and
+    # the model repeated it, telling the reader the engine "has no
+    # archetype-specific number to check this against" on the very day it
+    # grew one. The deck page fixed this exact literal months ago; the copy
+    # inside the LLM context survived. Everything the advisor may assert has
+    # to be derivable from here, which cuts both ways.
+    out.append(f"\nSTATS (deck vs {base['label'] or 'no reference population'}): "
                f"lands {st['lands']} vs {base['lands']:.1f} · "
                f"ramp {st['ramp']} vs {base['ramp']:.1f} · "
                f"mana sources {st['sources']} vs {base['sources']:.1f} · "
@@ -260,6 +282,21 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
                f"tutors {st['tutors']} vs {base['tutors']:.1f} · "
                f"salt {st['salt']:.1f} vs {base['salt']:.1f} · "
                f"combos {st['combos']}")
+
+    # Constructed role bands are read per archetype, so which archetype the
+    # engine matched is part of the grounding, not trivia: the bands quoted in
+    # the findings below are that archetype's and no other's.
+    from . import archetypes as AR, formats as FMT
+    if FMT.get(deck["format"]).population == FMT.FIELD:
+        cls = AR.classify_deck(conn, deck_id, deck["format"])
+        if cls["kind"] in ("archetype", "declared"):
+            how = "you told the engine so" if cls["kind"] == "declared" else "matched automatically"
+            out.append(f"ARCHETYPE: {cls['archetype']} ({how}) — role bands below "
+                       f"come from that archetype's decks in the ingested field.")
+        else:
+            out.append("ARCHETYPE: none matched, so no role bands are available. "
+                       "Format-wide bands are not offered: they span a third of "
+                       "a deck and describe none of them.")
 
     cv = curve(cards)["buckets"]
     out.append("MANA CURVE (nonland): "
@@ -272,6 +309,10 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
             note = (f.get("payload") or {}).get("note")
             out.append(f"- [{f['severity']}/{f['layer']}] {f['code']}: {f['claim']}"
                        + (f" ({note})" if note else ""))
+    elif F.runs(conn, deck_id):
+        out.append("\nAUDIT FINDINGS: none — the deck WAS checked and every "
+                   "measurement came back inside its band. This is a clean "
+                   "result, not a missing one.")
     else:
         out.append("\nAUDIT FINDINGS: none — the deck has not been checked yet.")
 

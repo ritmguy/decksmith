@@ -12,6 +12,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+# Which reference population judges a deck of this format. This is a FACT
+# ABOUT THE FORMAT, so it lives in the table rather than being re-derived from
+# `has_commander` at each call site -- three of them had already reached for
+# has_commander to mean "compare against precons", which is true today only
+# because the two Commander-shaped formats are the two with no field.
+#
+#   PRECON -- the 190 labelled MTGJSON precons. The only Commander population
+#     there is: Commander has no tournament field to ingest, and the cEDH
+#     lists that are published are bracket 5, which would tell every deck in a
+#     pod it is twenty sources short.
+#   FIELD  -- the ingested tournament decks for that format, and per ARCHETYPE,
+#     because format-wide a constructed band spans a third of the deck.
+PRECON, FIELD = "precon", "field"
+
+
 @dataclass(frozen=True)
 class Format:
     name: str
@@ -22,18 +37,30 @@ class Format:
     starting_life: int
     has_commander: bool
     singleton: bool
+    population: str            # PRECON | FIELD -- see above
 
 
 FORMATS: dict[str, Format] = {
-    "commander":  Format("Commander", 100, True, 1, 0, 40, True, True),
-    "brawl":      Format("Brawl", 100, True, 1, 0, 25, True, True),
-    "modern":     Format("Modern", 60, False, 4, 15, 20, False, False),
-    "standard":   Format("Standard", 60, False, 4, 15, 20, False, False),
-    "pioneer":    Format("Pioneer", 60, False, 4, 15, 20, False, False),
-    "legacy":     Format("Legacy", 60, False, 4, 15, 20, False, False),
-    "vintage":    Format("Vintage", 60, False, 4, 15, 20, False, False),
-    "pauper":     Format("Pauper", 60, False, 4, 15, 20, False, False),
+    "commander":  Format("Commander", 100, True, 1, 0, 40, True, True, PRECON),
+    "brawl":      Format("Brawl", 100, True, 1, 0, 25, True, True, PRECON),
+    "modern":     Format("Modern", 60, False, 4, 15, 20, False, False, FIELD),
+    "standard":   Format("Standard", 60, False, 4, 15, 20, False, False, FIELD),
+    "pioneer":    Format("Pioneer", 60, False, 4, 15, 20, False, False, FIELD),
+    "legacy":     Format("Legacy", 60, False, 4, 15, 20, False, False, FIELD),
+    "vintage":    Format("Vintage", 60, False, 4, 15, 20, False, False, FIELD),
+    "pauper":     Format("Pauper", 60, False, 4, 15, 20, False, False, FIELD),
 }
+
+
+def ingest_hint(fmt: Format, key: str) -> str:
+    """What to run to give a FIELD format its population.
+
+    A format with no ingested field is a gap in the DATA, not a fault in the
+    deck, and the difference is worth spelling out: `formats.py` lists six
+    constructed formats and only Modern and Standard have ever been ingested.
+    """
+    return (f"decksmith meta ingest <year> <month> {key}"
+            f"  then  decksmith meta classify {key}")
 
 DEFAULT = FORMATS["commander"]
 

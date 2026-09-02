@@ -45,6 +45,13 @@ data/raw/
 # — git cannot re-include a file whose parent directory is excluded, so a
 # `!data/eval_set.json` negation would not save it.
 
+# --- secrets --------------------------------------------------------------
+# Doppler's encrypted fallback cache, written by `doppler run --fallback` on
+# the ./data bind mount (see entrypoint.sh). Encrypted, but it is still a
+# copy of every secret in the config and it has no business in git. Named
+# exactly, not as `data/` -- see the note above about eval_set.json.
+data/.doppler.cache
+
 # --- personal data --------------------------------------------------------
 ManaBox_*.csv
 

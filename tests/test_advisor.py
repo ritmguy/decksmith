@@ -39,7 +39,11 @@ def test_context_carries_what_the_engine_measured():
         """SELECT c.name FROM deck_card dc JOIN card c USING(oracle_id)
            WHERE dc.deck_id=? LIMIT 1""", (did,)).fetchone()[0]
     assert name in ctx and a_card in ctx
-    assert "STATS (deck vs precon baseline)" in ctx
+    # Was `"STATS (deck vs precon baseline)"` -- a literal, and it pinned the
+    # bug rather than the behaviour: it passed while a Modern deck's context
+    # claimed a precon baseline for numbers taken from 13,275 tournament
+    # decks. Assert that the line NAMES its population instead.
+    assert "STATS (deck vs " in ctx and "precon baseline" not in ctx
     assert "MANA CURVE" in ctx and "AUDIT FINDINGS" in ctx
 
 
@@ -396,3 +400,99 @@ def test_fallback_raises_the_last_error_when_every_provider_fails():
     fb = advisor.FallbackProvider([Boom(), Boom()])
     with pytest.raises(RuntimeError):
         list(fb.stream([], [], 10))
+
+
+# ---------------------------------------------- the chain, proven against groq
+
+class SilentProvider:
+    """Completes cleanly having yielded nothing.
+
+    Not a contrived double: verified live on groq's `openai/gpt-oss-120b`,
+    a reasoning model whose SSE deltas carry `reasoning` before any `content`.
+    Cap max_tokens tightly enough and the reasoning consumes the budget, so the
+    stream is well-formed, terminates normally, and contains no answer.
+    """
+    name = "silent"
+
+    def stream(self, system, messages, max_tokens=0):
+        return iter(())
+
+
+class BoomProvider:
+    name = "boom"
+
+    def __init__(self, after: int = 0):
+        self.after = after          # tokens to emit before failing
+
+    def stream(self, system, messages, max_tokens=0):
+        for i in range(self.after):
+            yield f"tok{i} "
+        raise RuntimeError("boom")
+
+
+class OKProvider:
+    name = "ok"
+
+    def stream(self, system, messages, max_tokens=0):
+        yield "the answer"
+
+
+def test_a_silent_provider_does_not_count_as_an_answer():
+    """The bug: `return` fired after a provider yielded nothing, so the chain
+    handed back silence -- no error, no fallback. A fallback chain that does
+    not fall through is the one thing it must never be."""
+    p = advisor.FallbackProvider([SilentProvider(), OKProvider()])
+    assert "".join(p.stream([], [])) == "the answer"
+
+
+def test_a_failure_before_the_first_token_falls_through():
+    p = advisor.FallbackProvider([BoomProvider(after=0), OKProvider()])
+    assert "".join(p.stream([], [])) == "the answer"
+
+
+def test_a_failure_after_the_first_token_is_raised():
+    """Silently restarting mid-answer would splice two different answers
+    together in front of the reader."""
+    p = advisor.FallbackProvider([BoomProvider(after=2), OKProvider()])
+    with pytest.raises(RuntimeError, match="boom"):
+        "".join(p.stream([], []))
+
+
+def test_every_provider_silent_raises_rather_than_returning_nothing():
+    p = advisor.FallbackProvider([SilentProvider(), SilentProvider()])
+    with pytest.raises(RuntimeError, match="no content"):
+        "".join(p.stream([], []))
+
+
+# ------------------------------------------- the grounding document is honest
+
+def test_the_context_names_the_population_it_compares_against():
+    """It said "precon baseline" for every format, so a Modern deck's
+    grounding document asserted its numbers came from 190 Commander precons
+    while they came from 13,275 tournament decks -- and the model repeated it
+    to the reader. The deck page fixed this literal months earlier; the copy
+    inside the LLM context survived."""
+    conn = db.connect()
+    from decksmith import audit as A
+    for did, fmt in conn.execute("SELECT id, format FROM deck").fetchall():
+        ctx = advisor.deck_context(conn, did)
+        label = A.baselines(conn, fmt)["label"]
+        if label:
+            assert f"vs {label}" in ctx, f"deck {did} ({fmt}) mis-names its population"
+        if fmt == "commander":
+            assert "tournament decks" not in ctx.split("CARDS:")[0]
+
+
+def test_the_context_tells_a_clean_deck_from_an_unchecked_one():
+    from decksmith import audit as A, findings as F
+    conn = db.connect()
+    conn.execute("INSERT INTO deck (name, format) VALUES ('ctx probe', 'modern')")
+    did = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    try:
+        assert "has not been checked yet" in advisor.deck_context(conn, did)
+        A.persist(conn, did, [])
+        ctx = advisor.deck_context(conn, did)
+        assert "WAS checked" in ctx and "has not been checked yet" not in ctx
+    finally:
+        conn.execute("DELETE FROM deck WHERE id=?", (did,))
+        conn.commit()

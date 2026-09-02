@@ -167,3 +167,72 @@ def test_reprints_share_one_oracle_id():
            WHERE oracle_id=(SELECT oracle_id FROM card WHERE name='Enlightened Tutor')"""
     ).fetchone()[0]
     assert n == 1 and prints > 1, f"{prints} printings across {n} oracle_ids"
+
+
+# ------------------------------------------------------------- renaming
+
+def test_rename_changes_the_name_and_reports_what_it_was():
+    from decksmith import edit as E
+    conn = db.connect()
+    did = E.create_deck(conn, "before", "modern")
+    try:
+        got = E.rename_deck(conn, did, "after")
+        assert got == {"deck_id": did, "name": "after", "was": "before",
+                       "changed": True}
+        assert conn.execute("SELECT name FROM deck WHERE id=?",
+                            (did,)).fetchone()[0] == "after"
+    finally:
+        conn.execute("DELETE FROM deck WHERE id=?", (did,))
+        conn.commit()
+
+
+def test_rename_collapses_pasted_whitespace_rather_than_refusing_it():
+    """The way a name acquires a newline is a paste, and failing a paste
+    teaches the reader nothing."""
+    from decksmith import edit as E
+    conn = db.connect()
+    did = E.create_deck(conn, "x", "modern")
+    try:
+        assert E.rename_deck(conn, did, "  Boros \n  Energy  ")["name"] == "Boros Energy"
+    finally:
+        conn.execute("DELETE FROM deck WHERE id=?", (did,))
+        conn.commit()
+
+
+def test_rename_refuses_an_empty_or_oversized_name():
+    from decksmith import edit as E
+    conn = db.connect()
+    did = E.create_deck(conn, "x", "modern")
+    try:
+        for bad in ("", "   ", "\n\t", "n" * (E.MAX_DECK_NAME + 1)):
+            with pytest.raises(E.EditError):
+                E.rename_deck(conn, did, bad)
+        assert conn.execute("SELECT name FROM deck WHERE id=?",
+                            (did,)).fetchone()[0] == "x"
+    finally:
+        conn.execute("DELETE FROM deck WHERE id=?", (did,))
+        conn.commit()
+
+
+def test_renaming_a_deck_that_is_not_yours_is_refused_not_ignored():
+    """An UPDATE with a bad id matches no rows and reports success. Every
+    other mutation goes through the same `_deck` guard; this one must too."""
+    from decksmith import edit as E
+    with pytest.raises(E.EditError):
+        E.rename_deck(db.connect(), 10**9, "whatever")
+
+
+def test_rename_does_not_disturb_the_deck():
+    from decksmith import edit as E
+    conn = db.connect()
+    did = E.create_deck(conn, "x", "modern")
+    try:
+        before = conn.execute("SELECT format, source, created_at FROM deck "
+                              "WHERE id=?", (did,)).fetchone()
+        E.rename_deck(conn, did, "y")
+        after = conn.execute("SELECT format, source, created_at FROM deck "
+                             "WHERE id=?", (did,)).fetchone()
+        assert tuple(before) == tuple(after)
+    finally:
+        conn.execute("DELETE FROM deck WHERE id=?", (did,))
+        conn.commit()

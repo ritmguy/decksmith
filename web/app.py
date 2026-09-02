@@ -150,24 +150,47 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
     # The word under each number names the population it is drawn from. It was
     # the literal "precon" in the template, which went on saying "precon" while
     # a Modern deck was being compared to 13,000 tournament decks.
-    word = "precon" if A.formats.get(row["format"]).has_commander else "field"
-    strip = [("lands", st["lands"], trim(base["lands"])),
-             ("ramp", st["ramp"], trim(base["ramp"])),
-             ("mana sources", st["sources"], trim(base["sources"])),
-             ("avg cost", f"{st['avg_mv']:.2f}", f"{base['avg_mv']:.2f}"),
-             ("tutors", st["tutors"], trim(base["tutors"])),
-             ("salt", f"{st['salt']:.1f}", f"{base['salt']:.1f}"),
-             ("combos", st["combos"], None)]
+    rules = A.formats.get(row["format"])
+    # PER ROW. A Commander deck's mana is measured against the 190 precons and
+    # its curve, salt and tutors against 812 player decks, so one word for the
+    # whole strip would be wrong for four of the six numbers. The literal
+    # "precon" here already went stale once, for every Modern deck.
+    def word_for(stat):
+        if rules.population != A.formats.PRECON:
+            return "field"
+        return "player" if stat in A.PLAYER_STATS else "precon"
+
+    strip = [("lands", st["lands"], trim(base["lands"]), word_for("lands")),
+             ("ramp", st["ramp"], trim(base["ramp"]), word_for("ramp")),
+             ("mana sources", st["sources"], trim(base["sources"]), word_for("sources")),
+             ("avg cost", f"{st['avg_mv']:.2f}", f"{base['avg_mv']:.2f}", word_for("avg_mv")),
+             ("tutors", st["tutors"], trim(base["tutors"]), word_for("tutors")),
+             ("salt", f"{st['salt']:.1f}", f"{base['salt']:.1f}", word_for("salt")),
+             ("combos", st["combos"], None, "")]
     if not base["n"]:                 # nothing to compare against: show no ghost
-        strip = [(label, val, None) for label, val, _ in strip]
+        strip = [(label, val, None, "") for label, val, _, _ in strip]
     cards = E.cards(conn, deck_id)
+    # Which archetype's decks this one is measured against, and what else it
+    # could be. Only for FIELD formats: a Commander deck is compared to the
+    # precons as a whole and has no archetype to pick. `candidates` is capped
+    # at the archetypes big enough to read a band from -- offering a name that
+    # then yields no band would send someone round the same loop twice.
+    arch = None
+    if rules.population == A.formats.FIELD:
+        cls = AR.classify_deck(conn, deck_id, row["format"])
+        arch = cls | {"declared": AR.declared(conn, deck_id),
+                      "candidates": AR.candidates(conn, row["format"],
+                                                  BU.MIN_FIELD_N)}
     return _j(_base(user) | {
-        "deck": dict(row),
+        "deck": dict(row), "archetype": arch,
         "identity": sorted(A.deck_identity(conn, deck_id),
                            key=lambda c: "WUBRG".index(c)),
         "stats": st, "strip": strip,
-        # What the ghosted numbers are drawn from, so the page can name it.
-        "baseline": {"word": word, "label": base["label"], "n": base["n"]},
+        # What the ghosted numbers are drawn from. `word` is per-row in `strip`
+        # now, because Commander draws mana and curve from different
+        # populations; `label` here names the mix for the tooltip.
+        "baseline": {"label": base["label"], "n": base["n"],
+                     "labels": base.get("labels") or {}},
         "runs": all_runs, "current": current,
         "compared_to": against or prior, "changes": changes,
         "findings": findings,
@@ -201,6 +224,52 @@ def api_audit(deck_id: int, user: str | None = Query(None)):
     """The one write a read never triggers: re-run the audit, persist, and
     hand back the whole fresh bundle."""
     conn = _writable(user, deck_id)
+    A.persist(conn, deck_id, A.audit(conn, deck_id))
+    return _deck_bundle(_conn(user), user, deck_id)
+
+
+@app.post("/api/deck/{deck_id}/rename")
+def api_rename_deck(deck_id: int, user: str | None = Query(None),
+                    name: str = Query(...)):
+    """Rename a deck.
+
+    A POST and not the DELETE-style treatment: renaming is reversible, so it
+    needs no confirm step, and re-auditing is pointless — nothing a finding
+    measures depends on the name. It returns the fresh bundle anyway, so the
+    client swaps whole state rather than patching a field it happens to know
+    about.
+    """
+    conn = _writable(user, deck_id)
+    try:
+        E.rename_deck(conn, deck_id, name)
+    except E.EditError as e:
+        raise HTTPException(400, str(e))
+    return _deck_bundle(_conn(user), user, deck_id)
+
+
+@app.post("/api/deck/{deck_id}/archetype")
+def api_set_archetype(deck_id: int, user: str | None = Query(None),
+                      archetype: str = Query("")):
+    """Say which archetype a constructed deck is, or send "" to clear it.
+
+    The matcher is right about most decks and silently wrong about some, and a
+    wrong archetype is worse than none: the roles get compared against a real
+    population that is not this deck's. So the guess is always overridable, and
+    the override is always clearable back to the guess.
+
+    A re-audit follows the write, because the bands the last run was measured
+    against are exactly what just changed.
+    """
+    conn = _writable(user, deck_id)
+    row = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, f"no deck {deck_id} for this user")
+    if A.formats.get(row["format"]).population != A.formats.FIELD:
+        raise HTTPException(400, f"{row['format']} decks have no archetype")
+    try:
+        AR.declare(conn, deck_id, archetype or None, row["format"])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     A.persist(conn, deck_id, A.audit(conn, deck_id))
     return _deck_bundle(_conn(user), user, deck_id)
 
@@ -486,7 +555,8 @@ def api_command_zone(user: str | None = Query(None)):
 
 @app.get("/api/corpus")
 def api_corpus(user: str | None = Query(None)):
-    return _j(CO.role_summary(_conn(user)))
+    conn = _conn(user)
+    return _j(CO.role_summary(conn) | {"freshness": CO.freshness(conn)})
 
 
 @app.get("/api/corpus/{role}")

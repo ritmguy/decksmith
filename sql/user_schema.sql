@@ -29,7 +29,7 @@ CREATE TABLE deck (
     source_ref  TEXT,
     notes       TEXT,
     created_at  TEXT
-, target_bracket INTEGER, detected_bracket INTEGER);
+, target_bracket INTEGER, detected_bracket INTEGER, archetype TEXT);
 CREATE TABLE deck_card (
     deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
     oracle_id   TEXT NOT NULL,
@@ -51,6 +51,17 @@ CREATE TABLE finding (
     suggested_action TEXT,          -- JSON: {cut: oid, add: oid, reason: ...}
     run_id          TEXT,
     created_at      TEXT
+);
+-- One row per audit, so that "we checked and found nothing" is a state the
+-- database can hold. Runs used to be derived from DISTINCT run_id over
+-- `finding`, which cannot represent a clean deck: a run with no findings wrote
+-- no rows, `runs()` never saw it, and the page went on showing the previous
+-- run's findings with its timestamp. A deck that had just been fixed looked
+-- broken. Kept byte-identical to db._USER_TABLES; a test asserts it.
+CREATE TABLE IF NOT EXISTS deck_run (
+    run_id      TEXT PRIMARY KEY,
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    created_at  TEXT NOT NULL
 );
 CREATE TABLE user_meta (
                      key TEXT PRIMARY KEY, value TEXT);

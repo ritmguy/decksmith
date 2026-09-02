@@ -23,7 +23,7 @@ import json
 import sqlite3
 import statistics as st
 
-from . import budgets, coherence, combos, formats, mana, manafix
+from . import archetypes, budgets, coherence, combos, formats, mana, manafix
 import uuid
 from datetime import datetime, timezone
 
@@ -79,7 +79,8 @@ _BASELINE_CACHE: dict = {}
 MIN_POPULATION = 30
 
 _EMPTY_BASELINE = {k: 0 for k in ("lands", "ramp", "sources", "avg_mv",
-                                  "tutors", "gc", "salt")} | {"n": 0, "label": ""}
+                                  "tutors", "gc", "salt")} | {"n": 0, "label": "",
+                                                              "format": None}
 
 
 def baselines(conn: sqlite3.Connection, fmt: str = "commander") -> dict:
@@ -105,23 +106,70 @@ def baselines(conn: sqlite3.Connection, fmt: str = "commander") -> dict:
     # page and every single-deck audit, spent re-deriving a corpus-wide constant.
     # Keyed on the precon card count so a re-ingest invalidates it rather than
     # leaving a long-running server serving bands from the previous corpus.
-    key = ("commander",
+    return _commander_baselines(conn)
+
+
+# Which population each Commander statistic is measured against.
+#
+# MEASURED 2026-09-02, 812 player decks (Archidekt, `source='archidekt'`)
+# against the 190 precons. The precons are a designed product line -- built to
+# a price, deliberately light on salt and tutors -- and that makes them a fine
+# proxy for how people build MANA and a poor one for everything else:
+#
+#   lands   38.0 vs 36.0    ramp 13.0 vs 15.0   sources 45.5 vs 44.0
+#   avg_mv  3.69 vs 3.09    tutors 0.0 vs 1.0   salt 20.3 vs 26.6
+#
+# So mana stays on the precons -- those numbers drive MANA_SOURCES_LOW, the
+# finding that fires most, and a player population moves them by ~1 card while
+# adding two selection effects. Curve, salt and tutors move to the players,
+# where the precon values are describing WotC's product rules rather than
+# Commander. `audit.py`'s own comment said this before there was data.
+PRECON_STATS = ("lands", "ramp", "sources")
+PLAYER_STATS = ("avg_mv", "tutors", "gc", "salt")
+PLAYER_SOURCE = "archidekt"
+
+
+def _commander_baselines(conn: sqlite3.Connection) -> dict:
+    """Commander medians, drawn from TWO populations by statistic.
+
+    Returns per-key provenance in `labels`, because two of the findings print
+    the population they compared against and getting that wrong is the exact
+    class of bug this codebase keeps producing -- the stat strip said "precon"
+    for a Modern deck for months, and the LLM context said it for even longer.
+    """
+    pre = _deck_source_baselines(conn, "mtgjson_precon",
+                                 lambda n: f"{n} Commander precons")
+    ply = _deck_source_baselines(conn, PLAYER_SOURCE,
+                                 lambda n: f"{n:,} player decks")
+    # No player sample ingested: fall back to precons for everything rather
+    # than reporting zeros, and say so in the label.
+    if not ply["n"]:
+        return pre
+    out = dict(pre)
+    for k in PLAYER_STATS:
+        out[k] = ply[k]
+    out["labels"] = {k: pre["label"] for k in PRECON_STATS} | {
+        k: ply["label"] for k in PLAYER_STATS}
+    out["label"] = f"{pre['label']} (mana) + {ply['label']} (curve, salt, tutors)"
+    out["n"] = pre["n"]
+    out["player_n"] = ply["n"]
+    return out
+
+
+def _deck_source_baselines(conn: sqlite3.Connection, source: str,
+                           label) -> dict:
+    """Medians over every `corpus.deck` of one source. Joins on source rather
+    than binding every deck id, for the reason `_field_baselines` learned."""
+    key = ("deck_source", source,
            conn.execute("SELECT COUNT(*) FROM corpus.deck_card").fetchone()[0])
     if key in _BASELINE_CACHE:
         return _BASELINE_CACHE[key]
-    # `corpus.deck`, not `deck`: the precons are the reference population and
-    # live in the shared corpus, while bare `deck` resolves to the user's own
-    # decks. Unqualified this returns 0 rows and every band silently vanishes.
-    ids = [r[0] for r in conn.execute(
-        "SELECT id FROM corpus.deck WHERE source='mtgjson_precon'")]
-    if not ids:
-        return dict(_EMPTY_BASELINE)
-
-    # Two grouped queries over the whole population rather than `deck_stats`
-    # once per deck. `deck_stats` also runs a combo scan these medians never
-    # use, and 190 x ~11 queries cost 2.2s on every cold process.
-    marks = ",".join("?" * len(ids))
-    agg = {r[0]: r for r in conn.execute(f"""
+    # `corpus.deck`, not `deck`: these are reference populations living in the
+    # shared corpus, while bare `deck` resolves to the USER's decks. Unqualified
+    # this returns 0 rows and every band silently vanishes.
+    scope = """FROM corpus.deck_card dc
+               JOIN corpus.deck d ON d.id = dc.deck_id"""
+    agg = conn.execute(f"""
         SELECT dc.deck_id,
                COALESCE(SUM(CASE WHEN c.type_line LIKE '%Land%'
                                  THEN dc.quantity END), 0),
@@ -134,29 +182,26 @@ def baselines(conn: sqlite3.Connection, fmt: str = "commander") -> dict:
                                  THEN c.salt * dc.quantity END), 0),
                COALESCE(AVG(CASE WHEN c.type_line NOT LIKE '%Land%'
                                  THEN c.mana_value END), 0)
-        FROM corpus.deck_card dc JOIN card c USING(oracle_id)
-        WHERE dc.deck_id IN ({marks})
-        GROUP BY dc.deck_id""", ids)}
+        {scope} JOIN card c ON c.oracle_id = dc.oracle_id
+        WHERE d.source = ?
+        GROUP BY dc.deck_id""", (source,)).fetchall()
     # tutor_broad and tutor_typed are summed INDEPENDENTLY, so a card carrying
     # both counts twice -- matching what the per-deck version did.
     tut = dict(conn.execute(f"""
         SELECT dc.deck_id, COALESCE(SUM(dc.quantity), 0)
-        FROM corpus.deck_card dc
-        JOIN card_predicate p ON p.oracle_id = dc.oracle_id
-        WHERE dc.deck_id IN ({marks})
-          AND p.predicate IN ('tutor_broad', 'tutor_typed')
-        GROUP BY dc.deck_id""", ids))
-
-    rows = []
-    for i in ids:
-        a = agg.get(i)
-        lands, ramp, gc, salt, avg_mv = (a[1], a[2], a[3], a[4], a[5]) if a else (0, 0, 0, 0, 0)
-        rows.append({"lands": lands, "ramp": ramp, "sources": lands + ramp,
-                     "avg_mv": avg_mv, "tutors": tut.get(i, 0),
-                     "gc": gc, "salt": salt})
+        {scope} JOIN card_predicate p ON p.oracle_id = dc.oracle_id
+        WHERE d.source = ? AND p.predicate IN ('tutor_broad', 'tutor_typed')
+        GROUP BY dc.deck_id""", (source,)))
+    rows = [{"lands": a[1], "ramp": a[2], "sources": a[1] + a[2],
+             "avg_mv": a[5], "tutors": tut.get(a[0], 0),
+             "gc": a[3], "salt": a[4]} for a in agg]
+    if not rows:
+        out = dict(_EMPTY_BASELINE) | {"format": "commander"}
+        _BASELINE_CACHE[key] = out
+        return out
     keys = ("lands", "ramp", "sources", "avg_mv", "tutors", "gc", "salt")
     out = {k: st.median(r[k] for r in rows) for k in keys} | {
-        "n": len(rows), "label": f"{len(rows)} Commander precons"}
+        "n": len(rows), "format": "commander", "label": label(len(rows))}
     _BASELINE_CACHE[key] = out
     return out
 
@@ -178,13 +223,19 @@ def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
     if key in _BASELINE_CACHE:
         return _BASELINE_CACHE[key]
 
-    ids = [r[0] for r in conn.execute(
-        """SELECT d.id FROM meta_deck d JOIN meta_event e ON e.id = d.event_id
-           WHERE e.format = ?""", (fmt,))]
-    if len(ids) < MIN_POPULATION:
+    # JOIN to the format rather than pulling 13,277 ids into Python and binding
+    # them back as `IN (?,?,...)`. That was not merely slow: SQLite's parameter
+    # ceiling is 32,766, so at 2.5x the current Modern field the query stops
+    # working altogether rather than getting slower -- and it was doing it
+    # twice. The joins cost nothing the grouped scan was not already paying.
+    if conn.execute("""SELECT COUNT(*) FROM meta_deck d JOIN meta_event e
+                       ON e.id = d.event_id WHERE e.format = ?""",
+                    (fmt,)).fetchone()[0] < MIN_POPULATION:
         return dict(_EMPTY_BASELINE)
 
-    marks = ",".join("?" * len(ids))
+    scope = """FROM meta_deck_card m
+               JOIN meta_deck d ON d.id = m.deck_id
+               JOIN meta_event e ON e.id = d.event_id"""
     agg = conn.execute(f"""
         SELECT m.deck_id,
           COALESCE(SUM(CASE WHEN c.type_line LIKE '%Land%' THEN m.count END), 0),
@@ -197,16 +248,15 @@ def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
           COALESCE(AVG(CASE WHEN c.type_line NOT LIKE '%Land%'
                             THEN c.mana_value END), 0),
           COALESCE(SUM(m.count), 0)
-        FROM meta_deck_card m JOIN card c ON c.oracle_id = m.oracle_id
-        WHERE m.deck_id IN ({marks}) AND m.zone = 'main'
-        GROUP BY m.deck_id""", ids).fetchall()
+        {scope} JOIN card c ON c.oracle_id = m.oracle_id
+        WHERE e.format = ? AND m.zone = 'main'
+        GROUP BY m.deck_id""", (fmt,)).fetchall()
     tut = dict(conn.execute(f"""
         SELECT m.deck_id, COALESCE(SUM(m.count), 0)
-        FROM meta_deck_card m
-        JOIN card_predicate p ON p.oracle_id = m.oracle_id
-        WHERE m.deck_id IN ({marks}) AND m.zone = 'main'
+        {scope} JOIN card_predicate p ON p.oracle_id = m.oracle_id
+        WHERE e.format = ? AND m.zone = 'main'
           AND p.predicate IN ('tutor_broad', 'tutor_typed')
-        GROUP BY m.deck_id""", ids))
+        GROUP BY m.deck_id""", (fmt,)))
 
     rows = [{"lands": a[1], "ramp": a[2], "sources": a[1] + a[2],
              "avg_mv": a[5], "tutors": tut.get(a[0], 0), "gc": a[3], "salt": a[4]}
@@ -216,7 +266,7 @@ def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
 
     keys = ("lands", "ramp", "sources", "avg_mv", "tutors", "gc", "salt")
     out = {k: st.median(r[k] for r in rows) for k in keys} | {
-        "n": len(rows),
+        "n": len(rows), "format": fmt,
         "label": f"{len(rows):,} {formats.get(fmt).name} tournament decks"}
     _BASELINE_CACHE[key] = out
     return out
@@ -323,11 +373,44 @@ class Finding(dict):
     pass
 
 
+def _population(b: dict, stat: str) -> str:
+    """Which population a given statistic's baseline came from.
+
+    Commander now draws mana from the precons and curve/salt/tutors from the
+    player sample, so `b["label"]` describes the MIX and is wrong for any one
+    number. Two findings print this, and printing the wrong population is
+    exactly the failure this codebase keeps rediscovering.
+    """
+    return (b.get("labels") or {}).get(stat) or b.get("label") or ""
+
+
+def _role_claim(off: list[dict]) -> str:
+    """The off-band roles as a sentence, for either population's band.
+
+    `removal_spot` is an ontology key, not a phrase. The band meter beneath
+    this claim already renders it as "removal spot"; the claim printing the
+    raw key put two spellings of the same role two lines apart, and the
+    readers are Magic players, not people who write predicates.
+    """
+    return "; ".join(
+        f"{r['role'].replace('_', ' ')} {r['count']} "
+        f"({'below' if r['status'] == 'low' else 'above'} "
+        f"{r['low']}-{r['high']})" for r in off)
+
+
 def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> list[Finding]:
     fmt = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0]
     rules = formats.get(fmt)
     s = deck_stats(conn, deck_id, fmt=fmt)
-    b = base or baselines(conn, fmt)
+    # A baseline carries the format it was measured on, and one that does not
+    # match this deck is DISCARDED rather than used. Every caller that hoists
+    # `baselines(conn)` out of a loop -- the default format is commander --
+    # would otherwise measure a 60-card deck against 190 hundred-card singleton
+    # decks and report its 22 lands as "24 short of 46". That was a live bug in
+    # scripts/audit.py, and `baselines()` had already fixed the same mistake
+    # inside itself once (see its docstring). Making the mismatch unusable is
+    # the only version of the fix that stays fixed.
+    b = base if (base or {}).get("format") == fmt else baselines(conn, fmt)
     # Two gates, and they answer different questions. `rules.has_commander`
     # decides whether a finding is even MEANINGFUL here -- brackets, salt and
     # the commander findings are Commander concepts, and emitting them against
@@ -385,26 +468,29 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     if measured and deficit >= 4:
         add("measurement", "MANA_SOURCES_LOW",
             f"{s['sources']} effective mana sources ({s['lands']} lands + {s['ramp']} ramp)"
-            f" vs {b['label']} median {b['sources']:.0f} — {deficit:.0f} short",
+            f" vs {_population(b, 'sources')} median {b['sources']:.0f}"
+            f" — {deficit:.0f} short",
             "error" if deficit >= 8 else "warn",
             have=s["sources"], baseline=b["sources"], lands=s["lands"],
             ramp=s["ramp"], population=b["label"])
 
     if measured and s["avg_mv"] > b["avg_mv"] + 0.25 and deficit > 0:
         add("measurement", "CURVE_VS_MANA",
-            f"Average mana value {s['avg_mv']:.2f} is above the {b['label']} median "
-            f"{b['avg_mv']:.2f} while mana sources are below it — the worst "
-            f"pairing for consistency",
-            "error", avg_mv=s["avg_mv"], baseline=b["avg_mv"], population=b["label"])
+            f"Average mana value {s['avg_mv']:.2f} is above the "
+            f"{_population(b, 'avg_mv')} median {b['avg_mv']:.2f} while mana "
+            f"sources are below it — the worst pairing for consistency",
+            "error", avg_mv=s["avg_mv"], baseline=b["avg_mv"],
+            population=_population(b, "avg_mv"))
 
     # Salt is an EDHREC measure of how a card reads at a CASUAL COMMANDER
     # table. Scoring a tournament Modern deck on it says only that tournament
     # Modern is unfriendly, which is not news and not a defect.
     if cmdr_format and measured and s["salt"] > b["salt"] * 1.25:
         add("measurement", "SALT_HIGH",
-            f"Total salt {s['salt']:.1f} vs casual baseline {b['salt']:.1f}"
-            f" — reads as more oppressive than its bracket suggests",
-            "warn", salt=s["salt"], baseline=b["salt"])
+            f"Total salt {s['salt']:.1f} vs {_population(b, 'salt')} median "
+            f"{b['salt']:.1f} — reads as more oppressive than its bracket suggests",
+            "warn", salt=s["salt"], baseline=b["salt"],
+            population=_population(b, "salt"))
 
     present = combos_present(conn, deck_id, fmt=fmt)
     if present:
@@ -469,17 +555,72 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
             "warn", **anti)
 
     # ---- role budget (requires LLM annotations) ----
-    # The bands are percentiles of the 190 PRECONS. Against a 60-card deck
-    # they read "ramp 2 (below 10-16)" at a format that runs no ramp on
-    # purpose. Deriving constructed bands from the tournament field is real
-    # work -- the same per-deck coverage gate the precon path uses, because
-    # partial annotation biases every role count downward -- so until that is
-    # measured, say there is no band rather than print the wrong one.
-    if not cmdr_format:
-        add("measurement", "ROLE_BUDGET_UNAVAILABLE",
-            f"Role bands are measured from 190 Commander precons and do not "
-            f"describe {rules.name}; this deck's roles are not compared",
-            "info", format=rules.name)
+    # Two populations, and which one applies is a property of the FORMAT.
+    #
+    # Commander compares against the 190 precons, because there is no
+    # Commander field to measure. Constructed compares against the tournament
+    # field, PER ARCHETYPE -- measured 2026-09-02, and the archetype
+    # conditioning is not a refinement but the whole thing: format-wide, Modern
+    # `ramp` is p20-p80 0-18, because Eldrazi runs 17-22 and Temur Aggro runs
+    # 0-0. See the block above `field_baselines` in budgets.py for the three
+    # measurements that fixed the rule, including why the "82% annotation
+    # coverage" that blocked this was counting lands.
+    if rules.population == formats.FIELD:
+        cls = archetypes.classify_deck(conn, deck_id, fmt)
+        # "declared" is a person naming the deck; "archetype" is the matcher
+        # being sure. Both are a real population. A colour fallback is not.
+        bud = (budgets.evaluate_field(conn, deck_id, fmt, cls["archetype"])
+               if cls["kind"] in ("archetype", "declared") else None)
+        if bud and bud["usable"]:
+            off = [r for r in bud["rows"] if r["status"] != "ok"]
+            if off:
+                # Same wording discipline as the Commander finding below: this
+                # is where the deck sits against decks people took to
+                # tournaments, not a specification. The field is netdecked, so
+                # the band is p10-p90 padded by a card and still contains 98%
+                # of it -- being outside means being in the tail, which is
+                # worth saying, and is not a fault.
+                add("measurement", "ROLE_BUDGET",
+                    f"vs {off[0]['source']}: " + _role_claim(off),
+                    "warn", coverage=bud["coverage"], nonland=bud["nonland"],
+                    rows=off, archetype=bud["archetype"], format=rules.name,
+                    archetype_kind=cls["kind"])
+        elif cls["kind"] == "unavailable":
+            # No archetype definitions ingested for this format at all. Only
+            # Modern and Standard have been ingested; Pioneer and Legacy are
+            # rows in formats.py with nothing behind them, and telling a
+            # Pioneer deck it "matches no archetype" would blame the deck for
+            # a gap in the data.
+            add("measurement", "ROLE_BUDGET_UNAVAILABLE",
+                f"No {rules.name} tournament field has been ingested, so there "
+                f"is nothing to compare this deck's roles against",
+                "info", format=rules.name,
+                fix=formats.ingest_hint(rules, (fmt or "").lower()))
+        elif cls["kind"] != "archetype":
+            # A colour fallback ("Azorius Unknown") is a similarity bucket, not
+            # an archetype. Pooling those decks would rebuild the format-wide
+            # band that the measurement rejected, so say nothing instead.
+            # The deck is the thing we cannot name, not the format -- so this
+            # one is ANSWERABLE, and says so. `candidates` is what the deck
+            # page offers as a picker; naming the closest colour bucket first
+            # gives the reader something to recognise.
+            add("measurement", "ROLE_BUDGET_UNAVAILABLE",
+                f"No {rules.name} archetype matched this deck automatically — "
+                f"say which one it is and its roles get compared against those "
+                f"decks (format-wide bands span a third of a deck, so they are "
+                f"not offered)",
+                "info", format=rules.name, archetype=cls["archetype"],
+                kind=cls["kind"], askable=True)
+        elif bud is None:
+            add("measurement", "ROLE_BUDGET_UNAVAILABLE",
+                f"Fewer than {budgets.MIN_FIELD_N} {cls['archetype']} decks in "
+                f"the ingested {rules.name} field — too few to read a band from",
+                "info", format=rules.name, archetype=cls["archetype"],
+                kind=cls["kind"], askable=True)
+        else:
+            add("measurement", "ROLE_BUDGET_UNAVAILABLE",
+                "No LLM role annotations for this deck; run `decksmith annotate decks`",
+                "info")
     elif (bud := budgets.evaluate(conn, deck_id))["usable"]:
         off = [r for r in bud["rows"] if r["status"] != "ok"]
         if off:
@@ -490,10 +631,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
             # "want 0-1" told you it was a fault.
             src = off[0]["source"]
             add("measurement", "ROLE_BUDGET",
-                f"vs {src}: " + "; ".join(
-                    f"{r['role']} {r['count']} "
-                    f"({'below' if r['status'] == 'low' else 'above'} "
-                    f"{r['low']}-{r['high']})" for r in off),
+                f"vs {src}: " + _role_claim(off),
                 "warn", coverage=bud["coverage"], nonland=bud["nonland"], rows=off)
     else:
         add("measurement", "ROLE_BUDGET_UNAVAILABLE",
@@ -542,23 +680,39 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
             cuts=[{"name": c["name"], "p": c["p"]} for c in lp["cuts"]])
 
     # color identity: does any single legal commander cover every card?
-    ids = conn.execute("""SELECT c.color_identity, c.can_command, c.name
-        FROM deck_card dc JOIN card c USING(oracle_id) WHERE dc.deck_id=?""",
-        (deck_id,)).fetchall()
-    need = set()
-    for ci, _, _ in ids:
-        need |= set(json.loads(ci))
-    covers = [n for ci, cmd, n in ids if cmd and set(json.loads(ci)) >= need]
-    if need and not covers:
-        add("measurement", "COLOR_IDENTITY",
-            f"No legal commander in the list covers the deck's full color identity "
-            f"{''.join(sorted(need))}", "error", identity=sorted(need))
+    #
+    # Commander-only, and it had no gate. Colour identity is a rule of THIS
+    # FORMAT -- it exists because a commander bounds what the 99 may contain --
+    # and Modern has no commander to bound anything. Ungated, whether a Modern
+    # deck got an ERROR about its commander came down to whether the list
+    # happened to include a legendary creature covering its own colours: deck
+    # 194 did and stayed silent, a burn deck did not and was told its mana base
+    # was illegal.
+    if cmdr_format:
+        ids = conn.execute("""SELECT c.color_identity, c.can_command, c.name
+            FROM deck_card dc JOIN card c USING(oracle_id) WHERE dc.deck_id=?""",
+            (deck_id,)).fetchall()
+        need = set()
+        for ci, _, _ in ids:
+            need |= set(json.loads(ci))
+        covers = [n for ci, cmd, n in ids if cmd and set(json.loads(ci)) >= need]
+        if need and not covers:
+            add("measurement", "COLOR_IDENTITY",
+                f"No legal commander in the list covers the deck's full color identity "
+                f"{''.join(sorted(need))}", "error", identity=sorted(need))
     return F
 
 
 def persist(conn: sqlite3.Connection, deck_id: int, findings: list[Finding]) -> str:
     run = uuid.uuid4().hex[:12]
     now = datetime.now(timezone.utc).isoformat()
+    # The run row goes in FIRST and unconditionally. A clean audit writes no
+    # finding rows, and while runs were derived from those rows a clean deck
+    # produced an invisible run -- the page kept the previous run's findings
+    # and its "last checked" time, so a deck that had just been fixed still
+    # read as broken. This is the row that says "checked, nothing to say".
+    conn.execute("INSERT INTO deck_run (run_id, deck_id, created_at) VALUES (?,?,?)",
+                 (run, deck_id, now))
     conn.executemany("""INSERT INTO finding (deck_id, layer, code, subject_oracle_id,
         claim, evidence, severity, confidence, run_id, created_at)
         VALUES (?,?,?,?,?,?,?,?,?,?)""",

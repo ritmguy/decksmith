@@ -35,6 +35,63 @@ def _key(conn: sqlite3.Connection, ver: int):
         "SELECT COUNT(*) FROM card_predicate WHERE version=?", (ver,)).fetchone()[0])
 
 
+# How old each source is allowed to get before the page says so, in days.
+# These are editorial, not measured -- but they are the reason the numbers are
+# worth showing at all, and they encode real differences in cadence:
+# `printings` carries PRICES, which move daily and drive every dollar figure in
+# the upgrade block, while precons only change when WotC releases a product.
+FRESH_DAYS = {
+    "oracle": 7, "printings": 2, "precons": 45, "combos": 14,
+    "metagame": 3, "archetypes": 14,
+}
+
+
+def freshness(conn: sqlite3.Connection) -> list[dict]:
+    """When each source last refreshed, and whether that is too long ago.
+
+    Reads `ingest_log` ONLY. Comparing against the upstream commit is what
+    `metagame.staleness()` is for, and it costs a GitHub request -- fine in a
+    CLI, wrong on a page that renders on every visit.
+
+    A source that has never logged reports `last: None` rather than being
+    omitted: "we have no idea when this last ran" is the answer that actually
+    prompted this, and hiding it would have kept it hidden.
+    """
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    # `scripts/ingest.py` logged the Scryfall bulks under source "scryfall"
+    # with the bulk name in `bulk_type`, while the CLI now logs them as
+    # "oracle" and "printings". Fold the old rows onto the new names or the
+    # page reports NEVER for two sources that plainly ran -- alarming, and
+    # wrong, which is worse than either alone.
+    LEGACY = {("scryfall", "oracle_cards"): "oracle",
+              ("scryfall", "default_cards"): "printings"}
+    rows = {}
+    for src, bulk, cnt, fin, status in conn.execute(
+            """SELECT source, bulk_type, row_count, finished_at, status
+               FROM ingest_log ORDER BY finished_at"""):
+        key = LEGACY.get((src, bulk), src)
+        rows[key] = {"source": key, "detail": bulk, "rows": cnt,
+                     "last": fin, "status": status}
+    out = []
+    for src in ("oracle", "printings", "precons", "combos",
+                *sorted(k for k in rows if k.startswith(("metagame:", "archetypes:")))):
+        r = rows.get(src) or {"source": src, "detail": None, "rows": None,
+                              "last": None, "status": None}
+        limit = FRESH_DAYS.get(src.split(":")[0], 14)
+        age = None
+        if r["last"]:
+            try:
+                age = (now - datetime.fromisoformat(r["last"])).total_seconds() / 86400
+            except ValueError:
+                age = None
+        out.append(r | {"age_days": round(age, 1) if age is not None else None,
+                        "limit_days": limit,
+                        # Never logged is not "fresh". It is the loudest state.
+                        "stale": True if age is None else age > limit})
+    return out
+
+
 def role_summary(conn: sqlite3.Connection, version: int | None = None) -> dict:
     """Per-role counts at `version`, with agreement against the hand baseline.
 

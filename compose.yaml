@@ -4,6 +4,10 @@
 #   ingest     -- corpus refresh; a batch job with a completely different
 #                 cadence from anything interactive.
 #
+# Secrets reach all three by EITHER route -- the `${VAR:-}` lines below, or
+# Doppler when DOPPLER_TOKEN is set (entrypoint.sh, docs/doppler.md). Doppler
+# wins where both supply a name.
+#
 # ./data is bind-mounted, NOT a named volume, on purpose: the host venv's CLI
 # and tests read the same databases at data/db, and a named volume would fork
 # them -- two diverging copies of the corpus is exactly the kind of silent
@@ -27,6 +31,11 @@ services:
       # the ANNOTATION pipeline, which is Anthropic-native by design and knows
       # nothing about the multi-provider chain -- so the provider variables
       # the web service takes are deliberately absent here.
+      #
+      # DOPPLER_TOKEN is the bootstrap secret: set it and entrypoint.sh fetches
+      # ANTHROPIC_API_KEY (and anything else in the config) from Doppler at
+      # start, overriding whatever this block injected. Unset, nothing changes.
+      - DOPPLER_TOKEN
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - DECKSMITH_MODEL=${DECKSMITH_MODEL:-claude-opus-5}
       - DECKSMITH_EFFORT=${DECKSMITH_EFFORT:-low}
@@ -53,6 +62,18 @@ services:
       # Powers the Ask tab, "Explain this finding" and the deck builder;
       # with none of these set the UI hides every LLM affordance. Values live
       # in .env (see .env.example) and are never baked into the image.
+      #
+      # SECRETS CAN ARRIVE BY EITHER ROUTE. With DOPPLER_TOKEN set,
+      # entrypoint.sh wraps the process in `doppler run`, which injects the
+      # whole bound config and -- having no --preserve-env -- OVERRIDES every
+      # name below. So the `${VAR:-}` empty strings this block sets are not a
+      # conflict with Doppler; they are the fallback Doppler writes over.
+      # Precedence: Doppler > .env / shell > the code's own default.
+      #
+      # A name absent from this block still reaches the container on the
+      # Doppler path but NOT on the .env path -- adding a variable to .env
+      # alone does nothing until it is named here. See docs/doppler.md.
+      DOPPLER_TOKEN: ${DOPPLER_TOKEN:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_AUTH_TOKEN: ${ANTHROPIC_AUTH_TOKEN:-}
       DECKSMITH_MODEL: ${DECKSMITH_MODEL:-claude-opus-5}
@@ -92,6 +113,38 @@ services:
       retries: 3
       start_period: 15s
 
+  # The scheduler. Always-on like `web`, and the ONLY service that refreshes
+  # anything on its own -- before this existed, every source was refreshed by a
+  # person deciding to run a command, and three of the four kept no record of
+  # when that last happened.
+  #
+  # Same image, same entrypoint, so it takes the Doppler path exactly as the
+  # others do; `cron` is the argument entrypoint.sh routes to supercronic.
+  # TZ is baked into the image (America/New_York) and repeated here so the
+  # schedule is readable from compose without opening the Dockerfile.
+  cron:
+    build: .
+    image: decksmith:latest
+    user: "1000:1000"
+    command: ["cron"]
+    # LIST form with bare names, for the same reason the `decksmith` service
+    # uses it: `DECKSMITH_ANNOTATION_VERSION: ${VAR:-}` sets the EMPTY STRING,
+    # and annotate.py parses it with int() at import -- so any job that imports
+    # that module dies with a ValueError that looks nothing like its cause.
+    # None of today's cron jobs import it. That is luck, not design.
+    environment:
+      - DOPPLER_TOKEN
+      - ANTHROPIC_API_KEY
+      - DECKSMITH_ANNOTATION_VERSION
+      - TZ=America/New_York
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+    # PID 1 here is `doppler run`, not supercronic, so supercronic logs
+    # "process reaping disabled" and nothing adopts orphans. Harmless for one
+    # job; this is a process that runs for months. tini reaps them.
+    init: true
+
   ingest:
     build: .
     image: decksmith:latest
@@ -99,6 +152,8 @@ services:
     volumes:
       - ./data:/data
     environment:
+      # Same optional Doppler path as the other two services.
+      DOPPLER_TOKEN: ${DOPPLER_TOKEN:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     command: ["ingest", "all"]
     restart: "no"

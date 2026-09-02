@@ -167,12 +167,31 @@ def ingest_oracle(conn: sqlite3.Connection, path: Path) -> int:
 
 # ---------------------------------------------------------------- printings
 
+def _printed_name(c: dict) -> str | None:
+    """The name this printing carries, when it differs from the oracle name.
+
+    A double-faced card has NO top-level `printed_name`; Scryfall puts one on
+    each face. Joined here with " // " exactly as Scryfall joins face names, so
+    the alias has the same shape as the real name and the index's existing
+    front/back splitting applies to it unchanged.
+    """
+    top = c.get("printed_name")
+    if top:
+        return top if top != c.get("name") else None
+    faces = c.get("card_faces") or []
+    printed = [f.get("printed_name") or f.get("name") or "" for f in faces]
+    if not any(f.get("printed_name") for f in faces):
+        return None
+    joined = " // ".join(printed)
+    return joined if joined != c.get("name") else None
+
+
 PRINT_UPSERT = """
 INSERT INTO printing (
     scryfall_id, oracle_id, set_code, set_name, collector_number, rarity,
     released_at, lang, is_promo, is_reprint, is_variation, finishes,
-    image_normal, price_usd, price_usd_foil, price_eur, price_tix
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    image_normal, price_usd, price_usd_foil, price_eur, price_tix, printed_name
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(scryfall_id) DO UPDATE SET
     oracle_id=excluded.oracle_id, set_code=excluded.set_code,
     set_name=excluded.set_name, collector_number=excluded.collector_number,
@@ -181,7 +200,8 @@ ON CONFLICT(scryfall_id) DO UPDATE SET
     is_reprint=excluded.is_reprint, is_variation=excluded.is_variation,
     finishes=excluded.finishes, image_normal=excluded.image_normal,
     price_usd=excluded.price_usd, price_usd_foil=excluded.price_usd_foil,
-    price_eur=excluded.price_eur, price_tix=excluded.price_tix
+    price_eur=excluded.price_eur, price_tix=excluded.price_tix,
+    printed_name=excluded.printed_name
 """
 
 
@@ -214,6 +234,10 @@ def ingest_printings(conn: sqlite3.Connection, path: Path) -> int:
             int(bool(c.get("variation"))), json.dumps(c.get("finishes") or []),
             img, _num(p.get("usd")), _num(p.get("usd_foil")),
             _num(p.get("eur")), _num(p.get("tix")),
+            # Only when it DIFFERS from the oracle name. Storing it always
+            # would double the alias index with rows that resolve to
+            # themselves, and hide how rare (and how load-bearing) this is.
+            _printed_name(c),
         ))
         total += 1
         if len(rows) >= BATCH:

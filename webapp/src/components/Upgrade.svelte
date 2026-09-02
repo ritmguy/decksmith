@@ -28,10 +28,18 @@
         {#each ['2', '3', '4', '5'] as b}<option value={b}>{b}</option>{/each}
       </select>
     </label>
-    <span class="summary">
+    <!-- Its own line, not flung to the far right by `margin-left:auto`. At
+         1100px the summary sat ~900px from the controls it describes, so
+         "any budget" and "5 of 5 slots filled" never read as cause and
+         effect. `.brk` is the same deterministic wrap the deck tiles use. -->
+    <span class="brk"></span>
+    <span class="summary upsummary">
       <b>{data.plan.picks.length}</b> of {data.plan.slots} slots filled ·
       <b>${data.plan.spend.toFixed(2)}</b> to spend ·
-      impact <b>{data.plan.total_impact}</b>
+      <!-- `impact` is a 1-10 score per card, summed. Printed bare it was a
+           number with no scale: "impact 30" says nothing unless you know how
+           many cards it covers and what one card can score. -->
+      impact <b>{data.plan.total_impact}</b> of {data.plan.picks.length * 10}
       {#if data.plan.free_upgrades} · {data.plan.free_upgrades} you already own{/if}
     </span>
   </form>
@@ -39,7 +47,9 @@
     <div class="upblock">
       <h3>{b.title}</h3>
       <CardListShape p={b} />
-      {#if b.note}<p class="note">{b.note}</p>{/if}
+      <!-- A note about the block, which without a rule above it read as one
+           more row of the list it follows. -->
+      {#if b.note}<p class="note blocknote">{b.note}</p>{/if}
     </div>
   {:else}
     <div class="empty"><p>Nothing to add within these limits.</p></div>

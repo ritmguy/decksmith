@@ -112,6 +112,13 @@ def test_a_modern_deck_is_not_audited_by_commander_rules():
     A 60-card deck used to come back with MANA_SOURCES_LOW at error severity
     (22 lands vs a 46 precon median), COMMANDER_AMBIGUOUS, SALT_HIGH and
     precon ROLE_BUDGET bands. None of those mean anything in Modern.
+
+    ROLE_BUDGET itself is no longer among them: a constructed deck that matches
+    a field archetype gets a band read from that archetype's tournament decks.
+    What must never appear is the PRECON band, so the assertion is on the
+    population the finding names, not on the finding's absence -- otherwise
+    this test starts failing on the day the probe deck happens to match an
+    archetype, and it would be failing for the wrong reason.
     """
     from decksmith import audit as A, db as _db, edit as E
     conn = _db.connect()
@@ -120,13 +127,47 @@ def test_a_modern_deck_is_not_audited_by_commander_rules():
         + ["24 Mountain", "24 Plains"])
     did = E.import_text(conn, "Format gate probe", "modern", text)["deck_id"]
     try:
-        codes = {f["code"] for f in A.audit(conn, did)}
+        found = A.audit(conn, did)
+        codes = {f["code"] for f in found}
         for banned in ("MANA_SOURCES_LOW", "COMMANDER_AMBIGUOUS", "SALT_HIGH",
-                       "BRACKET_DETECTED", "ROLE_BUDGET"):
+                       "BRACKET_DETECTED", "COLOR_IDENTITY"):
             assert banned not in codes, f"{banned} emitted for a Modern deck"
-        # ... and it still says WHY the role bands are absent, rather than
-        # silently dropping them.
-        assert "ROLE_BUDGET_UNAVAILABLE" in codes
+        for f in found:
+            if f["code"] == "ROLE_BUDGET":
+                assert "precon" not in f["claim"], (
+                    "a Modern deck was banded against the 190 Commander precons")
+                assert f["evidence"].get("archetype")
+        # Either a field band or a stated reason there is none -- never silence.
+        assert codes & {"ROLE_BUDGET", "ROLE_BUDGET_UNAVAILABLE"}
+    finally:
+        conn.execute("DELETE FROM deck WHERE id=?", (did,))
+        conn.commit()
+
+
+def test_a_clean_audit_is_a_run_the_page_can_see():
+    """The bug this pins: runs were derived from DISTINCT run_id over the
+    finding table, so an audit that found NOTHING wrote no rows and left no
+    trace. `runs()` never saw it, `for_run(None)` answered with the last run
+    that happened to find something, and a deck that had just been fixed went
+    on showing its old findings under its old timestamp.
+    """
+    from decksmith import audit as A, db as _db, findings as _F
+    conn = _db.connect()
+    conn.execute("INSERT INTO deck (name, format) VALUES ('clean probe', 'modern')")
+    did = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    try:
+        stale = A.persist(conn, did, [A.Finding(
+            layer="measurement", code="STALE", claim="from an older run",
+            severity="warn", subject=None, evidence={})])
+        clean = A.persist(conn, did, [])
+        assert clean != stale
+        ids = [r["run_id"] for r in _F.runs(conn, did)]
+        assert ids[0] == clean, "the clean run is not the newest run the page sees"
+        assert _F.for_run(conn, did, None) == []
+        assert _F.runs(conn, did)[0]["n"] == 0
+        # ... and the older run is still readable, so the diff still works.
+        assert [f["code"] for f in _F.for_run(conn, did, stale)] == ["STALE"]
+        assert _F.diff(conn, did, stale, clean)["resolved"] == ["STALE"]
     finally:
         conn.execute("DELETE FROM deck WHERE id=?", (did,))
         conn.commit()

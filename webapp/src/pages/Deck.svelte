@@ -41,6 +41,73 @@
     }
   }
 
+  // Renaming is reversible, so it takes no confirm step -- unlike deleting,
+  // which is two clicks because a deck is somebody's evening. Enter commits,
+  // Escape abandons, blur commits: all three because a text field that only
+  // responds to a button is a field people lose work in.
+  let renaming = $state(false)
+  let nameDraft = $state('')
+  let renameBusy = $state(false)
+  let nameEl = $state<HTMLInputElement | null>(null)
+
+  function openRename() {
+    nameDraft = bundle.deck.name
+    renaming = true
+  }
+  async function commitRename() {
+    if (!renaming || renameBusy) return
+    const next = nameDraft.trim()
+    if (!next || next === bundle.deck.name) { renaming = false; return }
+    renameBusy = true
+    try {
+      fresh(await post(`/api/deck/${id}/rename?name=${encodeURIComponent(next)}`))
+      document.title = `${next} · Whetstone`
+      renaming = false
+    } catch (e: any) {
+      error = String(e.message ?? e)
+    } finally {
+      renameBusy = false
+    }
+  }
+  function renameKey(e: KeyboardEvent) {
+    if (e.key === 'Enter') { e.preventDefault(); commitRename() }
+    else if (e.key === 'Escape') { e.preventDefault(); renaming = false }
+  }
+  // Focus on open. `nameEl` is bound after the {#if} renders, so this runs
+  // once the node exists rather than racing it.
+  $effect(() => { if (renaming && nameEl) nameEl.select() })
+
+  // The archetype a constructed deck's role bands are read from. The matcher
+  // is right about most decks and quietly wrong about some, and a wrong
+  // archetype is worse than none -- the roles get compared against a real
+  // population that is not this deck's. So it is always visible and always
+  // overridable, not a control that only appears when the match fails.
+  let pickingArch = $state(false)
+  let archPick = $state('')
+  let archBusy = $state(false)
+  const arch = $derived(bundle?.archetype ?? null)
+  const archLabel = $derived(
+    !arch ? ''
+    : arch.kind === 'declared' || arch.kind === 'archetype' ? arch.archetype
+    : arch.kind === 'unavailable' ? `no ${bundle.deck.format} field ingested`
+    : 'archetype not matched')
+
+  function openArch() {
+    archPick = arch?.declared ?? ''
+    pickingArch = true
+  }
+  async function saveArch() {
+    archBusy = true
+    try {
+      fresh(await post(`/api/deck/${id}/archetype?archetype=${encodeURIComponent(archPick)}`))
+      pickingArch = false
+    } catch (e: any) {
+      error = String(e.message ?? e)
+    } finally {
+      archBusy = false
+    }
+  }
+
   const a1 = $derived(bundle?.identity[0] ? COLOR[bundle.identity[0]] : 'var(--ink-3)')
   const a2 = $derived(bundle?.identity.length ? COLOR[bundle.identity[bundle.identity.length - 1]] : 'var(--rule)')
   const nErr = $derived(bundle?.findings.filter((f: any) => f.severity === 'error').length ?? 0)
@@ -61,14 +128,30 @@
         <div class="btext">
           <p class="eyebrow"><a href={withUser('/')} use:link>{bundle.user}</a>
             <span class="sep">/</span><span>{bundle.deck.format}</span></p>
-          <h1 class="title">{titleCase(bundle.deck.name)}</h1>
+          {#if renaming}
+            <input class="title titleedit" bind:this={nameEl} bind:value={nameDraft}
+              onkeydown={renameKey} onblur={commitRename} disabled={renameBusy}
+              maxlength="120" aria-label="Deck name" />
+          {:else}
+            <h1 class="title">{titleCase(bundle.deck.name)}<button
+              class="renamebtn" onclick={openRename} title="Rename this deck"
+              aria-label="Rename this deck">rename</button></h1>
+          {/if}
         </div>
       </header>
     {:else}
       <header class="pagehead">
         <p class="eyebrow"><a href={withUser('/')} use:link>{bundle.user}</a>
           <span class="sep">/</span><span>{bundle.deck.format}</span></p>
-        <h1 class="title">{titleCase(bundle.deck.name)}</h1>
+        {#if renaming}
+          <input class="title titleedit" bind:this={nameEl} bind:value={nameDraft}
+            onkeydown={renameKey} onblur={commitRename} disabled={renameBusy}
+            maxlength="120" aria-label="Deck name" />
+        {:else}
+          <h1 class="title">{titleCase(bundle.deck.name)}<button
+            class="renamebtn" onclick={openRename} title="Rename this deck"
+            aria-label="Rename this deck">rename</button></h1>
+        {/if}
         <div class="identity-rule"></div>
       </header>
     {/if}
@@ -78,14 +161,48 @@
       {#if bundle.cmdr}<span>{bundle.cmdr.name}</span><span class="dot">·</span>{/if}
       {#if bundle.deck.detected_bracket}<span>bracket {bundle.deck.detected_bracket}</span><span class="dot">·</span>{/if}
       <span>{bundle.stats.size} cards</span>
+      {#if arch && arch.kind !== 'unavailable'}
+        <span class="dot">·</span>
+        <span class="arch">
+          <span class:unmatched={arch.kind !== 'archetype' && arch.kind !== 'declared'}
+            >{archLabel}</span>
+          {#if arch.kind === 'declared'}<span class="said">you said</span>{/if}
+          <button class="archbtn" onclick={openArch}
+            >{arch.kind === 'archetype' || arch.kind === 'declared' ? 'change' : 'set it'}</button>
+        </span>
+      {/if}
     </p>
 
+    {#if pickingArch}
+      <div class="archpick">
+        <p class="archwhy">Role bands come from the decks people took to
+          tournaments, so they are read <em>per archetype</em> — format-wide
+          they span a third of a deck and say nothing about any of them.</p>
+        <div class="archrow">
+          <select bind:value={archPick} disabled={archBusy}>
+            <option value="">Use the automatic match</option>
+            {#each arch?.candidates ?? [] as c}
+              <option value={c.archetype}>{c.archetype} — {c.decks} decks</option>
+            {/each}
+          </select>
+          <button class="btn primary" onclick={saveArch} disabled={archBusy}
+            >{archBusy ? 'Saving…' : 'Save'}</button>
+          <button class="btn" onclick={() => (pickingArch = false)} disabled={archBusy}
+            >Cancel</button>
+        </div>
+      </div>
+    {/if}
+
     <dl class="stats">
-      {#each bundle.strip as [label, val, base]}
+      <!-- The population comes with each ROW. A Commander deck's mana is
+           measured against 190 precons and its curve, salt and tutors against
+           812 player decks; one word for the whole strip would be wrong for
+           four of the six. -->
+      {#each bundle.strip as [label, val, base, who]}
         <div class="stat">
           <dt>{label}</dt>
           <dd>{val}<span class="base" title={bundle.baseline?.label ?? ''}
-            >{base !== null ? `${bundle.baseline?.word ?? 'precon'} ${base}` : ' '}</span></dd>
+            >{base !== null ? `${who || 'precon'} ${base}` : ' '}</span></dd>
         </div>
       {/each}
     </dl>
@@ -147,6 +264,16 @@
       {/if}
       {#if bundle.findings.length}
         <Findings findings={bundle.findings} changes={bundle.changes} llm={bundle.llm} />
+      {:else if bundle.runs.length}
+        <!-- No findings and a run that produced them: the deck is CLEAN.
+             Saying "hasn't been checked yet" under a bar reading "last checked
+             2m ago" is the page contradicting itself, and it told the one deck
+             that passed everything that nothing had happened. -->
+        <div class="empty">
+          <p class="clean">Nothing to flag.</p>
+          <p>Every check this deck's format has to offer came back inside the
+            band it is measured against.</p>
+        </div>
       {:else}
         <div class="empty">
           <p>This deck hasn't been checked yet.</p>

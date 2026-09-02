@@ -94,6 +94,7 @@ def connect(user: str | None = None, corpus_readonly: bool = False) -> sqlite3.C
     if not path.exists():
         raise SystemExit(f"no such user: {name}  ({path} does not exist)")
     conn = _tune(sqlite3.connect(path))
+    _migrate_user(conn)
     if corpus_readonly:
         # For the web adapter: a reader must not be able to write the shared
         # corpus through a request. Ingest and annotate use the default.
@@ -102,6 +103,45 @@ def connect(user: str | None = None, corpus_readonly: bool = False) -> sqlite3.C
     else:
         conn.execute("ATTACH DATABASE ? AS corpus", (str(CORPUS_PATH),))
     return conn
+
+
+# Columns added to the user side after a database was created. The corpus has
+# sql/0*.sql for this and the user side never needed one -- until a per-deck
+# setting arrived. Kept as a list rather than a migration framework: it is
+# cheap (one PRAGMA on connect), it is idempotent, and it means a user file
+# made before the column existed is not a special case anyone has to remember.
+_USER_COLUMNS = (
+    # The archetype a PERSON says this deck is. The matcher's guess lives on
+    # the field's decks, not here; this is the override, and its absence means
+    # "use the guess".
+    ("deck", "archetype", "TEXT"),
+)
+
+# Tables added the same way. Kept BYTE-IDENTICAL to sql/user_schema.sql, which
+# is what provisions a new user; tests/test_user_schema.py fails if a database
+# built by one route differs from one built by the other.
+_USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
+    run_id      TEXT PRIMARY KEY,
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    created_at  TEXT NOT NULL
+)""",)
+
+
+def _migrate_user(conn: sqlite3.Connection) -> None:
+    for table, column, decl in _USER_COLUMNS:
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if cols and column not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            conn.commit()
+    for ddl in _USER_TABLES:
+        conn.execute(ddl)
+    # Runs used to exist only as a run_id repeated across finding rows, so a
+    # database written before deck_run has history that would otherwise vanish
+    # from the page the moment runs() started reading the new table.
+    conn.execute("""INSERT OR IGNORE INTO deck_run (run_id, deck_id, created_at)
+        SELECT run_id, deck_id, MIN(created_at) FROM finding
+        WHERE run_id IS NOT NULL GROUP BY run_id, deck_id""")
+    conn.commit()
 
 
 def connect_corpus() -> sqlite3.Connection:
