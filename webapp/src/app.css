@@ -642,16 +642,41 @@ table.trend td.delta{color:var(--ink-2)}
 [hidden]{display:none!important}
 
 /* ---------------------------------------------------------- the ask tab */
-.chat{max-width:46rem}
-.chatstart .starters{display:flex;gap:.6rem;flex-wrap:wrap;margin:.8rem 0 1.2rem}
+/* The advisor is a person at the table, not a system prompt -- so the warmth
+   here is hierarchy and copy, not decoration. The invitation is promoted to
+   the size of a spoken question and the cost caveat drops to a footnote below
+   the box, because opening on a price tag is what made this read cold. No
+   bubbles or avatars: those would fight "instrument, not storybook". */
+.chat{max-width:46rem;margin-inline:auto}
+/* The empty state is the whole tab until a question is asked, so it centres.
+   The log below it does NOT: once answers arrive they are prose, and centred
+   prose is harder to read than left-aligned prose. */
+.chatstart{text-align:center;margin:0 0 var(--s3)}
+.invite{font:400 17px/1.45 "Alegreya Sans",sans-serif;color:var(--ink);
+  margin:0 0 var(--s1)}
+.grounding{font:400 13px/1.55 "Alegreya Sans",sans-serif;color:var(--ink-2);
+  margin:0 auto;max-width:32rem}
+.chatstart .starters{display:flex;gap:.5rem;flex-wrap:wrap;
+  margin:var(--s3) 0 0;justify-content:center}
+/* A pill, borrowed from `.who`: the system already rounds a PERSON, and these
+   are things a person says. A starter is an opening line, not a command, so it
+   must not carry the same weight as `.btn` -- which is also "Delete this deck". */
+.starter{font:500 13px/1 "Alegreya Sans",sans-serif;color:var(--ink-2);
+  background:var(--panel-2);border:1px solid var(--rule);border-radius:100px;
+  padding:.45rem .9rem;cursor:pointer}
+.starter:hover{color:var(--ink);border-color:var(--rule-2)}
+.starter:focus-visible{outline:2px solid var(--info);outline-offset:1px}
 .chatlog{display:grid;gap:.8rem;margin:0 0 1rem}
+.chatlog:empty{margin:0}
 .msg{white-space:pre-wrap;font:400 15px/1.6 "Alegreya Sans",sans-serif}
 .msg.user{justify-self:end;max-width:85%;background:var(--panel-2);
   border:1px solid var(--rule);border-radius:8px 8px 2px 8px;
   padding:.5rem .8rem}
 /* The advisor writes markdown and Prose.svelte renders it as real elements,
    so this half of the log styles blocks instead of preserving newlines. */
-.msg.assistant{border-left:2px solid var(--rule-2);padding:.1rem 0 .1rem .8rem;
+/* The advisor's answers carry the informational blue the rest of the app uses
+   for "this is a reading, not an alarm" -- a voice in the log without a bubble. */
+.msg.assistant{border-left:2px solid var(--info);padding:.1rem 0 .1rem .8rem;
   color:var(--ink);white-space:normal}
 .msg.assistant p{margin:0 0 .7rem}
 .msg.assistant p:last-child,.msg.assistant .pul:last-child{margin-bottom:0}
@@ -664,8 +689,18 @@ table.trend td.delta{color:var(--ink-2)}
 .msg .cursor{color:var(--ink-3);animation:blink 1s step-end infinite}
 @keyframes blink{50%{opacity:0}}
 @media(prefers-reduced-motion:reduce){.msg .cursor{animation:none}}
-.chatinput{display:flex;gap:.6rem}
-.chatinput input{flex:1;font:400 15px/1.4 "Alegreya Sans",sans-serif;
-  color:var(--ink);background:var(--panel);border:1px solid var(--rule-2);
-  border-radius:3px;padding:.55rem .7rem}
-.chatinput input:focus-visible{outline:2px solid var(--info)}
+/* The button sits UNDER the box, not beside it: next to a textarea that grows
+   it either floats against dead space or drags the whole row taller. */
+.chatinput{display:block}
+.chatinput textarea{display:block;width:100%;
+  font:400 15px/1.5 "Alegreya Sans",sans-serif;color:var(--ink);
+  background:var(--panel);border:1px solid var(--rule-2);
+  border-radius:var(--radius);padding:.6rem .75rem;resize:vertical;
+  min-height:5.5rem}
+.chatinput textarea:focus-visible{outline:2px solid var(--info)}
+.chatsend{display:flex;align-items:center;gap:var(--s2);margin:var(--s1) 0 0}
+/* The keybinding is only discoverable if it is written down; it earned its
+   place the moment Enter stopped being the only way to submit. */
+.chatsend{justify-content:flex-end}
+.sendhint{font:400 12px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3);
+  margin:0}

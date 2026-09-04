@@ -213,6 +213,53 @@ def test_a_real_card_name_still_beats_every_alias():
                             (oid,)).fetchone()[0] == name
 
 
+def test_tokens_never_claim_a_real_cards_name():
+    """The same trap as the art card, from a third direction: a token prints
+    under its creature's name, so `card` holds two rows called "Tarmogoyf" --
+    the card, and a Lhurgoyf token from `tm3c`. Pass 1's `setdefault` ran over
+    an unordered SELECT, so whichever row the table yielded first won, and the
+    token won often enough to point 2,881 maindeck slots across 761 decks at
+    token oracle_ids. A token carries the wrong type_line, mana_value, legality
+    and price, so every downstream join read a lie -- silently, because the
+    name still looked right."""
+    conn = db.connect()
+    idx = metagame._name_index(conn)
+    layout = dict(conn.execute("SELECT oracle_id, layout FROM card"))
+    leaked = [n for n, oid in idx.items()
+              if layout.get(oid) in metagame._NOT_PLAYABLE]
+    assert not leaked, f"non-playable entities reached the index: {leaked[:5]}"
+
+
+def test_known_token_collisions_resolve_to_the_playable_card():
+    """The six names that actually broke, pinned by name. Each exists twice in
+    the corpus; each must resolve to the one you can put in a deck."""
+    conn = db.connect()
+    idx = metagame._name_index(conn)
+    for name in ("Tarmogoyf", "Ornithopter", "Pawpatch Recruit",
+                 "Starscape Cleric", "Darkstar Augur", "Timeless Dragon"):
+        oid = metagame._resolve(idx, name)
+        if oid is None:
+            continue
+        layout = conn.execute("SELECT layout FROM card WHERE oracle_id=?",
+                              (oid,)).fetchone()[0]
+        assert layout not in metagame._NOT_PLAYABLE, \
+            f"{name} resolved to a {layout}"
+
+
+def test_no_ingested_deck_card_points_at_a_non_playable_entity():
+    """Index-level correctness is not enough: rows written by an EARLIER,
+    broken index stay broken until something looks for them. `reresolve()`
+    heals this class the same way it heals a NULL, so the corpus repairs itself
+    rather than waiting for someone to notice a number drifting."""
+    conn = db.connect()
+    bad = conn.execute(
+        f"""SELECT COALESCE(SUM(m.count), 0) FROM meta_deck_card m
+            JOIN card c ON c.oracle_id = m.oracle_id
+            WHERE c.layout IN ({metagame._NP_Q})""",
+        metagame._NOT_PLAYABLE).fetchone()[0]
+    assert bad == 0, f"{bad} slots resolve to a token/emblem"
+
+
 def test_reresolve_is_idempotent_and_leaves_nothing_it_can_fix():
     conn = db.connect()
     first = metagame.reresolve(conn)

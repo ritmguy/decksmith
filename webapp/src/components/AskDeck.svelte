@@ -95,11 +95,12 @@
 <div class="chat">
   {#if askbus.messages.length === 0}
     <div class="chatstart">
-      <p class="note">Ask anything about this deck — the answer is grounded in
-        the audit above, not vibes. Each question costs a few cents of API use.</p>
+      <p class="invite">What do you want to know about this deck?</p>
+      <p class="grounding">The advisor has already read the audit above, and
+        answers from those numbers rather than vibes.</p>
       <div class="starters">
         {#each STARTERS as s (s)}
-          <button class="btn" onclick={() => send(s)}>{s}</button>
+          <button class="starter" onclick={() => send(s)}>{s}</button>
         {/each}
       </div>
     </div>
@@ -126,9 +127,19 @@
   </div>
   {#if askbus.error}<p class="note" style="color:var(--error)">{askbus.error}</p>{/if}
   <form class="chatinput" onsubmit={e => { e.preventDefault(); send() }}>
-    <input bind:value={askbus.draft} placeholder="ask about this deck…"
-           disabled={askbus.busy} autocomplete="off" />
-    <button class="btn primary" type="submit" disabled={askbus.busy || !askbus.draft.trim()}>
-      {askbus.busy ? 'Thinking…' : 'Ask'}</button>
+    <!-- A textarea, so a question can be as long as it needs to be. Enter
+         still sends, because this reads as a chat box and a reader who wants a
+         newline reaches for Shift+Enter; without the keydown a textarea would
+         swallow Enter and the form would never submit. -->
+    <textarea bind:value={askbus.draft} placeholder="Ask about this deck…"
+              disabled={askbus.busy} rows="3" autocomplete="off"
+              onkeydown={e => {
+                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
+              }}></textarea>
+    <div class="chatsend">
+      <p class="sendhint">Enter to send. Shift+Enter for a new line.</p>
+      <button class="btn primary" type="submit" disabled={askbus.busy || !askbus.draft.trim()}>
+        {askbus.busy ? 'Thinking…' : 'Ask'}</button>
+    </div>
   </form>
 </div>

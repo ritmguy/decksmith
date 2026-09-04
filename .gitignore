@@ -74,3 +74,10 @@ web/dist/
 # --- local planning docs --------------------------------------------------
 # Session-spanning work plans; solo developer, local-only for now.
 plans/
+
+# --- screenshots ----------------------------------------------------------
+# Dropped in the repo root to hand to Claude; not project assets. Root only --
+# `docs/images/*.png` are real, tracked figures.
+/*.png
+/*.jpg
+/*.jpeg

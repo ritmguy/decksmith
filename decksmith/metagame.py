@@ -26,6 +26,13 @@ HEADERS = {"User-Agent": "decksmith/0.1 (personal deck analysis tool)",
            "Accept": "application/vnd.github+json"}
 DELAY = 0.05
 
+# Layouts that are not playable cards and must never claim a card's name.
+# A token prints under its creature's name, so the corpus holds two rows called
+# "Tarmogoyf" -- the card and a Lhurgoyf token from `tm3c`. 87 token names
+# collide with a real card this way.
+_NOT_PLAYABLE = ("token", "double_faced_token", "emblem")
+_NP_Q = ",".join("?" * len(_NOT_PLAYABLE))
+
 
 def _name_index(conn: sqlite3.Connection) -> dict[str, str]:
     """Every name a decklist might use, mapped to oracle_id.
@@ -50,13 +57,24 @@ def _name_index(conn: sqlite3.Connection) -> dict[str, str]:
     decklists come FROM MTGO, so they use those names -- 34 distinct cards and
     4,360 maindeck slots that resolved to nothing, one of them in 753 decks.
 
+    TOKENS ARE EXCLUDED, and for the same reason the art-card guard exists in
+    pass 2: a token carries its creature's name, so `card` holds two rows named
+    "Tarmogoyf" and pass 1's `setdefault` over an unordered SELECT let whichever
+    one the table yielded first win. That silently pointed 2,881 maindeck slots
+    across 761 decks at token oracle_ids -- "Pawpatch Recruit" in 588 decks
+    alone -- and a token carries the wrong type_line, mana_value, legality and
+    price, so every join downstream read a lie. Filtering at the source also
+    keeps pass 2 from splitting the 80 double-faced token names
+    ("Merfolk // Treasure") into aliases that shadow real cards.
+
     ENGLISH ONLY, and that is not a detail: 2,358 of the 2,626 printed names in
     the corpus are Spanish, Japanese, French or Italian printings of ordinary
     cards. Indexing those would map foreign names onto English decklists and
     invent matches -- fixing one resolution bug by building a worse one.
     """
     rows = list(conn.execute(
-        "SELECT name, oracle_id, type_line FROM card"))
+        f"SELECT name, oracle_id, type_line FROM card "
+        f"WHERE layout NOT IN ({_NP_Q})", _NOT_PLAYABLE))
     idx: dict[str, str] = {}
     for name, oid, _ in rows:                      # pass 1: exact names only
         idx.setdefault(name.lower(), oid)
@@ -107,23 +125,37 @@ def reresolve(conn: sqlite3.Connection) -> dict:
     notice a number drifting.
     """
     idx = _name_index(conn)
+    # Two kinds of broken row heal here: one that never resolved, and one that
+    # resolved to a NON-PLAYABLE entity. The second only exists because the
+    # index used to admit tokens, but it is worth keeping as a permanent
+    # condition -- a row pointing at a token is wrong in exactly the way a NULL
+    # is wrong, and it is invisible unless something looks for it.
     rows = conn.execute(
-        "SELECT DISTINCT card_name FROM meta_deck_card WHERE oracle_id IS NULL"
-    ).fetchall()
+        f"""SELECT DISTINCT m.card_name FROM meta_deck_card m
+            LEFT JOIN card c ON c.oracle_id = m.oracle_id
+            WHERE m.oracle_id IS NULL OR c.layout IN ({_NP_Q})""",
+        _NOT_PLAYABLE).fetchall()
     fixed, still = [], []
     for (name,) in rows:
         oid = _resolve(idx, name)
         (fixed if oid else still).append((name, oid))
     if fixed:
         conn.executemany(
-            "UPDATE meta_deck_card SET oracle_id=? WHERE card_name=? AND oracle_id IS NULL",
-            [(oid, name) for name, oid in fixed])
+            f"""UPDATE meta_deck_card SET oracle_id=? WHERE card_name=?
+                AND (oracle_id IS NULL OR oracle_id IN
+                     (SELECT oracle_id FROM card WHERE layout IN ({_NP_Q})))""",
+            [(oid, name, *_NOT_PLAYABLE) for name, oid in fixed])
         conn.commit()
     slots = conn.execute(
         "SELECT COALESCE(SUM(count), 0) FROM meta_deck_card WHERE oracle_id IS NULL"
     ).fetchone()[0]
+    bad = conn.execute(
+        f"""SELECT COALESCE(SUM(m.count), 0) FROM meta_deck_card m
+            JOIN card c ON c.oracle_id = m.oracle_id
+            WHERE c.layout IN ({_NP_Q})""", _NOT_PLAYABLE).fetchone()[0]
     return {"names_fixed": len(fixed), "names_left": len(still),
-            "slots_left": slots, "left": [n for n, _ in still]}
+            "slots_left": slots, "slots_not_playable": bad,
+            "left": [n for n, _ in still]}
 
 
 def _resolve(idx: dict[str, str], name: str) -> str | None:
