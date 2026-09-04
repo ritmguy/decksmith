@@ -3,11 +3,23 @@
   import { link, withUser } from '../lib/router.svelte'
   import { COLOR, ago, plural, titleCase } from '../lib/util'
   import Pips from '../components/Pips.svelte'
+  import State from '../components/State.svelte'
 
   let data = $state<any | null>(null)
+  let error = $state('')
+
+  // Named, so the failed state's [ Try again ] runs exactly the same fetch the
+  // page ran on load. Before this the page had no `.catch` at all and a dead
+  // engine rendered the same bare nav as a slow one (5a finding 15).
+  function load() {
+    error = ''
+    data = null
+    get('/api/decks').then(d => (data = d)).catch(e => (error = String(e.message ?? e)))
+  }
+
   $effect(() => {
     document.title = 'decks · Whetstone'
-    get('/api/decks').then(d => (data = d))
+    load()
   })
   const errs = $derived(data?.decks.reduce((n: number, d: any) => n + d.errors, 0) ?? 0)
   const wrns = $derived(data?.decks.reduce((n: number, d: any) => n + d.warns, 0) ?? 0)
@@ -31,13 +43,18 @@
 {#if data}
   <header class="pagehead">
     <p class="eyebrow"><span>{data.user}</span></p>
-    <h1 class="title">Decks</h1>
+    <!-- "Decks" is a category word, not a name; Cinzel stays on the deck names
+         in the tiles below (5a finding 23). -->
+    <h1 class="title plain">Decks</h1>
     <p class="meta">{plural(data.decks.length, 'deck')}
       <span class="dot">·</span> {cards.toLocaleString()} cards
       {#if errs || wrns}<span class="dot">·</span>
-        <!-- `{', '}` rather than a literal: the trailing space inside the
-             block is collapsed away, printing "3 problems,9 warnings". -->
-        <span>{#if errs}{plural(errs, 'problem')}{/if}{#if errs && wrns}{', '}{/if}{#if wrns}{plural(wrns, 'warning')}{/if} to look at</span>
+        <!-- D5's voice, and the same words the tiles use: a player reads the
+             header and the tile as one sentence. `{', '}` rather than a
+             literal comma -- the trailing space inside the block is collapsed
+             away, printing "2 to fix,9 worth a look". No noun after the
+             number: "to fix" and "worth a look" already imply it. -->
+        <span>{#if errs}{errs} to fix{/if}{#if errs && wrns}{', '}{/if}{#if wrns}{wrns} worth a look{/if}</span>
       {/if}</p>
   </header>
 
@@ -60,6 +77,13 @@
               <span class="fallback fmt">{titleCase(d.format)}</span>
             {/if}
           </span>
+          <!-- On EVERY tile, not only the ones without art. The device only
+               becomes learnable if it is always in the same place meaning the
+               same thing (5a finding 23); previously it lived on the deck page
+               and on nothing else, so nobody could learn it. The pips below
+               still carry the letters -- this is the redundant encoding, not
+               the only one. -->
+          <span class="identity-rule"></span>
           <span class="tbody">
             <span class="tname">{titleCase(d.name)}</span>
             <span class="tcmdr">{d.commander ?? ''}</span>
@@ -76,9 +100,14 @@
                    Line one is what the deck is, line two is how it is doing. -->
               <span class="brk"></span>
               {#if d.audited}
-                {#if d.errors}<span class="sev err">{plural(d.errors, 'problem')}</span>
-                {:else if d.warns}<span class="sev wrn">{plural(d.warns, 'warning')}</span>
-                {:else}<span class="sev ok">looks good</span>{/if}
+                <!-- D5: what to DO, not what the engine calls it. "3 problems"
+                     names a category; "3 to fix" names the next action, and
+                     "nothing broken" is the sentence a player actually wants
+                     to read. `not checked yet` is unchanged -- it was already
+                     the only one of the four in the right voice. -->
+                {#if d.errors}<span class="sev err">{d.errors} to fix</span>
+                {:else if d.warns}<span class="sev wrn">{d.warns} worth a look</span>
+                {:else}<span class="sev ok">nothing broken</span>{/if}
               {:else}<span class="sev">not checked yet</span>{/if}
               <span class="sub">{d.cards} cards</span>
             </span>
@@ -97,10 +126,16 @@
       </a>
     </div>
   {:else}
-    <div class="empty">
-      <p>No decks here yet.</p>
-      <p><a class="btn primary" href={withUser('/import')} use:link>Import your first deck</a></p>
+    <State kind="empty" text="No decks here yet."
+           action={{ label: 'Import your first deck', href: withUser('/import') }}>
       <p class="note">Copy a decklist from Moxfield, Archidekt, Arena or ManaBox and paste it in.</p>
-    </div>
+    </State>
   {/if}
+{:else if error}
+  <State kind="failed" text="Couldn't reach the engine."
+         action={{ label: 'Try again', onclick: load }}>
+    <p class="note">{error}</p>
+  </State>
+{:else}
+  <State kind="loading" text="Reading your decks…" />
 {/if}

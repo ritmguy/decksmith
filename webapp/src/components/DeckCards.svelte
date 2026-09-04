@@ -3,6 +3,8 @@
   import Mana from './Mana.svelte'
   import Curve from './Curve.svelte'
   import CardRow from './CardRow.svelte'
+  import CardModal from './CardModal.svelte'
+  import State from './State.svelte'
 
   let { bundle, onBundle }: { bundle: any; onBundle: (b: any) => void } = $props()
 
@@ -12,6 +14,11 @@
   // Search-to-add, debounced like the htmx version was.
   let q = $state('')
   let results = $state<any[]>([])
+  // Three fetches on this tab used to be unguarded, so a dead engine looked
+  // exactly like "no card by that name" (5a finding 15, contract C7). Each
+  // now has somewhere to say what broke.
+  let searchErr = $state('')
+  let editErr = $state('')
 
   // `Sideboard` and `Artifacts & Enchantments` both have to become a usable id.
   const slug = (label: string) =>
@@ -25,19 +32,29 @@
   }
   let timer: ReturnType<typeof setTimeout>
   let busy = $state(false)
+  async function search() {
+    if (q.trim().length < 2) { results = []; searchErr = ''; return }
+    try {
+      results = (await get(
+        `/api/deck/${bundle.deck.id}/search?q=${encodeURIComponent(q)}`)).results
+      searchErr = ''
+    } catch (e: any) {
+      results = []
+      searchErr = String(e.message ?? e)
+    }
+  }
   function typed() {
     clearTimeout(timer)
-    timer = setTimeout(async () => {
-      results = q.trim().length >= 2
-        ? (await get(`/api/deck/${bundle.deck.id}/search?q=${encodeURIComponent(q)}`)).results
-        : []
-    }, 250)
+    timer = setTimeout(search, 250)
   }
   async function add(c: any) {
     busy = true
     try {
       onBundle(await post(`/api/deck/${bundle.deck.id}/cards?oracle_id=${c.oracle_id}`))
       c.in_deck = true
+      editErr = ''
+    } catch (e: any) {
+      editErr = String(e.message ?? e)
     } finally { busy = false }
   }
   async function remove(c: any) {
@@ -45,7 +62,25 @@
     try {
       onBundle(await post(
         `/api/deck/${bundle.deck.id}/cards/remove?oracle_id=${c.oracle_id}&zone=${c.zone}`))
+      editErr = ''
+    } catch (e: any) {
+      editErr = String(e.message ?? e)
     } finally { busy = false }
+  }
+
+  // The open card, and the GROUP it belongs to -- `CardModal` flips through
+  // that group and no further, so creatures stay among creatures (D9).
+  let open = $state<{ cards: any[]; i: number; label: string } | null>(null)
+
+  // Focus returns to the row of the card that was ON SCREEN when the modal
+  // closed, not the row it was opened from: after flipping twenty cards, the
+  // opening row is nowhere near where the player is now looking.
+  function closed(c: any) {
+    open = null
+    queueMicrotask(() => {
+      const sel = `[data-open="${CSS.escape(`${c.oracle_id}:${c.zone}`)}"]`
+      ;(document.querySelector(sel) as HTMLElement | null)?.focus()
+    })
   }
 </script>
 
@@ -57,7 +92,12 @@
   <span class="summary"><b>{total}</b> cards · {distinct} different</span>
 </form>
 
-{#if q.trim().length >= 2}
+{#if searchErr}
+  <State kind="failed" text="Couldn’t search the corpus."
+         action={{ label: 'Try again', onclick: search }}>
+    <p class="note">{searchErr}</p>
+  </State>
+{:else if q.trim().length >= 2}
   {#if results.length}
     <ul class="cards results">
       {#each results as c (c.oracle_id)}
@@ -73,6 +113,13 @@
   {:else}
     <p class="note">No card called “{q}” — check the spelling?</p>
   {/if}
+{/if}
+
+{#if editErr}
+  <State kind="failed" text="Couldn’t change the deck."
+         action={{ label: 'Dismiss', onclick: () => (editErr = '') }}>
+    <p class="note">{editErr}</p>
+  </State>
 {/if}
 
 <!-- A jump index, and only where it earns its place. Measured: the Cards tab
@@ -98,8 +145,9 @@
       <div class="cardgroup" id="g-{slug(g.label)}">
         <div class="ghead"><h3>{g.label}</h3><span class="n">{g.n}</span></div>
         <ul class="cards">
-          {#each g.cards as c (c.oracle_id + c.zone)}
-            <CardRow card={c} deckId={bundle.deck.id} onRemove={remove} />
+          {#each g.cards as c, i (c.oracle_id + c.zone)}
+            <CardRow card={c} onRemove={remove}
+                     onOpen={() => (open = { cards: g.cards, i, label: g.label })} />
           {/each}
         </ul>
       </div>
@@ -107,3 +155,9 @@
   </div>
 </div>
 <p class="note">Card images and prices come from Scryfall.</p>
+
+{#if open}
+  <CardModal cards={open.cards} index={open.i} group={open.label}
+             onIndex={i => open && (open = { ...open, i })}
+             onClose={closed} />
+{/if}

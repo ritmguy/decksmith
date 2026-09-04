@@ -232,9 +232,12 @@ def field_targets(conn: sqlite3.Connection, fmt: str,
     base = field_baselines(conn, fmt, archetype)
     if not base:
         return None
-    src = (f"{archetype} in the {formats.get(fmt).name} field, "
-           f"p{FIELD_BAND_LO*100:.0f}-p{FIELD_BAND_HI*100:.0f} "
-           f"±{FIELD_BAND_PAD}, n={base['n']}")
+    # A sentence, not notation. This printed "p10-p90 ±1, n=418" on the deck
+    # page, and the readers are Magic players: "p10" is statistics, "n=" is a
+    # lab notebook. The pad is real and is said in the reader's unit.
+    src = (f"the middle {(FIELD_BAND_HI - FIELD_BAND_LO) * 100:.0f}% of "
+           f"{base['n']:,} {formats.get(fmt).name} {archetype} decks, "
+           f"give or take {'a card' if FIELD_BAND_PAD == 1 else f'{FIELD_BAND_PAD} cards'}")
     out = {}
     for role, v in base["dist"].items():
         lo = max(0, int(round(percentile(v, FIELD_BAND_LO))) - FIELD_BAND_PAD)
@@ -409,10 +412,15 @@ def effective_targets(conn: sqlite3.Connection) -> dict[str, tuple[int, int, str
         if not v:                      # no distribution kept: fall back
             out[role] = TARGETS[role]
             continue
-        who = "player decks" if emp.get("source") == ROLE_SOURCE else "precon"
+        # "player decks p20-p80, n=812" was the exact string on the deck page.
+        # Same fact, in the reader's language: the population is named, the
+        # count is said, and the band is "the middle 60%" rather than two
+        # percentile labels a Magic player has no reason to know.
+        who = "player decks" if emp.get("source") == ROLE_SOURCE else "precons"
         out[role] = (max(0, int(round(percentile(v, BAND_LO)))),
                      int(round(percentile(v, BAND_HI))),
-                     f"{who} p{BAND_LO*100:.0f}-p{BAND_HI*100:.0f}, n={emp['n']}")
+                     f"the middle {(BAND_HI - BAND_LO) * 100:.0f}% of "
+                     f"{emp['n']:,} {who}")
     return out
 
 

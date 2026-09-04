@@ -10,7 +10,14 @@
   --ground:#FBFAF8; --panel:#FFFFFF; --panel-2:#F4F2ED;
   --ink:#191C20; --ink-2:#5C6470; --ink-3:#8A929E;
   --rule:#E4E1DA; --rule-2:#CFCBC1;
-  --error:#A81F26; --warn:#9A6410; --info:#3D628F;
+  /* Severity steps by luminance as well as hue, so a greyscale or red-green
+     reader gets the same order a colour reader does. Measured 2026-09-04
+     (relative luminance L, contrast on --panel): error #A81F26 L=.094 7.3:1;
+     info #3D628F L=.117 6.3:1; the old warn #9A6410 was L=.160 5.0:1 -- 70%
+     brighter than error and QUIETER than info, so on a white page a warning
+     was the faintest of the three. Warn now sits between them, same 37° hue:
+     #7F5108 L=.104, 6.8:1 on --panel, 6.2:1 on --warn-bg. */
+  --error:#A81F26; --warn:#7F5108; --info:#3D628F;
   --error-bg:#FBEEEE; --warn-bg:#FBF3E4; --info-bg:#EDF2F9;
   /* The five colours of Magic. A deck's own identity accents its page. */
   --W:#D9CB8F; --U:#3B78C4; --B:#4D4A55; --R:#B8402F; --G:#2F7D52;
@@ -24,8 +31,19 @@
   :root:not([data-theme=light]){
     --ground:#131519; --panel:#191C21; --panel-2:#20242A;
     --ink:#E9E7E2; --ink-2:#A3AAB5; --ink-3:#727A85;
-    --rule:#282C33; --rule-2:#393E47;
-    --error:#E4707A; --warn:#D9A353; --info:#7FA8D9;
+    /* --rule was #282C33: 1.22:1 on --panel, 1.30:1 on --ground, 1.11:1 on
+       --panel-2, so a dotted td rule (half its pixels to begin with) and a
+       tile border were gone. #30353D is 1.38:1 / 1.48:1 / 1.26:1 and still a
+       step under --rule-2 (1.59:1 on --panel). */
+    --rule:#30353D; --rule-2:#393E47;
+    /* Dark inverts the light rule: on a dark panel BRIGHTER is louder. The old
+       warn #D9A353 (L=.416, 7.6:1) out-shone error #E4707A (L=.295, 5.6:1) by
+       41%. Warn is now #B6843C: L=.268, 5.2:1 on --panel, 4.7:1 on --warn-bg,
+       a step under error at the same 36° hue. Info (#7FA8D9, L=.375) is left
+       where it was -- it also carries links, focus rings and the advisor's
+       voice -- so in dark it still out-shines both; the chip's WORD is what
+       separates a note from a fix (D5), not its brightness. */
+    --error:#E4707A; --warn:#B6843C; --info:#7FA8D9;
     --error-bg:#2A1A1C; --warn-bg:#2A2317; --info-bg:#181F2A;
     --W:#C9BC85; --U:#5A93D6; --B:#7C7889; --R:#CF5D4A; --G:#46996A;
     --bar:#7FA8D9;
@@ -48,6 +66,18 @@ a{color:inherit}
   text-decoration:none;padding:.3rem 0;border-bottom:1px solid transparent}
 .navlink:hover{color:var(--ink);border-bottom-color:var(--rule-2)}
 .navlink[aria-current=page]{color:var(--ink);border-bottom-color:var(--ink-3)}
+.navlink:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+/* Phone: the nav wraps to two rows of 23px links, one directly under the
+   other, so a missed "Sideboard" lands on "Import" (5a finding 22). 44px
+   targets; the current-page underline moves to ::after so it stays under the
+   text instead of at the foot of a box twice the text's height. */
+@media(max-width:40rem){
+  .bar{gap:0 1rem;padding:.2rem 0 0}
+  .navlink{position:relative;display:inline-flex;align-items:center;
+    min-height:44px;padding:.95rem 0;border-bottom:0}
+  .navlink[aria-current=page]::after{content:"";position:absolute;left:0;right:0;
+    bottom:.65rem;height:1px;background:var(--ink-3)}
+}
 .who{font:500 12px/1 "Alegreya Sans",sans-serif;color:var(--ink-2);
   background:var(--panel-2);border:1px solid var(--rule);
   border-radius:100px;padding:.34rem .7rem;text-decoration:none}
@@ -66,6 +96,10 @@ a{color:inherit}
 .eyebrow .sep{color:var(--rule-2)}
 .title{font:600 clamp(1.4rem,3.4vw,2.15rem)/1.18 "Cinzel",Georgia,serif;
   margin:0 0 var(--s2);letter-spacing:.02em}
+/* A category word -- "Decks", "Corpus", "Import a deck" -- is not a name, and
+   five of seven `.title` uses were category words (5a finding 23). Same size
+   scale, the reading face, sentence case; Cinzel stays on deck and role names. */
+.title.plain{font-family:"Alegreya Sans",sans-serif;letter-spacing:0}
 .meta{font:400 13px/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
   display:flex;gap:.55rem;align-items:center;flex-wrap:wrap}
 .meta .dot{color:var(--rule-2)}
@@ -98,7 +132,7 @@ a{color:inherit}
    as deliberate where a single huge initial read as a placeholder. */
 .artcrop .fallback.fmt{font-size:1rem;letter-spacing:.2em;text-indent:.2em;
   text-transform:uppercase;color:rgba(255,255,255,.9)}
-.banner{position:relative;border-radius:6px;overflow:hidden;
+.banner{position:relative;border-radius:var(--radius);overflow:hidden;
   border:1px solid var(--rule);margin:0 0 var(--s3)}
 .banner .artcrop{--arty:18%;aspect-ratio:3.4;min-height:9.5rem}
 .banner .wash{position:absolute;inset:0;background:
@@ -109,6 +143,10 @@ a{color:inherit}
   color:#F6F4EF}
 .banner .eyebrow{color:rgba(246,244,239,.75);margin-bottom:.4rem}
 .banner .eyebrow a{color:rgba(246,244,239,.75)}
+/* The banner is a fixed dark surface in BOTH themes, so nothing on it may use
+   a theme token: `.sep` was --rule-2, which is #393E47 in dark, and the slash
+   in "chris / commander" vanished. */
+.banner .eyebrow .sep{color:rgba(246,244,239,.45)}
 .banner .title{color:#F6F4EF;margin:0;
   text-shadow:0 1px 10px rgba(0,0,0,.45)}
 @media(max-width:34rem){.banner .artcrop{aspect-ratio:2.1}}
@@ -116,11 +154,19 @@ a{color:inherit}
 /* ------------------------------------------------------------ deck tiles */
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(13.5rem,1fr));
   gap:var(--s3)}
-.tile{display:block;border:1px solid var(--rule);border-radius:6px;
+.tile{display:block;border:1px solid var(--rule);border-radius:var(--radius);
   overflow:hidden;background:var(--panel);text-decoration:none;
   transition:border-color .12s,box-shadow .12s}
 .tile:hover{border-color:var(--rule-2);box-shadow:0 3px 14px rgba(0,0,0,.09)}
+.tile:focus-visible{outline:2px solid var(--info);outline-offset:2px}
 .tile .artcrop{aspect-ratio:16/9}
+/* No art, no gradient. A constructed deck has no commander and so no scan;
+   its tile is a flat plate with the format set across it. The identity
+   gradient was the one gradient on a page whose design system has none, and
+   it made the Modern tile a fourth tile style (5a finding 23). Identity is
+   still on the row of pips underneath. */
+.tile .artcrop{background:var(--panel-2)}
+.tile .artcrop .fallback{color:var(--ink-3)}
 .tile .tbody{padding:.7rem .85rem .8rem}
 .tile .tname{display:block;font:600 .95rem/1.4 "Cinzel",Georgia,serif;
   letter-spacing:.02em;margin:0 0 .3rem}
@@ -136,8 +182,12 @@ a{color:inherit}
 .tile.newdeck .plus{display:block;font:400 2rem/1 "Cinzel",Georgia,serif;
   margin-bottom:.3rem;color:var(--ink-3)}
 .tile.newdeck:hover{border-color:var(--info);color:var(--info)}
-.sev{font:500 11px/1 "Alegreya Sans",sans-serif;color:var(--ink-3);
-  border:1px solid var(--rule);border-radius:100px;padding:.24rem .55rem}
+/* `.sev` on a tile and `.chip` on a finding are one family: the word a player
+   acts on, in the reading face. The 100px pill is reserved for a person
+   (`.who`, `.starter`); a verdict is not a person. */
+.sev,.chip{font:500 11px/1 "Alegreya Sans",sans-serif;color:var(--ink-3);
+  border:1px solid var(--rule);border-radius:var(--radius);padding:.24rem .55rem;
+  white-space:nowrap}
 .sev.err{color:var(--error);border-color:var(--error);background:var(--error-bg)}
 .sev.wrn{color:var(--warn);border-color:var(--warn);background:var(--warn-bg)}
 .sev.ok{color:var(--info);border-color:var(--rule)}
@@ -155,7 +205,7 @@ a{color:inherit}
   .share .amt{text-align:left}}
 .share .lbl{font:400 12px/1.3 "Alegreya Sans",sans-serif;color:var(--ink-2);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.share .bartrack{height:10px;background:var(--panel-2);border-radius:2px;
+.share .bartrack{height:10px;background:var(--panel-2);border-radius:var(--radius);
   border:1px solid var(--rule);overflow:hidden}
 .share .bar{height:100%;background:var(--bar);border-radius:0 4px 4px 0;
   min-width:2px}
@@ -179,8 +229,8 @@ a{color:inherit}
     letter-spacing:.08em;text-transform:uppercase}
   .sharehead{display:none}}
 
-/* ONLY on a deck page, where it encodes that deck's colour identity. */
-.identity-rule{height:2px;border-radius:2px;margin:var(--s3) 0 0;
+/* The colour-identity rule: on the deck page and on every deck tile (5b, finding 23). */
+.identity-rule{height:2px;border-radius:var(--radius);margin:var(--s3) 0 0;
   background:linear-gradient(90deg,var(--accent),var(--accent-2))}
 
 /* Reasoning: quieter than the answer, deliberately. It is the model working,
@@ -208,15 +258,8 @@ a{color:inherit}
 .draftfeed li:first-child{color:var(--ink)}
 
 /* ------------------------------------------------ decks, grouped by format */
-/* Reuses `.layerhead`'s shape so the Decks page reads like the deck page's
-   sections rather than inventing a second heading style. */
-.fmthead{display:flex;align-items:baseline;gap:var(--s2);margin:var(--s4) 0 var(--s2)}
-.fmthead:first-of-type{margin-top:var(--s3)}
-.fmthead h2{font:600 .95rem/1.2 "Alegreya Sans",sans-serif;color:var(--ink);
-  margin:0;letter-spacing:.02em}
-.fmthead .line{flex:1;height:1px;background:var(--rule)}
-.fmthead .n{font:400 12px/1 "Alegreya Sans",sans-serif;color:var(--ink-3)}
-
+/* `.fmthead` IS `.layerhead` (see "layers", below) with the Decks page's own
+   margins; it used to be a second copy of the same four rules. */
 .tiles.addrow{margin-top:var(--s4);border-top:1px solid var(--rule);
   padding-top:var(--s3)}
 
@@ -233,8 +276,8 @@ a{color:inherit}
   text-align:right;white-space:nowrap}
 .freshrow.stale .fage{color:var(--warn);font-weight:600}
 .freshrow.stale .rname{color:var(--ink)}
-@media(max-width:40rem){.rolerow.freshrow{grid-template-columns:1fr auto auto}
-  .freshrow .rn{display:none}}
+/* The <=40rem fold for .freshrow lives in the P5 block below: the count is
+   `.frows` now, so it survives on a phone instead of being hidden. */
 
 /* ------------------------------------------------------- renaming a deck */
 /* The input inherits `.title` so the name does not jump size or face when it
@@ -276,17 +319,22 @@ a{color:inherit}
   background:var(--panel);color:var(--ink);border:1px solid var(--rule-2);
   border-radius:var(--radius);max-width:100%;flex:1 1 18rem}
 
-.empty .clean{font:600 1.05rem/1.4 "Alegreya Sans",sans-serif;color:var(--ink);
-  margin:0 0 .35rem}
 
 /* ----------------------------------------------------------- stat strip */
 /* The gap used to be 1px of container background showing through, which turns
    the unfilled cells of the last row into a grey void whenever the count does
    not divide by the column count -- and seven never does. Rules on the cells. */
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(6.2rem,1fr));
-  gap:0;background:var(--panel);border:1px solid var(--rule);
+/* Flex, not grid, for the same reason: a grid of seven cells at three
+   columns (a 390px phone) left two empty slots in the last row, and on a page
+   of dashed `.empty` boxes they read as two dead cells (5a finding 22).
+   Wrapped flex items grow to fill their row, so the seventh cell takes the
+   whole last row and there is no slot to be empty. The cells own the right
+   and bottom rules; the container draws only top and left, so every edge is
+   one line rather than two at the outer corner. */
+.stats{display:flex;flex-wrap:wrap;background:var(--panel);
+  border:1px solid var(--rule);border-width:1px 0 0 1px;
   border-radius:var(--radius);overflow:hidden;margin:0 0 var(--s4)}
-.stat{background:var(--panel);padding:.7rem .8rem;
+.stat{flex:1 1 6.2rem;background:var(--panel);padding:.7rem .8rem;
   border-right:1px solid var(--rule);border-bottom:1px solid var(--rule)}
 .stat dt{font:500 10px/1 "IBM Plex Mono",monospace;letter-spacing:.1em;
   text-transform:uppercase;color:var(--ink-3);margin:0 0 .35rem}
@@ -299,32 +347,48 @@ a{color:inherit}
    stays the page's spine; only the words on it are the reader's. Headers are
    sentence-case Sans -- section names are asked to be READ, not decoded. */
 .layer{margin:0 0 var(--s5)}
-.layerhead{display:flex;align-items:baseline;gap:.75rem;margin:0 0 var(--s3)}
-.layerhead h2{font:600 15px/1.2 "Alegreya Sans",sans-serif;margin:0;
+.layerhead,.fmthead{display:flex;align-items:baseline;gap:.75rem;margin:0 0 var(--s3)}
+.layerhead h2,.fmthead h2{font:600 15px/1.2 "Alegreya Sans",sans-serif;margin:0;
   color:var(--ink);white-space:nowrap}
-.layerhead .line{flex:1;height:1px;background:var(--rule)}
-.layerhead .n{font:400 12px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+.layerhead .line,.fmthead .line{flex:1;height:1px;background:var(--rule)}
+.layerhead .n,.fmthead .n{font:400 12px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+/* The Decks page's format headings: the same device, its own margins. */
+.fmthead{margin:var(--s4) 0 var(--s2)}
+.fmthead:first-of-type{margin-top:var(--s3)}
 
 /* -------------------------------------------------------------- finding */
 .finding{border:1px solid var(--rule);border-radius:var(--radius);
   background:var(--panel);margin:0 0 var(--s1);overflow:hidden}
 .finding[data-sev=error]{border-left:3px solid var(--error)}
 .finding[data-sev=warn]{border-left:3px solid var(--warn)}
-.finding[data-sev=info]{border-left:3px solid var(--rule-2)}
+/* --rule-2 on --panel is 1.59:1 in dark: the info rail was invisible and dark
+   had two severities where light had three. */
+.finding[data-sev=info]{border-left:3px solid var(--info)}
 .f-top{display:flex;gap:.75rem;align-items:flex-start;padding:.7rem .9rem;
   width:100%;background:none;border:0;color:inherit;text-align:left;
   font:inherit;cursor:pointer}
 .f-top:hover{background:var(--panel-2)}
 .f-top:focus-visible{outline:2px solid var(--info);outline-offset:-2px}
-.code{font:500 10px/1.6 "IBM Plex Mono",monospace;letter-spacing:.06em;
-  padding:.1rem .4rem;border-radius:2px;white-space:nowrap;flex:none}
-[data-sev=error] .code{background:var(--error-bg);color:var(--error)}
-[data-sev=warn] .code{background:var(--warn-bg);color:var(--warn)}
-[data-sev=info] .code{background:var(--info-bg);color:var(--info)}
+/* D5: the chip is a WORD by severity -- `fix this` / `worth a look` / `note`
+   -- because a 3px rail is hue alone and the pip doctrine (head, above) says
+   a word rides along. Shape comes from `.sev,.chip`; one min-width so the
+   claims line up as a column instead of starting wherever the chip ends.
+   The engine's code (`plan unsupported`) is provenance now: see `.prov`. */
+.chip{flex:none;min-width:5.6rem;text-align:center;border-color:transparent;
+  margin-top:2px}
+.chip.fix{color:var(--error);background:var(--error-bg)}
+.chip.look{color:var(--warn);background:var(--warn-bg)}
+/* `.note` is also the footnote class below (12px/1.5, a .6rem top margin);
+   the modifier outranks it on specificity and restates the shape it would
+   otherwise inherit from the wrong rule. */
+.chip.note{color:var(--info);background:var(--info-bg);
+  font:500 11px/1 "Alegreya Sans",sans-serif;margin:2px 0 0}
 .claim{flex:1;min-width:0}
 .chev{flex:none;color:var(--ink-3);font-size:11px;transition:transform .15s}
 .finding[open] .chev{transform:rotate(90deg)}
-.f-body{padding:.2rem .9rem .95rem 5.6rem;border-top:1px solid var(--rule)}
+/* 7.25rem = the row's .9rem inset + the 5.6rem chip + the .75rem gap, so the
+   evidence sits under the claim, not under the chip. */
+.f-body{padding:.2rem .9rem .95rem 7.25rem;border-top:1px solid var(--rule)}
 @media(max-width:44rem){.f-body{padding-left:.9rem}}
 /* Phone: the chip takes its own line so the claim gets the full width. Sharing
    the row left sentences wrapping every three or four words. */
@@ -336,7 +400,16 @@ a{color:inherit}
 .note{font:400 12px/1.5 "Alegreya Sans",sans-serif;color:var(--ink-3);
   margin:.6rem 0 0}
 .new{font:500 10px/1 "IBM Plex Mono",monospace;color:var(--warn);
-  border:1px solid var(--warn);border-radius:2px;padding:.15rem .3rem;flex:none}
+  border:1px solid var(--warn);border-radius:var(--radius);padding:.15rem .3rem;flex:none}
+/* The foot of an opened finding: where the reading came from, and the one
+   LLM affordance. `engine: plan unsupported` is the code the chip used to
+   wear -- quiet mono, because it is for the reader who wants to check, not
+   the one deciding what to do. */
+.f-foot{display:flex;gap:var(--s2);align-items:baseline;flex-wrap:wrap;
+  margin-top:.6rem}
+.prov{font:400 10px/1.6 "IBM Plex Mono",monospace;letter-spacing:.06em;
+  color:var(--ink-3)}
+.f-foot .explain{margin:0 0 0 auto}
 
 /* ------------------------------------------------------- evidence: cards */
 .cards{list-style:none;margin:.55rem 0 0;padding:0}
@@ -348,13 +421,16 @@ a{color:inherit}
   white-space:nowrap}
 .price.owned{color:var(--info)}
 .tag{font:500 10px/1 "IBM Plex Mono",monospace;color:var(--ink-3);
-  border:1px solid var(--rule-2);border-radius:2px;padding:.14rem .3rem}
+  border:1px solid var(--rule-2);border-radius:var(--radius);padding:.14rem .3rem}
 .detail{display:block;font:400 12px/1.45 "Alegreya Sans",sans-serif;
   color:var(--ink-3);margin-top:.15rem}
 
 /* ------------------------------------------------------- evidence: table */
 .tblwrap{overflow-x:auto;margin:.55rem 0 0}
-table{border-collapse:collapse;width:100%;font:400 13px/1.5 "IBM Plex Mono",monospace}
+/* Names in the reading face, numbers in mono. The blanket mono table put card
+   names in a third face -- mono here, Alegreya on the sheet, Cinzel on the
+   tiles (5a finding 23) -- so the table reads as prose and data cells opt in. */
+table{border-collapse:collapse;width:100%;font:400 13px/1.5 "Alegreya Sans",sans-serif}
 th{font-weight:500;font-size:10px;letter-spacing:.1em;text-transform:uppercase;
   color:var(--ink-3);text-align:left;padding:.3rem .7rem .3rem 0;
   border-bottom:1px solid var(--rule);white-space:nowrap}
@@ -362,6 +438,12 @@ td{padding:.3rem .7rem .3rem 0;border-bottom:1px dotted var(--rule);
   white-space:nowrap}
 tr:last-child td{border-bottom:0}
 th.num,td.num{text-align:right}
+td.num{font-family:"IBM Plex Mono",monospace}
+/* Evidence tables: the engine's two table shapes (MANA_STRAINED and
+   MANA_UNCASTABLE, findings.py `_table`) both put the card name in column 2
+   with data either side, and TableShape gives its cells no class -- so the
+   column is the only handle. If a third shape appears, give it classes. */
+.f-body td:not(:nth-child(2)){font-family:"IBM Plex Mono",monospace}
 /* The trend table's header is two rows -- month, then the deck count that
    month's shares were computed on -- so the rule belongs under the pair. */
 table.trend thead th{border-bottom:0}
@@ -379,7 +461,7 @@ table.trend td.delta{color:var(--ink-2)}
 .band .lbl{font:400 12px/1.3 "Alegreya Sans",sans-serif;color:var(--ink-2);
   overflow:hidden;text-overflow:ellipsis}
 .track{position:relative;height:16px;background:var(--panel-2);
-  border-radius:2px;border:1px solid var(--rule)}
+  border-radius:var(--radius);border:1px solid var(--rule)}
 .range{position:absolute;top:0;bottom:0;background:var(--accent);opacity:.20;
   border-left:1px solid var(--accent);border-right:1px solid var(--accent)}
 /* `needle`, not `mark`: `.mark` is the wordmark link, and the later rule won,
@@ -418,7 +500,6 @@ table.trend td.delta{color:var(--ink-2)}
 .curvecol .cnt{font:500 11px/1 "IBM Plex Mono",monospace;color:var(--ink-2)}
 .curvecol .cbar2{width:100%;max-width:2.2rem;background:var(--bar);
   border-radius:4px 4px 0 0;min-height:2px}
-.curvecol[data-zero] .cbar2{background:var(--panel-2)}
 .curvelabels{display:flex;gap:.4rem;padding:0 .2rem;margin:0 0 var(--s3);
   max-width:30rem}
 .curvelabels span{flex:1;text-align:center;
@@ -433,36 +514,26 @@ table.trend td.delta{color:var(--ink-2)}
   padding:0 0 .3rem;border-bottom:1px solid var(--rule)}
 .ghead h3{font:600 13px/1.2 "Alegreya Sans",sans-serif;margin:0}
 .ghead .n{font:400 11px/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
-/* A deck row opens to the card itself. The scan is the fastest way to know
-   what a card is -- faster than its own rules text -- so it leads. */
-.cardart{border-bottom:1px dotted var(--rule)}
-.cardart:last-child{border-bottom:0}
-.cards li:has(.cardart){display:block;padding:0;border-bottom:0}
-.cardart>summary{display:flex;gap:.6rem;align-items:baseline;padding:.34rem 0;
-  cursor:pointer;list-style:none}
-.cardart>summary::-webkit-details-marker{display:none}
-.cardart>summary:hover .cname{color:var(--info)}
-.cardart[open]>summary{border-bottom:1px solid var(--rule)}
-.cardbody{display:flex;gap:1rem;padding:.75rem 0 .9rem;align-items:flex-start}
-@media(max-width:34rem){.cardbody{flex-direction:column}}
-/* Inside the column layout the body stacks; a 244px scan beside text does not
-   fit a 19rem column. */
-.cardcols .cardbody{flex-direction:column}
-.scan{width:244px;height:auto;border-radius:11px;flex:none;
-  background:var(--panel-2);box-shadow:0 1px 4px rgba(0,0,0,.16)}
-@media(max-width:34rem){.scan{width:min(244px,70vw)}}
+/* The deck row opens a modal now (CardModal.svelte, 5b D9): the <details>
+   expansion moved seven of eight groups on open, one by 1,049px. Its rules
+   (.cardart, .cardbody, .scan) went with it; the modal's are under P4 below. */
 .cardtext{flex:1;min-width:0;max-width:44rem}
 .ctype{font:500 12px/1.4 "IBM Plex Mono",monospace;color:var(--ink-2);
   margin:.15rem 0 .4rem}
 .cardrow{padding:.6rem 0;border-bottom:1px dotted var(--rule)}
 .cardrow:last-child{border-bottom:0}
 .cardhead{display:flex;gap:.6rem;align-items:baseline;flex-wrap:wrap}
+/* /corpus/<role> on a phone: `.cname{flex:1}` has a zero basis, so the mono
+   type-line chip claimed its intrinsic width first and the name was crushed
+   to 26px across the pips (5a finding 22). A real basis makes the name win
+   the first line; the type line wraps under it. */
+.cardhead .cname{flex:1 1 14rem}
 .oracle{font:400 12px/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
   margin:.2rem 0 0;white-space:pre-wrap}
 .views{display:flex;gap:.35rem}
 .pagehead .views{margin:.9rem 0 0}
 .views a{font:500 11px/1 "Alegreya Sans",sans-serif;padding:.35rem .55rem;
-  border:1px solid var(--rule);border-radius:2px;text-decoration:none;
+  border:1px solid var(--rule);border-radius:var(--radius);text-decoration:none;
   color:var(--ink-2);background:var(--ground)}
 .views a[aria-current=true]{background:var(--panel-2);color:var(--ink);
   border-color:var(--rule-2)}
@@ -480,7 +551,7 @@ table.trend td.delta{color:var(--ink-2)}
   font:400 12px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2)}
 .controls input,.controls select{font:500 13px/1 "IBM Plex Mono",monospace;
   color:var(--ink);background:var(--ground);border:1px solid var(--rule-2);
-  border-radius:2px;padding:.35rem .45rem;width:6rem}
+  border-radius:var(--radius);padding:.35rem .45rem;width:6rem}
 .controls input:focus-visible,.controls select:focus-visible{outline:2px solid var(--info)}
 .controls .summary{margin-left:auto;font:400 12px/1.4 "Alegreya Sans",sans-serif;
   color:var(--ink-2)}
@@ -541,12 +612,13 @@ table.trend td.delta{color:var(--ink-2)}
   align-items:center;padding:.4rem 0;border-bottom:1px dotted var(--rule);
   text-decoration:none}
 .rolerow:last-child{border-bottom:0}
+.rolerow:focus-visible{outline:2px solid var(--info);outline-offset:2px}
 .rolerow:hover .rname{color:var(--ink)}
 @media(max-width:40rem){.rolerow{grid-template-columns:7rem 4rem 1fr 3rem;gap:.4rem}}
 .rname{font:500 13px/1.2 "IBM Plex Mono",monospace;color:var(--ink-2)}
 .rn{font:400 12px/1 "IBM Plex Mono",monospace;color:var(--ink-3);text-align:right}
 .f1bar{position:relative;height:10px;background:var(--panel-2);
-  border:1px solid var(--rule);border-radius:2px;overflow:hidden}
+  border:1px solid var(--rule);border-radius:var(--radius);overflow:hidden}
 .f1fill{position:absolute;left:0;top:0;bottom:0;background:var(--bar);
   border-radius:0 4px 4px 0}
 .f1bar.weak .f1fill{background:var(--warn)}
@@ -568,23 +640,65 @@ table.trend td.delta{color:var(--ink-2)}
   font:400 12px/1 "IBM Plex Mono",monospace}
 .runs .tlabel{font:400 12px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3)}
 .runs a,.runs .cur{padding:.35rem .5rem;border:1px solid var(--rule);
-  border-radius:2px;text-decoration:none;color:var(--ink-2);
+  border-radius:var(--radius);text-decoration:none;color:var(--ink-2);
   background:var(--ground)}
 .runs a:hover{border-color:var(--rule-2);color:var(--ink)}
 .runs .cur{background:var(--panel-2);color:var(--ink);border-color:var(--rule-2)}
 .btn{font:500 13px/1 "Alegreya Sans",sans-serif;padding:.5rem .8rem;
-  border:1px solid var(--rule-2);border-radius:3px;background:var(--panel);
-  color:var(--ink);cursor:pointer}
+  border:1px solid var(--rule-2);border-radius:var(--radius);background:var(--panel);
+  color:var(--ink);cursor:pointer;text-decoration:none;display:inline-block}
 .btn:hover{background:var(--panel-2)}
+.btn:focus-visible{outline:2px solid var(--info);outline-offset:2px}
 .btn.primary{background:var(--ink);border-color:var(--ink);color:var(--ground)}
 .btn.primary:hover{opacity:.88}
+/* Disabled is a state, not a hint: "Build me a deck" sat at full primary
+   weight while doing nothing (5a finding 23). Half weight, and the cursor
+   says so; the hover rules must not undo it. */
+.btn:disabled,.btn[aria-disabled=true]{opacity:.45;cursor:not-allowed}
+.btn:disabled:hover{background:var(--panel)}
+.btn.primary:disabled:hover{background:var(--ink);opacity:.45}
 .changes{font:400 13px/1.6 "Alegreya Sans",sans-serif;color:var(--ink-2);
   border:1px solid var(--rule);border-left:3px solid var(--info);
   border-radius:var(--radius);padding:.7rem .9rem;margin:0 0 var(--s3);
   background:var(--panel)}
 .changes b{font-weight:600;color:var(--ink)}
-.empty{border:1px dashed var(--rule-2);border-radius:var(--radius);
-  padding:2rem;text-align:center;color:var(--ink-2)}
+
+/* --------------------------------------------------------------- states */
+/* One component (State.svelte), four kinds, none mistakable for another.
+   Loading and total failure were pixel-identical on every page (5a finding
+   15), and "nothing to flag" wore the same dashed box as "nothing here".
+   loading: a line in the app's voice, no spinner (D12).
+   failed:  the error rail and the `!` glyph, plus the retry -- it can never
+            read as a pass.
+   empty:   the dashed box, neutral, carrying the action that creates data.
+   clean:   quiet and positive on the info rail -- NOT the dashed box (D10).
+   `.empty` above stays until every site has moved; then it goes. */
+.state{margin:0 0 var(--s3);font:400 15px/1.5 "Alegreya Sans",sans-serif;
+  color:var(--ink-2)}
+.state .text{margin:0}
+.state .more{margin:.35rem 0 0;font-size:14px}
+.state .more p{margin:0 0 .5rem}
+.state .more p:last-child{margin-bottom:0}
+.state.loading{color:var(--ink-3);font-style:italic;padding:var(--s2) 0}
+.state.failed{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap;
+  border:1px solid var(--rule);border-left:3px solid var(--error);
+  border-radius:var(--radius);background:var(--panel);padding:.7rem .9rem;
+  color:var(--ink)}
+.state.failed .text{flex:1;min-width:12rem}
+.state.failed .more{flex-basis:100%}
+.state.failed .btn{margin-left:auto}
+.state.empty{border:1px dashed var(--rule-2);border-radius:var(--radius);
+  padding:2rem;text-align:center}
+.state.empty .btn{margin-top:var(--s2)}
+.state.clean{border-left:2px solid var(--info);padding:.1rem 0 .1rem .9rem;
+  color:var(--ink)}
+.state.clean .text{font-weight:600}
+/* The severity glyph: `!` in the severity's colour, in mono so it sets as a
+   mark rather than punctuation. It is the tab's dot replaced (D5) and the
+   failed state's sign; `.err`/`.wrn` mirror the tile's `.sev` modifiers. */
+.bang{font:600 13px/1 "IBM Plex Mono",monospace;color:var(--error);flex:none}
+.bang.wrn{color:var(--warn)}
+.bang.err{color:var(--error)}
 
 /* ------------------------------------------------------------ importing */
 .importform{display:grid;gap:var(--s2);max-width:46rem}
@@ -594,10 +708,10 @@ table.trend td.delta{color:var(--ink-2)}
 .importform .grow{flex:1;min-width:14rem}
 .importform input,.importform select{font:400 14px/1.4 "Alegreya Sans",sans-serif;
   color:var(--ink);background:var(--panel);border:1px solid var(--rule-2);
-  border-radius:3px;padding:.5rem .6rem;width:100%}
+  border-radius:var(--radius);padding:.5rem .6rem;width:100%}
 .importform textarea{font:400 13px/1.6 "IBM Plex Mono",monospace;
   color:var(--ink);background:var(--panel);border:1px solid var(--rule-2);
-  border-radius:3px;padding:.6rem .7rem;min-height:16rem;width:100%;
+  border-radius:var(--radius);padding:.6rem .7rem;min-height:16rem;width:100%;
   resize:vertical}
 .importform input:focus-visible,.importform select:focus-visible,
 .importform textarea:focus-visible{outline:2px solid var(--info)}
@@ -635,9 +749,9 @@ table.trend td.delta{color:var(--ink-2)}
 .tab:focus-visible{outline:2px solid var(--info);outline-offset:2px}
 .tab.active{color:var(--ink);border-bottom-color:var(--ink)}
 .tab .tn{font:500 11px/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
-.tab .tdot{width:7px;height:7px;border-radius:50%}
-.tab .tdot.err{background:var(--error)}
-.tab .tdot.wrn{background:var(--warn)}
+/* D5: `Findings 6 !` -- the glyph, not a dot, so severity is a mark a reader
+   can name. The `.tdot` it replaced is gone with Deck.svelte's switch. */
+.tab .bang{font-size:12px;margin-left:-.15rem}
 .busy{opacity:.55;pointer-events:none}
 [hidden]{display:none!important}
 
@@ -669,8 +783,10 @@ table.trend td.delta{color:var(--ink-2)}
 .chatlog{display:grid;gap:.8rem;margin:0 0 1rem}
 .chatlog:empty{margin:0}
 .msg{white-space:pre-wrap;font:400 15px/1.6 "Alegreya Sans",sans-serif}
+/* The question is set off by surface and edge, not by a speech tail: the
+   `8px 8px 2px 8px` corner was a bubble under a comment saying no bubbles. */
 .msg.user{justify-self:end;max-width:85%;background:var(--panel-2);
-  border:1px solid var(--rule);border-radius:8px 8px 2px 8px;
+  border:1px solid var(--rule);border-radius:var(--radius);
   padding:.5rem .8rem}
 /* The advisor writes markdown and Prose.svelte renders it as real elements,
    so this half of the log styles blocks instead of preserving newlines. */
@@ -704,3 +820,285 @@ table.trend td.delta{color:var(--ink-2)}
 .chatsend{justify-content:flex-end}
 .sendhint{font:400 12px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3);
   margin:0}
+
+/* ---- P4: card modal ---- */
+/* The deck sheet's row and the card viewer it opens (5b task 4.1, D9).
+
+   The row was a `<details>` until now. In the three-column sheet, opening ONE
+   card moved seven of eight groups -- Planeswalkers and Instants by 1,049px,
+   more than a whole 950px viewport, Sorceries by -457px the other way (5a
+   finding 14). The card moved into a `<dialog>`, which lives in the top layer,
+   so opening one now moves nothing: measured 0px on all eight groups.
+
+   The second thing the dialog buys is width. Inside a 19rem column the 244px
+   scan forced `.cardcols .cardbody{flex-direction:column}` and squeezed the
+   rules text to ~300px; here the scan sits beside 44rem of text. */
+
+/* ---------------------------------------------------------- the sheet row */
+/* Two targets, side by side. The `-` used to sit INSIDE the row's tap target
+   (5a finding 16), so a 20px box meant "delete" inside a row that meant
+   "look at this". Now the open target is a real button and removal is its
+   sibling; the padding moves onto the button so the whole row height is
+   clickable, not just the text. */
+.cards li.crow{padding:0;gap:.4rem;align-items:center}
+.cardopen{flex:1;min-width:0;display:flex;gap:.6rem;align-items:baseline;
+  padding:.34rem 0;background:none;border:0;text-align:left;cursor:pointer;
+  font:inherit;color:inherit}
+.cardopen:hover .cname{color:var(--info)}
+.cardopen:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+/* Armed, not fired: the first tap says what the second one will do. Deck
+   deletion has had this guard since it shipped ("a deck is somebody's
+   evening"); a card had none at all. The word is the signal, and the colour
+   only seconds it -- a signal is never colour alone. */
+.btn.rm.armed{color:var(--error);border-color:var(--error);
+  font:500 11px/1 "Alegreya Sans",sans-serif}
+/* Touch: `-` was a ~20px box with a `title` for a label, and `title` does not
+   exist on a phone. 44px, the same minimum the nav was raised to. */
+@media(max-width:720px){
+  .cards li.crow{min-height:44px}
+  .btn.rm{min-width:44px;min-height:44px}
+  .cardopen{padding:.55rem 0}
+}
+
+/* ------------------------------------------------------------- the dialog */
+/* `showModal()` is load-bearing, not decoration: it traps Tab, it handles Esc
+   and it makes the page behind inert. The dialog itself is only a centring
+   box; the surface is `.cmpanel`, so the backdrop stays clickable-to-close. */
+.cmodal{padding:0;border:0;background:none;color:var(--ink);
+  width:min(58rem,calc(100vw - 2rem));max-width:min(58rem,calc(100vw - 2rem));
+  max-height:calc(100dvh - 2rem);overflow:visible}
+.cmodal::backdrop{background:rgba(10,11,13,.62)}
+.cmpanel{display:flex;flex-direction:column;max-height:calc(100dvh - 2rem);
+  background:var(--ground);border:1px solid var(--rule-2);
+  border-radius:var(--radius);overflow:hidden}
+/* Focused programmatically so a screen reader hears the card's name first;
+   that is not a keyboard user asking where they are, so no ring. */
+.cmpanel:focus{outline:none}
+.cmhead{display:flex;gap:var(--s2);align-items:baseline;
+  padding:.8rem 1rem;border-bottom:1px solid var(--rule)}
+/* Card names are set in the reading face on the sheet, so they are set in the
+   reading face here. Cinzel stays on deck and role names (5a finding 23). */
+.cmname{flex:1;min-width:0;margin:0;
+  font:600 20px/1.25 "Alegreya Sans",sans-serif;color:var(--ink)}
+.cmx{flex:none;padding:.3rem .6rem;font-size:16px;line-height:1.1}
+.cmbody{flex:1;min-height:0;display:flex;gap:var(--s3);align-items:flex-start;
+  padding:1rem;overflow-y:auto}
+.cmbody .state{flex:1;margin:0}
+/* 244x340 is the native size the row used; Scryfall's `normal` is 488x680, so
+   there is room to render it bigger where the viewport allows -- which is the
+   whole reason the card left the 19rem column. */
+.cmscan{flex:none;width:clamp(244px,26vw,340px);height:auto;border-radius:11px;
+  background:var(--panel-2);box-shadow:0 1px 4px rgba(0,0,0,.16)}
+.cmnoscan{flex:none;width:clamp(244px,26vw,340px);margin:0;
+  border:1px dashed var(--rule-2);border-radius:11px;padding:2rem 1rem;
+  text-align:center}
+.cmfoot{display:flex;gap:var(--s2);align-items:center;
+  padding:.6rem 1rem;border-top:1px solid var(--rule)}
+/* 44px on every viewport, not only the phone: these two are pressed
+   repeatedly, which is the point of having them. */
+.cmnav{flex:none;min-width:44px;min-height:44px;font-size:18px;line-height:1}
+.cmwhere{flex:1;margin:0;text-align:center;
+  font:400 12px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+
+/* A reveal, not a flip: `printing` carries one `image_normal` and no back
+   image, so a front/back flip would be animating a fiction (D9). */
+@keyframes cm-reveal{from{opacity:0;transform:translateY(6px) scale(.985)}
+  to{opacity:1;transform:none}}
+@keyframes cm-fade{from{opacity:0}to{opacity:1}}
+.cmodal[open] .cmpanel{animation:cm-reveal .16s ease-out}
+.cmodal[open]::backdrop{animation:cm-fade .16s ease-out}
+@media(prefers-reduced-motion:reduce){
+  .cmodal[open] .cmpanel,.cmodal[open]::backdrop{animation:none}
+}
+
+/* Phone: the scan goes above the text (5a finding 22). Nothing may exceed the
+   viewport width -- the panel is the last thing on the page that can do it. */
+@media(max-width:44rem){
+  .cmodal{width:calc(100vw - 1rem);max-width:calc(100vw - 1rem);
+    max-height:calc(100dvh - 1rem)}
+  .cmpanel{max-height:calc(100dvh - 1rem)}
+  .cmbody{flex-direction:column;align-items:stretch;gap:var(--s2);padding:.8rem}
+  .cmscan{width:min(300px,100%);align-self:center}
+  .cmnoscan{width:auto}
+  .cmhead,.cmfoot{padding-left:.8rem;padding-right:.8rem}
+  .cmname{font-size:17px}
+}
+
+/* Continuation of the block above (appended second because another package
+   appended in between; O_APPEND, never an in-place edit -- C10). Three fixes
+   the screenshots caught that reasoning did not. */
+/* The 11px card corner clips the square JPEG, and the placeholder colour
+   underneath showed through as four light arcs against the dark panel -- a
+   halo that reads as a design flourish and is a bug. The State line already
+   covers the wait, so the placeholder has no job left. */
+.cmscan{background:none}
+/* Flanking the full 928px panel put the two buttons 1,100px apart, which is a
+   long throw for the one control a player presses 28 times. Grouped around the
+   caption they are a pair. */
+.cmfoot{justify-content:center}
+.cmwhere{flex:0 1 auto;margin:0 var(--s3)}
+/* The row's min-height made the LI 44px on touch but left the button at 42px,
+   so a 1px strip top and bottom did nothing. */
+@media(max-width:720px){.cardopen{align-self:stretch}}
+
+/* Continuation (third append; O_APPEND under concurrent writers -- C10).
+   Screenshot-caught: Scryfall's `normal` scan is 488px wide and carries the
+   card's own rounded corner INSIDE the JPEG, with the scanner's white paper
+   showing outside it. The 11px `.scan` radius was tuned to clip that at the
+   244px the row rendered; at the 300-340px the modal renders, 11px falls
+   short and four white arcs appear -- invisible on cream, glaring on the dark
+   panel. A percentage radius is the corner at every size: 4% of the width,
+   and 2.87% of the height is the same distance on a 63x88mm card. */
+.cmscan{border-radius:4%/2.87%}
+
+/* ---- P6: entry pages ---- */
+/* The colour-identity rule, on EVERY deck tile. It existed on the deck page
+   and nowhere else, so a device meant to be read at a glance had exactly one
+   place to be learned in (5a finding 23). Full-bleed under the art, no margin
+   and no rounding -- on a tile it is a seam between two panels, not a rule
+   floating in a column, and the pips underneath still carry the letters. */
+.tile .identity-rule{display:block;height:3px;margin:0;border-radius:0}
+
+/* Which formats can be measured is the one fact the select has to carry
+   BEFORE the paste (D3), so the group labels are readable prose rather than
+   the browser's default bold-italic shout. */
+.importform .fmtgroup{font:500 13px/1.4 "Alegreya Sans",sans-serif;
+  font-style:normal;color:var(--ink-3)}
+.importform .fmtgroup option{font:400 14px/1.4 "Alegreya Sans",sans-serif;
+  color:var(--ink)}
+/* The reason a grey button is grey, beside the button. Darker than the cost
+   note it sits next to, because it is the instruction and that is context. */
+.importform .actions .note.why{color:var(--ink-2);font-weight:500}
+/* The address that did not resolve, inside the 404's empty state. */
+.state .badpath{font-family:"IBM Plex Mono",monospace;color:var(--ink-2)}
+
+/* ---- P3: the deck page -- strip verdict, sideboard row, severity line ---- */
+/* The strip is the app's most-seen component and was the only one that did
+   not MEASURE: it set a number beside a baseline and left the arithmetic to a
+   player at a kitchen table (5a finding 6). It now prints the verdict the
+   engine computed (D1/D8) -- a word, plus an arrow that only repeats it, so
+   nothing rides on hue alone. No meter: seven cells across four tabs and
+   three other pages could not carry a 16px track on a 390px phone. */
+.stat .verdict{font:500 11px/1 "IBM Plex Mono",monospace;color:var(--ink-3);
+  margin-left:.4rem;white-space:nowrap;letter-spacing:.01em}
+.stat .verdict.above,.stat .verdict.below{color:var(--warn)}
+/* One caption for the whole strip, as visible text. It lived in a hover
+   `title` (5a finding 7), and a hover does not exist on the phone this app
+   is read on at a table -- so the provenance the project is built on was
+   simply unobtainable where it is needed most. The negative top margin pulls
+   it under `.stats`, which owns a var(--s4) bottom margin of its own. */
+.popline{margin:calc(var(--s4) * -1 + .5rem) 0 var(--s4);
+  font:400 12px/1.5 "Alegreya Sans",sans-serif;color:var(--ink-3);
+  max-width:44rem}
+/* The sideboard DESCRIBES, it does not judge (D11) -- so it is a line, not a
+   second strip of cells: cells would promise a baseline that does not exist.
+   Sits tight under the strip, above the caption. */
+.sbstats{display:flex;flex-wrap:wrap;gap:.4rem;align-items:baseline;
+  margin:calc(var(--s4) * -1 + .5rem) 0 .5rem;
+  font:400 12px/1.5 "IBM Plex Mono",monospace;color:var(--ink-2)}
+.sbstats .sblabel{font-weight:500;letter-spacing:.1em;text-transform:uppercase;
+  font-size:10px;color:var(--ink-3)}
+.sbstats+.popline{margin-top:0}
+/* What the findings list adds up to, in D5's words, before the list. */
+.sevline{margin:0 0 var(--s3);
+  font:600 15px/1.4 "Alegreya Sans",sans-serif;color:var(--ink)}
+.sevline.err{border-left:3px solid var(--error)}
+.sevline.wrn{border-left:3px solid var(--warn)}
+.sevline.err,.sevline.wrn{padding-left:.7rem}
+/* The clean archetype pass: credit for work the audit did and discarded,
+   quiet because it is not something to act on (D7). */
+.pass{margin:var(--s2) 0 0;font:400 13px/1.55 "Alegreya Sans",sans-serif;
+  color:var(--ink-3)}
+.state.clean .pass{margin-top:.35rem}
+/* A pick can take a bracket-1 deck to bracket 4, and the row that says so is
+   one line among fifteen. This is the consequence D2 chose to make loud
+   instead of hiding the picks behind a default ceiling. */
+.brwarn{display:flex;gap:.45rem;align-items:baseline;margin:0 0 var(--s1);
+  border:1px solid var(--rule);border-left:3px solid var(--warn);
+  border-radius:var(--radius);background:var(--panel);padding:.6rem .9rem;
+  font:400 13px/1.5 "Alegreya Sans",sans-serif;color:var(--ink)}
+/* A role label is now a link to its own definition -- the reference pages
+   were a cul-de-sac nothing pointed into (5a finding 23). A dotted underline,
+   not the link blue: it is a footnote to a chart, not a call to action. */
+a.lbl{text-decoration:none;border-bottom:1px dotted var(--rule-2)}
+a.lbl:hover{color:var(--ink);border-bottom-color:var(--ink-3)}
+a.lbl:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+/* Off the end of the track. A needle pinned at 100% reads as "at the top of
+   the scale"; this says the scale ran out. */
+.track .over{position:absolute;right:2px;top:50%;transform:translateY(-50%);
+  font:600 12px/1 "IBM Plex Mono",monospace;color:var(--warn)}
+/* Correction inside this same block: the note under the select is ALWAYS
+   present, not only for unmeasured formats -- one slot that says what this
+   deck will be measured against, or that nothing measures it yet. A collapsed
+   select shows neither optgroup label, so this line is the only place the
+   answer is readable without opening the menu. (A first-pass
+   `.importform .unmeasured` rule was folded into `.popnote.unmeasured`.) */
+.importform .popnote{margin:0;max-width:40rem;
+  border-left:2px solid var(--rule-2);padding:.15rem 0 .15rem .8rem}
+.importform .popnote.unmeasured{border-left-color:var(--info);color:var(--ink-2)}
+
+/* ---- P5: reference pages ---- */
+/* Corpus, the role page, Command Zone and Sideboard. `.popline` is P3's and
+   is reused here as-is; nothing below redefines an existing rule. */
+
+/* The statistics gloss. `MICRO F1 0.908 / PRECISION 0.86 / RECALL 0.95` were
+   shown to a pod of Magic players with no definition anywhere in the frontend
+   (5a finding 12) -- and the honest reading is the reassuring one, so the page
+   was withholding its own best sentence. Pulled up under `.stats`, which owns
+   a var(--s4) bottom margin, the same way `.popline` is. */
+.gloss{margin:calc(var(--s4) * -1 + .5rem) 0 var(--s4);
+  font:400 13px/1.6 "Alegreya Sans",sans-serif;color:var(--ink-2);
+  max-width:46rem}
+.gloss b{font-weight:600;color:var(--ink)}
+
+/* The annotator's instruction, framed as the quotation it is. Rendered bare
+   under no heading, its prompt CAPS read as rules text that is inexplicably
+   shouting, and the strongest move available -- here is the exact instruction,
+   judge whether it was fair -- went unsaid (5a finding 13). `.defn` keeps its
+   rail; `.defn.quote` is more specific and sets it on a panel so it reads as
+   something quoted from elsewhere. The existing `.defn` rule is untouched. */
+.instruction{margin:0 0 var(--s3)}
+.instruction figcaption{font:400 12px/1.5 "Alegreya Sans",sans-serif;
+  color:var(--ink-3);margin:0 0 .4rem;max-width:46rem}
+.defn.quote{margin:0;background:var(--panel);border:1px solid var(--rule);
+  border-left:2px solid var(--rule-2);border-radius:var(--radius);
+  padding:.6rem .8rem;max-width:54rem}
+
+/* Source row counts on a phone. The count used to be `.rn`, and a rule that
+   hid `.freshrow .rn` at <=40rem (deleted in 5b) dropped the only
+   measurement in the row and kept the freshness (5a finding 22). It is
+   `.frows` now, outside that selector, and the row folds to two lines rather
+   than losing a column: source | rows, then age | limit. */
+.freshrow .frows{font:400 12px/1 "IBM Plex Mono",monospace;color:var(--ink-3);
+  text-align:right}
+@media(max-width:40rem){
+  .rolerow.freshrow{grid-template-columns:1fr auto;row-gap:.2rem}
+  .freshrow .fage{text-align:left}
+}
+
+/* Partial months in the trend table. 2026-09 was 257 decks against ~3,100 for
+   a full month and drew at the same weight as a real column (5a finding 23).
+   Greyed AND headed "to date" -- colour never carries the signal alone. */
+table.trend th.partial,table.trend td.partial,
+table.trend .subhead td.partial{color:var(--ink-3);opacity:.72}
+.todate{display:block;font:400 9px/1.3 "Alegreya Sans",sans-serif;
+  font-weight:400;letter-spacing:.03em;text-transform:none;color:var(--ink-3)}
+
+/* Out of the bottom of a 530-card role: 7,500px a page, and no way back to
+   the corpus or to the top of the list (5a finding 23). Reuses `.runs`; the
+   button borrows `.runs a`'s look because `.runs` sets a mono font its
+   children inherit and a bare <button> would not. */
+.runs.backto{justify-content:center;gap:.6rem;margin-top:var(--s2)}
+.runs.backto button{font:inherit;color:var(--ink-2);background:var(--ground);
+  padding:.35rem .5rem;border:1px solid var(--rule);
+  border-radius:var(--radius);cursor:pointer}
+.runs.backto button:hover{border-color:var(--rule-2);color:var(--ink)}
+.runs.backto button:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+
+/* The other roles a card carries, as links to their own definitions. */
+.note.roles a{color:var(--ink-2);text-underline-offset:2px}
+.note.roles a:hover{color:var(--ink)}
+
+
+/* Separators inside the sideboard line follow the meta line's convention. */
+.sbstats .dot{color:var(--rule-2)}

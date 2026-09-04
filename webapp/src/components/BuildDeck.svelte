@@ -1,5 +1,7 @@
 <script lang="ts">
   import { route } from '../lib/router.svelte'
+  import { formats, type Format } from '../lib/api'
+  import { populationNote } from '../lib/util'
 
   /** The finished deck goes back to the import page, which owns the one
       result panel both paths share. */
@@ -8,6 +10,16 @@
   let commander = $state('')
   let theme = $state('')
   let fmt = $state('commander')
+
+  // The SAME list Import's select reads, from the same cached fetch (C5).
+  // These two selects sit 650px apart on one page and used to disagree about
+  // how many formats exist -- three here, two there, eight in the engine.
+  let fmts = $state<Format[]>([])
+  $effect(() => { formats().then(f => (fmts = f)).catch(() => (fmts = [])) })
+  const measured = $derived(fmts.filter(f => f.measured))
+  const unmeasured = $derived(fmts.filter(f => !f.measured))
+  const chosen = $derived(fmts.find(f => f.key === fmt) ?? null)
+
   let budget = $state('')
   let bracket = $state('')
   let preferOwned = $state(true)
@@ -122,12 +134,29 @@
     </label>
     <label>Format
       <select bind:value={fmt} disabled={busy}>
-        <option value="commander">Commander</option>
-        <option value="modern">Modern</option>
-        <option value="standard">Standard</option>
+        {#if fmts.length}
+          {#if measured.length}
+            <optgroup class="fmtgroup" label="measured against a population">
+              {#each measured as f (f.key)}<option value={f.key}>{f.name}</option>{/each}
+            </optgroup>
+          {/if}
+          {#if unmeasured.length}
+            <optgroup class="fmtgroup" label="checks only — no measured population yet">
+              {#each unmeasured as f (f.key)}<option value={f.key}>{f.name}</option>{/each}
+            </optgroup>
+          {/if}
+        {:else}
+          <option value="commander">Commander</option>
+        {/if}
       </select>
     </label>
   </div>
+  <!-- One slot, one line, whichever format is chosen: what this deck will be
+       measured against, or plainly that nothing measures it yet (D3/D15). The
+       optgroup labels say it too, but a collapsed select shows neither. -->
+  {#if chosen}
+    <p class="note popnote" class:unmeasured={!chosen.measured}>{populationNote(chosen)}</p>
+  {/if}
   <label>Theme
     <input bind:value={theme} disabled={busy}
            placeholder="what the deck should do — “lifegain aggro”, “Burn”, “blink value”" />
@@ -181,8 +210,15 @@
   {#if error}<p class="note" style="color:var(--error)">{error}</p>{/if}
 
   <div class="actions">
-    <button class="btn primary" type="submit" disabled={busy || needsBrief}>
+    <button class="btn primary" type="submit" disabled={busy || needsBrief}
+            aria-describedby={needsBrief ? 'buildwhy' : undefined}>
       {busy ? 'Building…' : 'Build me a deck'}</button>
+    <!-- A grey button that says nothing is a dead end (5a finding 23): the
+         form has five inputs and only two of them unlock it, so the reason
+         has to sit beside the button rather than be deduced from it. -->
+    {#if needsBrief}
+      <span class="note why" id="buildwhy">Add a commander or a theme first.</span>
+    {/if}
     <span class="note">One build costs a few tens of cents of API use, and takes
       a minute or two. The deck is audited the moment it lands.</span>
   </div>

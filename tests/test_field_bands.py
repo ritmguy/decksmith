@@ -234,7 +234,9 @@ def test_mana_baselines_stay_on_the_precons(conn):
     from decksmith import audit as A
     b = A.baselines(conn, "commander")
     labels = b.get("labels") or {}
-    if not labels:
+    # `labels` is populated for every baseline now; the player sample is what
+    # decides whether the split exists.
+    if not b.get("player_n"):
         pytest.skip("no player sample ingested")
     for stat in A.PRECON_STATS:
         assert "precon" in labels[stat], (stat, labels[stat])

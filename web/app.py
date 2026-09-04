@@ -160,18 +160,53 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
     def word_for(stat):
         if rules.population != A.formats.PRECON:
             return "field"
-        return "player" if stat in A.PLAYER_STATS else "precon"
+        # Read off the per-stat label rather than assumed from PLAYER_STATS:
+        # with no player sample ingested every statistic falls back to the
+        # precons, and the word has to follow the number.
+        return "player" if "player" in A._population(base, stat) else "precon"
 
-    strip = [("lands", st["lands"], trim(base["lands"]), word_for("lands")),
-             ("ramp", st["ramp"], trim(base["ramp"]), word_for("ramp")),
-             ("mana sources", st["sources"], trim(base["sources"]), word_for("sources")),
-             ("avg cost", f"{st['avg_mv']:.2f}", f"{base['avg_mv']:.2f}", word_for("avg_mv")),
-             ("tutors", st["tutors"], trim(base["tutors"]), word_for("tutors")),
-             ("salt", f"{st['salt']:.1f}", f"{base['salt']:.1f}", word_for("salt")),
-             ("combos", st["combos"], None, "")]
-    if not base["n"]:                 # nothing to compare against: show no ghost
-        strip = [(label, val, None, "") for label, val, _, _ in strip]
+    # One object per cell, not a positional 4-tuple (C1). The verdict is a
+    # MEASUREMENT -- position against the band the population's own rule
+    # draws (D14) -- computed here, never by a model (D8). `low`/`high` are
+    # carried so the reader can check the word against the range; the strip
+    # itself prints the word and a direction, never a meter (D1).
+    bands = base.get("bands") or {}
+
+    def cell(key, label, raw, show, show_base):
+        band = bands.get(key) if base["n"] else None
+        low, high = band if band else (None, None)
+        return {"key": key, "label": label, "value": show(raw),
+                # nothing to compare against: show no ghost
+                "base": show_base(base[key]) if base["n"] else None,
+                "who": word_for(key) if base["n"] else "",
+                "low": low, "high": high,
+                "verdict": A.stat_verdict(raw, low, high)}
+
+    two = lambda v: f"{v:.2f}"
+    one = lambda v: f"{v:.1f}"
+    strip = [cell("lands", "lands", st["lands"], str, trim),
+             cell("ramp", "ramp", st["ramp"], str, trim),
+             cell("sources", "mana sources", st["sources"], str, trim),
+             cell("avg_mv", "avg cost", st["avg_mv"], two, two),
+             cell("tutors", "tutors", st["tutors"], str, trim),
+             cell("salt", "salt", st["salt"], one, one),
+             # Combos have no population median and no band, so no verdict.
+             {"key": "combos", "label": "combos", "value": str(st["combos"]),
+              "base": None, "who": "", "low": None, "high": None,
+              "verdict": None}]
     cards = E.cards(conn, deck_id)
+    # The sideboard DESCRIBES, it does not judge (D11): there is no sideboard
+    # population -- `_field_baselines` is maindeck-only by design -- so this
+    # carries no baseline and no verdict. It exists because `deck_stats` now
+    # measures the maindeck alone, and deck 194's 15 cards would otherwise
+    # vanish from every number on the page. None when the format has no
+    # sideboard or the deck has no `side` cards, so the page draws nothing.
+    sideboard = None
+    if rules.sideboard and any(c["zone"] == "side" for c in cards):
+        sb = A.deck_stats(conn, deck_id, fmt=row["format"], zones=("side",))
+        sideboard = {"size": sb["size"], "lands": sb["lands"],
+                     "avg_mv": sb["avg_mv"], "salt": sb["salt"],
+                     "curve": sheet.curve(cards, zones=("side",))}
     # Which archetype's decks this one is measured against, and what else it
     # could be. Only for FIELD formats: a Commander deck is compared to the
     # precons as a whole and has no archetype to pick. `candidates` is capped
@@ -183,14 +218,31 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
         arch = cls | {"declared": AR.declared(conn, deck_id),
                       "candidates": AR.candidates(conn, row["format"],
                                                   BU.MIN_FIELD_N)}
+        # A clean pass is a payload field, NOT a finding (D7, D13). The audit
+        # gates on `if off:`, so a deck whose every role sat inside its
+        # archetype's band emitted nothing and "Nothing to flag" was
+        # indistinguishable from "Modern isn't supported yet" -- deck 194,
+        # clean against 418 Boros Energy decks, read as unmeasured. A finding
+        # with an `ok` severity was rejected because every count (tab, tiles,
+        # nErr/nWarn) and the run diff would have to learn to exclude it.
+        # `n` is the archetype deck count the band was drawn from.
+        bud = (BU.evaluate_field(conn, deck_id, row["format"], cls["archetype"])
+               if cls["kind"] in ("archetype", "declared") else None)
+        clean = bool(bud and bud["usable"]
+                     and all(r["status"] == "ok" for r in bud["rows"]))
+        arch["pass"] = ({"archetype": bud["archetype"], "n": bud["n"],
+                         "roles": [r["role"] for r in bud["rows"]]}
+                        if clean else None)
     return _j(_base(user) | {
-        "deck": dict(row), "archetype": arch,
+        "deck": dict(row), "archetype": arch, "sideboard": sideboard,
         "identity": sorted(A.deck_identity(conn, deck_id),
                            key=lambda c: "WUBRG".index(c)),
         "stats": st, "strip": strip,
-        # What the ghosted numbers are drawn from. `word` is per-row in `strip`
-        # now, because Commander draws mana and curve from different
-        # populations; `label` here names the mix for the tooltip.
+        # What the ghosted numbers are drawn from. `who` is per-cell in
+        # `strip`, because Commander draws mana and curve from different
+        # populations; `label` names the mix and is the ONE caption printed
+        # under the strip (D1). `labels` is per-stat and is populated for
+        # every measured format now (C2) -- it was `{}` for Modern.
         "baseline": {"label": base["label"], "n": base["n"],
                      "labels": base.get("labels") or {}},
         "runs": all_runs, "current": current,
@@ -207,6 +259,34 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
 def meta(user: str | None = Query(None)):
     _conn(user)
     return _base(user)
+
+
+@app.get("/api/formats")
+def api_formats(user: str | None = Query(None)):
+    """Every format the engine knows, and whether it can MEASURE a deck in it.
+
+    Import offered two formats and BuildDeck three, 650px apart on one page,
+    while `formats.py` registers eight; a Standard player picked "Modern" and
+    was measured against 13,534 Modern decks with confidence. Which formats
+    are measurable is a fact the SERVER owns -- the format table crossed with
+    whether a population above `MIN_POPULATION` exists -- so both selects read
+    it from here and neither hardcodes a format again (D3). Brawl is measured
+    against the Commander populations on purpose (D15).
+
+    Cheap: `baselines()` is cached per format, and an un-ingested field costs
+    one COUNT.
+    """
+    conn = _conn(user)
+    out = []
+    for key, f in FM.FORMATS.items():
+        b = A.baselines(conn, key)
+        measured = b["n"] >= A.MIN_POPULATION
+        out.append({"key": key, "name": f.name, "deck_size": f.deck_size,
+                    "has_commander": f.has_commander,
+                    "sideboard": f.sideboard > 0, "measured": measured,
+                    "population": b["label"] if measured else None,
+                    "n": b["n"]})
+    return _j(out)
 
 
 @app.get("/api/decks")
@@ -369,9 +449,23 @@ async def api_import(request: Request, user: str | None = Query(None)):
         raise HTTPException(400, str(e))
     if result["commander"] and not name:
         # "Aurelia, Exemplar of Justice" names the deck "Aurelia" -- how the
-        # pod already talks about it.
+        # pod already talks about it. But several builds of one commander is
+        # the most common Commander case, and it produced two tiles called
+        # "Aurelia" with the same art, pips and card count. A taken short
+        # name falls back to the FULL commander name, which is more use to a
+        # player than "Aurelia (2)"; only when that is taken too does a
+        # number go on.
+        full = result["commander"]
+        taken = lambda n: conn.execute(
+            "SELECT 1 FROM deck WHERE name=? AND id!=?",
+            (n, result["deck_id"])).fetchone() is not None
+        auto = full.split(",")[0]
+        if taken(auto):
+            auto, i = full, 2
+            while taken(auto):
+                auto, i = f"{full} ({i})", i + 1
         conn.execute("UPDATE deck SET name=? WHERE id=?",
-                     (result["commander"].split(",")[0], result["deck_id"]))
+                     (auto, result["deck_id"]))
         conn.commit()
     A.persist(conn, result["deck_id"], A.audit(conn, result["deck_id"]))
     dname = conn.execute("SELECT name FROM deck WHERE id=?",
@@ -556,7 +650,11 @@ def api_command_zone(user: str | None = Query(None)):
             # finding; it is lifted into `findings.band_rows` so both callers
             # share one definition of the shape rather than two copies of it.
             "rows": F.band_rows(ev["rows"])})
-    return _j(_base(user) | {"baseline": base, "bands": bands, "decks": decks})
+    # The footnote's numbers, read live rather than typed into the template
+    # (D6): precon vs player medians for the six strip statistics, plus the
+    # three counts that were being confused for one another on screen.
+    return _j(_base(user) | {"baseline": base, "bands": bands, "decks": decks,
+                             "comparison": A.commander_comparison(conn)})
 
 
 @app.get("/api/corpus")

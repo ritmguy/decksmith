@@ -10,20 +10,34 @@
   const p = $derived(f.payload ?? {})
   const hasBody = $derived(
     (p.cards?.length ?? 0) + (p.rows?.length ?? 0) + (p.bullets?.length ?? 0) > 0)
+  // D5: the chip is the word a player acts on, in Chris's voice. The engine's
+  // own code (`PLAN_UNSUPPORTED`) used to sit in this slot, in mono, as the
+  // most emphasised thing on the row; it is provenance, so it moves into the
+  // body as one. The 3px rail keeps the hue, the word carries the signal.
+  const CHIP: Record<string, { cls: string; word: string }> = {
+    error: { cls: 'fix', word: 'fix this' },
+    warn: { cls: 'look', word: 'worth a look' },
+    info: { cls: 'note', word: 'note' },
+  }
+  const chip = $derived(CHIP[f.severity] ?? CHIP.info)
   let open = $state(f.severity === 'error')
 </script>
 
+<!-- Every finding opens now, not only those carrying evidence: the body always
+     holds the provenance line, and with the advisor present the Explain
+     affordance -- which "plan unsupported", the deck's biggest problem, used
+     to lack because it had no cards to show (5a finding 17). -->
 <details class="finding" data-sev={f.severity} bind:open>
   <summary class="f-top">
-    <span class="code">{nice(f.code).toLowerCase()}</span>
+    <span class="chip {chip.cls}">{chip.word}</span>
     <span class="claim">{f.claim}
       {#if p.note && !hasBody}<span class="note">{p.note}</span>{/if}
     </span>
     {#if isNew}<span class="new">new</span>{/if}
-    {#if hasBody}<span class="chev">▶</span>{/if}
+    <span class="chev">▶</span>
   </summary>
-  {#if hasBody}
-    <div class="f-body">
+  <div class="f-body">
+    {#if hasBody}
       {#if f.kind === 'card_list'}<CardListShape {p} />
       {:else if f.kind === 'table'}<TableShape {p} />
       {:else if f.kind === 'bands'}<BandsShape {p} />
@@ -31,6 +45,9 @@
         <ul class="bullets">{#each p.bullets as b}<li>{b}</li>{/each}</ul>
       {/if}
       {#if p.note}<p class="note">{p.note}</p>{/if}
+    {/if}
+    <div class="f-foot">
+      <span class="prov">engine: {nice(f.code).toLowerCase()}</span>
       {#if llm}
         <button class="listtoggle explain"
                 onclick={() => (askbus.pending =
@@ -38,5 +55,5 @@
           Explain this →</button>
       {/if}
     </div>
-  {/if}
+  </div>
 </details>

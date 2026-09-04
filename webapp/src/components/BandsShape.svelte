@@ -1,5 +1,6 @@
 <script lang="ts">
   import { nice } from '../lib/util'
+  import { link, withUser } from '../lib/router.svelte'
   // The band meter: a value against the p20-p80 of 190 precons, drawn so being
   // out of band reads as distance rather than a number to compare.
   // `bare` draws the band with no needle: the yardstick before any deck is
@@ -7,22 +8,37 @@
   // at 0 would read as a measurement rather than the absence of one.
   let { p, bare = false }: { p: any; bare?: boolean } = $props()
 
-  // With a needle, each row is its own question -- "where in ITS band does
-  // this deck sit" -- so a per-row scale is right. With no needle the rows are
-  // read ACROSS, and a per-row scale inverts them: `tutor` 0-1 drew the widest
-  // bar on the page and `card_advantage` 13-20 a middling one. Bare rows share
-  // one scale so a narrow band looks narrow.
-  const shared = $derived(!bare ? 0 : Math.max(
-    1, ...p.rows.map((b: any) => b.high ?? b.low ?? 1)) * 1.15)
+  // ONE scale for the whole panel, needle or not. `top` used to be per row --
+  // `Math.max(hi * 1.5, value * 1.15, 1)` -- and that broke the component's
+  // own contract twice (5a finding 8). Because `top >= value * 1.15` the
+  // needle could never pass 1/1.15 = 86.96% of the track, so Meren's removal
+  // mass (9 against a 1-5 band, four cards over) and recursion (13 against
+  // 2-7, six cards over) both landed at exactly 87.0%: two ticks at the same
+  // x, and "one card over" drawn where "six over" should be. And because the
+  // scale followed each row's own value, the SAME 1-5 band was 53% of the
+  // track wide in one deck's panel and 38.6% in another's -- side-by-side
+  // comparison on a page titled "Your decks against it" was not valid.
+  //
+  // Headroom is a fixed multiple of the WIDEST band ceiling in the panel.
+  // `bare` has no needle and needs only breathing room past the longest bar
+  // (1.15). With a needle the space past the band IS the message, so 1.25
+  // leaves a quarter of that ceiling to be above in: on deck 196's role
+  // budget (widest ceiling 10, top 12.5) removal spot 11 draws at 88%,
+  // removal mass 9 at 72% and recursion 13 runs off the end. Anything past
+  // `top` gets the overflow mark rather than dragging every other row down
+  // to a huddle at the left.
+  const HEAD = $derived(bare ? 1.15 : 1.25)
+  const top = $derived(Math.max(
+    1, ...p.rows.map((b: any) => b.high ?? b.low ?? 1)) * HEAD)
 
   function geom(b: any) {
     const lo = b.low ?? 0
     const hi = b.high ?? (lo ? lo * 1.6 : 1)
-    const top = bare ? shared : Math.max(hi * 1.5, b.value * 1.15, 1)
     return {
       left: Math.round(lo / top * 1000) / 10,
       width: Math.max(Math.round((hi - lo) / top * 1000) / 10, 0.9),
       needle: Math.round(b.value / top * 1000) / 10,
+      over: b.value > top,
     }
   }
 </script>
@@ -31,10 +47,22 @@
   {#each p.rows as b}
     {@const g = geom(b)}
     <div class="band" data-status={b.status}>
-      <span class="lbl">{nice(b.label)}</span>
+      <!-- The role name is a link to its own definition. Every band on this
+           page names a role the corpus can define, and until now nothing in
+           the app pointed at /corpus/<role> -- the reference pages were a
+           cul-de-sac (5a finding 23). -->
+      <a class="lbl" href={withUser(`/corpus/${b.label}`)} use:link>{nice(b.label)}</a>
       <span class="track">
         <span class="range" style="left:{g.left}%;width:{g.width}%"></span>
-        {#if !bare}<span class="needle" style="left:{g.needle}%"></span>{/if}
+        {#if !bare}
+          {#if g.over}
+            <!-- Off the end, and said so: a needle pinned at 100% would read
+                 as "just at the top of the scale". -->
+            <span class="over" aria-hidden="true">»</span>
+          {:else}
+            <span class="needle" style="left:{g.needle}%"></span>
+          {/if}
+        {/if}
       </span>
       <span class="val">{bare ? `${b.low}–${b.high}` : b.value}</span>
     </div>

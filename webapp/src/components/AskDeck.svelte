@@ -137,7 +137,13 @@
                 if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
               }}></textarea>
     <div class="chatsend">
-      <p class="sendhint">Enter to send. Shift+Enter for a new line.</p>
+      <!-- The cost caveat the stylesheet has promised since the tab was
+           written ("the cost caveat drops to a footnote below the box"), in
+           Import's register -- it is the one page that already tells a reader
+           what a call costs before they make it, and "Explain this" arrives
+           here with a paid request already in flight. -->
+      <p class="sendhint">Enter to send. Shift+Enter for a new line.
+        A question costs a few cents of API use.</p>
       <button class="btn primary" type="submit" disabled={askbus.busy || !askbus.draft.trim()}>
         {askbus.busy ? 'Thinking…' : 'Ask'}</button>
     </div>

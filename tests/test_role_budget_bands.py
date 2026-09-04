@@ -79,17 +79,24 @@ def test_band_brackets_the_median():
         assert lo <= emp["median"][role] <= hi, role
 
 
-def test_bands_are_labelled_as_percentiles_of_a_named_population():
+def test_bands_are_labelled_as_a_share_of_a_named_population():
     """The source string is load-bearing: `audit` prints it verbatim, and the
     whole point is that this is where some population SITS, not what a good
     deck needs. It must name which one -- the bands moved from 190 precons to
     812 player decks, and a claim that still said "precon" would be a lie of
-    exactly the kind this file exists to catch."""
+    exactly the kind this file exists to catch.
+
+    And it must say so in the reader's language. "player decks p20-p80,
+    n=812" was the literal string on the deck page; the readers are Magic
+    players, and "p20" is statistics notation, "n=" a lab notebook."""
+    import re
     conn = db.connect()
     for role, (lo, hi, src) in role_budget.effective_targets(conn).items():
-        assert "p20-p80" in src, (role, src)
-        assert ("player decks" in src) or ("precon" in src), (role, src)
-        assert "n=" in src, (role, src)
+        assert src.startswith("the middle 60% of "), (role, src)
+        assert ("player decks" in src) or ("precons" in src), (role, src)
+        assert re.search(r"\d", src), (role, src)
+        for notation in ("p20", "p80", "n="):
+            assert notation not in src, (role, src)
 
 
 def test_low_median_roles_get_a_band_wider_than_the_old_fixed_fraction():

@@ -415,7 +415,7 @@ def playrate(conn: sqlite3.Connection, fmt: str, zone: str = "side",
 
 
 def trend(conn: sqlite3.Connection, fmt: str,
-          limit: int = 8) -> dict:
+          limit: int = 8, today: datetime | None = None) -> dict:
     """Archetype share per month, for the archetypes biggest overall.
 
     Every other reading in this module is a SNAPSHOT: who is out there now.
@@ -432,6 +432,14 @@ def trend(conn: sqlite3.Connection, fmt: str,
     Shares are of the CLASSIFIED decks in that month, so within one month they
     sum to 1.0 across every archetype -- `limit` trims which rows come back,
     never the denominator they were computed against.
+
+    The CURRENT calendar month is marked `partial` and left out of `change`.
+    The cron ingests daily, so the current month is always mid-fill and every
+    earlier month is complete; measured 2026-09-04, September held 257 Modern
+    decks against ~3,100 for a full month, and CHANGE was being computed from
+    it -- a "-9.3" on four days of data, printed with the weight of a trend.
+    `change` is the last complete month minus the first, and None when there
+    is no complete month to read it from. `today` is injectable for tests.
     """
     # A NULL event date would group every undated event under one nameless
     # column; there is no month to place them in, so they are left out.
@@ -468,10 +476,15 @@ def trend(conn: sqlite3.Connection, fmt: str,
         s["counts"][at[mo]] = n
         s["shares"][at[mo]] = share
     out = sorted(series.values(), key=lambda s: -s["decks"])
+    now = (today or datetime.now(timezone.utc)).strftime("%Y-%m")
+    complete = [i for i, m in enumerate(order) if m != now]
+    last = complete[-1] if complete else None
     for s in out:
-        s["change"] = s["shares"][-1] - s["shares"][0]
+        s["change"] = (s["shares"][last] - s["shares"][0]
+                       if last is not None else None)
     return {"format": fmt,
-            "months": [{"month": m, "decks": n} for m, n in months],
+            "months": [{"month": m, "decks": n, "partial": m == now}
+                       for m, n in months],
             "rows": out}
 
 

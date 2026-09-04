@@ -268,6 +268,14 @@ def upgrade_lists(plan: dict) -> list[dict]:
         why = (x.get("why") or "").strip()
         if cut:
             why = f"cut {cut}" + (f" — {cut_why}" if cut_why else "") + (f" · {why}" if why else "")
+        # The bracket floor rode in the payload unshown, and the plan dropped
+        # it here. Deck 196 reads as bracket 1 and at default settings every
+        # pick was a combo completion, three of them bracket 4 -- a pod that
+        # agrees a bracket before the game needs this in the sentence, not in
+        # a key the page never read (D2).
+        if x.get("bracket"):
+            floor = f"takes this deck to bracket {x['bracket']}"
+            why = f"{why} · {floor}" if why else floor
         return _card(x.get("add"), x.get("cost", x.get("price")), x.get("owned"),
                      x.get("kind"), why or None)
 

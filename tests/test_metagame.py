@@ -89,8 +89,35 @@ def test_trend_rows_align_with_the_month_columns():
     a month's number under the wrong heading."""
     conn = db.connect()
     t = metagame.trend(conn, "modern", limit=6)
+    complete = [i for i, m in enumerate(t["months"]) if not m["partial"]]
     for r in t["rows"]:
         assert len(r["shares"]) == len(r["counts"]) == len(t["months"])
+        assert r["change"] == r["shares"][complete[-1]] - r["shares"][0]
+
+
+def test_trend_marks_the_current_month_partial_and_reads_change_before_it():
+    """The cron ingests daily, so the current month is always mid-fill:
+    measured 2026-09-04, September held 257 Modern decks against ~3,100 for a
+    full month, and CHANGE was computed from it -- "-9.3" on four days of
+    data. A month is partial when it is the current calendar month; every
+    earlier one is complete. `today` is fixed so this does not depend on when
+    the suite runs."""
+    from datetime import datetime, timezone
+    conn = db.connect()
+    months = [m["month"] for m in metagame.trend(conn, "modern")["months"]]
+    if len(months) < 2:
+        pytest.skip("fewer than two months ingested")
+    last = datetime.strptime(months[-1], "%Y-%m").replace(day=15, tzinfo=timezone.utc)
+    t = metagame.trend(conn, "modern", limit=6, today=last)
+    assert [m["partial"] for m in t["months"]] == [False] * (len(months) - 1) + [True]
+    for r in t["rows"]:
+        assert r["change"] == r["shares"][-2] - r["shares"][0]
+    # Run from far in the future, every month is complete and the last one
+    # counts again.
+    later = datetime(2099, 1, 1, tzinfo=timezone.utc)
+    t = metagame.trend(conn, "modern", limit=6, today=later)
+    assert not any(m["partial"] for m in t["months"])
+    for r in t["rows"]:
         assert r["change"] == r["shares"][-1] - r["shares"][0]
 
 

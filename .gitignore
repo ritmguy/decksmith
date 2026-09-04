@@ -84,3 +84,7 @@ plans/
 /*.png
 /*.jpg
 /*.jpeg
+
+# 5b screenshot sweeps from scripts/shots.js; regenerable, not assets.
+/shots/
+/web/dist-*/

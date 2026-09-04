@@ -3,16 +3,25 @@
   import { link, withUser } from '../lib/router.svelte'
   import { plural, titleCase } from '../lib/util'
   import BandsShape from '../components/BandsShape.svelte'
+  import State from '../components/State.svelte'
 
   // The Commander yardstick, made inspectable. Deliberately NOT a metagame
   // page: Commander has no tournament field, and the numbers the audit judges
   // decks by come from 190 WotC precons — a designed product line. The page
   // says so, at the foot, rather than presenting six numbers as equally solid.
   let data = $state<any | null>(null)
+  let failed = $state(false)
+  let tries = $state(0)
   $effect(() => {
     document.title = 'command zone · Whetstone'
-    get('/api/command-zone').then(d => (data = d))
+    tries                        // read, so `retry()` re-runs the fetch
+    failed = false       // `data` is KEPT across a refetch: nulling it unmounted
+                         // the role page's search input mid-keystroke and took
+                         // the caret with it. The catch nulls it instead, so a
+                         // failure still reaches the failed state.
+    get('/api/command-zone').then(d => (data = d)).catch(() => { data = null; failed = true })
   })
+  const retry = () => tries++
 
   const trim = (v: number) => String(Math.round(v * 10) / 10)
   const STRIP = $derived(!data ? [] : [
@@ -23,30 +32,60 @@
     ['tutors', trim(data.baseline.tutors)],
     ['salt', data.baseline.salt.toFixed(1)],
   ] as [string, string][])
+
+  // The footnote below is written from `comparison` and nothing else (D6). The
+  // paragraph it replaces was a hardcoded reading of 56 Archidekt lists that
+  // had gone wrong in every particular — it named a tutor band of 0-5 against
+  // a live 0-4, and told the reader to distrust the one row that is actually
+  // player-derived (5a finding 5). A footnote whose whole job is telling a
+  // sceptic what not to trust cannot be the thing on the page that is stale,
+  // so every number in it is read at request time.
+  const C = $derived(data?.comparison ?? null)
+  const d1 = (n: number) => Math.abs(Math.round(n * 10) / 10).toFixed(1)
+  const MANA = ['lands', 'ramp', 'sources']
+  const mvGap = $derived(C ? C.precon.avg_mv - C.player.avg_mv : 0)
+  const saltGap = $derived(C ? C.player.salt - C.precon.salt : 0)
+  // The widest disagreement across the three mana axes, so "within N cards"
+  // is a ceiling rather than an average that could hide one bad row.
+  const manaGap = $derived(!C ? 0
+    : Math.max(...MANA.map(k => Math.abs(C.precon[k] - C.player[k]))))
+  const tutorPhrase = $derived.by(() => {
+    if (!C) return ''
+    const n = Math.round(C.player.tutors)
+    if (C.precon.tutors === 0 && n > 0) {
+      return `runs ${n === 1 ? 'a tutor' : plural(n, 'tutor')} where precons run none`
+    }
+    return `runs ${trim(C.player.tutors)} against the precons' ${trim(C.precon.tutors)} on tutors`
+  })
 </script>
 
 {#if data}
   <header class="pagehead">
     <p class="eyebrow"><span>commander</span></p>
-    <h1 class="title">Command Zone</h1>
+    <h1 class="title plain">Command Zone</h1>
     <p class="meta">what the audit measures your decks against</p>
   </header>
 
   {#if data.baseline.n}
     <dl class="stats">
       {#each STRIP as [label, val] (label)}
-        <div class="stat"><dt>{label}</dt>
-          <dd>{val}<span class="base">{data.baseline.label}</span></dd></div>
+        <div class="stat"><dt>{label}</dt><dd>{val}</dd></div>
       {/each}
     </dl>
+    <!-- One caption, not six (D1). The same twelve-word label used to be
+         written into every tile, wrapped to four lines of 11px mono and taller
+         than the number it annotated — six identical paragraphs read as a
+         rendering bug, so the provenance got discounted as filler (5a
+         finding 7). -->
+    <p class="popline">{data.baseline.label}</p>
   {/if}
 
   <section class="layer">
     <div class="layerhead"><h2>What a Commander deck runs</h2><span class="line"></span>
       <span class="n">{data.bands.length} roles</span></div>
     <BandsShape p={{ rows: data.bands }} bare={true} />
-    <p class="note">{data.bands[0]?.source ?? ''} — the middle 60% of the
-      population, so a deck outside a band is unusual, not wrong.</p>
+    <p class="note">Each band is {data.bands[0]?.source ?? 'the middle of the population'},
+      so a deck outside one is unusual, not wrong.</p>
   </section>
 
   <section class="layer">
@@ -68,19 +107,35 @@
         </div>
       {/each}
     {:else}
-      <div class="empty">
-        <p>No Commander decks yet.</p>
+      <State kind="empty" text="No Commander decks yet."
+             action={{ label: 'Import a deck', href: withUser('/import') }}>
         <p class="note">Constructed decks are measured against the tournament
           field instead — that reading lives on the metagame page.</p>
-      </div>
+      </State>
     {/if}
   </section>
 
-  <p class="note">Precons are a designed product line, not a field, and they do
-    not run like a pod's decks. Measured against 56 Archidekt Commander lists,
-    player decks came in about half a mana value cheaper, saltier by 8, and
-    running a tutor where precons run none — <b>tutors banded 0–5 against the
-    precon 0–1</b>, so read that row as a description of precons rather than of
-    Commander. The mana axes — lands, ramp, sources — landed within 1.5 cards
-    of each other and are the ones to trust.</p>
+  {#if C}
+    <!-- "The middle deck", not "the median": every figure in `comparison` is
+         a median over its population, and the reader is a Magic player, not
+         someone who writes predicates (audit.py:361-368). -->
+    <p class="note">Precons are a designed product line, not a field, and they
+      do not run like a pod's decks. Against the {C.precon_n.toLocaleString()}
+      Commander precons, the middle deck of the {C.player_n.toLocaleString()}
+      player decks measured here comes in {d1(mvGap)}
+      {mvGap >= 0 ? 'cheaper' : 'dearer'} in avg cost, {d1(saltGap)} points
+      {saltGap >= 0 ? 'saltier' : 'less salty'}, and {tutorPhrase} — so avg
+      cost, salt and tutors above are the player figure, and describe a pod
+      rather than the product line. The mana axes — lands, ramp and mana
+      sources — landed within {d1(manaGap)} cards of each other, so those three
+      read the same whichever population you had in mind. The role bands come
+      from the {C.annotated_n.toLocaleString()} of those player decks whose
+      cards are fully annotated: a deck the corpus has not finished annotating
+      cannot place a role, so it sits out.</p>
+  {/if}
+{:else if failed}
+  <State kind="failed" text="Couldn't reach the engine."
+         action={{ label: 'Try again', onclick: retry }} />
+{:else}
+  <State kind="loading" text="Reading the precons…" />
 {/if}

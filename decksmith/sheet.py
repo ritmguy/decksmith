@@ -44,11 +44,17 @@ def groups(cards) -> list[dict]:
             for g in GROUP_ORDER if g in by]
 
 
-def curve(cards) -> dict:
-    """Nonland mana values, mainboard plus commander, 7+ folded together."""
+def curve(cards, zones: tuple[str, ...] = SIZE_ZONES) -> dict:
+    """Nonland mana values, 7+ folded together.
+
+    `zones` defaults to the deck being measured (mainboard plus commander);
+    the deck page passes `("side",)` to draw the sideboard's own curve beside
+    it, so a Modern deck's 15 sideboard cards stay visible once `deck_stats`
+    stopped counting them (D11).
+    """
     buckets = [0] * 8
     for c in cards:
-        if c["zone"] not in SIZE_ZONES:
+        if c["zone"] not in zones:
             continue
         if "Land" in c["type_line"].split("//")[0]:
             continue

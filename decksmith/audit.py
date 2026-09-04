@@ -39,16 +39,31 @@ RAMP_SQL = """(c.oracle_text LIKE '%add {%' OR c.oracle_text LIKE '%Add {%'
 
 
 def deck_stats(conn: sqlite3.Connection, deck_id: int, src: str = "",
-               *, fmt: str) -> dict:
+               *, fmt: str, zones: tuple[str, ...] = formats.SIZE_ZONES) -> dict:
     """Stats for one deck. `src` names which database the deck lives in.
 
     Bare `deck_card` is the CALLER's deck_card, so a precon id passed without
     src="corpus." matches nothing and every stat comes back 0 -- with no error.
     That is not hypothetical: it is what `baselines()` did the moment the
     databases were split, and `n` stayed at 190 while every median went to zero.
+
+    `zones` is the part of the deck being measured, defaulting to the zones
+    that count toward deck size (`formats.SIZE_ZONES`: main and commander).
+    There was no zone predicate at all, so a constructed deck was measured on
+    all 75 cards while `_field_baselines` measured its population on the
+    maindeck. Deck 194 read size 75, avg_mv 2.09 and salt 35.25 with the
+    sideboard counted, and 60 / 1.83 / 25.0 without -- the page's "2.09 vs
+    field 2.36" read as a shade below average when 1.83 is the single most
+    important fact about that deck. Commander was never affected (every card
+    is in `main` or `commander`), which is why the bug had exactly one deck to
+    show itself in. Pass `zones=("side",)` to measure the sideboard on its
+    own. The user schema also has a `maybe` zone, which counts toward nothing.
     """
-    one = lambda sql: conn.execute(sql, (deck_id,)).fetchone()[0] or 0
-    base = f"""FROM {src}deck_card dc JOIN card c USING(oracle_id) WHERE dc.deck_id=?"""
+    marks = ",".join("?" * len(zones))
+    args = (deck_id, *zones)
+    one = lambda sql: conn.execute(sql, args).fetchone()[0] or 0
+    base = (f"FROM {src}deck_card dc JOIN card c USING(oracle_id) "
+            f"WHERE dc.deck_id=? AND dc.zone IN ({marks})")
     s = {
         "size":   one(f"SELECT SUM(dc.quantity) {base}"),
         "lands":  one(f"SELECT SUM(dc.quantity) {base} AND c.type_line LIKE '%Land%'"),
@@ -59,13 +74,14 @@ def deck_stats(conn: sqlite3.Connection, deck_id: int, src: str = "",
         "salt":   one(f"SELECT SUM(c.salt*dc.quantity) {base} AND c.salt IS NOT NULL"
                       f" AND c.type_line NOT LIKE '%Land%'"),
         "avg_mv": conn.execute(f"SELECT AVG(c.mana_value) {base} AND c.type_line NOT LIKE '%Land%'",
-                               (deck_id,)).fetchone()[0] or 0,
+                               args).fetchone()[0] or 0,
     }
     for pred in ("tutor_broad", "tutor_typed", "extra_turn", "mass_land_denial"):
         s[pred] = conn.execute(
             f"""SELECT COALESCE(SUM(dc.quantity),0) FROM {src}deck_card dc
                 JOIN card_predicate p ON p.oracle_id=dc.oracle_id
-                WHERE dc.deck_id=? AND p.predicate=?""", (deck_id, pred)).fetchone()[0]
+                WHERE dc.deck_id=? AND dc.zone IN ({marks}) AND p.predicate=?""",
+            (*args, pred)).fetchone()[0]
     s["tutors"] = s["tutor_broad"] + s["tutor_typed"]
     s["sources"] = s["lands"] + s["ramp"]
     present = combos_present(conn, deck_id, src, fmt=fmt)
@@ -84,9 +100,61 @@ _BASELINE_CACHE: dict = {}
 # audit() reads to skip every comparison rather than compare against nothing.
 MIN_POPULATION = 30
 
-_EMPTY_BASELINE = {k: 0 for k in ("lands", "ramp", "sources", "avg_mv",
-                                  "tutors", "gc", "salt")} | {"n": 0, "label": "",
-                                                              "format": None}
+# The statistics a baseline carries, in the order the strip shows them.
+STAT_KEYS = ("lands", "ramp", "sources", "avg_mv", "tutors", "gc", "salt")
+# The ones counted in cards. Their bands round to whole cards and take the
+# field's one-card pad; `avg_mv` and `salt` are continuous and take neither.
+COUNT_STATS = ("lands", "ramp", "sources", "tutors", "gc")
+
+
+def _empty_baseline() -> dict:
+    """A fresh dict each time: `labels` and `bands` are nested, and one shared
+    module-level instance would let a caller's `|` merge leak between formats."""
+    return {k: 0 for k in STAT_KEYS} | {"n": 0, "label": "", "format": None,
+                                        "labels": {}, "bands": {}}
+
+
+def _stat_bands(rows: list[dict], lo: float, hi: float, pad: int = 0) -> dict:
+    """{stat: (low, high)} -- percentiles of the per-deck rows a baseline was
+    already aggregating and then throwing away after taking the median.
+
+    "Typical" is a MEASUREMENT (a claim about position in a population), so it
+    is computed here and never asked of a model (D8). The rule follows each
+    population's own band definition (D14): Commander p20-p80 like its role
+    bands, the field p10-p90 padded by a card like its role bands -- one page,
+    one band definition.
+
+    The pad is in CARDS and is applied only to `COUNT_STATS`. It exists to stop
+    a netdecked field producing a zero-width band, which a count can do and a
+    continuous stat over 13,000 decks cannot: format-wide Modern `avg_mv` is
+    p10 1.44 / p90 4.07 and `salt` 10.5 / 27.9, and padding either by 1.0
+    would be adding a card to an average. Count bands round to whole cards
+    (Modern lands 18-24 becomes 17-25); `avg_mv` keeps two decimals and `salt`
+    one, matching how the strip prints them, so the verdict a reader can check
+    against the printed band is the verdict the engine gave.
+    """
+    out = {}
+    for k in STAT_KEYS:
+        v = [r[k] for r in rows]
+        a, b = role_budget.percentile(v, lo), role_budget.percentile(v, hi)
+        if k in COUNT_STATS:
+            out[k] = (max(0, int(round(a)) - pad), int(round(b)) + pad)
+        elif k == "avg_mv":
+            out[k] = (round(a, 2), round(b, 2))
+        else:
+            out[k] = (round(a, 1), round(b, 1))
+    return out
+
+
+def stat_verdict(value, low, high) -> str | None:
+    """'below' | 'typical' | 'above', or None when there is no band to sit in.
+
+    Inclusive at both edges: a deck AT the p20 edge is one of the population,
+    not outside it.
+    """
+    if value is None or low is None or high is None:
+        return None
+    return "below" if value < low else "above" if value > high else "typical"
 
 
 def baselines(conn: sqlite3.Connection, fmt: str) -> dict:
@@ -132,7 +200,32 @@ def baselines(conn: sqlite3.Connection, fmt: str) -> dict:
 # Commander. `audit.py`'s own comment said this before there was data.
 PRECON_STATS = ("lands", "ramp", "sources")
 PLAYER_STATS = ("avg_mv", "tutors", "gc", "salt")
+PRECON_SOURCE = "mtgjson_precon"
 PLAYER_SOURCE = "archidekt"
+_PRECON_LABEL = lambda n: f"{n} Commander precons"
+_PLAYER_LABEL = lambda n: f"{n:,} player decks"
+
+
+def commander_comparison(conn: sqlite3.Connection) -> dict:
+    """Precons against player decks, statistic by statistic, for the Command
+    Zone footnote -- which was hardcoded prose ("tutors banded 0-5 against the
+    precon 0-1") and had rotted against the live bands it sat under (the band
+    was 0-4, and player-derived). Every number here is read from the same two
+    baseline calls the page's strip already makes, so it cannot rot again.
+
+    Three counts travel with it because they are three different things: the
+    190 precons, the 814 player decks every median is taken over, and the 812
+    of those that clear `role_budget.COVERAGE_GATE` and so feed the role
+    bands. 814 and 812 appeared on one screen as if one were a typo.
+    """
+    pre = _deck_source_baselines(conn, PRECON_SOURCE, _PRECON_LABEL)
+    ply = _deck_source_baselines(conn, PLAYER_SOURCE, _PLAYER_LABEL)
+    emp = role_budget.empirical_baselines(conn, role_budget.ROLE_SOURCE)
+    keys = ("lands", "ramp", "sources", "avg_mv", "tutors", "salt")
+    return {"precon": {k: pre[k] for k in keys},
+            "player": {k: ply[k] for k in keys},
+            "precon_n": pre["n"], "player_n": ply["n"],
+            "annotated_n": emp["n"] if emp else 0}
 
 
 def _commander_baselines(conn: sqlite3.Connection) -> dict:
@@ -143,10 +236,8 @@ def _commander_baselines(conn: sqlite3.Connection) -> dict:
     class of bug this codebase keeps producing -- the stat strip said "precon"
     for a Modern deck for months, and the LLM context said it for even longer.
     """
-    pre = _deck_source_baselines(conn, "mtgjson_precon",
-                                 lambda n: f"{n} Commander precons")
-    ply = _deck_source_baselines(conn, PLAYER_SOURCE,
-                                 lambda n: f"{n:,} player decks")
+    pre = _deck_source_baselines(conn, PRECON_SOURCE, _PRECON_LABEL)
+    ply = _deck_source_baselines(conn, PLAYER_SOURCE, _PLAYER_LABEL)
     # No player sample ingested: fall back to precons for everything rather
     # than reporting zeros, and say so in the label.
     if not ply["n"]:
@@ -156,6 +247,10 @@ def _commander_baselines(conn: sqlite3.Connection) -> dict:
         out[k] = ply[k]
     out["labels"] = {k: pre["label"] for k in PRECON_STATS} | {
         k: ply["label"] for k in PLAYER_STATS}
+    # The band follows its statistic to the same population as the median,
+    # or the strip would print a precon median beside a player band.
+    out["bands"] = {k: pre["bands"][k] for k in PRECON_STATS} | {
+        k: ply["bands"][k] for k in PLAYER_STATS}
     out["label"] = f"{pre['label']} (mana) + {ply['label']} (curve, salt, tutors)"
     out["n"] = pre["n"]
     out["player_n"] = ply["n"]
@@ -212,12 +307,17 @@ def _deck_source_baselines(conn: sqlite3.Connection, source: str,
         "GROUP BY format ORDER BY COUNT(*) DESC LIMIT 1", (source,)).fetchone()
     pop_fmt = pop_fmt[0] if pop_fmt else "commander"
     if not rows:
-        out = dict(_EMPTY_BASELINE) | {"format": pop_fmt}
+        out = _empty_baseline() | {"format": pop_fmt}
         _BASELINE_CACHE[key] = out
         return out
-    keys = ("lands", "ramp", "sources", "avg_mv", "tutors", "gc", "salt")
-    out = {k: st.median(r[k] for r in rows) for k in keys} | {
-        "n": len(rows), "format": pop_fmt, "label": label(len(rows))}
+    who = label(len(rows))
+    out = {k: st.median(r[k] for r in rows) for k in STAT_KEYS} | {
+        "n": len(rows), "format": pop_fmt, "label": who,
+        # One population, so every statistic names it -- populated here so
+        # `_population()` never has to fall back to a mixed label.
+        "labels": {k: who for k in STAT_KEYS},
+        # Commander's rule: p20-p80, the same as its role bands (D14).
+        "bands": _stat_bands(rows, role_budget.BAND_LO, role_budget.BAND_HI)}
     _BASELINE_CACHE[key] = out
     return out
 
@@ -247,7 +347,7 @@ def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
     if conn.execute("""SELECT COUNT(*) FROM meta_deck d JOIN meta_event e
                        ON e.id = d.event_id WHERE e.format = ?""",
                     (fmt,)).fetchone()[0] < MIN_POPULATION:
-        return dict(_EMPTY_BASELINE)
+        return _empty_baseline()
 
     scope = """FROM meta_deck_card m
                JOIN meta_deck d ON d.id = m.deck_id
@@ -278,12 +378,20 @@ def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
              "avg_mv": a[5], "tutors": tut.get(a[0], 0), "gc": a[3], "salt": a[4]}
             for a in agg if a[6] >= 55]
     if len(rows) < MIN_POPULATION:
-        return dict(_EMPTY_BASELINE)
+        return _empty_baseline()
 
-    keys = ("lands", "ramp", "sources", "avg_mv", "tutors", "gc", "salt")
-    out = {k: st.median(r[k] for r in rows) for k in keys} | {
-        "n": len(rows), "format": fmt,
-        "label": f"{len(rows):,} {formats.get(fmt).name} tournament decks"}
+    who = f"{len(rows):,} {formats.get(fmt).name} tournament decks"
+    out = {k: st.median(r[k] for r in rows) for k in STAT_KEYS} | {
+        "n": len(rows), "format": fmt, "label": who,
+        # Every statistic comes from the one field, and saying so per stat is
+        # what lets `_population()` and the deck page stop falling back to the
+        # mixed-label path: `/api/deck/194` shipped `labels: {}` for months.
+        "labels": {k: who for k in STAT_KEYS},
+        # The field's rule: p10-p90 padded by a card, the same as its role
+        # bands (D14). FORMAT-wide, matching the median it sits beside; a
+        # per-archetype stat band is a later refinement.
+        "bands": _stat_bands(rows, role_budget.FIELD_BAND_LO,
+                             role_budget.FIELD_BAND_HI, role_budget.FIELD_BAND_PAD)}
     _BASELINE_CACHE[key] = out
     return out
 
@@ -366,10 +474,17 @@ def _role_claim(off: list[dict]) -> str:
     raw key put two spellings of the same role two lines apart, and the
     readers are Magic players, not people who write predicates.
     """
+    # "(above 5-10)" read to several players as a target they had beaten; the
+    # word "band" makes it a range the deck sits outside of.
     return "; ".join(
         f"{r['role'].replace('_', ' ')} {r['count']} "
-        f"({'below' if r['status'] == 'low' else 'above'} "
-        f"{r['low']}-{r['high']})" for r in off)
+        f"({'below' if r['status'] == 'low' else 'above'} the "
+        f"{r['low']}-{r['high']} band)" for r in off)
+
+
+def _plural(n: int, word: str) -> str:
+    """"1 spell" / "3 spells". `spell(s)` read as an unfinished sentence."""
+    return f"{n} {word}" + ("" if n == 1 else "s")
 
 
 def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> list[Finding]:
@@ -469,7 +584,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     present = combos_present(conn, deck_id, fmt=fmt)
     if present:
         add("diagnosis", "COMBO_PRESENT",
-            f"{len(present)} assembled combo(s) in the list; "
+            f"{_plural(len(present), 'assembled combo')} in the list; "
             f"{s['combo_2card_strong']} are strong two-card lines",
             "warn" if s["combo_2card_strong"] else "info",
             combos=[{"pieces": k["pieces"], "tag": TAG_NAME.get(k["tag"], k["tag"]),
@@ -483,7 +598,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
         ceil = (f" within bracket {cp['bracket_ceiling']}"
                 if cp["bracket_ceiling"] else "")
         add("prescription", "COMBO_ONE_AWAY",
-            f"{len(cp['picks'])} combo(s) one card away{ceil}, ${cp['spend']:.2f}"
+            f"{_plural(len(cp['picks']), 'combo')} one card away{ceil}, ${cp['spend']:.2f}"
             + (" — deck is full, each needs a cut" if cp["needs_cut"] else ""),
             "info", spend=cp["spend"], needs_cut=cp["needs_cut"],
             ceiling=cp["bracket_ceiling"],
@@ -493,7 +608,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
                       "produces": (k["produces"] or "")[:70]} for k in cp["picks"]])
     if cp["over_bracket"]:
         add("prescription", "COMBO_OVER_BRACKET",
-            f"{len(cp['over_bracket'])} further combo(s) excluded as too powerful "
+            f"{_plural(len(cp['over_bracket']), 'further combo')} excluded as too powerful "
             f"for bracket {cp['bracket_ceiling']}",
             "info", options=[{"add": k["add"], "bracket": k["bracket_floor"],
                               "tag": k["tag"]} for k in cp["over_bracket"]])
@@ -555,7 +670,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
                 # of it -- being outside means being in the tail, which is
                 # worth saying, and is not a fault.
                 add("measurement", "ROLE_BUDGET",
-                    f"vs {off[0]['source']}: " + _role_claim(off),
+                    f"Against {off[0]['source']}: " + _role_claim(off),
                     "warn", coverage=bud["coverage"], nonland=bud["nonland"],
                     rows=off, archetype=bud["archetype"], format=rules.name,
                     archetype_kind=cls["kind"])
@@ -605,7 +720,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
             # "want 0-1" told you it was a fault.
             src = off[0]["source"]
             add("measurement", "ROLE_BUDGET",
-                f"vs {src}: " + _role_claim(off),
+                f"Against {src}: " + _role_claim(off),
                 "warn", coverage=bud["coverage"], nonland=bud["nonland"], rows=off)
     else:
         add("measurement", "ROLE_BUDGET_UNAVAILABLE",
@@ -620,7 +735,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     weak = [r for r in cast if 0.50 <= r["p"] < 0.75]
     if dead:
         add("measurement", "MANA_UNCASTABLE",
-            f"{len(dead)} spell(s) castable on curve less than half the time; "
+            f"{_plural(len(dead), 'spell')} castable on curve less than half the time; "
             f"worst is {dead[0]['name']} at {dead[0]['p']:.0%}",
             "error", subject=None,
             spells=[{"name": r["name"], "cost": r["cost"], "p": round(r["p"], 3),
@@ -629,7 +744,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
             sources={c: n for c, n in src.items() if c in ident})
     if weak:
         add("measurement", "MANA_STRAINED",
-            f"{len(weak)} further spell(s) between 50% and 75% castable on curve",
+            f"{_plural(len(weak), 'further spell')} between 50% and 75% castable on curve",
             "warn",
             spells=[{"name": r["name"], "cost": r["cost"], "p": round(r["p"], 3)}
                     for r in weak[:10]])
@@ -643,7 +758,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
         # went on saying "cutting the least castable spells" over an empty
         # list -- which only became reachable once source counting was fixed.
         add(("prescription"), "MANA_PLAN",
-            f"{verb} with {len(lp['picks'])} land(s) for ${lp['spend']:.2f}"
+            f"{verb} with {_plural(len(lp['picks']), 'land')} for ${lp['spend']:.2f}"
             + (", cutting the least castable spells" if lp["cuts"] else
                ", but nothing here is a clear cut — the spells all cast"
                if lp["mode"] == "swap" else ""),

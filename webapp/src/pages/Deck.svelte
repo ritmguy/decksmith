@@ -7,6 +7,7 @@
   import Findings from '../components/Findings.svelte'
   import Upgrade from '../components/Upgrade.svelte'
   import AskDeck from '../components/AskDeck.svelte'
+  import State from '../components/State.svelte'
   import { askbus } from '../lib/askbus.svelte'
 
   let { id }: { id: number } = $props()
@@ -15,12 +16,21 @@
   let stamp = $state(0)
   let error = $state('')
 
+  // A named function, not an inline `.then` in the effect, so the failed
+  // state's [ Try again ] has something to call. Before this, loading and a
+  // dead engine rendered the identical bare nav over white (5a finding 15).
   const run = $derived(route.params.get('run'))
-  $effect(() => {
-    get(`/api/deck/${id}${run ? `?run=${run}` : ''}`)
-      .then(b => { bundle = b; document.title = `${b.deck.name} · Whetstone` })
-      .catch(e => (error = String(e.message ?? e)))
-  })
+  async function load() {
+    error = ''
+    try {
+      const b = await get(`/api/deck/${id}${run ? `?run=${run}` : ''}`)
+      bundle = b
+      document.title = `${b.deck.name} · Whetstone`
+    } catch (e: any) {
+      error = String(e.message ?? e)
+    }
+  }
+  $effect(() => { void id; void run; load() })
 
   // "Explain this" fires from a finding; the chat lives in another tab. The
   // question waits on the bus, AskDeck consumes it when it mounts here.
@@ -113,11 +123,43 @@
   const nErr = $derived(bundle?.findings.filter((f: any) => f.severity === 'error').length ?? 0)
   const nWarn = $derived(bundle?.findings.filter((f: any) => f.severity === 'warn').length ?? 0)
   const viewingOld = $derived(bundle && bundle.runs.length && bundle.current !== bundle.runs[0].run_id)
+
+  // The strip's verdict (D1). The word is the signal and the arrow only
+  // repeats it, so nothing here rides on colour alone; `typical` gets no
+  // arrow because there is no direction to point in.
+  const ARROW: Record<string, string> = { above: '▲', below: '▼', typical: '' }
+
+  // `deck_stats` measures the MAINDECK now, so `stats.size` is 60 on a
+  // 60+15 Modern deck. The card list and the delete confirm are about every
+  // card in the deck, not the measured ones.
+  const nCards = $derived((bundle?.stats.size ?? 0) + (bundle?.sideboard?.size ?? 0))
+
+  // D5's words, in Chris's voice. "Nothing broken" is a real statement about
+  // a deck with warnings, so it leads whenever there is no error -- the old
+  // page said nothing at all and left the reader to count the rails.
+  const severityLine = $derived(
+    nErr && nWarn ? `${nErr} to fix. ${nWarn} worth a look.`
+    : nErr ? `${nErr} to fix.`
+    : nWarn ? `Nothing broken. ${plural(nWarn, 'thing')} worth a look.`
+    : 'Nothing broken.')
+
+  // A clean archetype pass is a payload field, not a finding (D7/D13): the
+  // work still gets credited without teaching every count to exclude it.
+  const pass = $derived(bundle?.archetype?.pass ?? null)
+  const passLine = $derived(!pass ? ''
+    : `Compared against ${pass.n.toLocaleString()} ${pass.archetype} tournament `
+      + `decks — every role inside the band: `
+      + `${pass.roles.map((r: string) => nice(r)).join(', ')}.`)
 </script>
 
 {#if error}
-  <div class="empty"><p>{error}</p></div>
-{:else if bundle}
+  <State kind="failed" text="Couldn't reach the engine."
+         action={{ label: 'Try again', onclick: load }}>
+    <p class="note">{error}</p>
+  </State>
+{:else if !bundle}
+  <State kind="loading" text="Measuring this deck…" />
+{:else}
   <div style="--accent:{a1};--accent-2:{a2}">
     {#if bundle.cmdr?.print}
       <header class="banner">
@@ -160,7 +202,15 @@
       <Pips identity={bundle.identity} />
       {#if bundle.cmdr}<span>{bundle.cmdr.name}</span><span class="dot">·</span>{/if}
       {#if bundle.deck.detected_bracket}<span>bracket {bundle.deck.detected_bracket}</span><span class="dot">·</span>{/if}
-      <span>{bundle.stats.size} cards</span>
+      <!-- The split, not arithmetic the player has to do (D11). `stats.size`
+           is the maindeck now, so "75 cards" beside "avg cost 1.83" was two
+           numbers counting different things. -->
+      {#if bundle.sideboard}
+        <span>{bundle.stats.size} maindeck</span><span class="dot">·</span>
+        <span>{bundle.sideboard.size} sideboard</span>
+      {:else}
+        <span>{bundle.stats.size} cards</span>
+      {/if}
       {#if arch && arch.kind !== 'unavailable'}
         <span class="dot">·</span>
         <span class="arch">
@@ -194,26 +244,53 @@
     {/if}
 
     <dl class="stats">
-      <!-- The population comes with each ROW. A Commander deck's mana is
+      <!-- The strip finally MEASURES (D1). `verdict` is computed server-side
+           against the population's own band (D8/D14) and printed as a word
+           plus a direction -- never a meter, which at seven cells over four
+           tabs and three other pages was too tall to be legible on a phone.
+           The population comes with each ROW: a Commander deck's mana is
            measured against 190 precons and its curve, salt and tutors against
-           812 player decks; one word for the whole strip would be wrong for
-           four of the six. -->
-      {#each bundle.strip as [label, val, base, who]}
+           814 player decks, so one word for the whole strip would be wrong
+           for four of the six. It used to hide in a hover `title`, which does
+           not exist on the phone this app is read on at a table. -->
+      {#each bundle.strip as s (s.key)}
         <div class="stat">
-          <dt>{label}</dt>
-          <dd>{val}<span class="base" title={bundle.baseline?.label ?? ''}
-            >{base !== null ? `${who || 'precon'} ${base}` : ' '}</span></dd>
+          <dt>{s.label}</dt>
+          <dd>{s.value}{#if s.verdict}<span class="verdict {s.verdict}"
+            >{ARROW[s.verdict]} {s.verdict}</span>{/if}<span class="base"
+            >{s.base !== null ? `${s.who} ${s.base}` : ' '}</span></dd>
         </div>
       {/each}
     </dl>
 
+    <!-- The sideboard DESCRIBES, it does not judge (D11): `_field_baselines`
+         is maindeck-only by design, so there is no sideboard population and
+         inventing one would be exactly the noise the house rule refuses. It
+         exists because these 15 cards vanished from every number above. -->
+    {#if bundle.sideboard}
+      <p class="sbstats"><span class="sblabel">sideboard</span>
+        <span class="dot">·</span><span>{bundle.sideboard.size} cards</span>
+        <span class="dot">·</span><span>avg cost {bundle.sideboard.avg_mv.toFixed(2)}</span>
+        <span class="dot">·</span><span>salt {bundle.sideboard.salt.toFixed(1)}</span>
+      </p>
+    {/if}
+
+    {#if bundle.baseline?.n}
+      <p class="popline">Measured against {bundle.baseline.label}.{' '}{#if bundle.sideboard}The
+        sideboard row has no population to be measured against.{/if}</p>
+    {/if}
+
     <nav class="tabs">
       <button class="tab" class:active={tab === 'cards'} onclick={() => (tab = 'cards')}>
-        Cards <span class="tn">{bundle.stats.size}</span></button>
+        Cards <span class="tn">{nCards}</span></button>
       <button class="tab" class:active={tab === 'findings'} onclick={() => (tab = 'findings')}>
         Findings <span class="tn">{bundle.findings.length}</span>
-        {#if nErr}<span class="tdot err" title={plural(nErr, 'problem')}></span>
-        {:else if nWarn}<span class="tdot wrn" title={plural(nWarn, 'warning')}></span>{/if}
+        <!-- A glyph, not a 7px dot (D5): severity was carried by hue alone in
+             the one place that decides what a player does next, and the dot's
+             only label was a `title` no phone can reach. -->
+        {#if nErr}<span class="bang err" role="img" aria-label={`${nErr} to fix`}>!</span>
+        {:else if nWarn}<span class="bang wrn" role="img"
+          aria-label={`${nWarn} worth a look`}>!</span>{/if}
       </button>
       <button class="tab" class:active={tab === 'upgrades'} onclick={() => (tab = 'upgrades')}>
         Upgrades</button>
@@ -263,29 +340,36 @@
         </p>
       {/if}
       {#if bundle.findings.length}
+        <!-- What the list ADDS UP TO, before the list. Not one finding row
+             contained the word "problem" or "warning" (5a finding 9); this is
+             D5's vocabulary, and it is the sentence the tab's `!` stands for. -->
+        <p class="sevline" class:err={nErr} class:wrn={!nErr && nWarn}>{severityLine}</p>
         <Findings findings={bundle.findings} changes={bundle.changes} llm={bundle.llm} />
+        {#if passLine}<p class="pass">{passLine}</p>{/if}
       {:else if bundle.runs.length}
         <!-- No findings and a run that produced them: the deck is CLEAN.
              Saying "hasn't been checked yet" under a bar reading "last checked
              2m ago" is the page contradicting itself, and it told the one deck
              that passed everything that nothing had happened. -->
-        <div class="empty">
-          <p class="clean">Nothing to flag.</p>
+        <State kind="clean" text="Nothing broken.">
           <p>Every check this deck's format has to offer came back inside the
             band it is measured against.</p>
-        </div>
+          {#if passLine}<p class="pass">{passLine}</p>{/if}
+        </State>
       {:else}
-        <div class="empty">
-          <p>This deck hasn't been checked yet.</p>
-          <button class="btn primary" onclick={recheck}>Check this deck</button>
-        </div>
+        <State kind="empty" text="This deck hasn't been checked yet."
+               action={{ label: 'Check this deck', onclick: recheck }} />
       {/if}
     {:else if tab === 'upgrades'}
       <div class="layerhead" style="margin-top:.2rem">
         <h2>Upgrades</h2><span class="line"></span>
         <span class="n">the best use of a budget</span>
       </div>
-      <Upgrade deckId={id} {stamp} />
+      <!-- The deck's own bracket travels with the picks (D2/C8): the selector
+           keeps its `any` default so a player still DISCOVERS the upgrades
+           that would raise it, and the consequence is made impossible to
+           miss instead. -->
+      <Upgrade deckId={id} {stamp} detected={bundle.deck.detected_bracket ?? null} />
     {:else}
       <AskDeck deckId={id} />
     {/if}
@@ -293,7 +377,7 @@
     <footer class="deckfoot">
       {#if confirming}
         <span class="note">Delete <b>{bundle.deck.name}</b> and its
-          {bundle.stats.size} cards? This cannot be undone.</span>
+          {nCards} cards? This cannot be undone.</span>
         <button class="btn rm" onclick={remove}>Yes, delete it</button>
         <button class="listtoggle explain" style="font-style:normal"
                 onclick={() => (confirming = false)}>Keep it</button>

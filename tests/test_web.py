@@ -120,8 +120,18 @@ def test_import_creates_audits_and_reports_typos():
     assert r.status_code == 200
     b = r.json()
     assert b["unresolved"] == ["Lighming Bolt"]   # the typo is named, not eaten
-    assert b["name"] == "Aurelia"                 # blank name -> the commander's
+    # Blank name -> the commander's, by the same chain the route uses: short
+    # name, then the full name, then a number (this user already has two
+    # decks called "Aurelia", which is what the chain exists for).
     conn = db.connect()
+    others = {n for (n,) in conn.execute("SELECT name FROM deck WHERE id!=?",
+                                         (b["deck_id"],))}
+    full = "Aurelia, Exemplar of Justice"
+    want = "Aurelia" if "Aurelia" not in others else full
+    i = 2
+    while want in others:
+        want, i = f"{full} ({i})", i + 1
+    assert b["name"] == want
     assert conn.execute("SELECT COUNT(*) FROM finding WHERE deck_id=?",
                         (b["deck_id"],)).fetchone()[0] > 0   # audited on arrival
     conn.execute("DELETE FROM deck WHERE id=?", (b["deck_id"],)); conn.commit()
@@ -288,3 +298,136 @@ def test_build_streams_stages_and_validates_the_brief(monkeypatch):
     assert '"stage": "drafting"' in lines[0]
     assert '"deck_id": 1' in lines[-2]
     assert '"done": true' in lines[-1]
+
+
+# ----------------------------------------------------- session 5b contracts
+
+def _deck_in(fmt: str) -> int:
+    row = db.connect().execute(
+        "SELECT id FROM deck WHERE format=? ORDER BY id LIMIT 1", (fmt,)).fetchone()
+    if not row:
+        pytest.skip(f"no {fmt} deck in the user database")
+    return row[0]
+
+
+def test_strip_is_a_list_of_verdict_objects():
+    """C1: one object per cell, verdict computed server-side from the raw
+    value against the band -- never by a model (D8)."""
+    from decksmith import audit as A
+    keys = {"key", "label", "value", "base", "who", "low", "high", "verdict"}
+    for fmt in ("commander", "modern"):
+        b = client.get(f"/api/deck/{_deck_in(fmt)}").json()
+        assert [c["key"] for c in b["strip"]] == [
+            "lands", "ramp", "sources", "avg_mv", "tutors", "salt", "combos"]
+        for c in b["strip"]:
+            assert set(c) == keys, c
+            assert isinstance(c["value"], str)
+            assert c["verdict"] in ("below", "typical", "above", None)
+        combos = b["strip"][-1]
+        assert combos["base"] is None and combos["verdict"] is None
+        if not b["baseline"]["n"]:
+            assert all(c["verdict"] is None for c in b["strip"])
+            continue
+        for c in b["strip"][:-1]:
+            assert c["base"] is not None and c["who"] in ("precon", "player", "field")
+            assert c["low"] is not None and c["high"] is not None
+            # The word is checkable against the band it came with.
+            assert c["verdict"] == A.stat_verdict(
+                b["stats"][c["key"]], c["low"], c["high"])
+        # A caption for the strip, and a population per stat (C2) -- Modern
+        # shipped `labels: {}` and the page fell back to the mixed label.
+        assert b["baseline"]["label"]
+        assert {c["key"] for c in b["strip"][:-1]} <= set(b["baseline"]["labels"])
+
+
+def test_a_clean_archetype_pass_is_a_field_not_a_finding():
+    """C6/D13: deck 194 is clean against 418 Boros Energy decks and used to
+    emit nothing, so "Nothing to flag" read the same as "not supported"."""
+    from decksmith import role_budget as BU
+    did = _deck_in("modern")
+    b = client.get(f"/api/deck/{did}").json()
+    assert "pass" in b["archetype"]
+    p = b["archetype"]["pass"]
+    if p is not None:
+        assert set(p) == {"archetype", "n", "roles"}
+        assert p["n"] >= BU.MIN_FIELD_N
+        assert set(p["roles"]) == set(BU.TARGETS)
+        assert "ROLE_BUDGET" not in {f["code"] for f in b["findings"]}
+    name = db.connect().execute("SELECT name FROM deck WHERE id=?", (did,)).fetchone()[0]
+    if name == "Boros Energy":
+        assert p and p["archetype"] == "Boros Energy" and p["n"]
+    # Commander has no archetype and therefore no pass.
+    assert client.get(f"/api/deck/{_deck_in('commander')}").json()["archetype"] is None
+
+
+def test_sideboard_line_describes_and_does_not_judge():
+    """C4/D11: once the maindeck is measured alone, the 15 sideboard cards
+    stay visible -- with no baseline and no verdict, because there is no
+    sideboard population to draw one from."""
+    b = client.get(f"/api/deck/{_deck_in('modern')}").json()
+    sb = b["sideboard"]
+    n_side = db.connect().execute(
+        "SELECT COALESCE(SUM(quantity),0) FROM deck_card WHERE deck_id=? AND zone='side'",
+        (b["deck"]["id"],)).fetchone()[0]
+    if not n_side:
+        assert sb is None
+    else:
+        assert set(sb) == {"size", "lands", "avg_mv", "salt", "curve"}
+        assert sb["size"] == n_side
+        assert len(sb["curve"]["buckets"]) == 8
+        assert sum(sb["curve"]["buckets"]) == n_side - sb["lands"]
+        # and the maindeck numbers no longer include them
+        assert b["stats"]["size"] + n_side == sum(g["n"] for g in b["groups"])
+    assert client.get(f"/api/deck/{_deck_in('commander')}").json()["sideboard"] is None
+
+
+def test_formats_endpoint_says_which_formats_are_measured():
+    """C5: the server owns which formats have a population; Import and
+    BuildDeck read it rather than each hardcoding a different subset."""
+    from decksmith import audit as A, formats as FM
+    r = client.get("/api/formats")
+    assert r.status_code == 200
+    rows = r.json()
+    assert [f["key"] for f in rows] == list(FM.FORMATS)
+    for f in rows:
+        assert set(f) == {"key", "name", "deck_size", "has_commander",
+                          "sideboard", "measured", "population", "n"}
+        assert f["measured"] == (f["n"] >= A.MIN_POPULATION)
+        assert (f["population"] is not None) == f["measured"]
+        assert f["sideboard"] == (FM.FORMATS[f["key"]].sideboard > 0)
+    by = {f["key"]: f for f in rows}
+    assert by["commander"]["measured"] and by["brawl"]["measured"]   # D15
+    assert by["brawl"]["population"] == by["commander"]["population"]
+    assert not by["pauper"]["measured"] and by["pauper"]["population"] is None
+
+
+def test_command_zone_carries_the_footnote_numbers():
+    """D6: the footnote is written from these, never typed in."""
+    b = client.get("/api/command-zone").json()
+    c = b["comparison"]
+    assert set(c) == {"precon", "player", "precon_n", "player_n", "annotated_n"}
+    assert c["precon_n"] == b["baseline"]["n"]
+    assert set(c["precon"]) == {"lands", "ramp", "sources", "avg_mv", "tutors", "salt"}
+
+
+def test_upgrade_picks_say_which_bracket_they_take_the_deck_to():
+    """C8/D2: the floor was in the payload and never in the sentence."""
+    b = client.get(f"/api/deck/{_deck_in('commander')}/upgrade").json()
+    combos = [c for blk in b["blocks"] for c in blk["cards"] if c["tag"] == "combo"]
+    if not combos:
+        pytest.skip("no combo picks for this deck")
+    for c in combos:
+        assert "takes this deck to bracket " in (c["detail"] or ""), c
+
+
+def test_duplicate_auto_names_fall_back_to_the_full_commander_name(monkeypatch, tmp_path):
+    """4.7b: two tiles called "Aurelia" with the same art were
+    indistinguishable. The full name is more use than "Aurelia (2)"."""
+    monkeypatch.setattr(db, "USERS_DIR", tmp_path)
+    db.create_user("pod")
+    body = {"name": "", "format": "commander",
+            "decklist": "Commander\n1 Aurelia, Exemplar of Justice\nDeck\n1 Sol Ring"}
+    names = [client.post("/api/import?user=pod", json=body).json()["name"]
+             for _ in range(3)]
+    assert names == ["Aurelia", "Aurelia, Exemplar of Justice",
+                     "Aurelia, Exemplar of Justice (2)"]

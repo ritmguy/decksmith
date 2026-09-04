@@ -198,7 +198,7 @@ def matchup_power(conn: sqlite3.Connection, fmt: str) -> dict:
     return {"matches": total, "pairings": len(rows), "largest_pairing": best,
             "usable": best >= 100,
             "note": (f"largest pairing has {best} matches; ~100 needed. "
-                     f"Ingest more months: `decksmith meta ingest YYYY MM modern`.")}
+                     f"Ingest more months: `decksmith meta ingest YYYY MM {fmt}`.")}
 
 
 # ---------------------------------------------------------------- role demand

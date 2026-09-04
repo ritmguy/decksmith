@@ -190,9 +190,13 @@ def _with_swaps(conn: sqlite3.Connection, deck_id: int, plan: dict) -> dict:
         plan["swaps"] = []
         return plan
     cuts = manafix.cut_candidates(conn, deck_id, len(plan["picks"]))
+    # `why` and `bracket` travel with the swap. They were dropped here, so a
+    # full deck's list lost both what the card does and the bracket it takes
+    # the deck to -- exactly the two things `findings.upgrade_lists` prints.
     plan["swaps"] = [
         {"add": a["add"], "kind": a["kind"], "cost": a["cost"],
-         "impact": a["impact"], "cut": c["name"], "cut_reason":
+         "impact": a["impact"], "why": a.get("why"),
+         "bracket": a.get("bracket"), "cut": c["name"], "cut_reason":
              f"castable on curve only {c['p']:.0%} of the time"}
         for a, c in zip(plan["picks"], cuts)
     ]

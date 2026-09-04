@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { route } from './lib/router.svelte'
+  import { route, withUser } from './lib/router.svelte'
   import Nav from './components/Nav.svelte'
+  import State from './components/State.svelte'
   import Decks from './pages/Decks.svelte'
   import Deck from './pages/Deck.svelte'
   import Import from './pages/Import.svelte'
@@ -30,6 +31,11 @@
   {:else if roleMatch}
     {#key roleMatch[1]}<CorpusRole role={decodeURIComponent(roleMatch[1])} />{/key}
   {:else}
-    <div class="empty"><p>Nothing lives at {route.path}.</p></div>
+    <!-- A 404 is "no data here", not a failure of the engine, so it takes the
+         empty state and carries the one action that always works (C7). -->
+    <State kind="empty" text="There's nothing at this address."
+           action={{ label: 'Your decks', href: withUser('/') }}>
+      <p class="note"><span class="badpath">{route.path}</span></p>
+    </State>
   {/if}
 </div>

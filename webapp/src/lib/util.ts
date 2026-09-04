@@ -38,3 +38,24 @@ export function ago(iso: string): string {
 }
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+/** The ONE line under a format select, in the same slot whichever format is
+ *  chosen, so the choice is informed BEFORE the paste (D3).
+ *
+ *  It says the size rather than putting it in the option text because the
+ *  server's `n` is not always the whole population: Commander's is 190, but it
+ *  is measured against `190 Commander precons (mana) + 814 player decks
+ *  (curve, salt, tutors)` -- "(190 decks)" in the option would under-report the
+ *  very thing D15 asks to be named honestly. The server's own `population`
+ *  string is printed verbatim, so it cannot drift from what the deck page says.
+ *
+ *  An unmeasured format is still WORTH importing -- legality and construction
+ *  are real checks -- so the other half states what is missing, not a refusal.
+ *
+ *  Structurally typed so `lib/util` stays free of `lib/api`. */
+export const populationNote = (
+  f: { name: string; measured: boolean; population: string | null },
+) =>
+  f.measured && f.population
+    ? `${f.name} is measured against ${f.population}.`
+    : `There is no measured population for ${f.name} yet — the deck gets legality and construction checks only.`

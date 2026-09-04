@@ -171,3 +171,23 @@ def test_a_clean_audit_is_a_run_the_page_can_see():
     finally:
         conn.execute("DELETE FROM deck WHERE id=?", (did,))
         conn.commit()
+
+
+def test_upgrade_lists_put_the_bracket_floor_in_the_sentence():
+    """Each pick carried `bracket` and `upgrade_lists` dropped it, so a
+    bracket-1 deck was offered three bracket-4 combos with no warning in the
+    text (C8). Swaps carry it too -- `_with_swaps` used to drop both `why`
+    and `bracket` on the way through."""
+    pick = {"add": "Wall of Blood", "kind": "combo", "cost": 0.5, "owned": False,
+            "why": "completes Jarad → each opponent loses", "bracket": 4}
+    land = {"add": "Command Tower", "kind": "land", "cost": 0.2, "owned": True,
+            "why": "covers WR"}
+    out = F.upgrade_lists({"picks": [pick, land], "swaps": [], "over_budget": []})
+    cards = out[0]["cards"]
+    assert cards[0]["detail"] == ("completes Jarad → each opponent loses"
+                                  " · takes this deck to bracket 4")
+    assert cards[1]["detail"] == "covers WR"          # no floor on a land
+    swap = pick | {"cut": "Fog", "cut_reason": "castable 40% of the time"}
+    out = F.upgrade_lists({"picks": [pick], "swaps": [swap], "over_budget": []})
+    assert out[0]["cards"][0]["detail"].endswith("takes this deck to bracket 4")
+    assert out[0]["cards"][0]["detail"].startswith("cut Fog")
