@@ -269,9 +269,9 @@
          exists because these 15 cards vanished from every number above. -->
     {#if bundle.sideboard}
       <p class="sbstats"><span class="sblabel">sideboard</span>
-        <span class="dot">·</span><span>{bundle.sideboard.size} cards</span>
-        <span class="dot">·</span><span>avg cost {bundle.sideboard.avg_mv.toFixed(2)}</span>
-        <span class="dot">·</span><span>salt {bundle.sideboard.salt.toFixed(1)}</span>
+        <span class="seg"><span class="dot">·</span> {bundle.sideboard.size} cards</span>
+        <span class="seg"><span class="dot">·</span> avg cost {bundle.sideboard.avg_mv.toFixed(2)}</span>
+        <span class="seg"><span class="dot">·</span> salt {bundle.sideboard.salt.toFixed(1)}</span>
       </p>
     {/if}
 

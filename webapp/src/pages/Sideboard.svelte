@@ -104,22 +104,22 @@
         <table class="trend">
           <thead>
             <tr><th>archetype</th>
-              {#each data.trend.months as m (m.month)}
-                <th class="num" class:partial={m.partial}>{m.month}{#if m.partial}<span class="todate">to date</span>{/if}</th>
+              {#each data.trend.months as m, i (m.month)}
+                <th class="num" class:partial={m.partial} class:oldmo={i < data.trend.months.length - 2}>{m.month}{#if m.partial}<span class="todate">to date</span>{/if}</th>
               {/each}
               <th class="num">change</th></tr>
             <!-- The denominator travels with the shares: 16% of 1,235 decks is
                  not the same claim as 16% of 3,710. -->
             <tr class="subhead"><td></td>
-              {#each data.trend.months as m (m.month)}
-                <td class="num" class:partial={m.partial}>{m.decks.toLocaleString()} decks</td>{/each}
+              {#each data.trend.months as m, i (m.month)}
+                <td class="num" class:partial={m.partial} class:oldmo={i < data.trend.months.length - 2}>{m.decks.toLocaleString()} decks</td>{/each}
               <td></td></tr>
           </thead>
           <tbody>
             {#each data.trend.rows as r (r.archetype)}
               <tr><td>{nice(arch(r.archetype))}</td>
                 {#each r.shares as s, i (i)}
-                  <td class="num" class:partial={data.trend.months[i]?.partial}>{pct(s)}%</td>{/each}
+                  <td class="num" class:partial={data.trend.months[i]?.partial} class:oldmo={i < data.trend.months.length - 2}>{pct(s)}%</td>{/each}
                 <td class="num delta">{r.change == null ? '—'
                   : (r.change >= 0 ? '+' : '−') + Math.abs(r.change * 100).toFixed(1)}</td>
               </tr>
@@ -130,6 +130,7 @@
       <p class="note">The biggest {plural(data.trend.rows.length, 'archetype')} overall,
         by share of the decks that matched a definition in each month — so a column
         sums to 100% across the whole field, not across these rows.
+        <span class="phoneonly">Only the last two months and the change fit on a phone; earlier months show on a wider screen.</span>
         {#if partialMonth}{partialMonth} is greyed because it is still filling:
           the change is measured to {lastComplete}, the last complete month.
         {/if}</p>
