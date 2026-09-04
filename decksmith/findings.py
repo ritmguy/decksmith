@@ -125,7 +125,7 @@ def _table(code: str, ev: dict) -> dict:
 
 
 def band_rows(rows: list[dict]) -> list[dict]:
-    """`budgets.evaluate()` rows -> the shape the band meter renders.
+    """`role_budget.evaluate()` rows -> the shape the band meter renders.
 
     The two disagree on names -- `role`/`count` there, `label`/`value` in the
     meter -- and two callers now need the translation: the ROLE_BUDGET finding
@@ -259,7 +259,7 @@ def diff(conn: sqlite3.Connection, deck_id: int,
 def upgrade_lists(plan: dict) -> list[dict]:
     """An upgrade plan as the same `card_list` shape a finding uses.
 
-    `upgrade_plan()` is not a finding -- it optimises a budget across every
+    `upgrade.plan()` is not a finding -- it optimises a budget across every
     recommendation rather than reporting one -- but its output IS a list of
     cards with a price, an owned flag and a reason, so it draws with the
     renderer that already exists rather than earning a fifth one.

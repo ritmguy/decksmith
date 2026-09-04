@@ -51,7 +51,7 @@ def _get(url: str):
     return urllib.request.urlopen(req, timeout=60).read()
 
 
-def fetch(fmt: str = "Modern") -> tuple[list[dict], str]:
+def fetch(fmt: str) -> tuple[list[dict], str]:
     """(definitions, source sha). Two API calls plus one raw fetch per file."""
     sha = json.loads(_get(f"{API}/repos/{REPO}/commits?per_page=1"))[0]["sha"]
     tree_sha = next(
@@ -78,7 +78,7 @@ def fetch(fmt: str = "Modern") -> tuple[list[dict], str]:
 
 
 def store(conn: sqlite3.Connection, defs: list[dict], sha: str,
-          fmt: str = "modern") -> int:
+          fmt: str) -> int:
     conn.executemany(
         """INSERT OR REPLACE INTO archetype
            (format, name, kind, include_color, definition, source_sha)
@@ -235,7 +235,7 @@ def declare(conn: sqlite3.Connection, deck_id: int, archetype: str | None,
 
 
 def classify_deck(conn: sqlite3.Connection, deck_id: int,
-                  fmt: str = "modern") -> dict:
+                  fmt: str) -> dict:
     """What archetype one of the USER's decks is, and how confidently.
 
     `kind` is the whole point of the return: "declared" (a person said so),
@@ -269,7 +269,7 @@ def classify_deck(conn: sqlite3.Connection, deck_id: int,
     return {"archetype": hit, "kind": kind}
 
 
-def classify_all(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
+def classify_all(conn: sqlite3.Connection, fmt: str) -> dict:
     """Assign every ingested deck of `fmt` an archetype.
 
     Specific archetypes are tried before colour fallbacks, and the two are
@@ -300,7 +300,7 @@ def classify_all(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
     return stats
 
 
-def breakdown(conn: sqlite3.Connection, fmt: str = "modern",
+def breakdown(conn: sqlite3.Connection, fmt: str,
               limit: int = 20, winners_only: bool = False) -> list[dict]:
     sql = """SELECT d.archetype, d.archetype_kind, COUNT(*) n,
                     SUM(CASE WHEN d.wins > COALESCE(d.losses,0) THEN 1 ELSE 0 END) won

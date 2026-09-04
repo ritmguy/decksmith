@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from decksmith import archetypes, budgets, db
+from decksmith import archetypes, db, role_budget
 
 FMT = "modern"
 
@@ -33,14 +33,14 @@ def archetype(conn):
         JOIN meta_event e ON e.id = d.event_id
         WHERE e.format = ? AND d.archetype_kind = 'archetype'
         GROUP BY d.archetype ORDER BY n DESC LIMIT 1""", (FMT,)).fetchone()
-    if not row or row[1] < budgets.MIN_FIELD_N:
+    if not row or row[1] < role_budget.MIN_FIELD_N:
         pytest.skip("no ingested Modern field")
     return row[0]
 
 
 def test_bands_exist_for_a_played_archetype(conn, archetype):
-    t = budgets.field_targets(conn, FMT, archetype)
-    assert t and set(t) == set(budgets.TARGETS)
+    t = role_budget.field_targets(conn, FMT, archetype)
+    assert t and set(t) == set(role_budget.TARGETS)
 
 
 def test_no_band_is_zero_width(conn):
@@ -48,7 +48,7 @@ def test_no_band_is_zero_width(conn):
     p10-p90 alone collapses to lo==hi on 37% of role/archetype pairs -- a band
     that flags a single tutor as "above 0-0"."""
     for a in _big_archetypes(conn):
-        for role, (lo, hi, _) in budgets.field_targets(conn, FMT, a).items():
+        for role, (lo, hi, _) in role_budget.field_targets(conn, FMT, a).items():
             assert hi > lo, f"{a} {role} band has no width"
 
 
@@ -67,8 +67,8 @@ def test_band_contains_the_population_it_came_from(conn):
     the archetype bucket is holding two different decks."""
     rates = []
     for a in _big_archetypes(conn):
-        base = budgets.field_baselines(conn, FMT, a)
-        targets = budgets.field_targets(conn, FMT, a)
+        base = role_budget.field_baselines(conn, FMT, a)
+        targets = role_budget.field_targets(conn, FMT, a)
         for role, vals in base["dist"].items():
             lo, hi, _ = targets[role]
             inside = sum(1 for v in vals if lo <= v <= hi) / len(vals)
@@ -84,7 +84,7 @@ def _big_archetypes(conn) -> list[str]:
         SELECT d.archetype FROM meta_deck d JOIN meta_event e ON e.id = d.event_id
         WHERE e.format = ? AND d.archetype_kind = 'archetype'
         GROUP BY d.archetype HAVING COUNT(*) >= ?""",
-        (FMT, budgets.MIN_FIELD_N))]
+        (FMT, role_budget.MIN_FIELD_N))]
 
 
 def test_a_rare_archetype_gets_no_band_rather_than_a_noisy_one(conn):
@@ -92,10 +92,10 @@ def test_a_rare_archetype_gets_no_band_rather_than_a_noisy_one(conn):
         SELECT d.archetype FROM meta_deck d JOIN meta_event e ON e.id = d.event_id
         WHERE e.format = ? AND d.archetype_kind = 'archetype'
         GROUP BY d.archetype HAVING COUNT(*) < ? LIMIT 1""",
-        (FMT, budgets.MIN_FIELD_N)).fetchone()
+        (FMT, role_budget.MIN_FIELD_N)).fetchone()
     if not row:
         pytest.skip("every ingested archetype clears MIN_FIELD_N")
-    assert budgets.field_targets(conn, FMT, row[0]) is None
+    assert role_budget.field_targets(conn, FMT, row[0]) is None
 
 
 def test_fallback_buckets_are_not_archetypes(conn):
@@ -106,9 +106,9 @@ def test_fallback_buckets_are_not_archetypes(conn):
         JOIN meta_event e ON e.id = d.event_id
         WHERE e.format = ? AND d.archetype_kind != 'archetype'
         GROUP BY d.archetype ORDER BY n DESC LIMIT 1""", (FMT,)).fetchone()
-    if not row or row[1] < budgets.MIN_FIELD_N:
+    if not row or row[1] < role_budget.MIN_FIELD_N:
         pytest.skip("no fallback bucket large enough to be a tempting mistake")
-    assert budgets.field_targets(conn, FMT, row[0]) is None
+    assert role_budget.field_targets(conn, FMT, row[0]) is None
 
 
 def test_roles_are_counted_in_copies_not_distinct_cards(conn):
@@ -116,8 +116,8 @@ def test_roles_are_counted_in_copies_not_distinct_cards(conn):
     copies of a removal spell are four slots of removal and one distinct card,
     and only the first of those is a role budget."""
     did = _a_modern_deck(conn)
-    distinct = budgets.role_counts(conn, did)
-    copied = budgets.role_counts(conn, did, copies=True, zone="main")
+    distinct = role_budget.role_counts(conn, did)
+    copied = role_budget.role_counts(conn, did, copies=True, zone="main")
     assert copied, "no annotated roles on the test deck"
     assert any(copied[r] > distinct.get(r, 0) for r in copied), (
         "copies never exceeded distinct cards -- the deck may be singleton, "
@@ -133,8 +133,8 @@ def test_the_sideboard_stays_out_of_the_maindeck_budget(conn):
         "WHERE deck_id=? AND zone='side'", (did,)).fetchone()[0]
     if not n_side:
         pytest.skip("test deck has no sideboard")
-    main = budgets.role_counts(conn, did, copies=True, zone="main")
-    both = budgets.role_counts(conn, did, copies=True)
+    main = role_budget.role_counts(conn, did, copies=True, zone="main")
+    both = role_budget.role_counts(conn, did, copies=True)
     assert sum(both.values()) > sum(main.values())
 
 
@@ -143,11 +143,11 @@ def test_coverage_and_counts_use_the_same_unit(conn):
     "12/12 annotated" over a `removal_spot 15` read off 4-ofs is two units in
     one panel and the reader cannot tell."""
     did = _a_modern_deck(conn)
-    seen, total = budgets.coverage(conn, did, zone="main", copies=True)
+    seen, total = role_budget.coverage(conn, did, zone="main", copies=True)
     size = conn.execute("SELECT COALESCE(SUM(quantity), 0) FROM deck_card "
                         "WHERE deck_id=? AND zone='main'", (did,)).fetchone()[0]
     assert total <= size
-    cards, _ = budgets.coverage(conn, did, zone="main")
+    cards, _ = role_budget.coverage(conn, did, zone="main")
     assert total >= cards
 
 
@@ -208,10 +208,10 @@ def test_commander_role_bands_come_from_the_player_sample(conn):
     rules rather than Commander. MEASURED over 812 player decks: every role
     differs from the precon band at at least one edge, with the precon edge
     outside a 2,000-resample bootstrap interval."""
-    emp = budgets.empirical_baselines(conn, budgets.ROLE_SOURCE)
-    if not emp or emp["n"] < budgets.MIN_N:
+    emp = role_budget.empirical_baselines(conn, role_budget.ROLE_SOURCE)
+    if not emp or emp["n"] < role_budget.MIN_N:
         pytest.skip("no player sample ingested")
-    for role, (lo, hi, src) in budgets.effective_targets(conn).items():
+    for role, (lo, hi, src) in role_budget.effective_targets(conn).items():
         assert "player decks" in src, (role, src)
 
 
@@ -219,10 +219,10 @@ def test_the_tutor_band_no_longer_reads_as_a_fault(conn):
     """The one the audit already doubted in a comment: it flagged a second
     tutor as "above band" because PRECONS AVOID TUTORS, not because running
     three is wrong. Precon p20-p80 was 0-1; players run 0-4."""
-    emp = budgets.empirical_baselines(conn, budgets.ROLE_SOURCE)
-    if not emp or emp["n"] < budgets.MIN_N:
+    emp = role_budget.empirical_baselines(conn, role_budget.ROLE_SOURCE)
+    if not emp or emp["n"] < role_budget.MIN_N:
         pytest.skip("no player sample ingested")
-    lo, hi, _ = budgets.effective_targets(conn)["tutor"]
+    lo, hi, _ = role_budget.effective_targets(conn)["tutor"]
     assert hi >= 3, f"tutor band {lo}-{hi} still describes precons"
 
 

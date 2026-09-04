@@ -2,7 +2,7 @@
 
 **Two databases, not one.** A shared `corpus.sqlite` holds everything that
 `decksmith ingest` can rebuild -- cards, printings, legalities, combos, the
-metagame, the annotations, and the 190 MTGJSON precons that `budgets` computes
+metagame, the annotations, and the 190 MTGJSON precons that `role_budget` computes
 its bands from. Each person gets their own small file under `users/` holding the
 things that are theirs and irreplaceable: decks, collection, findings.
 

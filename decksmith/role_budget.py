@@ -1,4 +1,4 @@
-"""Role budgets.
+"""Role role_budget.
 
 A deck is a portfolio across functional roles. This compares a deck's actual
 role distribution against a target band.
@@ -305,21 +305,29 @@ def role_counts(conn: sqlite3.Connection, deck_id: int, src: str = "",
     coverage query does -- the analysis universe is the nonland deck, and a
     future annotation version that labelled a utility land would otherwise
     swing a Commander count by eleven.
+
+    THE AGGREGATE IS THE ONLY DIFFERENCE, and that is now structural rather
+    than a promise. These were two separate statements, and only the `copies`
+    one carried the land exclusion and the zone filter the paragraph above
+    describes -- so the `copies=False` numerator counted lands and every zone
+    while `coverage()`, its own denominator, counted neither. Numerator and
+    denominator were different universes.
+
+    Latent when found (2026-09-04): no annotated card is a land, because the
+    annotation pipeline never annotates one, and no deck carries annotations
+    outside `main`/`commander`. The docstring above names the trigger exactly,
+    which is why this is worth fixing before it fires rather than after.
     """
-    if copies:
-        z = " AND dc.zone=?" if zone else ""
-        za = (zone,) if zone else ()
-        return dict(conn.execute(f"""SELECT p.predicate, SUM(dc.quantity)
-            FROM {src}deck_card dc JOIN card c ON c.oracle_id=dc.oracle_id
-            JOIN card_predicate p ON p.oracle_id=dc.oracle_id
-            WHERE dc.deck_id=?{z} AND c.type_line NOT LIKE '%Land%'
-              AND p.version=? AND p.predicate!='_annotated'
-            GROUP BY p.predicate""",
-            (deck_id, *za, active_version(conn))).fetchall())
-    return dict(conn.execute(f"""SELECT p.predicate, COUNT(DISTINCT dc.oracle_id)
-        FROM {src}deck_card dc JOIN card_predicate p ON p.oracle_id=dc.oracle_id
-        WHERE dc.deck_id=? AND p.version=? AND p.predicate!='_annotated'
-        GROUP BY p.predicate""", (deck_id, active_version(conn))).fetchall())
+    z = " AND dc.zone=?" if zone else ""
+    za = (zone,) if zone else ()
+    agg = "SUM(dc.quantity)" if copies else "COUNT(DISTINCT dc.oracle_id)"
+    return dict(conn.execute(f"""SELECT p.predicate, {agg}
+        FROM {src}deck_card dc JOIN card c ON c.oracle_id=dc.oracle_id
+        JOIN card_predicate p ON p.oracle_id=dc.oracle_id
+        WHERE dc.deck_id=?{z} AND c.type_line NOT LIKE '%Land%'
+          AND p.version=? AND p.predicate!='_annotated'
+        GROUP BY p.predicate""",
+        (deck_id, *za, active_version(conn))).fetchall())
 
 
 # Minimum fully-annotated decks before empirical targets displace the heuristics.

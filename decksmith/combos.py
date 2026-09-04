@@ -30,6 +30,12 @@ CHEAP_MV = 5
 
 
 def deck_identity(conn: sqlite3.Connection, deck_id: int) -> set[str]:
+    """Union of card colour identities -- a lower bound on the commander's.
+
+    `audit` re-exports this. It had its own byte-for-byte copy, and the copy is
+    the one three external modules call as `A.deck_identity`, so the docstring
+    moved here rather than the callers moving there.
+    """
     out: set[str] = set()
     for (ci,) in conn.execute("""SELECT c.color_identity FROM deck_card dc
             JOIN card c USING(oracle_id) WHERE dc.deck_id=?""", (deck_id,)):
@@ -66,7 +72,19 @@ def bracket_floor(tag: str | None, card_count: int, mv: int | None,
 
 
 def one_away(conn: sqlite3.Connection, deck_id: int, limit: int = 12) -> list[dict]:
-    """Combos missing exactly one card, filtered to colour identity and priced."""
+    """Combos missing exactly one card, filtered to colour identity and priced.
+
+    LEGAL IN THE DECK'S OWN FORMAT. This asked `combo_legality` for
+    `format='commander'` no matter what it was looking at, so a Modern deck was
+    offered combos that are only legal in Commander -- the identical bug
+    `combos_present` documents having already fixed on the other side of the
+    audit. The format is read here rather than passed in, so no caller can
+    forget it.
+    """
+    from . import formats
+    rules = formats.get(conn.execute(
+        "SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0])
+    fmt = rules.name.lower()
     ident = deck_identity(conn, deck_id)
     rows = conn.execute("""
       SELECT k.id, k.bracket_tag, k.identity, k.mana_value_needed, k.popularity,
@@ -83,9 +101,9 @@ def one_away(conn: sqlite3.Connection, deck_id: int, limit: int = 12) -> list[di
       JOIN combo_card cc ON cc.combo_id=k.id
       JOIN deck_card dc ON dc.oracle_id=cc.oracle_id AND dc.deck_id=?
       WHERE k.template_count=0 AND k.card_count<=3
-        AND EXISTS(SELECT 1 FROM combo_legality WHERE combo_id=k.id AND format='commander')
+        AND EXISTS(SELECT 1 FROM combo_legality WHERE combo_id=k.id AND format=?)
       GROUP BY k.id HAVING COUNT(DISTINCT cc.oracle_id)=k.card_count-1
-      ORDER BY k.popularity DESC LIMIT 400""", (deck_id, deck_id)).fetchall()
+      ORDER BY k.popularity DESC LIMIT 400""", (deck_id, deck_id, fmt)).fetchall()
 
     out = []
     for r in rows:
@@ -113,7 +131,10 @@ def one_away(conn: sqlite3.Connection, deck_id: int, limit: int = 12) -> list[di
             "price": card["price"], "owned": bool(card["owned"]),
             "popularity": r["popularity"], "cards": r["card_count"],
             "mv_needed": r["mana_value_needed"],
-            "anchor": "commander" if r["uses_commander"] else "99",
+            # Only "commander" is ever TESTED (here and in `budget`); the other
+            # value is a label, and "the 99" means nothing on a 60-card deck.
+            "anchor": ("commander" if r["uses_commander"]
+                       else ("99" if rules.has_commander else "maindeck")),
             "bracket_floor": floor,
         })
     # Commander-anchored lines first -- always available beats must-draw --
@@ -133,9 +154,8 @@ def plan(conn: sqlite3.Connection, deck_id: int, budget: float | None = None,
                            (deck_id,)).fetchone()
         target = row[0] if row and row[0] else None
 
-    size = conn.execute("SELECT COALESCE(SUM(quantity),0) FROM deck_card WHERE deck_id=?",
-                        (deck_id,)).fetchone()[0]
-    empty = max(0, 100 - size)
+    from . import formats
+    empty, needs_cut = formats.slots(conn, deck_id)
 
     picks, skipped, spend = [], [], 0.0
     for c in one_away(conn, deck_id, limit=40):
@@ -150,5 +170,5 @@ def plan(conn: sqlite3.Connection, deck_id: int, budget: float | None = None,
         if len(picks) >= limit:
             break
     return {"picks": picks, "over_bracket": skipped[:6], "spend": round(spend, 2),
-            "empty_slots": empty, "needs_cut": empty == 0,
+            "empty_slots": empty, "needs_cut": needs_cut,
             "bracket_ceiling": target}

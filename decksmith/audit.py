@@ -23,7 +23,13 @@ import json
 import sqlite3
 import statistics as st
 
-from . import archetypes, budgets, coherence, combos, formats, mana, manafix
+from . import archetypes, coherence, combos, formats, mana, manafix, role_budget
+# Combo vocabulary has ONE owner. `audit` carried its own copies of all four of
+# these -- the tag table, the strong-tag tuple, the cheap-combo mana value as a
+# bare `5`, and a byte-for-byte `deck_identity`. `deck_identity` is re-exported
+# under its own name on purpose: `web/app.py` and `advisor` both call it as
+# `A.deck_identity`, so importing it here keeps those untouched.
+from .combos import CHEAP_MV, STRONG, TAG_NAME, deck_identity
 import uuid
 from datetime import datetime, timezone
 
@@ -33,7 +39,7 @@ RAMP_SQL = """(c.oracle_text LIKE '%add {%' OR c.oracle_text LIKE '%Add {%'
 
 
 def deck_stats(conn: sqlite3.Connection, deck_id: int, src: str = "",
-               fmt: str = "commander") -> dict:
+               *, fmt: str) -> dict:
     """Stats for one deck. `src` names which database the deck lives in.
 
     Bare `deck_card` is the CALLER's deck_card, so a precon id passed without
@@ -62,13 +68,13 @@ def deck_stats(conn: sqlite3.Connection, deck_id: int, src: str = "",
                 WHERE dc.deck_id=? AND p.predicate=?""", (deck_id, pred)).fetchone()[0]
     s["tutors"] = s["tutor_broad"] + s["tutor_typed"]
     s["sources"] = s["lands"] + s["ramp"]
-    present = combos_present(conn, deck_id, src, fmt)
+    present = combos_present(conn, deck_id, src, fmt=fmt)
     s["combos"] = len(present)
     # bracket 1-2 forbid two-card infinites; bracket 3 forbids CHEAP ones.
     s["combo_2card_strong"] = sum(1 for k in present
-                                  if k["n"] == 2 and k["tag"] in STRONG_TAGS)
+                                  if k["n"] == 2 and k["tag"] in STRONG)
     s["combo_cheap"] = sum(1 for k in present
-                           if k["n"] == 2 and k["tag"] in STRONG_TAGS and (k["mv"] or 0) <= 5)
+                           if k["n"] == 2 and k["tag"] in STRONG and (k["mv"] or 0) <= CHEAP_MV)
     return s
 
 
@@ -83,7 +89,7 @@ _EMPTY_BASELINE = {k: 0 for k in ("lands", "ramp", "sources", "avg_mv",
                                                               "format": None}
 
 
-def baselines(conn: sqlite3.Connection, fmt: str = "commander") -> dict:
+def baselines(conn: sqlite3.Connection, fmt: str) -> dict:
     """Medians across the reference population FOR THIS FORMAT.
 
     There are two populations, because there are two games. Commander compares
@@ -195,13 +201,23 @@ def _deck_source_baselines(conn: sqlite3.Connection, source: str,
     rows = [{"lands": a[1], "ramp": a[2], "sources": a[1] + a[2],
              "avg_mv": a[5], "tutors": tut.get(a[0], 0),
              "gc": a[3], "salt": a[4]} for a in agg]
+    # READ the population's format rather than asserting it. Both sources here
+    # (190 MTGJSON precons, 814 Archidekt player decks) are Commander and this
+    # said so as a literal -- true, but true by coincidence. The moment a
+    # non-Commander reference population is ingested into `corpus.deck` the
+    # literal becomes a lie, and a baseline that mislabels its own population is
+    # the bug `_field_baselines` and `deck_context` were both written to stop.
+    pop_fmt = conn.execute(
+        "SELECT format FROM corpus.deck WHERE source=? AND format IS NOT NULL "
+        "GROUP BY format ORDER BY COUNT(*) DESC LIMIT 1", (source,)).fetchone()
+    pop_fmt = pop_fmt[0] if pop_fmt else "commander"
     if not rows:
-        out = dict(_EMPTY_BASELINE) | {"format": "commander"}
+        out = dict(_EMPTY_BASELINE) | {"format": pop_fmt}
         _BASELINE_CACHE[key] = out
         return out
     keys = ("lands", "ramp", "sources", "avg_mv", "tutors", "gc", "salt")
     out = {k: st.median(r[k] for r in rows) for k in keys} | {
-        "n": len(rows), "format": "commander", "label": label(len(rows))}
+        "n": len(rows), "format": pop_fmt, "label": label(len(rows))}
     _BASELINE_CACHE[key] = out
     return out
 
@@ -306,23 +322,8 @@ def detect_bracket(conn: sqlite3.Connection, s: dict) -> tuple[int, list[str]]:
     return 4, last
 
 
-TAG = {"R": "Ruthless", "S": "Spicy", "P": "Powerful", "O": "Oddball",
-       "C": "Core", "E": "Exhibition", "B": "Banned"}
-# Spellbook tags that represent real competitive combo power.
-STRONG_TAGS = ("R", "S", "P")
-
-
-def deck_identity(conn: sqlite3.Connection, deck_id: int) -> set[str]:
-    """Union of card colour identities -- a lower bound on the commander's."""
-    out: set[str] = set()
-    for (ci,) in conn.execute("""SELECT c.color_identity FROM deck_card dc
-            JOIN card c USING(oracle_id) WHERE dc.deck_id=?""", (deck_id,)):
-        out |= set(json.loads(ci))
-    return out
-
-
 def combos_present(conn: sqlite3.Connection, deck_id: int, src: str = "",
-                   fmt: str = "commander") -> list[dict]:
+                   *, fmt: str) -> list[dict]:
     """Combos fully assembled in the deck, legal IN THIS FORMAT.
 
     The format was hardcoded to commander, so a Modern deck was scored on
@@ -340,33 +341,6 @@ def combos_present(conn: sqlite3.Connection, deck_id: int, src: str = "",
       GROUP BY k.id HAVING COUNT(DISTINCT cc.oracle_id)=k.card_count
       ORDER BY k.popularity DESC""", (deck_id, fmt)).fetchall()
     return [dict(zip(("id", "tag", "n", "mv", "pieces", "produces"), r)) for r in rows]
-
-
-def combos_one_away(conn: sqlite3.Connection, deck_id: int, limit: int = 10,
-                    fmt: str = "commander") -> list[dict]:
-    """Combos missing exactly one card, filtered to the deck's colour identity."""
-    ident = deck_identity(conn, deck_id)
-    rows = conn.execute("""
-      SELECT k.id, k.bracket_tag, k.identity, k.mana_value_needed, k.popularity,
-             (SELECT group_concat(c2.name,' + ') FROM combo_card cc2
-              JOIN card c2 ON c2.oracle_id=cc2.oracle_id WHERE cc2.combo_id=k.id),
-             (SELECT c3.name FROM combo_card cc3 JOIN card c3 ON c3.oracle_id=cc3.oracle_id
-              WHERE cc3.combo_id=k.id AND cc3.oracle_id NOT IN
-                (SELECT oracle_id FROM deck_card WHERE deck_id=?) LIMIT 1),
-             (SELECT group_concat(feature,'; ') FROM combo_produces WHERE combo_id=k.id)
-      FROM combo k JOIN combo_card cc ON cc.combo_id=k.id
-      JOIN deck_card dc ON dc.oracle_id=cc.oracle_id AND dc.deck_id=?
-      WHERE k.template_count=0 AND k.card_count<=3
-        AND EXISTS(SELECT 1 FROM combo_legality WHERE combo_id=k.id AND format=?)
-      GROUP BY k.id HAVING COUNT(DISTINCT cc.oracle_id)=k.card_count-1
-      ORDER BY k.popularity DESC LIMIT 200""", (deck_id, deck_id, fmt)).fetchall()
-    out = []
-    for r in rows:
-        if set(r[2] or "") <= ident:      # colour-identity legal for this deck
-            out.append(dict(zip(("id","tag","identity","mv","pop","pieces","missing","produces"), r)))
-        if len(out) >= limit:
-            break
-    return out
 
 
 class Finding(dict):
@@ -498,7 +472,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
             f"{len(present)} assembled combo(s) in the list; "
             f"{s['combo_2card_strong']} are strong two-card lines",
             "warn" if s["combo_2card_strong"] else "info",
-            combos=[{"pieces": k["pieces"], "tag": TAG.get(k["tag"], k["tag"]),
+            combos=[{"pieces": k["pieces"], "tag": TAG_NAME.get(k["tag"], k["tag"]),
                      "produces": k["produces"]} for k in present[:8]])
 
     # `combos.plan` is bracket-ceilinged, and brackets are Commander's. The
@@ -562,14 +536,14 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     # field, PER ARCHETYPE -- measured 2026-09-02, and the archetype
     # conditioning is not a refinement but the whole thing: format-wide, Modern
     # `ramp` is p20-p80 0-18, because Eldrazi runs 17-22 and Temur Aggro runs
-    # 0-0. See the block above `field_baselines` in budgets.py for the three
+    # 0-0. See the block above `field_baselines` in role_budget.py for the three
     # measurements that fixed the rule, including why the "82% annotation
     # coverage" that blocked this was counting lands.
     if rules.population == formats.FIELD:
         cls = archetypes.classify_deck(conn, deck_id, fmt)
         # "declared" is a person naming the deck; "archetype" is the matcher
         # being sure. Both are a real population. A colour fallback is not.
-        bud = (budgets.evaluate_field(conn, deck_id, fmt, cls["archetype"])
+        bud = (role_budget.evaluate_field(conn, deck_id, fmt, cls["archetype"])
                if cls["kind"] in ("archetype", "declared") else None)
         if bud and bud["usable"]:
             off = [r for r in bud["rows"] if r["status"] != "ok"]
@@ -613,7 +587,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
                 kind=cls["kind"], askable=True)
         elif bud is None:
             add("measurement", "ROLE_BUDGET_UNAVAILABLE",
-                f"Fewer than {budgets.MIN_FIELD_N} {cls['archetype']} decks in "
+                f"Fewer than {role_budget.MIN_FIELD_N} {cls['archetype']} decks in "
                 f"the ingested {rules.name} field — too few to read a band from",
                 "info", format=rules.name, archetype=cls["archetype"],
                 kind=cls["kind"], askable=True)
@@ -621,7 +595,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
             add("measurement", "ROLE_BUDGET_UNAVAILABLE",
                 "No LLM role annotations for this deck; run `decksmith annotate decks`",
                 "info")
-    elif (bud := budgets.evaluate(conn, deck_id))["usable"]:
+    elif (bud := role_budget.evaluate(conn, deck_id))["usable"]:
         off = [r for r in bud["rows"] if r["status"] != "ok"]
         if off:
             # Worded as a COMPARISON, not a prescription. The band is where 190

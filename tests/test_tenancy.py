@@ -1,7 +1,7 @@
 """One corpus, one file per user, and the trap that arrangement creates.
 
 `deck` and `deck_card` exist in BOTH databases -- the corpus holds the 190
-precons that `budgets` derives its bands from, the user's file holds their own
+precons that `role_budget` derives its bands from, the user's file holds their own
 decks. SQLite resolves an unqualified name against `main` first, so bare `deck`
 is always the user's, and a precon query that forgets `corpus.` returns nothing
 at all rather than failing.
@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from decksmith import audit, budgets, db
+from decksmith import audit, db, role_budget
 
 assert "decksmith-test-" in str(db.CORPUS_PATH), (
     f"refusing to run against {db.CORPUS_PATH} -- conftest did not isolate the DB")
@@ -74,8 +74,8 @@ def test_baselines_read_the_precons_not_the_user(capsys=None):
     Any precon-population query left unqualified reads `main` instead, finds
     nothing, and every statistic collapses to zero while `n` stays at 190.
     """
-    real = audit.baselines(db.connect())
-    empty = audit.baselines(_empty_user_conn())
+    real = audit.baselines(db.connect(), "commander")
+    empty = audit.baselines(_empty_user_conn(), "commander")
     assert empty["n"] == 190, empty
     assert empty["lands"] > 0, (
         "precon baselines went to zero for a user with no decks -- "
@@ -86,11 +86,11 @@ def test_baselines_read_the_precons_not_the_user(capsys=None):
 
 
 def test_empirical_bands_do_not_depend_on_the_connected_user():
-    real = {k: (v[0], v[1]) for k, v in budgets.effective_targets(db.connect()).items()}
-    budgets._BASELINE_CACHE.clear()
+    real = {k: (v[0], v[1]) for k, v in role_budget.effective_targets(db.connect()).items()}
+    role_budget._BASELINE_CACHE.clear()
     empty = {k: (v[0], v[1]) for k, v in
-             budgets.effective_targets(_empty_user_conn()).items()}
-    budgets._BASELINE_CACHE.clear()
+             role_budget.effective_targets(_empty_user_conn()).items()}
+    role_budget._BASELINE_CACHE.clear()
     assert real == empty, f"bands shifted with the user\n  {real}\n  {empty}"
 
 

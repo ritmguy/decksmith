@@ -161,6 +161,13 @@ def library_size(conn: sqlite3.Connection, deck_id: int) -> int:
     75 cards -- understating every one of them -- and `maybe` board cards
     leaked in on both. Naming the zone we mean fixes all of it and changes
     nothing for Commander, where the 99 are all `main`.
+
+    NOT `formats.SIZE_ZONES`, and the difference is one card. In play the
+    library IS the deck -- it is the same cards -- minus whatever does not
+    start there: the sideboard, and in Commander the commander itself, which
+    begins in the command zone. So deck size counts `main` + `commander` (100)
+    while the library you draw from is `main` alone (99). Every hypergeometric
+    figure here is a probability about drawing, so it has to be the 99.
     """
     return conn.execute(
         "SELECT COALESCE(SUM(quantity),0) FROM deck_card WHERE deck_id=? AND zone='main'",
@@ -172,12 +179,14 @@ def castability(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
     pop = library_size(conn, deck_id)
     src = source_counts(conn, deck_id)
     out = []
+    from .formats import SIZE_ZONES
+    marks = ",".join("?" * len(SIZE_ZONES))
     for name, cost, mv, zone in conn.execute(
-            """SELECT c.name, c.mana_cost, c.mana_value, dc.zone
+            f"""SELECT c.name, c.mana_cost, c.mana_value, dc.zone
                FROM deck_card dc JOIN card c USING(oracle_id)
-               WHERE dc.deck_id=? AND dc.zone IN ('main', 'commander')
+               WHERE dc.deck_id=? AND dc.zone IN ({marks})
                  AND c.mana_cost IS NOT NULL AND c.mana_cost != ''
-                 AND c.type_line NOT LIKE '%Land%'""", (deck_id,)):
+                 AND c.type_line NOT LIKE '%Land%'""", (deck_id, *SIZE_ZONES)):
         turn = max(1, int(mv or 1))
         seen = cards_seen(turn)
         # Evaluate every face; the card is as castable as its EASIEST face.

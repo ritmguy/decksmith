@@ -76,7 +76,7 @@ def _name_index(conn: sqlite3.Connection) -> dict[str, tuple]:
     return idx
 
 
-def archetypes(conn: sqlite3.Connection, fmt: str = "modern") -> list[dict]:
+def archetypes(conn: sqlite3.Connection, fmt: str) -> list[dict]:
     """Every archetype held for a format, most-played first."""
     return [{"archetype": r[0], "kind": r[1], "decks": r[2]} for r in conn.execute(
         """SELECT d.archetype, d.archetype_kind, COUNT(*) n FROM meta_deck d
@@ -86,7 +86,7 @@ def archetypes(conn: sqlite3.Connection, fmt: str = "modern") -> list[dict]:
 
 
 def resolve(conn: sqlite3.Connection, name: str,
-            fmt: str = "modern") -> tuple[str | None, list[str]]:
+            fmt: str) -> tuple[str | None, list[str]]:
     """(exact archetype name, near misses).
 
     Returns the near misses even on a hit, so a caller can say which of
@@ -102,7 +102,7 @@ def resolve(conn: sqlite3.Connection, name: str,
     return exact, near[:8]
 
 
-def field_weights(conn: sqlite3.Connection, fmt: str = "modern",
+def field_weights(conn: sqlite3.Connection, fmt: str,
                   limit: int = 15) -> list[dict]:
     """Metagame share -- what you are actually likely to sit across from."""
     total = conn.execute("""SELECT COUNT(*) FROM meta_deck d
@@ -115,7 +115,7 @@ def field_weights(conn: sqlite3.Connection, fmt: str = "modern",
              "share": r[2] / total if total else 0} for r in rows]
 
 
-def profile(conn: sqlite3.Connection, archetype: str, fmt: str = "modern",
+def profile(conn: sqlite3.Connection, archetype: str, fmt: str,
             limit: int = 15, zone: str = "side") -> dict:
     """What decks of this archetype actually bring, by share of decks.
 
@@ -138,7 +138,7 @@ def profile(conn: sqlite3.Connection, archetype: str, fmt: str = "modern",
                       for r in rows]}
 
 
-def lift(conn: sqlite3.Connection, archetype: str, fmt: str = "modern",
+def lift(conn: sqlite3.Connection, archetype: str, fmt: str,
          limit: int = 12) -> dict:
     """Within one archetype, do decks running a sideboard card do better?
 
@@ -179,7 +179,7 @@ def lift(conn: sqlite3.Connection, archetype: str, fmt: str = "modern",
             "baseline_wr": base, "cards": out[:limit]}
 
 
-def matchup_power(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
+def matchup_power(conn: sqlite3.Connection, fmt: str) -> dict:
     """Whether the data can support archetype-vs-archetype win rates yet.
 
     Reports the requirement rather than producing a number the sample cannot
@@ -224,7 +224,7 @@ def _field_key(conn: sqlite3.Connection) -> tuple:
             conn.execute("SELECT COUNT(*) FROM card_predicate").fetchone()[0])
 
 
-def role_demand(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
+def role_demand(conn: sqlite3.Connection, fmt: str) -> dict:
     """Share of sideboard SLOTS the field devotes to each role.
 
     Weighted by copies, not by distinct cards: four Leyline of the Void is four
@@ -279,7 +279,7 @@ def role_demand(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
     return out
 
 
-def plan(conn: sqlite3.Connection, colors: str, fmt: str = "modern",
+def plan(conn: sqlite3.Connection, colors: str, fmt: str,
          per_role: int = 4) -> dict:
     """Sideboard cards castable in `colors`, grouped by what the field demands.
 

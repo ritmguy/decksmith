@@ -23,6 +23,12 @@ from pathlib import Path
 
 from . import db
 
+# The format a metagame subcommand assumes when argv does not say. A CLI may
+# reasonably default -- unlike a measuring function, a person can see what they
+# typed and correct it. Modern because it is the constructed format with the
+# deepest ingested field; it was written out twelve separate times.
+DEFAULT_FMT = "modern"
+
 
 def _ingest(args):
     from . import mtgjson, scryfall, spellbook
@@ -141,7 +147,7 @@ def _annotate(args):
 
 
 def _upgrade(args):
-    from . import budget
+    from . import upgrade
     if not args:
         print("usage: decksmith upgrade <deck_id> [budget] [--bracket N]")
         return 1
@@ -155,7 +161,7 @@ def _upgrade(args):
     if not name:
         print(f"no deck {did}")
         return 1
-    p = budget.upgrade_plan(conn, did, budget=cash, max_bracket=ceil)
+    p = upgrade.plan(conn, did, budget=cash, max_bracket=ceil)
     lab = f"${cash:.2f}" if cash is not None else "unlimited"
     print(f"{name[0]} — budget {lab}"
           + (f", bracket ceiling {ceil}" if ceil else ""))
@@ -196,12 +202,12 @@ def _meta(args):
         # line that hardcodes a date.
         if len(args) > 2 and args[1].isdigit() and args[2].isdigit():
             y, m = int(args[1]), int(args[2])
-            fmt = args[3] if len(args) > 3 else "modern"
+            fmt = args[3] if len(args) > 3 else DEFAULT_FMT
         else:
             from datetime import datetime, timezone
             now = datetime.now(timezone.utc)
             y, m = now.year, now.month
-            fmt = args[1] if len(args) > 1 else "modern"
+            fmt = args[1] if len(args) > 1 else DEFAULT_FMT
         print(f"[{fmt}, {y}-{m:02d}]")
         st = metagame.ingest_month(conn, y, m, fmt)
         print(f"  source {st['sha'][:8]} @ {st['sha_date']}   unmatched {st['unmatched']}")
@@ -219,7 +225,7 @@ def _meta(args):
 
     if sub == "staples":
         zone = args[1] if len(args) > 1 else "side"
-        fmt = args[2] if len(args) > 2 else "modern"
+        fmt = args[2] if len(args) > 2 else DEFAULT_FMT
         s = metagame.summary(conn, fmt)
         print(f"{fmt}: {s['events']} events, {s['decks']:,} decks, "
               f"{s['from'][:10] if s['from'] else '?'} .. {s['to'][:10] if s['to'] else '?'}\n")
@@ -235,7 +241,7 @@ def _meta(args):
 
     if sub == "classify":
         from . import archetypes as A
-        fmt = args[1] if len(args) > 1 else "modern"
+        fmt = args[1] if len(args) > 1 else DEFAULT_FMT
         defs, sha = A.fetch(fmt.capitalize())
         A.store(conn, defs, sha, fmt)
         from .scryfall import log as _log, _now
@@ -251,7 +257,7 @@ def _meta(args):
 
     if sub == "archetypes":
         from . import archetypes as A
-        fmt = args[1] if len(args) > 1 else "modern"
+        fmt = args[1] if len(args) > 1 else DEFAULT_FMT
         print(f"  {'share':>6} {'decks':>6} {'win%':>6}  archetype")
         for r in A.breakdown(conn, fmt, limit=20):
             wr = r["winning"] / r["decks"] if r["decks"] else 0
@@ -261,7 +267,7 @@ def _meta(args):
         return 0
 
     if sub == "verify":
-        fmt = args[1] if len(args) > 1 else "modern"
+        fmt = args[1] if len(args) > 1 else DEFAULT_FMT
         v = metagame.verify(conn, fmt)
         print(f"  {v['primary_reachable']}/{v['checked']} sampled events confirmed "
               f"against mtgo.com (the primary source)\n")
@@ -296,15 +302,15 @@ def _sideboard(args):
         format when the name resolves without it.
         """
         if not argv:
-            return None, "modern"
+            return None, DEFAULT_FMT
         if len(argv) > 1:
             head, tail = " ".join(argv[:-1]), argv[-1]
             if S.resolve(conn, head, tail)[0]:
                 return head, tail
-        return " ".join(argv), "modern"
+        return " ".join(argv), DEFAULT_FMT
 
     if sub == "field":
-        fmt = rest[0] if rest else "modern"
+        fmt = rest[0] if rest else DEFAULT_FMT
         rows = S.field_weights(conn, fmt, limit=15)
         if not rows:
             print(f"  no {fmt} decks classified — run `decksmith meta classify {fmt}`")
@@ -318,7 +324,7 @@ def _sideboard(args):
         return 0
 
     if sub == "matchups":
-        fmt = rest[0] if rest else "modern"
+        fmt = rest[0] if rest else DEFAULT_FMT
         m = S.matchup_power(conn, fmt)
         print(f"  {fmt}: {m['matches']:,} matches over {m['pairings']:,} pairings")
         print(f"  largest pairing  : {m['largest_pairing']} matches")
@@ -384,7 +390,7 @@ def _sideboard(args):
         return 0
 
     if sub == "demand":
-        fmt = rest[0] if rest else "modern"
+        fmt = rest[0] if rest else DEFAULT_FMT
         d = S.role_demand(conn, fmt)
         if not d["slots"]:
             print(f"  no {fmt} sideboard data"); return 1
@@ -404,7 +410,7 @@ def _sideboard(args):
         if not rest:
             print("usage: decksmith sideboard plan <colors> [format]   e.g. plan UB")
             return 1
-        colors, fmt = rest[0], (rest[1] if len(rest) > 1 else "modern")
+        colors, fmt = rest[0], (rest[1] if len(rest) > 1 else DEFAULT_FMT)
         p = S.plan(conn, colors, fmt)
         if not p["groups"]:
             print(f"  nothing castable in {p['colors']}"); return 1

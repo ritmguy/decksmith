@@ -16,7 +16,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from decksmith import db, annotate, evaluate as E, validate as V
+from decksmith import annotation_agreement as V, db, annotate, evaluate as E
 
 DECK_WHERE = ("oracle_id IN (SELECT oracle_id FROM deck_card"
               " UNION SELECT oracle_id FROM corpus.deck_card)")
@@ -206,16 +206,16 @@ def main(argv):
         return 0
 
     if cmd == "baselines":
-        from decksmith import budgets
-        b = budgets.empirical_baselines(conn)
+        from decksmith import role_budget
+        b = role_budget.empirical_baselines(conn)
         if not b:
             print("No precon deck reaches the "
-                  f"{budgets.COVERAGE_GATE:.0%} annotation coverage gate yet.")
+                  f"{role_budget.COVERAGE_GATE:.0%} annotation coverage gate yet.")
             print("Run: annotate.py precons --submit   (needs ANTHROPIC_API_KEY)")
             return 0
         print(f"empirical role baselines from {b['n']}/{b['of']} fully-annotated precons\n")
         print(f"   {'role':<16} {'median':>6} {'mean':>6} {'range':>10}   heuristic")
-        for role, (lo, hi, _) in budgets.TARGETS.items():
+        for role, (lo, hi, _) in role_budget.TARGETS.items():
             lo2, hi2 = b["range"][role]
             print(f"   {role:<16} {b['median'][role]:>6} {b['mean'][role]:>6}"
                   f" {f'{lo2}-{hi2}':>10}   {lo}-{hi}")

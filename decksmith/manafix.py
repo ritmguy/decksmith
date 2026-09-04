@@ -108,7 +108,7 @@ def deficits(conn: sqlite3.Connection, deck_id: int) -> dict[str, int]:
 
 
 def candidates(conn: sqlite3.Connection, deck_id: int, limit: int = 25,
-               fmt: str = "commander") -> list[dict]:
+               *, fmt: str) -> list[dict]:
     """Lands legal IN THIS FORMAT, in identity, producing what the deck lacks.
 
     The legality filter said `format='commander'` outright, so a Modern deck
@@ -168,7 +168,14 @@ def _combo_pieces(conn: sqlite3.Connection, deck_id: int) -> set[str]:
     """Cards in the deck that participate in a combo it has, or is one card
     away from. Cutting these while another recommender proposes completing the
     same combo is a self-contradiction, and two prescriptions that disagree
-    make the whole tool untrustworthy."""
+    make the whole tool untrustworthy.
+
+    IN THE DECK'S FORMAT. This asked for `format = 'commander'` regardless, so
+    a Modern deck held back cards for combos that are not legal in Modern --
+    protecting them from a cut on the strength of a line it can never draw."""
+    from . import formats
+    fmt = formats.get(conn.execute(
+        "SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0]).name.lower()
     return {r[0] for r in conn.execute("""
         SELECT DISTINCT cc.oracle_id
         FROM combo k
@@ -176,11 +183,11 @@ def _combo_pieces(conn: sqlite3.Connection, deck_id: int) -> set[str]:
         JOIN deck_card dc ON dc.oracle_id = cc.oracle_id AND dc.deck_id = ?
         WHERE k.template_count = 0 AND k.card_count <= 3
           AND EXISTS(SELECT 1 FROM combo_legality
-                     WHERE combo_id = k.id AND format = 'commander')
+                     WHERE combo_id = k.id AND format = ?)
           AND (SELECT COUNT(DISTINCT c2.oracle_id) FROM combo_card c2
                JOIN deck_card d2 ON d2.oracle_id = c2.oracle_id AND d2.deck_id = ?
                WHERE c2.combo_id = k.id) >= k.card_count - 1
-        """, (deck_id, deck_id))}
+        """, (deck_id, fmt, deck_id))}
 
 
 def cut_candidates(conn: sqlite3.Connection, deck_id: int, n: int) -> list[dict]:
@@ -225,16 +232,14 @@ def plan(conn: sqlite3.Connection, deck_id: int, budget: float | None = None,
     """
     # The MAINDECK, and the size that format actually wants. This read every
     # zone (so a 60-card Modern deck measured 75 with its sideboard) against a
-    # hardcoded 100, and gave every non-Commander deck zero empty slots.
+    # hardcoded 100, and gave every non-Commander deck zero empty slots. The
+    # maths that fixed it now lives in `formats.slots`, because two OTHER call
+    # sites still had the original bug.
     from . import formats
     rules = formats.get(conn.execute(
         "SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0])
     fmt = rules.name.lower()
-    size = conn.execute(
-        """SELECT COALESCE(SUM(quantity),0) FROM deck_card
-           WHERE deck_id=? AND zone IN ('main','commander')""",
-        (deck_id,)).fetchone()[0]
-    empty = max(0, rules.deck_size - size)
+    empty, _ = formats.slots(conn, deck_id)
     take = empty if empty else swaps
     need = deficits(conn, deck_id)
 

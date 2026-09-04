@@ -15,6 +15,9 @@ GROUP_ORDER = ("Commander", "Creatures", "Planeswalkers", "Instants",
                "Lands", "Sideboard", "Maybeboard")
 
 
+from .formats import SIZE_ZONES
+
+
 def bucket(c) -> str:
     if c["zone"] == "commander":
         return "Commander"
@@ -45,7 +48,7 @@ def curve(cards) -> dict:
     """Nonland mana values, mainboard plus commander, 7+ folded together."""
     buckets = [0] * 8
     for c in cards:
-        if c["zone"] not in ("main", "commander"):
+        if c["zone"] not in SIZE_ZONES:
             continue
         if "Land" in c["type_line"].split("//")[0]:
             continue

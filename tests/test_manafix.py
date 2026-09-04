@@ -65,7 +65,7 @@ def test_recommendations_respect_colour_identity():
     conn = db.connect()
     for did in (191, 192):
         ident = manafix.__dict__  # not used; identity enforced inside candidates()
-        for c in manafix.candidates(conn, did, limit=40):
+        for c in manafix.candidates(conn, did, limit=40, fmt="commander"):
             assert c["produces"], c
 
 

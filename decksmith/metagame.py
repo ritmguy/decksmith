@@ -207,7 +207,7 @@ def _parse_result(result: str | None) -> tuple[int | None, int | None]:
 
 
 def ingest_month(conn: sqlite3.Connection, year: int, month: int,
-                 fmt: str = "modern", repo: str = REPO) -> dict:
+                 fmt: str, repo: str = REPO) -> dict:
     sha, sha_date = head_sha(repo)
     now = datetime.now(timezone.utc).isoformat()
     # Match the format at the START of the filename, never as a substring:
@@ -360,7 +360,7 @@ def _deck_pool(conn: sqlite3.Connection, fmt: str, winners_only: bool):
 _PLAYRATE_CACHE: dict = {}
 
 
-def playrate(conn: sqlite3.Connection, fmt: str = "modern", zone: str = "side",
+def playrate(conn: sqlite3.Connection, fmt: str, zone: str = "side",
              limit: int = 20, winners_only: bool = False,
              exclude_lands: bool = True) -> list[dict]:
     """Cards by share of decks running them, with average copies.
@@ -414,7 +414,7 @@ def playrate(conn: sqlite3.Connection, fmt: str = "modern", zone: str = "side",
     return [dict(r) for r in out]
 
 
-def trend(conn: sqlite3.Connection, fmt: str = "modern",
+def trend(conn: sqlite3.Connection, fmt: str,
           limit: int = 8) -> dict:
     """Archetype share per month, for the archetypes biggest overall.
 
@@ -475,7 +475,7 @@ def trend(conn: sqlite3.Connection, fmt: str = "modern",
             "rows": out}
 
 
-def summary(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
+def summary(conn: sqlite3.Connection, fmt: str) -> dict:
     row = conn.execute("""
         SELECT COUNT(DISTINCT e.id), COUNT(d.id), MIN(e.date), MAX(e.date)
         FROM meta_event e LEFT JOIN meta_deck d ON d.event_id=e.id
@@ -487,7 +487,7 @@ def summary(conn: sqlite3.Connection, fmt: str = "modern") -> dict:
 
 # ------------------------------------------------------------ provenance
 
-def verify(conn: sqlite3.Connection, fmt: str = "modern", sample: int = 5) -> dict:
+def verify(conn: sqlite3.Connection, fmt: str, sample: int = 5) -> dict:
     """Spot-check ingested events against WotC's own published pages.
 
     There is exactly ONE live mirror (the Jiliac and Badaro forks no longer

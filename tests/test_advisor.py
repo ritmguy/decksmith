@@ -246,7 +246,7 @@ def test_shortlists_reserve_slots_for_cards_you_do_not_own():
     lines = [l for l in text.splitlines() if ":" in l and not l.startswith("\n")]
     roles = {l.split(":", 1)[0]: l.split(": ", 1)[1].split("; ")
              for l in lines if l.split(":", 1)[0] in
-             __import__("decksmith.budgets", fromlist=["TARGETS"]).TARGETS}
+             __import__("decksmith.role_budget", fromlist=["TARGETS"]).TARGETS}
     assert roles, text
     for role, items in roles.items():
         owned = [i for i in items if "*owned*" in i]
@@ -609,3 +609,16 @@ def test_a_chain_falls_through_a_provider_that_only_thought():
     chain = advisor.FallbackProvider([ThoughtThenBoom(), OKProvider()])
     out = list(chain.stream_events([], [], 16))
     assert "".join(e["text"] for e in out if e["type"] == "text") == "the answer"
+
+
+def test_one_place_decides_a_specs_format():
+    """Four call sites defaulted a build spec's format independently -- three
+    writing `or "commander"` and `verify_draft` writing nothing at all, leaning
+    on the tolerant `formats.get` to supply it invisibly. That last one only
+    surfaced when the lookup was made strict and a test with no `format` key
+    started raising. One helper now, so they cannot drift apart again."""
+    assert advisor.spec_format({}) == "commander"
+    assert advisor.spec_format({"format": None}) == "commander"
+    assert advisor.spec_format({"format": ""}) == "commander"
+    assert advisor.spec_format({"format": "MODERN"}) == "modern"
+    assert advisor.spec_format({"format": "Standard"}) == "standard"

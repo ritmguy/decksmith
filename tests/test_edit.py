@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from decksmith import budgets, db, edit as E  # noqa: E402
+from decksmith import db, role_budget, edit as E  # noqa: E402
 
 assert "decksmith-test-" in str(db.CORPUS_PATH), (
     f"refusing to run against {db.CORPUS_PATH} -- conftest did not isolate the DB")
@@ -111,7 +111,7 @@ def test_adding_a_ramp_card_moves_the_ramp_count():
     """The reason writes exist. If this passes and everything else fails, the
     feature still works; if this fails, nothing else matters."""
     conn, did, oid = db.connect(), _deck(), _oid("Sol Ring")
-    ramp = lambda: [r["count"] for r in budgets.evaluate(conn, did)["rows"]
+    ramp = lambda: [r["count"] for r in role_budget.evaluate(conn, did)["rows"]
                     if r["role"] == "ramp"][0]
     before = ramp()
     E.add_card(conn, did, oid)

@@ -597,7 +597,7 @@ def _shortlists(conn: sqlite3.Connection, identity: str, fmt: str,
     Commander-shaped, and those are not used here.
     """
     from .annotate import active_version
-    from .budgets import TARGETS
+    from .role_budget import TARGETS
 
     roles = list(TARGETS)
     # A budget is a CEILING, not a sort key. Ordering by price ascending was
@@ -751,9 +751,21 @@ def _field_shortlists(conn: sqlite3.Connection, spec: dict, fmt: str) -> str:
     return "\n".join(out)
 
 
+def spec_format(spec: dict) -> str:
+    """The format a build spec asks for, defaulted in ONE place.
+
+    Three functions here wrote `spec.get("format") or "commander"` separately,
+    and `verify_draft` wrote nothing at all -- it leaned on the tolerant
+    `formats.get` to supply the default invisibly, which is how it survived
+    until that lookup was made strict. A default is fine; four independent
+    copies of one is how they drift.
+    """
+    return (spec.get("format") or "commander").lower()
+
+
 def _spec_text(spec: dict, identity: str, owned_marked: bool) -> str:
     """The brief, in the words the model has to satisfy."""
-    fmt = spec.get("format") or "commander"
+    fmt = spec_format(spec)
     lines = [f"FORMAT: {fmt}"]
     if spec.get("commander"):
         lines.append(f"COMMANDER: {spec['commander']}"
@@ -813,14 +825,14 @@ def verify_draft(conn: sqlite3.Connection, spec: dict, text: str) -> dict:
     from . import formats as FM
     import json as _json
 
-    fmt = FM.get(spec.get("format"))
+    fmt = FM.get(spec_format(spec))
     entries = E.parse_decklist(_fenced(text))
     resolved, unresolved = E.resolve_entries(conn, entries)
 
     commander = next((n for _, _, z, n in resolved if z == "commander"), None)
     identity = set(_identity_of(conn, commander)) if commander else set()
 
-    size = sum(q for q, _, z, _ in resolved if z in ("main", "commander"))
+    size = sum(q for q, _, z, _ in resolved if z in FM.SIZE_ZONES)
     side_size = sum(q for q, _, z, _ in resolved if z == "side")
     oids = {oid for _, oid, _, _ in resolved}
 
@@ -840,7 +852,7 @@ def verify_draft(conn: sqlite3.Connection, spec: dict, text: str) -> dict:
         # the rule is read off the type line rather than a name list.
         counts: dict[str, int] = {}
         for qty, oid, zone, _ in resolved:
-            if zone in ("main", "commander"):
+            if zone in FM.SIZE_ZONES:
                 counts[oid] = counts.get(oid, 0) + qty
         for oid, n in counts.items():
             r = info.get(oid)
@@ -922,7 +934,7 @@ def build_deck(conn: sqlite3.Connection, spec: dict,
     theme = (spec.get("theme") or "").strip()
     if not commander and not theme:
         raise ValueError("name a commander or a theme to build around")
-    fmt = (spec.get("format") or "commander").lower()
+    fmt = spec_format(spec)
     if fmt not in FM.FORMATS:
         raise ValueError(f"unknown format {fmt!r}")
     provider = provider or default_provider()

@@ -29,8 +29,8 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from decksmith import (advisor, archetypes as AR, audit as A, budget as B,  # noqa: E402
-                       budgets as BU, corpus as CO, db, edit as E,
+from decksmith import (advisor, archetypes as AR, audit as A, upgrade as B,  # noqa: E402
+                       role_budget as BU, corpus as CO, db, edit as E,
                        findings as F, formats as FM, metagame as MG, sheet,
                        sideboard as S)
 
@@ -327,7 +327,7 @@ def api_upgrade(deck_id: int, user: str | None = Query(None),
     conn = _conn(user)
     if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
         raise HTTPException(404, f"no deck {deck_id} for this user")
-    plan = B.upgrade_plan(conn, deck_id, budget=budget, max_bracket=bracket)
+    plan = B.plan(conn, deck_id, budget=budget, max_bracket=bracket)
     return _j({"plan": plan, "blocks": F.upgrade_lists(plan),
                "budget": budget, "bracket": bracket})
 

@@ -8,7 +8,7 @@ Produces `<outdir>/corpus.sqlite` and `<outdir>/users/<username>.sqlite`.
 **Why split at all.** Per-user data is a few hundred rows against ~480MB of
 reference data -- six orders of magnitude. Duplicating the corpus per user is
 absurd, and filtering rows by an `owner_id` would mean adding a predicate to
-every population query in budgets, audit, coherence and manafix, where each one
+every population query in role_budget, audit, coherence and manafix, where each one
 missed is a cross-tenant leak that no test catches. Attaching a read-only corpus
 under the user's own database makes isolation structural instead: you cannot
 read another user's deck because it is not attached.
@@ -42,7 +42,7 @@ CORPUS_TABLES = [
 USER_TABLES = ["deck", "deck_card", "collection_item", "finding"]
 
 # `deck` holds both the 190 MTGJSON precons -- a reference population that
-# `budgets` computes its bands from -- and the decks a person actually owns.
+# `role_budget` computes its bands from -- and the decks a person actually owns.
 # The split runs along that line, which is why both sides carry a `deck` table.
 PRECON = "mtgjson_precon"
 

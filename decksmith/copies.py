@@ -6,6 +6,14 @@ the maths is the same hypergeometric machinery the mana base already uses.
 
 "How many copies do I need to see one by turn N" is the constructed
 counterpart of "how many sources do I need to cast this".
+
+KEPT DELIBERATELY, 2026-09-04. Nothing in production calls this today -- only
+`tests/test_formats.py` does. It stays because it is 47 lines of correct,
+tested hypergeometric maths and the tests encode a real format rule ("even a
+full playset is ~60% by turn 6"), which is the kind of thing this codebase
+exists to know. Deleting working domain maths to satisfy a dead-code count
+would trade knowledge for a metric. If it is still uncalled when the builder
+needs "how many copies to see one by turn N", that is the caller.
 """
 from __future__ import annotations
 

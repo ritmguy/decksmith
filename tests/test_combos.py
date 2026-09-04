@@ -58,3 +58,30 @@ def test_full_deck_is_flagged_as_needing_a_cut():
     conn = db.connect()
     assert combos.plan(conn, 192)["needs_cut"] is True
     assert combos.plan(conn, 191)["needs_cut"] is False
+
+
+def test_one_away_only_offers_combos_legal_in_the_decks_own_format():
+    """`one_away` asked `combo_legality` for 'commander' whatever deck it was
+    looking at, so a Modern deck was offered lines it cannot legally play --
+    the identical bug `audit.combos_present` documents having already fixed on
+    its own side. Measured 2026-09-04 on deck 194: 15 candidate combos under
+    Commander legality, 10 under Modern, so a third of the suggestions were
+    illegal.
+
+    Deck 194 is the only non-Commander deck in the corpus, which is exactly why
+    this survived; the seen-count assertion keeps the test from passing
+    vacuously if it ever stops returning rows."""
+    conn = db.connect()
+    seen = 0
+    for did in (194, 196):
+        row = conn.execute("SELECT format FROM deck WHERE id=?", (did,)).fetchone()
+        if not row:
+            continue
+        fmt = row[0]
+        for r in combos.one_away(conn, did, limit=25):
+            seen += 1
+            legal = conn.execute(
+                "SELECT 1 FROM combo_legality WHERE combo_id=? AND format=?",
+                (r["combo_id"], fmt)).fetchone()
+            assert legal, f"{fmt} deck {did} offered {r['add']!r} (combo {r['combo_id']})"
+    assert seen, "no combos came back at all -- the assertion above proved nothing"

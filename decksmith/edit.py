@@ -1,6 +1,6 @@
 """Deck mutation. The only part of the engine that writes a user's deck.
 
-Kept separate from `audit`/`budget` because those are pure readers, and because
+Kept separate from `audit`/`upgrade` because those are pure readers, and because
 every write here needs the same three guards and it is better to have them in
 one place than repeated at each call site:
 
@@ -214,7 +214,7 @@ _LINE_NOISE = (
 )
 
 
-def create_deck(conn: sqlite3.Connection, name: str, fmt: str = "commander",
+def create_deck(conn: sqlite3.Connection, name: str, fmt: str,
                 source: str = "web") -> int:
     name = (name or "").strip()
     if not name:

@@ -78,12 +78,12 @@ def deck_slots(conn: sqlite3.Connection, deck_id: int, swaps: int = 5) -> tuple[
     A budget is not the only limit: a 95-card Commander deck has room for
     exactly five cards. Recommending eleven inside budget is still wrong.
     """
-    size = conn.execute("SELECT COALESCE(SUM(quantity),0) FROM deck_card WHERE deck_id=?",
-                        (deck_id,)).fetchone()[0]
-    fmt = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0]
-    if fmt != "commander":
-        return swaps, True
-    empty = max(0, 100 - size)
+    # This used to bail out for any non-Commander format -- `if fmt !=
+    # "commander": return swaps, True` -- so a constructed deck got no slot
+    # accounting at all, on top of counting sideboard cards toward a hardcoded
+    # 100. `formats.slots` knows both the right size and the right zones.
+    from . import formats
+    empty, _ = formats.slots(conn, deck_id)
     return (empty, False) if empty else (swaps, True)
 
 
@@ -96,7 +96,7 @@ def _features(produced: str | None, keep: int = 2) -> str:
     return shown + (f" (+{len(parts) - keep} more)" if len(parts) > keep else "")
 
 
-def upgrade_plan(conn: sqlite3.Connection, deck_id: int,
+def plan(conn: sqlite3.Connection, deck_id: int,
                  budget: float | None = None,
                  max_bracket: int | None = None,
                  slots: int | None = None) -> dict:

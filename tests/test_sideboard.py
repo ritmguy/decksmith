@@ -56,19 +56,19 @@ def test_resolve_ignores_case_and_separators():
     conn = db.connect()
     top = _top(conn)
     for typed in (top.lower(), top.upper(), top.replace(" ", "")):
-        assert S.resolve(conn, typed)[0] == top
+        assert S.resolve(conn, typed, "modern")[0] == top
 
 
 def test_resolve_reports_near_misses_for_an_unknown_name():
     conn = db.connect()
-    exact, near = S.resolve(conn, _top(conn)[:4])
+    exact, near = S.resolve(conn, _top(conn)[:4], "modern")
     assert exact is None and near, "a prefix should not resolve, but should suggest"
 
 
 def test_resolve_rejects_the_empty_name():
     """`""` folds to `""`, which is a substring of every key -- so a bare
     `profile ""` would otherwise 'match' the whole field."""
-    exact, near = S.resolve(db.connect(), "")
+    exact, near = S.resolve(db.connect(), "", "modern")
     assert exact is None and near == []
 
 
@@ -95,20 +95,20 @@ def test_profile_counts_only_the_sideboard():
 
 
 def test_unknown_archetype_profiles_as_unreliable_not_as_data():
-    p = S.profile(db.connect(), "NotAnArchetype")
+    p = S.profile(db.connect(), "NotAnArchetype", "modern")
     assert p["decks"] == 0 and p["reliable"] is False and p["cards"] == []
 
 
 # ---------------------------------------------------------------------- lift
 
 def test_lift_refuses_a_thin_archetype():
-    p = S.lift(db.connect(), "NotAnArchetype")
+    p = S.lift(db.connect(), "NotAnArchetype", "modern")
     assert p["reliable"] is False and p["cards"] == [] and "0 decks" in p["note"]
 
 
 def test_lift_skips_cards_below_the_deck_floor():
     """A lift computed over three decks is noise wearing a number."""
-    l = S.lift(db.connect(), _top(db.connect()))
+    l = S.lift(db.connect(), _top(db.connect()), "modern")
     assert l["reliable"]
     assert all(c["decks_with"] >= S.MIN_CARD_DECKS for c in l["cards"])
 
@@ -117,13 +117,13 @@ def test_lift_skips_cards_every_deck_runs():
     """With no deck lacking the card there is no comparison group, and the
     'without' mean would be over an empty list."""
     conn = db.connect()
-    l = S.lift(conn, _top(conn))
+    l = S.lift(conn, _top(conn), "modern")
     assert all(c["decks_with"] < l["decks"] for c in l["cards"])
 
 
 def test_lift_is_the_difference_of_the_two_rates_and_sorted():
     conn = db.connect()
-    l = S.lift(conn, _top(conn))
+    l = S.lift(conn, _top(conn), "modern")
     assert l["cards"], "no card cleared the floor"
     for c in l["cards"]:
         assert abs(c["lift"] - (c["wr_with"] - c["wr_without"])) < 1e-9
