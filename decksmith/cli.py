@@ -31,15 +31,29 @@ def _ingest(args):
     # corpus as `main` -- bare table names here mean corpus tables.
     conn = db.connect_corpus()
     db.init_schema(conn)
-    for f in Path(__file__).resolve().parent.parent.joinpath("sql").glob("0*.sql"):
+    # SORTED, and that is not cosmetic. `glob` returns filesystem order, which
+    # on this repo is 003, 002, 006, 004, 005, 008, 007 -- so
+    # `006_archetypes.sql` ALTERed `meta_deck` before `005_metagame.sql`
+    # created it. The bare `except` below swallowed the failure, and a FRESH
+    # database therefore came up with no `meta_deck.archetype` and no
+    # `idx_meta_deck_arch` until someone happened to run `ingest` a second
+    # time, which silently fixed it.
+    sql_dir = Path(__file__).resolve().parent.parent.joinpath("sql")
+    for f in sorted(sql_dir.glob("0*.sql")):
         try:
             conn.executescript(f.read_text())
-        except Exception:
-            pass                      # migrations are idempotent-by-intent
+        except Exception as e:
+            # These files are re-applied on EVERY ingest, so an ALTER that
+            # already landed raises every time -- that one is genuinely
+            # idempotent-by-intent and stays quiet. Anything else is a real
+            # migration failure, and it is not allowed to be silent again.
+            msg = str(e).lower()
+            if "duplicate column name" not in msg and "already exists" not in msg:
+                print(f"[migration] {f.name}: {e}", file=sys.stderr)
     conn.commit()
 
     # EVERY source logs, and this path especially: the compose `ingest` service
-    # runs `ingest all` through here, while `scripts/ingest.py` is the one that
+    # runs `ingest all` through here, while a former `scripts/ingest.py` was what
     # used to do the logging -- so the two Scryfall rows in `ingest_log` came
     # from the script, and precons, combos and archetypes had no recorded
     # cadence at all. "When did this last refresh?" was unanswerable from the

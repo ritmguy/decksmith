@@ -1,0 +1,16 @@
+# Test-only dependencies. Kept out of requirements.txt for the same reason
+# requirements-web.txt is: the engine must not grow a dependency by accident.
+-r requirements-web.txt
+
+pytest>=9.1
+
+# tests/test_deploy_wiring.py parses compose.yaml and crontab. Without PyYAML
+# it does not fail -- `pytest.importorskip("yaml")` skips all 16 of its tests
+# and the suite goes green having checked nothing about the deployment.
+PyYAML>=6.0
+
+# fastapi.testclient -> starlette.testclient. From starlette 1.6 that imports
+# `httpx2` FIRST and only falls back to `httpx`, so this is the package that
+# is actually loaded here; installing plain `httpx` would work but is not what
+# this environment resolves to.
+httpx2>=2.12

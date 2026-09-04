@@ -59,7 +59,7 @@ def freshness(conn: sqlite3.Connection) -> list[dict]:
     """
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
-    # `scripts/ingest.py` logged the Scryfall bulks under source "scryfall"
+    # A former `scripts/ingest.py` logged the Scryfall bulks under source "scryfall"
     # with the bulk name in `bulk_type`, while the CLI now logs them as
     # "oracle" and "printings". Fold the old rows onto the new names or the
     # page reports NEVER for two sources that plainly ran -- alarming, and

@@ -30,7 +30,7 @@ def test_every_known_source_is_reported_even_when_it_never_ran():
 
 
 def test_the_legacy_scryfall_label_is_folded_onto_its_modern_names():
-    """`scripts/ingest.py` logged the bulks as source "scryfall" with the bulk
+    """A former `scripts/ingest.py` logged the bulks as source "scryfall" with the bulk
     name in `bulk_type`; the CLI now logs "oracle" and "printings". Without the
     fold, the page reported NEVER for two sources that plainly ran -- alarming,
     and wrong, which is worse than either alone."""

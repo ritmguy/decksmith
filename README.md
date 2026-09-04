@@ -216,10 +216,10 @@ redirect took before it writes anything.
 - [x] AtomicCards: edhrecSaltiness + leadershipSkills (4,629 legal commanders)
 - [x] Karsten colored-source math -> MANA_UNCASTABLE / MANA_STRAINED
 - [x] Commander coherence (plan support, mentor reach) + shroud anti-synergy
-- [x] LLM role annotation pass (18 roles, batch + sync, cost-estimated)
+- [x] LLM role annotation pass (19 roles, batch + sync, cost-estimated)
 - [x] Role budgets over annotated roles (Commander vs 190 precons; constructed
       vs the tournament field, per archetype)
-- [x] Unified `decksmith` CLI, 21 tests, Dockerfile + compose
+- [x] Unified `decksmith` CLI, 284 tests, Dockerfile + compose
 - [x] Empirical role baselines from 10 fully-annotated precons
 - [x] Resumable cross-session annotation batching (`annotate next` / `load`)
 - [x] Mana-base repair: priced land plans, fill vs swap mode
@@ -430,8 +430,8 @@ written in one session loads correctly in another.
 - [x] Combo detection: assembled + one-card-away, colour-identity filtered
 - [x] Findings emitted as rows (`finding` table), not print statements
 - [x] Commander assignment (`scripts/set_commander.py`, zone='commander')
-- [ ] Role budgets + Karsten mana math
-- [ ] LLM annotation pass (measure against the rule baseline)
+- [x] Role budgets + Karsten mana math
+- [x] LLM annotation pass (measure against the rule baseline)
 
 ## Combo reliability depends on anchor zone
 

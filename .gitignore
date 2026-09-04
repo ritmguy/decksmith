@@ -74,6 +74,9 @@ web/dist/
 # --- local planning docs --------------------------------------------------
 # Session-spanning work plans; solo developer, local-only for now.
 plans/
+# Standing conventions for Claude Code sessions. Local-only by the same
+# reasoning as plans/ and HANDOFF.md.
+/CLAUDE.md
 
 # --- screenshots ----------------------------------------------------------
 # Dropped in the repo root to hand to Claude; not project assets. Root only --
