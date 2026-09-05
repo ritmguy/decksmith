@@ -78,6 +78,18 @@ plans/
 # reasoning as plans/ and HANDOFF.md.
 /CLAUDE.md
 
+# --- card scanner probe rig -----------------------------------------------
+# The scanner prototype the build session ports from (plans/card-scanner.md).
+# Local-only by the same reasoning as plans/ — working material, not a project
+# asset, and the plan documenting it is itself untracked, so tracking the rig
+# without its rationale would be the worse half of the pair.
+#
+# 47MB of the 47MB is scanner-probe/tess/: self-hosted tesseract.js, its WASM
+# core and eng.traineddata. Self-hosted because the app makes zero external
+# requests by design, and all of it is re-fetchable with
+# `npm install tesseract.js` plus the eng.traineddata.gz from tessdata.
+scanner-probe/
+
 # --- screenshots ----------------------------------------------------------
 # Dropped in the repo root to hand to Claude; not project assets. Root only --
 # `docs/images/*.png` are real, tracked figures.
