@@ -29,7 +29,17 @@ MAX_HISTORY = 20          # a chat drawer, not an archive
 # still stops at `end_turn`, so raising it lengthens nothing and only stops
 # starving the answer. Truncation is now also SAID rather than swallowed.
 MAX_ANSWER_TOKENS = 6144
-MAX_DRAFT_TOKENS = 8192   # a 100-line decklist, with room for a stray preface
+# A 100-line decklist is about 1,000 tokens. This is 16k because `max_tokens`
+# is a THINKING PLUS OUTPUT budget and on opus-5 the thinking is most of it:
+# MEASURED on an ordinary Meren brief, **4,338 of 5,174 output tokens were
+# reasoning** -- 84% -- leaving 836 for the 76 cards it wrote. A harder brief
+# (one that came out of the builder chat, with a real theme) thought for 117
+# seconds, spent the whole 8,192 before writing a single card, and produced a
+# message with a `thinking` block and no `text` block at all. The chain then
+# read that as "this provider produced nothing", fell through to the next one,
+# and told the player `groq produced no content` -- three layers away from the
+# truth. The ceiling is not a target: the model still stops at `end_turn`.
+MAX_DRAFT_TOKENS = 16384
 SHORTLIST_PER_ROLE = 15
 OWNED_SLOTS = 8           # of the 15; the rest are reserved for cards you lack
 
@@ -334,9 +344,15 @@ class FallbackProvider:
         that reasons for a minute and then 500s has shown the reader nothing to
         splice, so falling through to the next one is still correct.
         """
-        last: Exception | None = None
+        # EVERY failure is reported, in order, not just the last one. Keeping
+        # only the last meant a chain of [anthropic, groq] answered a real
+        # Anthropic failure with "groq produced no content" -- naming the
+        # fallback while discarding the primary's reason, which is the one
+        # worth reading. That cost a debugging session.
+        fails: list[str] = []
         for provider in self.providers:
             started = False
+            name = getattr(provider, "name", type(provider).__name__)
             try:
                 for ev in events(provider, system, messages, max_tokens):
                     started = started or ev.get("type") == "text"
@@ -344,20 +360,21 @@ class FallbackProvider:
             except Exception as e:
                 if started:
                     raise
-                last = e
+                fails.append(f"{name}: {e}")
                 continue
             if started:
                 return
-            last = RuntimeError(
-                f"{getattr(provider, 'name', type(provider).__name__)} "
-                f"produced no content")
-        raise last or RuntimeError("no provider produced an answer")
+            fails.append(f"{name}: produced no content")
+        raise RuntimeError("; ".join(fails) or "no provider produced an answer")
 
     def stream(self, system: list[dict], messages: list[dict],
                max_tokens: int = MAX_ANSWER_TOKENS) -> Iterator[str]:
-        last: Exception | None = None
+        # Every failure, in order -- see `stream_events`. Keeping only the last
+        # answered a real Anthropic failure with "groq produced no content".
+        fails: list[str] = []
         for provider in self.providers:
             started = False
+            name = getattr(provider, "name", type(provider).__name__)
             try:
                 for chunk in provider.stream(system, messages, max_tokens):
                     started = True
@@ -365,7 +382,7 @@ class FallbackProvider:
             except Exception as e:
                 if started:
                     raise
-                last = e
+                fails.append(f"{name}: {e}")
                 continue
             if started:
                 return
@@ -378,10 +395,8 @@ class FallbackProvider:
             # the deltas carry `reasoning` and zero content; at 120 the answer
             # arrives. Falling through is strictly better: a genuinely empty
             # answer is worth nothing, so trying the next provider cannot lose.
-            last = RuntimeError(
-                f"{getattr(provider, 'name', type(provider).__name__)} "
-                f"produced no content")
-        raise last or RuntimeError("no provider produced an answer")
+            fails.append(f"{name}: produced no content")
+        raise RuntimeError("; ".join(fails) or "no provider produced an answer")
 
 
 # ---------------------------------------------------------------- context
@@ -620,7 +635,8 @@ _NAME_WINDOW = 6          # "The Legend of Roku // Avatar Roku" is the long tail
 _MAX_MENTIONS = 6         # a bounded block; a question naming 20 cards is a list
 
 
-def mentioned_cards(conn: sqlite3.Connection, deck_id: int, question: str) -> str:
+def mentioned_cards(conn: sqlite3.Connection, question: str, *,
+                    fmt: str = "", deck_id: int | None = None) -> str:
     """Cards NAMED IN THE QUESTION, looked up in the corpus.
 
     **The gap this closes.** Asked "strike it rich?", the advisor answered
@@ -641,8 +657,9 @@ def mentioned_cards(conn: sqlite3.Connection, deck_id: int, question: str) -> st
     from .annotate import SEEN, active_version
     from .scanner import normalise, vocabulary
 
-    row = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()
-    fmt = row["format"] if row else ""
+    if deck_id is not None and not fmt:
+        row = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()
+        fmt = row["format"] if row else ""
     exact: dict[str, tuple[str, str]] = {}
     for key, name, oid in vocabulary(conn).keys:
         exact.setdefault(key, (name, oid))
@@ -672,7 +689,7 @@ def mentioned_cards(conn: sqlite3.Connection, deck_id: int, question: str) -> st
                 WHERE version=? AND oracle_id IN ({marks})""", [ver, *oids]):
         if pred != SEEN:
             roles.setdefault(oid, []).append(pred)
-    have = {r[0] for r in conn.execute(
+    have = set() if deck_id is None else {r[0] for r in conn.execute(
         f"""SELECT oracle_id FROM deck_card
             WHERE deck_id=? AND oracle_id IN ({marks})""", [deck_id, *oids])}
 
@@ -697,8 +714,9 @@ def mentioned_cards(conn: sqlite3.Connection, deck_id: int, question: str) -> st
                     + (f" ({legal})" if legal not in ("legal", "not_legal") else ""))
         if r["price"]:
             bits.append(f"${r['price']:.2f}")
-        bits.append("already in this deck" if r["oracle_id"] in have
-                    else "not in this deck")
+        if deck_id is not None:
+            bits.append("already in this deck" if r["oracle_id"] in have
+                        else "not in this deck")
         if roles.get(r["oracle_id"]):
             bits.append("roles: " + ", ".join(sorted(roles[r["oracle_id"]])))
         out.append("- " + " — ".join(b for b in bits if b))
@@ -768,7 +786,7 @@ def _ask_setup(conn: sqlite3.Connection, deck_id: int, question: str,
     # LAST and UNCACHED, because it is the only block that changes with the
     # question: a cache breakpoint here would evict the three above it every
     # turn. Cards the question names, looked up rather than recalled.
-    named = mentioned_cards(conn, deck_id, question)
+    named = mentioned_cards(conn, question, deck_id=deck_id)
     if named:
         system.append({"type": "text", "text": named})
     messages = []
@@ -777,6 +795,256 @@ def _ask_setup(conn: sqlite3.Connection, deck_id: int, question: str,
             messages.append({"role": m["role"], "content": m["content"]})
     messages.append({"role": "user", "content": question})
     return provider, system, messages
+
+
+# ------------------------------------------------------------------- brief
+# The builder was a form: commander, theme, format, budget, bracket, owned --
+# six fields in one shot, then 43-70 seconds of building whatever it was
+# handed. Nothing could ask what "jeskai control - spicy" meant, so nothing
+# did, and the brief became the deck AND its name.
+#
+# What a conversation buys is NOT the six fields. Six turns to fill six fields
+# is worse than a form. It is that the engine can answer while the person is
+# still deciding -- "Jeskai Control is 6% of the field and runs Tablet of
+# Discovery in 96% of its decks" -- which only became possible when the
+# advisor learned to read the corpus at all.
+
+BRIEF_PREAMBLE = """\
+You are Whetstone's deck builder, talking to a player before a deck exists.
+Your job is to settle a BRIEF, not to write a decklist. Another call builds
+the deck once the brief is agreed, and an engine verifies every card in it.
+
+Ground rules:
+- ASK AT MOST TWO questions in the whole conversation, and only when the
+  answer would change the deck. "What does spicy mean here?" is worth a turn.
+  "What format?" is not, if they already said Standard or named a commander.
+- OFFER TO BUILD ON EVERY TURN. Someone who wants to type six words and get a
+  deck must never be made to have a conversation to get one.
+- Use the material below rather than your memory. It is the real field and
+  the real corpus, and a format rotates out from under recalled card names.
+  Say share and deck counts when they are the reason for a suggestion.
+- NAME THE DECK. Two to four words a player would say across a table, and not
+  the brief you were handed -- the brief is a request, the name is what the
+  deck will be. They can rename it in one click afterwards.
+- Be brief. This is the doorway, not the deck.
+
+WHEN THE BRIEF IS SETTLED, and on any turn you are ready to build, end your
+message with a fenced json block, exactly:
+
+```json
+{"name": "Jeskai Spice", "format": "standard", "commander": "", "theme": "off-meta control, no Tablet package", "budget": null, "bracket": null, "prefer_owned": true}
+```
+
+Every key is required. `commander` is a legendary creature's exact name for
+Commander decks and "" otherwise; `theme` is what the deck should DO, written
+for the builder rather than quoted back from the person; `budget` is a number
+of dollars or null; `bracket` is 1-5 or null. Say nothing after the block.
+"""
+
+
+# Words long enough to pass the length floor and common enough to appear in a
+# sentence about a deck. None of them is an archetype.
+_NOT_ARCHETYPE_WORDS = frozenset("""
+deck decks cards card build built make made want wants need needs like with
+that this these those from into some something anything about really pretty
+good best cheap budget format legal play plays playing about around
+""".split())
+
+
+def resolve_archetype(conn: sqlite3.Connection, text: str, fmt: str):
+    """`(archetype, exact)` for an archetype named ANYWHERE in `text`.
+
+    `sideboard.resolve` matches a whole string, which is right when the string
+    is a field named "theme" and wrong the moment a person writes a sentence:
+    "jeskai control - spicy" resolves to nothing while "jeskai control"
+    resolves exactly. The build path has been quietly falling back to
+    format-wide play rates for briefs like that -- the very briefs with an
+    archetype in them.
+
+    Windows longest-first, so "Mono-Green Landfall" beats "Landfall". An exact
+    hit wins immediately; otherwise the best near miss is kept, because
+    `resolve` returns those in most-played order and a near miss is still a
+    real archetype ("energy" finds six).
+    """
+    from . import sideboard as S
+    words = [w for w in (text or "").replace("-", " ").split() if w]
+    best = None
+    for n in range(min(4, len(words)), 0, -1):
+        for i in range(len(words) - n + 1):
+            window = " ".join(words[i:i + n])
+            exact, near = S.resolve(conn, window, fmt)
+            if exact:
+                return exact, True
+            # `resolve`'s near match is a SUBSTRING test, which is why a window
+            # has to earn one. "a meren graveyard deck" matched Eldrazi on the
+            # single letter "a" -- and Eldrazi, at 1,524 decks, then beat a
+            # real exact match in another format. Four characters keeps "tron"
+            # (GenericTron) and "energy" (six archetypes); the stop list keeps
+            # the words people build sentences out of.
+            if near and best is None and len(S._key(window)) >= 4 \
+                    and window.lower() not in _NOT_ARCHETYPE_WORDS:
+                best = near[0]
+    return best, False
+
+
+def brief_context(conn: sqlite3.Connection, said: str = "") -> str:
+    """What the engine knows before there is a deck: the formats it can
+    measure, the field inside them, and any archetype the person has named.
+
+    Deliberately NOT `corpus_context`: that one is anchored on a deck's
+    identity and archetype, and here there is neither yet. What there is, is
+    the thing a builder brief actually turns on -- which formats can be
+    measured at all, and what the field in the chosen one looks like.
+    """
+    from . import formats as FM, sideboard as S
+    from . import audit as A
+
+    out: list[str] = ["FORMATS this engine can measure (deck size, population):"]
+    for key, f in FM.FORMATS.items():
+        base = A.baselines(conn, key)
+        measured = base["n"] >= A.MIN_POPULATION
+        out.append(f"- {key}: {f.name}, {f.deck_size} cards"
+                   + (", commander" if f.has_commander else "")
+                   + (f", {f.sideboard}-card sideboard" if f.sideboard else "")
+                   + (f" — measured against {base['label']}" if measured
+                      else " — NO population ingested; the deck can be built "
+                           "but not compared to anything"))
+
+    # The field, per constructed format that has one. Small (top archetypes
+    # only) and it is the single most useful thing to say to someone who has
+    # not decided yet: what they are likely to sit across from.
+    for key, f in FM.FORMATS.items():
+        if f.has_commander:
+            continue
+        weights = S.field_weights(conn, key, 8)
+        if weights:
+            out.append(f"\nTHE {key.upper()} FIELD: " + ", ".join(
+                f"{w['archetype']} {w['share'] * 100:.0f}%" for w in weights))
+
+    # An archetype the person has actually named gets its real list. `resolve`
+    # keeps near misses in most-played order, so "energy" -- which matches no
+    # archetype exactly but finds six -- still lands on a real one.
+    # EVERY constructed format is searched before one is chosen. Taking the
+    # first format that matched put "jeskai control - spicy" on Modern's
+    # near-miss `Jeskai Scam` (77 decks) while Standard held `Jeskai Control`
+    # exactly (467) -- an exact match must beat a near miss whatever order
+    # `FORMATS` happens to be in, and the bigger population breaks the tie.
+    hits = []
+    if said.strip():
+        for key, f in FM.FORMATS.items():
+            if f.has_commander:
+                continue
+            pick, exact = resolve_archetype(conn, said, key)
+            if not pick:
+                continue
+            prof = S.profile(conn, pick, key, limit=25, zone="main")
+            if prof["cards"]:
+                hits.append((exact, prof["decks"], key, pick, prof))
+    if hits:
+        exact, _, key, pick, prof = max(hits, key=lambda h: (h[0], h[1]))
+        out.append(f"\nWHAT {pick.upper()} PLAYS in {key}, across "
+                   f"{prof['decks']} tournament decks"
+                   + ("" if exact else f" (no archetype is named exactly what "
+                                       f"they said; {pick} is the closest the "
+                                       f"field holds)")
+                   + ": " + "; ".join(
+                       f"{c['name']} {c['share'] * 100:.0f}% x{c['avg_copies']:g}"
+                       for c in prof["cards"]))
+    return "\n".join(out)
+
+
+_SPEC_FENCE = "```json"
+
+
+def brief_events(conn: sqlite3.Connection, messages: list[dict],
+                 provider: Provider | None = None) -> Iterator[dict]:
+    """One turn of the brief conversation. Yields text, thinking, and a `spec`.
+
+    NOT a generator itself, and that is guardrail 10 rather than style: as a
+    generator its `brief_context` reads would run lazily on the first `next()`
+    -- which the route makes on the STREAMING thread -- and SQLite answers
+    "objects created in a thread can only be used in that same thread". The
+    route caught it as an error event and the whole turn came back empty. Same
+    split as `_ask_setup`: the database work is done eagerly here, and only the
+    part with no connection in it is deferred.
+    """
+    provider, system, turns = _brief_setup(conn, messages, provider)
+    return _brief_stream(provider, system, turns)
+
+
+def _brief_setup(conn: sqlite3.Connection, messages: list[dict],
+                 provider: Provider | None):
+    """Everything that touches the DATABASE, done eagerly (guardrail 10)."""
+    provider = provider or default_provider()
+    said = " ".join(m.get("content", "") for m in messages
+                    if m.get("role") == "user")[-2000:]
+    system = [
+        {"type": "text", "text": BRIEF_PREAMBLE,
+         "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": brief_context(conn, said)},
+    ]
+    named = mentioned_cards(conn, said)
+    if named:
+        system.append({"type": "text", "text": named})
+
+    turns = [{"role": m["role"], "content": m["content"]}
+             for m in messages[-MAX_HISTORY:]
+             if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()]
+    if not turns:
+        raise ValueError("say what you want built")
+    return provider, system, turns
+
+
+def _brief_stream(provider: Provider, system: list[dict],
+                  turns: list[dict]) -> Iterator[dict]:
+    """The streaming half: no connection, so it is safe on the other thread.
+
+    The spec arrives as a fenced json block at the end of a message, and this
+    STRIPS IT from the text stream rather than letting the page parse prose.
+    The SSE contract exists precisely so the client never has to guess where
+    structure begins: the deck builder already concatenates `delta` into a
+    decklist, and a second in-band format would be the same trap twice.
+    """
+    import json as _json
+
+    buf, fenced = "", False
+    for ev in events(provider, system, turns, MAX_ANSWER_TOKENS):
+        if ev["type"] == "thinking":
+            yield {"type": "thinking", "text": ev["text"]}
+            continue
+        if ev["type"] == "truncated":
+            yield ev
+            continue
+        buf += ev["text"]
+        if not fenced:
+            # Hold back anything that could be the start of the fence, so a
+            # half-typed "```js" is never printed and then unprinted.
+            cut = buf.find(_SPEC_FENCE)
+            if cut >= 0:
+                fenced = True
+                if cut:
+                    yield {"type": "text", "text": buf[:cut]}
+                buf = buf[cut:]
+            else:
+                safe = len(buf) - len(_SPEC_FENCE)
+                if safe > 0:
+                    yield {"type": "text", "text": buf[:safe]}
+                    buf = buf[safe:]
+    if not fenced and buf:
+        yield {"type": "text", "text": buf}
+    if fenced:
+        raw = buf[len(_SPEC_FENCE):]
+        end = raw.find("```")
+        try:
+            spec = _json.loads(raw[:end] if end >= 0 else raw)
+        except ValueError:
+            # A malformed spec is not an answer. Say so rather than shipping a
+            # half-parsed brief into a 70-second build.
+            yield {"type": "text",
+                   "text": "\n\n(I could not write that brief cleanly — say "
+                           "\"build it\" and I will try again.)"}
+        else:
+            yield {"type": "spec", "spec": spec}
 
 
 # ------------------------------------------------------------------- build
@@ -1266,7 +1534,11 @@ def build_deck(conn: sqlite3.Connection, spec: dict,
         needs that time; the UI was the part that was lying about it.
         """
         parts: list[str] = []
+        cut = False
         for ev in events(provider, system, messages, MAX_DRAFT_TOKENS):
+            if ev["type"] == "truncated":
+                cut = True
+                continue
             if ev["type"] == "thinking":
                 # The whole reason this exists. At effort=high the model
                 # reasons for about a minute before the first card appears, so
@@ -1276,6 +1548,15 @@ def build_deck(conn: sqlite3.Connection, spec: dict,
             else:
                 parts.append(ev["text"])
                 yield {"delta": ev["text"]}
+        # A draft cut off by the token budget is not a draft. Left to the
+        # verifier it comes back as "the deck has 43 cards", which sends the
+        # model into a revision that will be cut off the same way -- and the
+        # actual cause never reaches anyone.
+        if cut:
+            raise RuntimeError(
+                "The model ran out of room before it finished the list "
+                f"(max_tokens={MAX_DRAFT_TOKENS}, and reasoning shares that "
+                "budget). Try a simpler brief, or raise MAX_DRAFT_TOKENS.")
         yield {"draft": "".join(parts)}
 
     yield _mark("drafting")

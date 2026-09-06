@@ -135,7 +135,7 @@ def test_a_card_named_in_the_question_is_looked_up_not_recalled():
         """SELECT c.name, d.format FROM deck_card dc JOIN card c USING(oracle_id)
            JOIN deck d ON d.id = dc.deck_id
            WHERE dc.deck_id=? AND length(c.name) > 12 LIMIT 1""", (did,)).fetchone()
-    got = advisor.mentioned_cards(conn, did, f"is {name} worth keeping?")
+    got = advisor.mentioned_cards(conn, f"is {name} worth keeping?", deck_id=did)
     assert name in got and "already in this deck" in got
     assert fmt in got            # legality is answered FOR THIS DECK's format
     # and it rides last, uncached, so it cannot evict the three blocks above
@@ -152,7 +152,7 @@ def test_an_ordinary_question_names_no_cards():
     conn, did = db.connect(), _deck()
     for q in ("what should I cut?", "is my curve too high?",
               "how do I fix the mana?"):
-        assert advisor.mentioned_cards(conn, did, q) == "", q
+        assert advisor.mentioned_cards(conn, q, deck_id=did) == "", q
 
 
 def test_a_jumpstart_divider_can_never_claim_a_card_name():
@@ -171,6 +171,54 @@ def test_a_jumpstart_divider_can_never_claim_a_card_name():
     assert not [k for k in SC.vocabulary(conn).keys
                 if conn.execute("SELECT layout FROM card WHERE oracle_id=?",
                                 (k[2],)).fetchone()[0] == "front_card"]
+
+
+def test_a_chain_reports_every_failure_not_just_the_last():
+    """A real Anthropic failure came back as "groq produced no content" --
+    the chain named the FALLBACK and threw away the primary's reason, which is
+    the one worth reading. It cost a debugging session."""
+    class Boom:
+        name = "anthropic"
+
+        def stream(self, system, messages, max_tokens):
+            raise RuntimeError("overloaded_error")
+            yield  # pragma: no cover -- generator
+
+    class Empty:
+        name = "groq"
+
+        def stream(self, system, messages, max_tokens):
+            return iter(())
+
+    fb = advisor.FallbackProvider([Boom(), Empty()])
+    with pytest.raises(RuntimeError) as e:
+        list(fb.stream([], [], 100))
+    assert "anthropic: overloaded_error" in str(e.value)
+    assert "groq: produced no content" in str(e.value)
+
+
+def test_a_draft_cut_off_by_the_token_budget_says_so():
+    """`max_tokens` is a thinking PLUS output budget, and on a build the
+    thinking is most of it -- measured, 4,338 of 5,174 tokens. A brief that
+    thinks past the cap yields a message with a `thinking` block and NO text,
+    which the chain reads as an empty provider. The cause has to be named
+    where it happens or it never reaches anyone."""
+    conn = db.connect()
+    good, _, cmdr = _fixture_deck(conn)
+
+    class Cut:
+        def stream_events(self, system, messages, max_tokens):
+            yield {"type": "thinking", "text": "..."}
+            yield {"type": "truncated", "text": ""}
+
+        def stream(self, system, messages, max_tokens):   # pragma: no cover
+            yield ""
+
+    with pytest.raises(RuntimeError, match="ran out of room"):
+        list(advisor.build_deck(conn, {"commander": cmdr, "format": "commander"},
+                                provider=Cut()))
+    # ...and nothing was written on the way out.
+    assert not conn.execute("SELECT 1 FROM deck WHERE name='New deck'").fetchone()
 
 
 def test_ask_refuses_an_empty_question():

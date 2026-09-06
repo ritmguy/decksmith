@@ -38,7 +38,9 @@ def test_health_reports_the_corpus():
 def test_every_page_path_serves_the_spa_shell():
     """The SPA owns routing; the server's job is to hand it the shell (or say
     plainly that the UI build is missing rather than 404 like a broken app)."""
-    for path in ("/", f"/deck/{_a_deck()}", "/import", "/corpus"):
+    # `/import` stays a real address after the builder took its page: it now
+    # opens /build with the paste dialog up, so a bookmark keeps working.
+    for path in ("/", f"/deck/{_a_deck()}", "/build", "/import", "/corpus"):
         r = client.get(path)
         if (Path(__file__).parent.parent / "web" / "dist" / "index.html").exists():
             assert r.status_code == 200 and 'id="app"' in r.text, path
@@ -278,6 +280,44 @@ def test_a_truncated_answer_is_said_not_swallowed(monkeypatch):
     # `truncated` must never ride on `delta`: the drawer concatenates those
     # into the answer, so an empty delta is the shape of that bug.
     assert all(e.get("delta") != "" for e in events)
+
+
+def test_brief_streams_prose_and_a_typed_spec(monkeypatch):
+    """The builder's brief conversation. `spec` is a fifth event on the ONE SSE
+    contract, not a fenced block the page digs out of prose -- the deck builder
+    already concatenates `delta` into a decklist, and a second in-band format
+    would be that trap twice. The fence must not reach the client at all.
+    """
+    import json as _json
+    from web import app as webapp
+
+    class Brief:
+        def stream(self, system, messages, max_tokens):
+            yield 'Jeskai Control is 8% of the field. Calling it "Jeskai Spice".\n'
+            yield '```json\n{"name": "Jeskai Spice", "format": "standard", '
+            yield '"commander": "", "theme": "off-meta control", "budget": null, '
+            yield '"bracket": null, "prefer_owned": true}\n```'
+
+    monkeypatch.setattr(webapp.advisor, "available", lambda: True)
+    monkeypatch.setattr(webapp.advisor, "default_provider", lambda: Brief())
+    r = client.post("/api/build/brief",
+                    json={"messages": [{"role": "user", "content": "jeskai control, spicy"}]})
+    assert r.status_code == 200
+    events = [_json.loads(l[6:]) for l in r.text.splitlines() if l.startswith("data: ")]
+    text = "".join(e.get("delta", "") for e in events)
+    assert "Jeskai Spice" in text
+    assert "```" not in text and "json" not in text, (
+        "the fence leaked into the prose the page renders")
+    spec = next(e["spec"] for e in events if "spec" in e)
+    assert spec["name"] == "Jeskai Spice" and spec["format"] == "standard"
+    assert spec.keys() >= {"name", "format", "commander", "theme",
+                           "budget", "bracket", "prefer_owned"}
+    # ...and the spec is exactly what /api/build already reads.
+    assert events[-1] == {"done": True}
+
+
+def test_a_brief_with_no_message_is_a_400_not_a_stream():
+    assert client.post("/api/build/brief", json={"messages": []}).status_code in (400, 503)
 
 
 def test_ask_streams_sse_and_hides_without_a_key(monkeypatch):

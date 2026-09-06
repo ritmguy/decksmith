@@ -2,6 +2,7 @@
   import { route } from '../lib/router.svelte'
   import { askbus, focus } from '../lib/askbus.svelte'
   import Prose from './Prose.svelte'
+  import { readSse } from '../lib/stream'
 
   // `scope` is the deck's identity, not its id -- ids are recycled, and a
   // recycled one let a deleted deck's conversation surface under its
@@ -51,33 +52,13 @@
     try {
       const user = route.params.get('user')
       const url = `/api/deck/${deckId}/ask${user ? `?user=${encodeURIComponent(user)}` : ''}`
-      const r = await fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ question: text, history }),
+      await readSse(url, { question: text, history }, d => {
+        // Reasoning, kept apart from the answer. Svelte 5: after
+        // `arr.push(obj)` the reactive object is the one taken BACK OUT, so
+        // this writes to `reply`, not to a detached literal.
+        if (d.thinking) reply.thinking = (reply.thinking ?? '') + d.thinking
+        if (d.delta) reply.content += d.delta
       })
-      if (!r.ok || !r.body) throw new Error((await r.json().catch(() => null))?.detail ?? r.statusText)
-      const reader = r.body.getReader()
-      const dec = new TextDecoder()
-      let buf = ''
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buf += dec.decode(value, { stream: true })
-        let i
-        while ((i = buf.indexOf('\n\n')) >= 0) {
-          const chunk = buf.slice(0, i)
-          buf = buf.slice(i + 2)
-          if (!chunk.startsWith('data: ')) continue
-          const d = JSON.parse(chunk.slice(6))
-          // Reasoning, kept apart from the answer. Svelte 5: after
-          // `arr.push(obj)` the reactive object is the one taken BACK OUT, so
-          // this writes to `reply`, not to a detached literal.
-          if (d.thinking) reply.thinking = (reply.thinking ?? '') + d.thinking
-          if (d.delta) reply.content += d.delta
-          if (d.error) throw new Error(d.error)
-        }
-      }
       if (!reply.content) reply.content = '(no answer)'
     } catch (e: any) {
       // The reader outlives the page: say nothing if the deck moved on.

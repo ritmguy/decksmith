@@ -12,7 +12,7 @@
 <nav class="bar">
   <a class="mark" href={withUser('/')} use:link>Whetstone</a>
   <a class="navlink" href={withUser('/')} use:link aria-current={here('/') ? 'page' : undefined}>Decks</a>
-  <a class="navlink" href={withUser('/import')} use:link aria-current={here('/import') ? 'page' : undefined}>Import</a>
+  <a class="navlink" href={withUser('/build')} use:link aria-current={here('/build') || here('/import') ? 'page' : undefined}>Build</a>
   <a class="navlink" href={withUser('/command-zone')} use:link aria-current={here('/command-zone') ? 'page' : undefined}>Command Zone</a>
   <a class="navlink" href={withUser('/sideboard')} use:link aria-current={here('/sideboard') ? 'page' : undefined}>Sideboard</a>
   <a class="navlink" href={withUser('/corpus')} use:link aria-current={here('/corpus') ? 'page' : undefined}>Corpus</a>

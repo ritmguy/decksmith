@@ -829,6 +829,40 @@ table.trend td.delta{color:var(--ink-2)}
 .busy{opacity:.55;pointer-events:none}
 [hidden]{display:none!important}
 
+/* ------------------------------------------------------------ the builder */
+/* The build page is a conversation, so it borrows `.chat` wholesale and adds
+   only what a BRIEF needs that an answer does not: the two other doorways,
+   the settled-brief card, and a composer that is a box plus a button rather
+   than the ask tab's starter grid. */
+.doorways{display:flex;gap:var(--s1);align-items:center;flex-wrap:wrap;
+  margin:var(--s2) 0 0}
+.doorways .note{margin:0}
+.brief{max-width:46rem;margin-inline:auto}
+.composer{display:flex;gap:var(--s1);align-items:flex-end;margin:var(--s3) 0 0}
+.composer textarea{flex:1;min-width:0;resize:vertical;
+  font:400 15px/1.5 "Alegreya Sans",sans-serif;color:var(--ink);
+  background:var(--ground);border:1px solid var(--rule-2);
+  border-radius:var(--radius);padding:.55rem .7rem}
+.composer textarea:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+.composer .btn{flex:none}
+/* The brief is the thing about to spend a minute of API time, so it is shown
+   as what it IS -- the six values `/api/build` and `verify_draft` both read --
+   rather than summarised in a sentence. */
+.briefcard{border:1px solid var(--rule);border-left:3px solid var(--accent,var(--ink));
+  border-radius:var(--radius);background:var(--panel);
+  padding:var(--s2) var(--s3);margin:var(--s3) 0 0}
+.brieflead{display:flex;gap:.6rem;align-items:baseline;margin:0 0 .3rem}
+.brieflead b{font:600 18px/1.2 "Alegreya Sans",sans-serif;color:var(--ink)}
+.briefline{display:flex;gap:.4rem;align-items:baseline;flex-wrap:wrap;margin:0;
+  font:400 14px/1.5 "IBM Plex Mono",monospace;color:var(--ink-2)}
+.brieftheme{margin:.4rem 0 0;max-width:60ch}
+.briefcard .actions{margin-top:var(--s2)}
+.mono{font-family:"IBM Plex Mono",monospace}
+@media(max-width:44rem){
+  .composer .btn{min-height:44px}
+  .doorways .btn{min-height:44px}
+}
+
 /* ---------------------------------------------------------- the ask tab */
 /* The advisor is a person at the table, not a system prompt -- so the warmth
    here is hierarchy and copy, not decoration. The invitation is promoted to

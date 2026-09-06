@@ -649,6 +649,49 @@ async def api_ask(deck_id: int, request: Request, user: str | None = Query(None)
                              headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/build/brief")
+async def api_build_brief(request: Request, user: str | None = Query(None)):
+    """Talk about a deck before building one. SSE, and it can emit a `spec`.
+
+    The builder was six fields in one shot and then 43-70 seconds of building
+    whatever it was handed, so nothing could ask what "jeskai control - spicy"
+    meant. This is the turn that asks -- and answers, from the real field,
+    which is only possible now that the advisor can read the corpus.
+
+    `spec` is a FIFTH event on the one SSE contract, not a fenced block the
+    page digs out of prose. The deck builder already concatenates `delta` into
+    a decklist; a second in-band format would be that trap twice. The model
+    writes the json, `advisor.brief_events` strips it from the text, and the
+    page gets it typed.
+
+    Every read happens before the generator starts (guardrail 10).
+    """
+    if not advisor.available():
+        raise HTTPException(503, "no LLM provider is configured")
+    body = await request.json()
+    conn = _conn(user)                        # read-only: a brief writes nothing
+    try:
+        stream = advisor.brief_events(conn, body.get("messages") or [])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    def sse():
+        try:
+            for ev in stream:
+                if ev["type"] == "spec":
+                    yield f"data: {json.dumps({'spec': ev['spec']})}\n\n"
+                elif ev["type"] == "truncated":
+                    yield f"data: {json.dumps({'error': 'That answer hit the length limit and stopped early — ask for the rest, or ask something narrower.'})}\n\n"
+                else:
+                    key = "thinking" if ev["type"] == "thinking" else "delta"
+                    yield f"data: {json.dumps({key: ev['text']})}\n\n"
+            yield 'data: {"done": true}\n\n'
+        except Exception as e:
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+    return StreamingResponse(sse(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/build")
 async def api_build(request: Request, user: str | None = Query(None)):
     """Have the model draft a deck; the engine verifies and lands it.
