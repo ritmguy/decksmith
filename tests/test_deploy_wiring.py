@@ -134,3 +134,26 @@ def test_uid_1000_has_a_home_for_the_doppler_config():
     assert "useradd --uid 1000" in DOCKERFILE
     for service in SERVICES:
         assert COMPOSE["services"][service].get("user") == "1000:1000"
+
+
+# --------------------------------------------------------------- scanner assets
+
+def test_seed_script_names_every_asset_the_engine_requires():
+    """`scripts/seed-scan-assets.sh` is the ONLY way a clean deploy gets the
+    scanner's browser assets -- they are not in the image and `ingest` does not
+    fetch them. If the script and `scanner.ASSETS` drift, a deployment follows
+    the README, gets `scan: false`, and the feature looks like it was never
+    built."""
+    from decksmith import scanner
+    src = (ROOT / "scripts" / "seed-scan-assets.sh").read_text()
+    for name in scanner.ASSETS:
+        # The cores are fetched from a `for` loop over their variant names, so
+        # match the distinguishing part rather than the whole filename.
+        stem = name.replace("tesseract-core-", "").replace(".wasm.js", "") \
+                   .replace(".wasm", "")
+        assert stem in src, f"{name} is required but seed-scan-assets.sh never fetches it"
+
+
+def test_readme_tells_a_clean_deploy_to_seed_them():
+    txt = (ROOT / "README.md").read_text()
+    assert "seed-scan-assets.sh" in txt

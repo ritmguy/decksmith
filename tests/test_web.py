@@ -105,6 +105,34 @@ def test_add_then_remove_round_trips_and_reaudits():
     assert down.json()["stats"]["size"] == before
 
 
+def test_export_serves_text_a_paste_box_can_read():
+    """Plain text, not JSON, and the app's own importer is the reader that
+    proves the dialect: a deck that cannot come home cannot be trusted to
+    arrive anywhere else either."""
+    from decksmith import edit as E
+    r = client.get(f"/api/deck/{_a_deck()}/export")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/plain")
+    assert ".txt" in r.headers["content-disposition"]
+    parsed = E.parse_decklist(r.text)
+    conn = db.connect()
+    want = sorted((c["quantity"], c["name"], c["zone"])
+                  for c in E.cards(conn, _a_deck()))
+    assert sorted(parsed) == want
+    assert want                                  # the fixture deck has cards
+
+
+def test_export_obeys_the_same_tenancy_rule_as_every_other_read(monkeypatch, tmp_path):
+    """An export is a read of somebody's deck, so it refuses exactly the way
+    the bundle does: an unknown `?user=` is a 400, and a real user who does
+    not own that deck gets a 404 -- never someone else's decklist."""
+    assert client.get(f"/api/deck/{_a_deck()}/export?user=nobody-here").status_code == 400
+    did = _a_deck()
+    monkeypatch.setattr(db, "USERS_DIR", tmp_path)
+    db.create_user("nobody")
+    assert client.get(f"/api/deck/{did}/export?user=nobody").status_code == 404
+
+
 def test_upgrade_plan_renders_as_card_lists():
     b = client.get(f"/api/deck/{_a_deck()}/upgrade").json()
     assert "plan" in b and isinstance(b["blocks"], list)
@@ -431,3 +459,98 @@ def test_duplicate_auto_names_fall_back_to_the_full_commander_name(monkeypatch, 
              for _ in range(3)]
     assert names == ["Aurelia", "Aurelia, Exemplar of Justice",
                      "Aurelia, Exemplar of Justice (2)"]
+
+
+# ------------------------------------------------------------------ scanner
+
+def test_meta_carries_the_scan_gate():
+    """Decision B's server half. The UI hides every scan affordance when this
+    is false -- the `advisor.available()` -> `llm: false` posture, because a
+    camera button whose OCR never loads reads as broken, not unavailable."""
+    b = client.get("/api/meta").json()
+    assert isinstance(b["scan"], bool)
+
+
+def test_scan_resolve_accepts_a_mangled_real_read():
+    """A real read off a real card. Nothing but a string crosses the wire."""
+    b = client.post("/api/scan/resolve",
+                    json={"text": "j Archfiend of Ifnir S"}).json()
+    assert b["accepted"] is True
+    assert b["hits"][0]["name"] == "Archfiend of Ifnir"
+    assert b["hits"][0]["score"] <= b["threshold"]
+    # Named fields, not a positional tuple: the client reads hits[0].name.
+    assert set(b["hits"][0]) == {"score", "oracle_id", "name"}
+
+
+def test_scan_resolve_refuses_garbage_and_still_offers_picks():
+    """`accepted: false` is the whole safety property -- 'Dicicoiiinger' once
+    confidently became *Vicious Hunger*. The hits still come back so a
+    rejected read can be one tap from right instead of a dead end."""
+    b = client.post("/api/scan/resolve", json={"text": "Dicicoiiinger"}).json()
+    assert b["accepted"] is False
+    assert 0 < len(b["hits"]) <= 3          # top 5 is identical to top 3
+
+
+def test_scan_resolve_on_nothing_is_not_an_error():
+    """The phone posts whatever OCR produced, including the empty string."""
+    b = client.post("/api/scan/resolve", json={"text": ""}).json()
+    assert b == {"hits": [], "accepted": False, "threshold": 0.30}
+
+
+def test_scan_lands_a_new_deck_through_the_import_path(monkeypatch, tmp_path):
+    """D2: a scan into a new deck IS an import, so a misread fails exactly
+    like a typo and the existing unresolved reporting covers it."""
+    monkeypatch.setattr(db, "USERS_DIR", tmp_path)
+    db.create_user("scan")
+    b = client.post("/api/scan/land?user=scan", json={
+        "names": ["Aurelia, Exemplar of Justice", "Sol Ring", "Mountain",
+                  "Nnot A Card"],
+        "commander": "Aurelia, Exemplar of Justice"}).json()
+    assert b["name"] == "Aurelia"                  # named after the commander
+    assert b["unresolved"] == ["Nnot A Card"]
+    assert b["commander"] == "Aurelia, Exemplar of Justice"
+    conn = db.connect("scan")
+    zones = dict(conn.execute(
+        """SELECT c.name, dc.zone FROM deck_card dc JOIN card c USING(oracle_id)
+           WHERE dc.deck_id=?""", (b["deck_id"],)))
+    assert zones["Aurelia, Exemplar of Justice"] == "commander"
+    assert zones["Sol Ring"] == "main"
+
+
+def test_scan_lands_into_an_open_deck_and_reaudits():
+    """The other entry point. Same scanner, and the deck bundle comes back so
+    the page it was opened from does not have to refetch."""
+    conn = db.connect()
+    deck_id = conn.execute(
+        """SELECT d.id FROM deck d WHERE d.format='commander'
+           AND NOT EXISTS (SELECT 1 FROM deck_card WHERE deck_id=d.id
+                           AND oracle_id=(SELECT oracle_id FROM card
+                                          WHERE name='Sol Ring'))
+           ORDER BY d.id LIMIT 1""").fetchone()
+    if not deck_id:
+        pytest.skip("every commander deck already runs Sol Ring")
+    deck_id = deck_id[0]
+    before = conn.execute("SELECT COALESCE(SUM(quantity),0) FROM deck_card "
+                          "WHERE deck_id=?", (deck_id,)).fetchone()[0]
+    b = client.post("/api/scan/land", json={
+        "names": ["Sol Ring", "Nnot A Card"], "deck_id": deck_id}).json()
+    assert b["cards"] == 1 and b["unresolved"] == ["Nnot A Card"]
+    assert b["deck"]["deck"]["id"] == deck_id      # the re-audited bundle
+    after = conn.execute("SELECT COALESCE(SUM(quantity),0) FROM deck_card "
+                         "WHERE deck_id=?", (deck_id,)).fetchone()[0]
+    assert after == before + 1
+    conn.execute("""DELETE FROM deck_card WHERE deck_id=? AND oracle_id=
+                    (SELECT oracle_id FROM card WHERE name='Sol Ring')""",
+                 (deck_id,))
+    conn.commit()
+
+
+def test_scan_lands_nothing_is_a_400_not_an_empty_deck():
+    r = client.post("/api/scan/land", json={"names": []})
+    assert r.status_code == 400
+
+
+def test_one_users_url_cannot_land_a_scan_in_anothers_deck():
+    r = client.post("/api/scan/land?user=nobody-at-all",
+                    json={"names": ["Sol Ring"], "deck_id": _a_deck()})
+    assert r.status_code in (400, 404)

@@ -739,10 +739,6 @@ table.trend td.delta{color:var(--ink-2)}
 .stageline{display:flex;gap:.4rem;align-items:center;margin:.2rem 0 0}
 /* The only destructive control in the app: far down the page, quiet until
    asked, and never one click from gone. */
-.deckfoot{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap;
-  margin:var(--s4) 0 var(--s2);padding-top:var(--s2);
-  border-top:1px solid var(--rule)}
-.deckfoot .note{margin:0}
 .result{border:1px solid var(--rule);border-left:3px solid var(--info);
   border-radius:var(--radius);background:var(--panel);
   padding:1rem 1.1rem;margin:0 0 var(--s3);max-width:46rem}
@@ -756,7 +752,7 @@ table.trend td.delta{color:var(--ink-2)}
 /* ------------------------------------------------------- deck page tabs */
 .tabs{display:flex;gap:1.5rem;border-bottom:1px solid var(--rule);
   margin:0 0 var(--s3);position:sticky;top:0;z-index:5;
-  background:var(--ground);padding-top:.25rem}
+  background:var(--ground);padding-top:.25rem;flex-wrap:wrap}
 .tab{display:flex;gap:.45rem;align-items:center;cursor:pointer;
   font:600 16px/1.2 "Alegreya Sans",sans-serif;color:var(--ink-2);
   padding:.55rem 0 .6rem;border:0;background:none;
@@ -768,6 +764,68 @@ table.trend td.delta{color:var(--ink-2)}
 /* D5: `Findings 6 !` -- the glyph, not a dot, so severity is a mark a reader
    can name. The `.tdot` it replaced is gone with Deck.svelte's switch. */
 .tab .bang{font-size:13px;margin-left:-.15rem}
+/* Right of the tabs: what you DO with the deck, beside what you LOOK at.
+   They sit in the tab row because it is the one strip on this page that is
+   always in reach -- it is sticky -- while the delete they replace was at the
+   bottom of a 100-card list, four phone screens down. Bordered `.btn`s and
+   not more text: in a row of text buttons a text button reads as a fifth tab,
+   and a tab changes the view where these two do something.
+
+   `.tabs` wraps for these: four tabs plus two buttons is six things on a
+   375px phone, and wrapping puts the actions on their own right-aligned line
+   instead of squeezing "Findings 6 !" to nothing. */
+.tabacts{display:flex;gap:var(--s1);align-items:center;margin-left:auto;
+  padding:.15rem 0 .3rem}
+/* The WORD is the signal and the colour only seconds it -- the same posture
+   the card list's remove button takes, and the reason this is not red until
+   it is either hovered or armed. */
+.btn.danger{color:var(--ink-2)}
+.btn.danger:hover,.btn.danger:focus-visible{color:var(--error);
+  border-color:var(--error);background:var(--error-bg)}
+.btn.danger.armed{color:var(--error);border-color:var(--error);
+  background:var(--error-bg)}
+/* Deleting stays on the page rather than in a dialog: one sentence and two
+   buttons, and the sentence has to be readable while the buttons are. */
+.confirmbox{display:flex;gap:var(--s1);align-items:center;flex-wrap:wrap;
+  border:1px solid var(--rule);border-left:3px solid var(--error);
+  border-radius:var(--radius);background:var(--error-bg);
+  padding:var(--s2) var(--s3);margin:0 0 var(--s3)}
+.confirmbox .note{margin:0;color:var(--ink);font-size:14px}
+@media(max-width:44rem){
+  .tabacts .btn,.confirmbox .btn{min-height:44px}
+  .confirmbox{gap:var(--s2)}
+}
+
+/* ------------------------------------------------------- the export dialog */
+/* Reuses `.cmodal`/`.cmpanel` from the card dialog -- one modal surface on
+   this page, not two that drift. Only the body differs: a card shows a scan
+   beside rules text, this shows the list itself, because `navigator.clipboard`
+   does not exist over http and a copy button that silently does nothing is
+   worse than a box you can select from. */
+/* The panel is a flex column with `overflow:hidden`, so the BODY is what
+   scrolls -- a 100-card list must not push the copy button off the bottom of
+   a phone. That is the whole reason this is not one padded box. */
+.exbody{flex:1;min-height:0;overflow:auto;padding:.9rem 1rem}
+/* `flex:1` is what pushes the × to the right edge -- `.cmhead` is a flex
+   row and the title is the only thing in it that can grow. */
+.exname{flex:1;min-width:0;font:600 20px/1.2 "Alegreya Sans",sans-serif;
+  margin:0;color:var(--ink)}
+.exnote{font:400 14px/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
+  margin:0 0 var(--s2);max-width:52ch}
+.exerr{font:400 13px/1.5 "Alegreya Sans",sans-serif;color:var(--error);
+  margin:0 0 var(--s1)}
+/* Mono, because a decklist is data: the quantity column has to line up or the
+   reader cannot count it at a glance. */
+.exlist{display:block;width:100%;box-sizing:border-box;resize:vertical;
+  font:400 13px/1.55 "IBM Plex Mono",monospace;color:var(--ink);
+  background:var(--ground);border:1px solid var(--rule-2);
+  border-radius:var(--radius);padding:.6rem .7rem;
+  max-height:min(52vh,26rem)}
+.exlist:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+/* The copy button is pressed on a phone, at a table, once per export. */
+.cmfoot .btn.primary{flex:none;min-height:44px}
+@media(max-width:44rem){.exbody{padding:.8rem}}
+
 .busy{opacity:.55;pointer-events:none}
 [hidden]{display:none!important}
 
@@ -1134,3 +1192,102 @@ table.trend .subhead td.partial{color:var(--ink-3);opacity:.72}
 
 /* Separators inside the sideboard line follow the meta line's convention. */
 .sbstats .dot{color:var(--rule-2)}
+
+/* ---- P5: the card scanner ---- */
+/* Phone camera -> decklist (plans/card-scanner.md). This is the one surface in
+   the app that is phone-FIRST rather than phone-tolerant: it is used standing
+   at a table with a card in one hand, so every control is a 44px target and
+   the video gets the top of the screen where a held phone points it.
+
+   Same `<dialog>` shape as the card modal, and for the same reasons: the top
+   layer means opening it moves nothing behind it, `showModal()` traps Tab and
+   handles Esc, and the backdrop is a real surface rather than a z-index. */
+.scanmodal{padding:0;border:0;background:none;color:var(--ink);
+  width:min(34rem,calc(100vw - 2rem));max-width:min(34rem,calc(100vw - 2rem));
+  max-height:calc(100dvh - 2rem);overflow:visible}
+.scanmodal::backdrop{background:rgba(10,11,13,.72)}
+.scanpanel{display:flex;flex-direction:column;max-height:calc(100dvh - 2rem);
+  background:var(--ground);border:1px solid var(--rule-2);
+  border-radius:var(--radius);overflow:hidden}
+.scanhead{display:flex;gap:var(--s2);align-items:baseline;
+  padding:.7rem 1rem;border-bottom:1px solid var(--rule)}
+/* A category word, not a name: Cinzel stays on deck and role names. */
+.scantitle{flex:1;margin:0;font:600 18px/1.25 "Alegreya Sans",sans-serif}
+.scanbody{padding:1rem}
+
+/* The stage takes the VIDEO's aspect ratio, set from `loadedmetadata`. It was
+   a fixed 3/4 box with `object-fit: cover`, which CROPS -- so the 0.716 card
+   guide drawn on top rendered square and pointed at the wrong rectangle. */
+.scanstage{position:relative;width:100%;aspect-ratio:3/4;max-height:52vh;
+  background:#000;overflow:hidden;flex:none}
+.scanstage video{display:block;width:100%;height:100%;object-fit:contain}
+.scanov{position:absolute;inset:0;width:100%;height:100%}
+/* The OCR input, on screen, at the size it is read at. Not a debug leftover:
+   inferring why OCR failed from a card-sized picture is what produced a focus
+   gate that refused legible cards, and seeing this strip is what caught the
+   sleeve, the foil ramp and the sliced serifs. */
+.scanstrip{position:absolute;left:6px;right:6px;bottom:6px;
+  width:calc(100% - 12px);height:auto;display:block;background:#000;
+  border:1px solid rgba(255,255,255,.25);border-radius:var(--radius)}
+
+.scanhud{display:flex;gap:.6rem;align-items:baseline;flex-wrap:wrap;margin:0;
+  padding:.5rem 1rem;border-bottom:1px solid var(--rule);
+  background:var(--panel-2);min-height:2.9rem}
+.scanhud .what{font:600 15px/1.3 "Alegreya Sans",sans-serif;color:var(--ink)}
+.scanhud.ok .what{color:var(--G)}
+/* The raw OCR string and where in the band the line was found. Mono, quiet,
+   and always present: a failure that says WHERE it looked is debuggable from
+   a photograph of the screen; one that says "no text read" is not. */
+.scanhud .why{flex:1;min-width:100%;font:400 11px/1.4 "IBM Plex Mono",monospace;
+  color:var(--ink-3);overflow-wrap:anywhere}
+
+/* A rejected read is not a dead end -- the resolver already named the card as
+   its top hit at 0.336, one tap away. Only three: measured on the hardest set,
+   top 5 is IDENTICAL to top 3, so a longer list is only more to read. It never
+   auto-accepts; a tap is a human confirming. */
+.scanpick{padding:.7rem 1rem;border-bottom:1px solid var(--rule);
+  background:var(--info-bg)}
+.picklead{margin:0 0 .5rem;font:600 14px/1.4 "Alegreya Sans",sans-serif}
+.btn.pickone{display:flex;width:100%;gap:.6rem;align-items:baseline;
+  margin-bottom:.35rem;min-height:44px;text-align:left}
+.pickone .pickname{flex:1}
+.pickone .pickscore{font:400 11px/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
+.btn.pickone.skip{color:var(--ink-3)}
+
+.scanlist{flex:1;min-height:4rem;overflow-y:auto;padding:.6rem 1rem}
+.scanlist .eyebrow{margin:0 0 .3rem}
+.scanlist .cards li{min-height:44px}
+.scanfoot{display:flex;gap:var(--s1);align-items:center;flex:none;
+  padding:.6rem 1rem;border-top:1px solid var(--rule);background:var(--panel-2)}
+.scanfoot .btn{min-height:44px}
+.scanfoot .btn.primary{margin-left:auto}
+
+/* Full-bleed on a phone. Every pixel the chrome gives back goes to the video,
+   which is the only part that has to be looked at while aiming. */
+@media(max-width:44rem){
+  .scanmodal{width:100vw;max-width:100vw;max-height:100dvh}
+  .scanpanel{max-height:100dvh}
+  /* Full bleed only when there IS a camera to fill it. Without the stage --
+     an insecure origin, a refused permission -- the panel held one sentence
+     and 1,900px of empty ground, which reads as a page that failed to load
+     rather than as an answer. It shrinks to its content and keeps its edge,
+     so it reads as a box with something in it rather than a broken screen. */
+  .scanmodal:has(.scanstage){height:100dvh}
+  .scanpanel:has(.scanstage){height:100dvh;border:0;border-radius:0}
+  .scanstage{max-height:46vh}
+  .scanhead,.scanbody,.scanhud,.scanpick,.scanlist,.scanfoot{
+    padding-left:.8rem;padding-right:.8rem}
+}
+
+/* The entry point, in both places it appears (D2). Marked with the camera so
+   it reads as a different KIND of action from "Add a card" beside it. */
+.btn.scanbtn{display:inline-flex;gap:.4rem;align-items:center;min-height:44px}
+.btn.scanbtn .lens{width:11px;height:11px;border:2px solid currentColor;
+  border-radius:100px;flex:none;opacity:.8}
+/* What a scan actually landed. Not the failed state: 11 cards of 12 arriving
+   is a report, not a broken edit -- the same posture the paste box takes with
+   its unresolved lines. */
+.note.scannote{display:flex;gap:.5rem;align-items:center;
+  margin:var(--s2) 0 0;padding:.4rem .7rem;background:var(--info-bg);
+  border-left:2px solid var(--info);border-radius:var(--radius);color:var(--ink-2)}
+.note.scannote .btn.rm{margin-left:auto}

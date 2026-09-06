@@ -31,8 +31,8 @@ from fastapi.staticfiles import StaticFiles
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import (advisor, archetypes as AR, audit as A, upgrade as B,  # noqa: E402
                        role_budget as BU, corpus as CO, db, edit as E,
-                       findings as F, formats as FM, metagame as MG, sheet,
-                       sideboard as S)
+                       findings as F, formats as FM, metagame as MG,
+                       scanner as SC, sheet, sideboard as S)
 
 app = FastAPI(title="whetstone (decksmith)")
 
@@ -41,6 +41,13 @@ app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")
           name="static")
 if (DIST / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=str(DIST / "assets")), name="assets")
+
+# tesseract.js and its WASM core, 9.5MB served from the data mount rather than
+# baked into the image (D1). Mounted only when the directory exists, so a
+# deployment that has not seeded them 404s honestly instead of handing the
+# browser the SPA shell to eval as JavaScript.
+if SC.ASSET_DIR.is_dir():
+    app.mount("/scan", StaticFiles(directory=str(SC.ASSET_DIR)), name="scan")
 
 
 def _j(x):
@@ -63,7 +70,14 @@ def _conn(user: str | None):
 
 
 def _writable(user, deck_id):
-    conn = db.connect(user)
+    # Same refusal as `_conn`: an unknown ?user= is a 400, not a traceback.
+    # `db.connect` raises SystemExit rather than guessing whose decks to show,
+    # and unhandled that reached the client as a 500 on every write route while
+    # every read route already answered cleanly.
+    try:
+        conn = db.connect(user)
+    except SystemExit as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
         raise HTTPException(404, f"no deck {deck_id} for this user")
     return conn
@@ -72,7 +86,14 @@ def _writable(user, deck_id):
 def _base(user):
     return {"user": user or db.resolve_user(user), "users": db.users(),
             # The UI renders LLM affordances only when this is true.
-            "llm": advisor.available()}
+            "llm": advisor.available(),
+            # The SERVER half of the camera gate (Decision B). It knows whether
+            # the OCR assets exist; only the BROWSER knows whether the camera
+            # API is reachable, which needs a secure context and cannot be
+            # inferred from the request. Both gates, or a scan button that
+            # silently does nothing -- the one outcome to avoid, because it
+            # reads as broken rather than as unavailable.
+            "scan": SC.assets_ready()}
 
 
 # --------------------------------------------------------------- deck data
@@ -367,6 +388,36 @@ def api_delete_deck(deck_id: int, user: str | None = Query(None)):
         raise HTTPException(400, str(e))
 
 
+@app.get("/api/deck/{deck_id}/export")
+def api_export_deck(deck_id: int, user: str | None = Query(None)):
+    """The deck as pasteable text -- `text/plain`, not JSON.
+
+    Whetstone measures a deck; it is not where the deck lives. The list has to
+    be able to leave for Moxfield, Archidekt or Arena in the dialect those
+    paste boxes read, and `E.format_decklist` writes the one `parse_decklist`
+    reads back, so a deck can also make the round trip home unchanged.
+
+    Text on the wire because a decklist IS text: wrapping 100 lines in JSON
+    only for the browser to unwrap them buys nothing, and this way the URL
+    itself is something a person can open, read and save.
+    """
+    conn = _conn(user)
+    row = conn.execute("SELECT name FROM deck WHERE id=?", (deck_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, f"no deck {deck_id} for this user")
+    # ASCII-only slug: an HTTP header field is latin-1 at best, so a deck
+    # named after "Lim-Dul the Necromancer" (with the u it is actually
+    # printed with) would raise on the way out. The filename is a
+    # convenience; the body is the payload.
+    keep = "".join(c if c.isascii() and c.isalnum() else "-" for c in row["name"].lower())
+    slug = "-".join(p for p in keep.split("-") if p) or "deck"
+    # `inline`, not `attachment`: opening the URL should SHOW the list. The
+    # filename is only there for the reader who then saves it.
+    return Response(E.format_decklist(E.cards(conn, deck_id)),
+                    media_type="text/plain; charset=utf-8",
+                    headers={"content-disposition": f'inline; filename="{slug}.txt"'})
+
+
 @app.get("/api/deck/{deck_id}/search")
 def api_search(deck_id: int, user: str | None = Query(None), q: str = Query("")):
     conn = _conn(user)
@@ -439,9 +490,18 @@ async def api_import(request: Request, user: str | None = Query(None)):
     lines that resolved to nothing, because a typo swallowed silently would
     surface later as a deck mysteriously one card short."""
     body = await request.json()
-    name = (body.get("name") or "").strip()
-    fmt = body.get("format") or "commander"
-    text = body.get("decklist") or ""
+    return _import_deck(user, (body.get("name") or "").strip(),
+                        body.get("format") or "commander",
+                        body.get("decklist") or "")
+
+
+def _import_deck(user, name: str, fmt: str, text: str):
+    """The whole import: create, name, audit, report.
+
+    Factored out for the scanner (D2), which lands a new deck through this
+    exact path -- so a misread card fails identically to a typo and the
+    unresolved-lines reporting already covers it, with nothing new to write.
+    """
     conn = db.connect(user)
     try:
         result = E.import_text(conn, name or "New deck", fmt, text)
@@ -471,6 +531,77 @@ async def api_import(request: Request, user: str | None = Query(None)):
     dname = conn.execute("SELECT name FROM deck WHERE id=?",
                          (result["deck_id"],)).fetchone()[0]
     return _j(result | {"name": dname})
+
+
+# ------------------------------------------------------------------ scanner
+
+@app.post("/api/scan/resolve")
+async def api_scan_resolve(request: Request, user: str | None = Query(None)):
+    """One OCR'd title -> the cards it might be, and whether to trust the best.
+
+    The hot path: the phone calls this several times a second while a card is
+    being lined up, and **nothing but a string crosses the wire** -- no image,
+    so no image library on the server and no widening of `advisor.Provider`.
+    20-38ms against the full vocabulary.
+
+    `accepted` is the server's answer, not the client's, and the client must
+    not second-guess it. A focus gate in the browser once refused to OCR a
+    perfectly legible card against a threshold invented from a measurement of
+    something else; the engine decides, and the client does not pre-judge.
+    """
+    body = await request.json()
+    text = (body.get("text") or "").strip()
+    conn = _conn(user)
+    hits = SC.resolve_name(conn, text, top=SC.SCAN_PICK_MAX)
+    return _j({"hits": [{"score": sc, "oracle_id": oid, "name": nm}
+                        for sc, oid, nm in hits],
+               "accepted": bool(hits) and hits[0][0] <= SC.SCAN_MAX_SCORE,
+               "threshold": SC.SCAN_MAX_SCORE})
+
+
+@app.post("/api/scan/land")
+async def api_scan_land(request: Request, user: str | None = Query(None)):
+    """Put a finished scan somewhere: a new deck, or the deck already open.
+
+    Two entry points, one scanner (D2). The scanner component does not know
+    which -- it accumulates names and the caller says where they go:
+
+        {"names": [...], "commander": "..."}      -> a new deck
+        {"names": [...], "deck_id": 196}          -> that deck
+
+    The new-deck path builds a decklist and hands it to the SAME import the
+    paste box uses, rather than a second write path that would drift from it.
+    `*CMDR*` marks the commander because it works regardless of which section
+    vocabulary a dialect uses.
+    """
+    body = await request.json()
+    names = [n for n in (body.get("names") or []) if isinstance(n, str) and n.strip()]
+    if not names:
+        raise HTTPException(400, "nothing scanned")
+    cmdr = (body.get("commander") or "").strip()
+
+    if body.get("deck_id") is None:
+        lines = [f"1 {n}" + (" *CMDR*" if n == cmdr else "") for n in names]
+        return _import_deck(user, (body.get("name") or "").strip(),
+                            body.get("format") or "commander", "\n".join(lines))
+
+    deck_id = int(body["deck_id"])
+    conn = _writable(user, deck_id)
+    # Resolved by NAME through the same helper the paste box uses, so an
+    # unresolvable name comes back reported rather than silently dropped --
+    # a misread card fails here exactly like a typo.
+    entries = [(1, n, "commander" if n == cmdr else "main") for n in names]
+    resolved, unresolved = E.resolve_entries(conn, entries)
+    added = 0
+    for qty, oid, zone, _cname in resolved:
+        try:
+            E.add_card(conn, deck_id, oid, qty, zone)
+            added += qty
+        except E.EditError as e:                 # a full command zone, say
+            unresolved.append(str(e))
+    A.persist(conn, deck_id, A.audit(conn, deck_id))
+    return _j({"deck_id": deck_id, "cards": added, "unresolved": unresolved,
+               "deck": _deck_bundle(_conn(user), user, deck_id)})
 
 
 @app.post("/api/deck/{deck_id}/ask")
@@ -707,7 +838,7 @@ def healthz():
 @app.get("/{full_path:path}", include_in_schema=False)
 def spa(full_path: str):
     """Every non-API path serves the SPA shell; the client routes from there."""
-    if full_path.startswith(("api/", "static/", "assets/")):
+    if full_path.startswith(("api/", "static/", "assets/", "scan/")):
         raise HTTPException(404)
     shell = DIST / "index.html"
     if not shell.exists():

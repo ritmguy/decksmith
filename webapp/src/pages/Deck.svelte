@@ -8,6 +8,7 @@
   import Upgrade from '../components/Upgrade.svelte'
   import AskDeck from '../components/AskDeck.svelte'
   import State from '../components/State.svelte'
+  import ExportModal from '../components/ExportModal.svelte'
   import { askbus } from '../lib/askbus.svelte'
 
   let { id }: { id: number } = $props()
@@ -40,7 +41,9 @@
   async function recheck() { fresh(await post(`/api/deck/${id}/audit`)) }
 
   // Deleting is two clicks, never one: the confirm state is the guard, since
-  // there is no undo and a deck is somebody's evening.
+  // there is no undo and a deck is somebody's evening. The confirm stays on
+  // the page rather than becoming a second dialog -- it is one sentence and
+  // two buttons, and a modal for it would be heavier than the thing it guards.
   let confirming = $state(false)
   async function remove() {
     try {
@@ -50,6 +53,10 @@
       error = String(e.message ?? e)
     }
   }
+
+  // The export lives in a dialog (ExportModal): it fetches the list on mount,
+  // so there is nothing here to keep fresh and no second copy of the dialect.
+  let exporting = $state(false)
 
   // Renaming is reversible, so it takes no confirm step -- unlike deleting,
   // which is two clicks because a deck is somebody's evening. Enter commits,
@@ -298,7 +305,31 @@
         <button class="tab" class:active={tab === 'ask'} onclick={() => (tab = 'ask')}>
           Ask</button>
       {/if}
+      <!-- What you DO with the deck, right of what you LOOK at. They live in
+           the tab row because it is the one strip on this page that is always
+           in reach -- it is sticky -- and the delete they replace sat under a
+           100-card list, four phone screens down. `.btn`, not more text in a
+           row of text: a tab changes the view, these two do something. -->
+      <span class="tabacts">
+        <button class="btn" onclick={() => (exporting = true)}>Export</button>
+        <button class="btn danger" onclick={() => (confirming = true)}
+          >Delete deck</button>
+      </span>
     </nav>
+
+    {#if exporting}
+      <ExportModal deckId={id} cards={nCards} onClose={() => (exporting = false)} />
+    {/if}
+
+    {#if confirming}
+      <div class="confirmbox">
+        <p class="note">Delete <b>{titleCase(bundle.deck.name)}</b> and its
+          {nCards} cards? This cannot be undone.</p>
+        <span class="sp" style="flex:1"></span>
+        <button class="btn danger armed" onclick={remove}>Yes, delete it</button>
+        <button class="btn" onclick={() => (confirming = false)}>Keep it</button>
+      </div>
+    {/if}
 
     {#if tab === 'cards'}
       <DeckCards {bundle} onBundle={fresh} />
@@ -373,18 +404,5 @@
     {:else}
       <AskDeck deckId={id} />
     {/if}
-
-    <footer class="deckfoot">
-      {#if confirming}
-        <span class="note">Delete <b>{bundle.deck.name}</b> and its
-          {nCards} cards? This cannot be undone.</span>
-        <button class="btn rm" onclick={remove}>Yes, delete it</button>
-        <button class="listtoggle explain" style="font-style:normal"
-                onclick={() => (confirming = false)}>Keep it</button>
-      {:else}
-        <button class="listtoggle explain" style="font-style:normal"
-                onclick={() => (confirming = true)}>Delete this deck</button>
-      {/if}
-    </footer>
   </div>
 {/if}

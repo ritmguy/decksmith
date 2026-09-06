@@ -48,6 +48,8 @@ No host Node needed: `./build-npm.sh` runs npm in a container (the smartclaw pat
 
 ```sh
 cp .env.example .env                    # bind address, and a key if you want the LLM features
+./scripts/seed-scan-assets.sh           # ONCE: the card scanner's 9.5MB of
+                                        # browser assets, onto the data mount
 docker compose up -d --build web        # build UI + API, serve on the tailnet
 docker compose logs web --tail 20
 docker compose run --rm ingest          # corpus refresh (behind the cli profile)
@@ -97,6 +99,12 @@ data/db/            corpus.sqlite     shared; rebuildable by `ingest` EXCEPT
                                       card_predicate — back that up separately
                     users/<name>.sqlite   decks, collection, findings
 data/raw/           bulk dumps + Scryfall catalogs
+data/scan/          tesseract.js + WASM cores + eng.traineddata.gz -- the card
+                    scanner's browser assets, served at /scan. NOT in the image
+                    and NOT rebuilt by `ingest`: 9 files that change never, so
+                    they live with the corpus rather than growing every UI
+                    build by 9.5MB. Absent -> `scan: false` in every API
+                    payload and the UI shows no camera at all.
 ```
 
 **One corpus, one file per person.** The user's database opens as `main` and the

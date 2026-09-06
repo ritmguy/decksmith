@@ -39,6 +39,12 @@ data/db/
 # it is re-downloadable with `decksmith ingest`.
 data/raw/
 
+# 23MB of tesseract.js, its three WASM cores and the English model -- the card
+# scanner's browser assets, deliberately NOT in the image (plans/card-scanner
+# D1) and deliberately not in git either. `scripts/seed-scan-assets.sh` fetches
+# them from pinned versions, and the engine reports `scan: false` until it has.
+data/scan/
+
 # NOTE: data/eval_set.json is NOT ignored and must stay tracked. It is the
 # pinned 119-card eval set; losing it silently re-draws the sample and makes
 # every past eval score incomparable. Do not widen the rules above to `data/`

@@ -2,11 +2,14 @@
 // same convenience-not-security convention the server has always had.
 import { route } from './router.svelte'
 
-async function req(method: string, path: string, body?: unknown) {
+function withParams(path: string) {
   const user = route.params.get('user')
   const sep = path.includes('?') ? '&' : '?'
-  const url = user ? `${path}${sep}user=${encodeURIComponent(user)}` : path
-  const r = await fetch(url, {
+  return user ? `${path}${sep}user=${encodeURIComponent(user)}` : path
+}
+
+async function req(method: string, path: string, body?: unknown) {
+  const r = await fetch(withParams(path), {
     method,
     headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -22,6 +25,16 @@ async function req(method: string, path: string, body?: unknown) {
 export const get = (path: string) => req('GET', path)
 export const post = (path: string, body?: unknown) => req('POST', path, body)
 export const del = (path: string) => req('DELETE', path)
+
+/** For the endpoints that answer in text rather than JSON -- the decklist
+    export is the only one, because a decklist IS text and wrapping 100 lines
+    in JSON only to unwrap them here buys nothing. Same `?user=` convention;
+    that is the whole reason it lives in this file and not at the call site. */
+export async function text(path: string): Promise<string> {
+  const r = await fetch(withParams(path))
+  if (!r.ok) throw new Error(r.statusText)
+  return r.text()
+}
 
 /** One row of `GET /api/formats` (contract C5). `measured` is the server's
     answer to "can a deck in this format be compared to anything?" -- the

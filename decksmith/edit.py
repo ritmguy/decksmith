@@ -268,6 +268,49 @@ def parse_decklist(text: str) -> list[tuple[int, str, str]]:
     return out
 
 
+# The words `_SECTIONS` reads back, in the order a deck is written down. An
+# export nobody can re-import is a screenshot with extra steps, so the headers
+# this writes are exactly the headers the parser above already knows.
+_ZONE_HEADERS = (("commander", "Commander"), ("main", "Deck"),
+                 ("side", "Sideboard"), ("maybe", "Maybeboard"))
+assert {z for z, _ in _ZONE_HEADERS} == set(ZONES)
+
+
+def format_decklist(cards) -> str:
+    """A deck as the text every other site accepts, and `parse_decklist`'s
+    inverse -- tested as one, because the round trip is the whole point.
+
+    The dialect is the Moxfield/Arena one (`Commander` / `Deck` / `Sideboard`
+    headers, `<qty> <name>` lines, a blank line between sections): the four
+    places a list from here actually goes -- Moxfield, Archidekt, MTGGoldfish
+    and this app's own import box -- all read it, and Arena reads it without
+    the `(SET) 123` suffixes it emits.
+
+    Headers only when the deck has more than one zone. A 60-card Modern deck
+    with no sideboard is pasted somewhere bare far more often than sectioned,
+    and a lone "Deck" line is a header standing for nothing.
+
+    Alphabetical inside a section, NOT the `cards()` sheet order of commander,
+    spells by cost, lands last. Two exports of the same 100 cards have to be
+    the same 100 lines or diffing "what changed since Tuesday" is unreadable,
+    and the sheet order moves a card the moment its mana value is re-read.
+    Quantities are summed per name so a name can only appear once per section.
+    """
+    by: dict[str, dict[str, int]] = {}
+    for c in cards:
+        z = by.setdefault(c["zone"], {})
+        z[c["name"]] = z.get(c["name"], 0) + (c["quantity"] or 0)
+    zones = [(z, h) for z, h in _ZONE_HEADERS if by.get(z)]
+    blocks = []
+    for zone, header in zones:
+        lines = [f"{qty} {name}" for name, qty in
+                 sorted(by[zone].items(), key=lambda kv: kv[0].casefold())]
+        if len(zones) > 1:
+            lines.insert(0, header)
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks) + ("\n" if blocks else "")
+
+
 # A deck name is a heading, not free-form storage: it goes in a page title,
 # a browser tab and a tile. Long enough for any real name, short enough that
 # the grid cannot be broken by one entry.

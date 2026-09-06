@@ -92,3 +92,42 @@ def test_import_resolves_a_split_card_by_its_front_face():
 def test_import_refuses_an_empty_paste():
     with pytest.raises(E.EditError):
         E.import_text(db.connect(), "Empty", "commander", "\n\n# nothing\n")
+
+
+# ------------------------------------------------------------------- export
+# The export exists so a deck can LEAVE, and the only proof that it can is
+# that this app's own parser reads back what it wrote. Anything that drifts
+# apart -- a header word, a quantity form -- fails here first.
+
+def test_export_writes_the_sectioned_dialect():
+    text = E.format_decklist([
+        {"zone": "commander", "name": "Aurelia, Exemplar of Justice", "quantity": 1},
+        {"zone": "main", "name": "Sol Ring", "quantity": 1},
+        {"zone": "main", "name": "Arcane Signet", "quantity": 1},
+        {"zone": "side", "name": "Rest in Peace", "quantity": 2}])
+    assert text == ("Commander\n1 Aurelia, Exemplar of Justice\n\n"
+                    "Deck\n1 Arcane Signet\n1 Sol Ring\n\n"
+                    "Sideboard\n2 Rest in Peace\n")
+
+
+def test_export_omits_headers_for_a_one_zone_deck():
+    """A lone "Deck" line is a header standing for nothing, and a bare list is
+    what a 60-card deck gets pasted as."""
+    assert E.format_decklist([
+        {"zone": "main", "name": "Lightning Bolt", "quantity": 4},
+        {"zone": "main", "name": "Mountain", "quantity": 20}]) == (
+        "4 Lightning Bolt\n20 Mountain\n")
+
+
+def test_export_round_trips_through_the_parser():
+    cards = [{"zone": "commander", "name": "Kodama of the East Tree", "quantity": 1},
+             {"zone": "main", "name": "Sol Ring", "quantity": 1},
+             {"zone": "main", "name": "Forest", "quantity": 30},
+             {"zone": "side", "name": "Rest in Peace", "quantity": 2},
+             {"zone": "maybe", "name": "Arcane Signet", "quantity": 1}]
+    got = E.parse_decklist(E.format_decklist(cards))
+    assert sorted(got) == sorted((c["quantity"], c["name"], c["zone"]) for c in cards)
+
+
+def test_export_of_nothing_is_empty_not_a_stray_newline():
+    assert E.format_decklist([]) == ""

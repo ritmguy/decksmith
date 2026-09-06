@@ -3,6 +3,7 @@
   import { link, withUser } from '../lib/router.svelte'
   import { populationNote } from '../lib/util'
   import BuildDeck from '../components/BuildDeck.svelte'
+  import Scanner from '../components/Scanner.svelte'
   import State from '../components/State.svelte'
 
   let name = $state('')
@@ -12,6 +13,10 @@
   let error = $state('')
   let busy = $state(false)
   let llm = $state(false)
+  // Decision B's server half: the OCR assets either exist on this host or they
+  // do not, and when they do not the UI renders no scan affordance at all.
+  let scan = $state(false)
+  let scanning = $state(false)
 
   // Every format the engine registers, split by whether it can be MEASURED.
   // Hardcoding was the bug: this page offered two of eight and BuildDeck three,
@@ -26,7 +31,26 @@
 
   $effect(() => { document.title = 'import · Whetstone' })
   // This page has no bundle of its own, so it asks whether the builder exists.
-  $effect(() => { get('/api/meta').then(m => (llm = m.llm)).catch(() => (llm = false)) })
+  $effect(() => {
+    get('/api/meta').then(m => { llm = m.llm; scan = m.scan })
+                    .catch(() => { llm = false; scan = false })
+  })
+
+  // D2: the scanner does not know where its names go. Here they go through the
+  // SAME import the paste box uses, so a misread card is reported as an
+  // unresolved line exactly like a typo -- nothing new to handle.
+  async function land(names: string[], cmdr: string | null) {
+    busy = true; error = ''; result = null
+    try {
+      result = await post('/api/scan/land',
+                          { names, commander: cmdr, name, format: fmt })
+      scanning = false
+      window.scrollTo({ top: 0 })
+    } catch (err: any) {
+      error = String(err.message ?? err)
+      scanning = false
+    } finally { busy = false }
+  }
 
   async function submit(e: SubmitEvent) {
     e.preventDefault()
@@ -51,7 +75,9 @@
 
 {#if result}
   <div class="result">
-    <h2>{result.name} is in — {result.cards} cards.</h2>
+    <!-- A scan lands one card at a time, so "1 cards" is now the common case
+         rather than a rare one. -->
+    <h2>{result.name} is in — {result.cards} card{result.cards === 1 ? '' : 's'}.</h2>
     {#if result.commander}<p class="note">Commander: {result.commander}</p>{/if}
     {#if result.unresolved.length}
       <p class="note" style="color:var(--warn)">
@@ -112,6 +138,13 @@
   <div class="actions">
     <button class="btn primary" type="submit" disabled={busy}>
       {busy ? 'Importing…' : 'Import deck'}</button>
+    {#if scan}
+      <!-- The other way in. Same name and format above it, same import
+           underneath it; only the way the names are gathered differs (D2). -->
+      <button class="btn scanbtn" type="button" disabled={busy}
+              onclick={() => (scanning = true)}>
+        <span class="lens" aria-hidden="true"></span>Scan with the camera</button>
+    {/if}
     <span class="note">The deck is checked automatically as soon as it lands.</span>
   </div>
   <!-- A big list resolves card by card and then audits, so the button going
@@ -121,6 +154,11 @@
     <State kind="loading" text="Reading the decklist and checking every card…" />
   {/if}
 </form>
+
+{#if scanning}
+  <Scanner commander={chosen?.has_commander ?? true}
+           onDone={land} onClose={() => (scanning = false)} />
+{/if}
 
 {#if llm}
   <BuildDeck onresult={(r) => { result = r; error = ''; window.scrollTo({ top: 0 }) }} />

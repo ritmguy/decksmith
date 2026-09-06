@@ -4,6 +4,7 @@
   import Curve from './Curve.svelte'
   import CardRow from './CardRow.svelte'
   import CardModal from './CardModal.svelte'
+  import Scanner from './Scanner.svelte'
   import State from './State.svelte'
 
   let { bundle, onBundle }: { bundle: any; onBundle: (b: any) => void } = $props()
@@ -19,6 +20,30 @@
   // now has somewhere to say what broke.
   let searchErr = $state('')
   let editErr = $state('')
+
+  // The scanner's other entry point (D2). `scan` rides in the deck bundle for
+  // the same reason `llm` does: the server knows whether the OCR assets exist,
+  // and with them missing the UI shows no camera affordance at all.
+  let scanning = $state(false)
+  // A scan that lands 11 of 12 is not a failed edit, so it does not wear the
+  // failed state -- it says what arrived and names what did not, the same way
+  // a pasted list reports its unresolved lines.
+  let scanNote = $state('')
+
+  /** Names in, cards on this deck out. The scanner does not know it is doing
+      this -- it emits names and the caller decides where they go (D2). */
+  async function landScan(names: string[]) {
+    scanning = false
+    scanNote = ''
+    try {
+      const r = await post('/api/scan/land', { names, deck_id: bundle.deck.id })
+      onBundle(r.deck)
+      scanNote = `${r.cards} card${r.cards === 1 ? '' : 's'} added`
+        + (r.unresolved.length ? ` · not added: ${r.unresolved.join(', ')}` : '')
+    } catch (e: any) {
+      editErr = String(e.message ?? e)
+    }
+  }
 
   // `Sideboard` and `Artifacts & Enchantments` both have to become a usable id.
   const slug = (label: string) =>
@@ -89,8 +114,24 @@
     <input type="search" placeholder="start typing a name…" autocomplete="off"
            style="width:14rem" bind:value={q} oninput={typed} />
   </label>
+  {#if bundle.scan}
+    <button class="btn scanbtn" type="button" onclick={() => (scanning = true)}>
+      <span class="lens" aria-hidden="true"></span>Scan a card</button>
+  {/if}
   <span class="summary"><b>{total}</b> cards · {distinct} different</span>
 </form>
+
+{#if scanning}
+  <!-- No commander marking here: this deck already has its command zone, and
+       a scan into an open deck is topping it up. -->
+  <Scanner commander={false} onDone={landScan}
+           onClose={() => (scanning = false)} />
+{/if}
+{#if scanNote}
+  <p class="note scannote">{scanNote}
+    <button class="btn rm" type="button" aria-label="Dismiss"
+            onclick={() => (scanNote = '')}>×</button></p>
+{/if}
 
 {#if searchErr}
   <State kind="failed" text="Couldn’t search the corpus."
