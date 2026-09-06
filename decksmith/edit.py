@@ -230,10 +230,40 @@ def create_deck(conn: sqlite3.Connection, name: str, fmt: str,
     # and not yet filled would sort as NULL forever.
     now = datetime.now(timezone.utc).isoformat()
     cur = conn.execute(
-        "INSERT INTO deck (name, format, source, created_at, updated_at)"
-        " VALUES (?,?,?,?,?)", (name, fmt, source, now, now))
+        "INSERT INTO deck (id, name, format, source, created_at, updated_at)"
+        " VALUES (?,?,?,?,?,?)", (_next_deck_id(conn), name, fmt, source, now, now))
     conn.commit()
     return cur.lastrowid
+
+
+def _next_deck_id(conn: sqlite3.Connection) -> int:
+    """An id no deck has ever held. `INTEGER PRIMARY KEY` does NOT give you
+    this, and the difference cost a real session.
+
+    Without `AUTOINCREMENT` the column is a rowid alias, and SQLite hands the
+    largest free rowid to the next insert -- so deleting the newest deck and
+    making another gives the new one the dead deck's id. Measured live: deck
+    199 was created, asked about, deleted, and the replacement came back as
+    199. The Ask tab scopes its conversation by deck id and skips the reset
+    when the id matches (`askbus.focus`), so the FIRST deck's chat surfaced
+    under the second one, was posted back as history, and the model -- shown
+    a deck that did not contain the cards it could see itself recommending --
+    concluded it had got the card names wrong. It had not; the id had.
+
+    A rebuild of `deck` to add AUTOINCREMENT would drag three cascading
+    foreign keys through a live personal database for the same guarantee this
+    buys in six lines. `MAX(id)` is read alongside the stored mark so a deck
+    inserted by a path that does not come through here (the ManaBox and
+    Archidekt ingests) cannot leave the sequence behind.
+    """
+    row = conn.execute(
+        "SELECT value FROM user_meta WHERE key='deck_seq'").fetchone()
+    mark = int(row[0]) if row and str(row[0]).lstrip("-").isdigit() else 0
+    live = conn.execute("SELECT COALESCE(MAX(id), 0) FROM deck").fetchone()[0]
+    nxt = max(mark, live) + 1
+    conn.execute("INSERT INTO user_meta (key, value) VALUES ('deck_seq', ?)"
+                 " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(nxt),))
+    return nxt
 
 
 def parse_decklist(text: str) -> list[tuple[int, str, str]]:
@@ -266,6 +296,59 @@ def parse_decklist(text: str) -> list[tuple[int, str, str]]:
         if name:
             out.append((qty, name, z))
     return out
+
+
+# Arena writes deck metadata in an `About` block, and `_SECTIONS` already maps
+# it to None so the lines inside are skipped as the not-cards they are. That
+# makes it the free place for a drafted deck's NAME to travel: the model emits
+# a header the importer already ignores, and this reads it back out. No new
+# dialect, no second parse of the list.
+_ABOUT_NAME = re.compile(r"^name\s*:?\s*(.+)$", re.I)
+
+
+def parse_deck_name(text: str) -> str:
+    """The `About` block's `Name` line, or "" if the list carries none.
+
+    Separate from `parse_decklist` because the two answer different questions
+    and one of them must keep working when the other finds nothing: a list
+    with no About block is a perfectly good list, and a deck named by its
+    builder is not more valid than one named by its owner afterwards.
+    """
+    inside = False
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        key = line.rstrip(":").strip().lower()
+        if key in _SECTIONS:
+            inside = _SECTIONS[key] is None      # only the About block
+            continue
+        if not inside:
+            continue
+        m = _ABOUT_NAME.match(line)
+        if m:
+            return " ".join(m.group(1).split())[:MAX_DECK_NAME]
+    return ""
+
+
+def unique_deck_name(conn: sqlite3.Connection, wanted: str,
+                     exclude_id: int | None = None) -> str:
+    """`wanted`, or `wanted (2)`, `(3)`... -- whichever is free.
+
+    Lives here because BOTH deck-creating paths need it and only one had it.
+    The paste import guarded against a second "Aurelia"; the LLM build did
+    not, and this user's file holds decks 193 and 195 **both named Aurelia**,
+    same commander, same art, same card count, indistinguishable in the grid.
+    A rule enforced on one of two write paths is not enforced.
+    """
+    wanted = " ".join((wanted or "").split())[:MAX_DECK_NAME] or "New deck"
+    sql = "SELECT 1 FROM deck WHERE name=?" + (
+        " AND id!=?" if exclude_id is not None else "")
+    args = lambda n: (n, exclude_id) if exclude_id is not None else (n,)
+    name, i = wanted, 2
+    while conn.execute(sql, args(name)).fetchone():
+        name, i = f"{wanted} ({i})", i + 1
+    return name
 
 
 # The words `_SECTIONS` reads back, in the order a deck is written down. An

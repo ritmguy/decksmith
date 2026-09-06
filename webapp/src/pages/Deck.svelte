@@ -9,7 +9,7 @@
   import AskDeck from '../components/AskDeck.svelte'
   import State from '../components/State.svelte'
   import ExportModal from '../components/ExportModal.svelte'
-  import { askbus } from '../lib/askbus.svelte'
+  import { askbus, scopeOf } from '../lib/askbus.svelte'
 
   let { id }: { id: number } = $props()
   let bundle = $state<any | null>(null)
@@ -402,7 +402,7 @@
            miss instead. -->
       <Upgrade deckId={id} {stamp} detected={bundle.deck.detected_bracket ?? null} />
     {:else}
-      <AskDeck deckId={id} />
+      <AskDeck deckId={id} scope={scopeOf(id, bundle.deck.created_at)} />
     {/if}
   </div>
 {/if}

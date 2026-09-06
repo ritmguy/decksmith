@@ -3,11 +3,23 @@
   import { askbus, focus } from '../lib/askbus.svelte'
   import Prose from './Prose.svelte'
 
-  let { deckId }: { deckId: number } = $props()
+  // `scope` is the deck's identity, not its id -- ids are recycled, and a
+  // recycled one let a deleted deck's conversation surface under its
+  // replacement. See askbus.svelte.ts.
+  let { deckId, scope }: { deckId: number; scope: string } = $props()
 
-  // At init, not in an $effect: the conversation must be scoped to this deck
-  // before the pending question below is consumed.
-  focus(deckId)
+  // At init, so the conversation is scoped before the first render can show
+  // another deck's log even for a frame...
+  focus(deckId, scope)
+  // ...AND reactively, because init alone is not enough. `App.svelte` keys the
+  // deck page on the id STRING, so when a recycled id points at a different
+  // deck row the page reloads its bundle without remounting this component --
+  // and an init-only `focus` never re-runs. That is the shape the bug had:
+  // the id matched, so nothing reset, and a deleted deck's conversation was
+  // still on screen. Declared BEFORE the `pending` effect below, because
+  // effects run in creation order and the scope must settle before a parked
+  // question is consumed into it.
+  $effect(() => focus(deckId, scope))
 
   let askSince = $state(0)
   let now = $state(0)
@@ -24,7 +36,7 @@
     if (!text || askbus.busy) return
     askbus.draft = ''
     askbus.error = ''
-    const mine = deckId
+    const mine = scope
     const history = askbus.messages.map(m => ({ role: m.role, content: m.content }))
     askbus.messages.push({ role: 'user', content: text })
     // Take the PROXY back out of the array — mutating the object we pushed
@@ -69,7 +81,7 @@
       if (!reply.content) reply.content = '(no answer)'
     } catch (e: any) {
       // The reader outlives the page: say nothing if the deck moved on.
-      if (askbus.deckId !== mine) return
+      if (askbus.scope !== mine) return
       askbus.error = String(e.message ?? e)
       if (!reply.content) askbus.messages.pop()
     } finally {
@@ -78,7 +90,7 @@
       // reader has since navigated away from.
       clearInterval(tick)
       askSince = 0
-      if (askbus.deckId === mine) askbus.busy = false
+      if (askbus.scope === mine) askbus.busy = false
     }
   }
 

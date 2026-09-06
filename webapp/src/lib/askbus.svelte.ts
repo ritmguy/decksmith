@@ -10,24 +10,41 @@
  * can check a number mid-answer and come back to it. A stream in flight even
  * keeps writing while you are on another tab.
  *
- * `deckId` is the scope: AskDeck clears the log when it mounts for a
- * different deck, so one deck's conversation can never surface on another.
+ * `scope` is the identity, and it is NOT the deck id alone. Deck ids are
+ * recycled: `deck.id` is a rowid alias, so deleting the newest deck and making
+ * another hands the new one the dead deck's number. Measured live -- deck 199
+ * created, asked about, deleted, and the replacement came back as 199 -- and
+ * the guard below then read "same deck, keep the log", so the FIRST deck's
+ * conversation surfaced under the SECOND one and was posted back as history.
+ * The model, shown a deck missing the cards it could see itself recommending,
+ * concluded it had got the card names wrong. It had not.
+ *
+ * `edit._next_deck_id` stopped the recycling at the source; this key means the
+ * chat is right anyway -- on a database that already recycled one, and on any
+ * future path that inserts a deck without going through there.
  */
 export type Msg = { role: 'user' | 'assistant'; content: string }
 
 export const askbus = $state({
   pending: '',
   deckId: null as number | null,
+  scope: '' as string,
   messages: [] as Msg[],
   draft: '',
   busy: false,
   error: '',
 })
 
+/** The identity a conversation belongs to: the deck's id AND when that row was
+ *  created, because the id on its own is reused. */
+export const scopeOf = (deckId: number, createdAt: string | null | undefined) =>
+  `${deckId}:${createdAt ?? ''}`
+
 /** Called by AskDeck at mount. A different deck starts a new conversation. */
-export function focus(deckId: number) {
-  if (askbus.deckId === deckId) return
+export function focus(deckId: number, scope: string) {
+  if (askbus.scope === scope) return
   askbus.deckId = deckId
+  askbus.scope = scope
   askbus.messages = []
   askbus.draft = ''
   askbus.busy = false

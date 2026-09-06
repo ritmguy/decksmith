@@ -56,13 +56,121 @@ def test_ask_grounds_caches_and_orders_the_conversation():
                                        {"role": "bogus", "content": "dropped"}],
                               provider=fake))
     assert out == "grounded answer"
-    # preamble + deck context, both behind cache breakpoints
-    assert len(fake.system) == 2
+    # preamble + this deck + the corpus around it, all behind cache
+    # breakpoints. The third block is the one the ask path went without: the
+    # build path has had its corpus anchors since it shipped, and an advisor
+    # holding one deck and no card outside it can only point at the search box.
+    assert len(fake.system) == 3
     assert all(b["cache_control"] == {"type": "ephemeral"} for b in fake.system)
     assert "AUDIT FINDINGS" in fake.system[1]["text"]
+    assert "CANDIDATES THE CORPUS KNOWS" in fake.system[2]["text"]
     # history validated, question last
     assert [m["role"] for m in fake.messages] == ["user", "assistant", "user"]
     assert fake.messages[-1]["content"] == "what should I cut?"
+
+
+def test_findings_reach_the_model_with_their_cards_not_just_their_claim():
+    """The engine names cards; the context used to delete them.
+
+    A `card_list` finding carries names, prices and an owned mark, and
+    `deck_context` passed `claim` and `note` alone -- so the advisor was
+    handed "swap in with 5 lands for $0.00" with the five lands removed and
+    could not answer the question the finding had already answered.
+    """
+    from decksmith import findings as F
+    conn = db.connect()
+    did = next((d for (d,) in conn.execute("SELECT id FROM deck ORDER BY id")
+                if any((f.get("payload") or {}).get("cards")
+                       for f in F.for_run(conn, d))), None)
+    if did is None:
+        pytest.skip("no deck in this corpus has a card_list finding")
+    named = {c["name"]
+             for f in F.for_run(conn, did)
+             for c in ((f.get("payload") or {}).get("cards") or [])}
+    ctx = advisor.deck_context(conn, did)
+    assert named and all(n in ctx for n in named), (
+        "a finding named cards the grounding document does not contain")
+
+
+def test_payload_text_renders_every_kind_findings_can_emit():
+    """Four kinds, and the serializer must not silently drop one -- a new
+    finding kind that renders as nothing is the same bug in a new coat."""
+    assert advisor._payload_text("card_list", {"cards": [
+        {"name": "Sacred Foundry", "price": 10.07, "owned": True,
+         "tag": "W", "detail": "cut Slagstorm"}]}) == [
+        "    Sacred Foundry $10.07 *owned* (W) — cut Slagstorm"]
+    assert advisor._payload_text("table", {
+        "columns": ["castable", "card"], "rows": [["59%", "Sheltered by Ghosts"]]}) == [
+        "    castable · card", "    59% · Sheltered by Ghosts"]
+    assert advisor._payload_text("bands", {"rows": [
+        {"label": "ramp", "value": 0, "low": 3, "high": 5, "status": "low"}]}) == [
+        "    ramp 0 — band 3-5 (low)"]
+    assert advisor._payload_text("prose", {"bullets": ["one", "two"]}) == [
+        "    one", "    two"]
+
+
+def test_corpus_context_offers_cards_that_are_not_in_the_deck():
+    """The ask path's missing half: the build path has had corpus anchors
+    since it shipped, and without them the advisor holds one deck and no card
+    outside it in a 38,000-card corpus."""
+    from decksmith import edit as E
+    conn, did = db.connect(), _deck()
+    ctx = advisor.corpus_context(conn, did)
+    assert "CANDIDATES THE CORPUS KNOWS" in ctx
+    have = {c["name"] for c in E.cards(conn, did)}
+    named = {ln.split(" *owned*")[0].split(" $")[0].strip()
+             for block in ctx.split("\n") if ": " in block
+             for ln in block.split(": ", 1)[1].split("; ")}
+    assert named - have, "every candidate is already in the deck"
+
+
+def test_a_card_named_in_the_question_is_looked_up_not_recalled():
+    """Asked "strike it rich?", the advisor answered "it's not Standard-legal
+    (Kaldheim is long rotated)" -- correct, and taken from the model's weights
+    while the engine's `legality` table sat one query away. That is the house
+    rule inverted, and a rotating format is where a recalled legality is worth
+    least."""
+    conn, did = db.connect(), _deck()
+    name, fmt = conn.execute(
+        """SELECT c.name, d.format FROM deck_card dc JOIN card c USING(oracle_id)
+           JOIN deck d ON d.id = dc.deck_id
+           WHERE dc.deck_id=? AND length(c.name) > 12 LIMIT 1""", (did,)).fetchone()
+    got = advisor.mentioned_cards(conn, did, f"is {name} worth keeping?")
+    assert name in got and "already in this deck" in got
+    assert fmt in got            # legality is answered FOR THIS DECK's format
+    # and it rides last, uncached, so it cannot evict the three blocks above
+    fake = FakeProvider()
+    list(advisor.ask(conn, did, f"is {name} worth keeping?", provider=fake))
+    assert name in fake.system[-1]["text"]
+    assert "cache_control" not in fake.system[-1]
+
+
+def test_an_ordinary_question_names_no_cards():
+    """The corpus holds cards called Fire, Sear, Negate and Plains. Matching a
+    one-word name on sight would put rules text under half the questions ever
+    asked, so a solo word has to be long enough not to be English."""
+    conn, did = db.connect(), _deck()
+    for q in ("what should I cut?", "is my curve too high?",
+              "how do I fix the mana?"):
+        assert advisor.mentioned_cards(conn, did, q) == "", q
+
+
+def test_a_jumpstart_divider_can_never_claim_a_card_name():
+    """`front_card` joined `_NOT_PLAYABLE` the way `token` did, and for the
+    same reason: 291 Jumpstart theme dividers are type_line `Card`, 21 of
+    their names collide with a real card, and 22 tournament decks had 65
+    maindeck slots resolved to one -- every last of them the Marvel sorcery
+    `Pym Particles` shadowed by its own divider."""
+    from decksmith import metagame as M, scanner as SC
+    conn = db.connect()
+    assert "front_card" in M._NOT_PLAYABLE
+    assert conn.execute(
+        """SELECT COUNT(*) FROM meta_deck_card m JOIN card c USING(oracle_id)
+           WHERE c.layout='front_card'""").fetchone()[0] == 0
+    # and the scan vocabulary cannot return one either
+    assert not [k for k in SC.vocabulary(conn).keys
+                if conn.execute("SELECT layout FROM card WHERE oracle_id=?",
+                                (k[2],)).fetchone()[0] == "front_card"]
 
 
 def test_ask_refuses_an_empty_question():
@@ -166,8 +274,10 @@ def test_build_lands_a_verified_deck_audited_and_marked_llm():
         row = conn.execute("SELECT source, name FROM deck WHERE id=?",
                            (deck_id,)).fetchone()
         assert row["source"] == "llm"
-        # named after the commander, the way the paste import names decks
-        assert row["name"] == done["commander"].split(",")[0]
+        # This draft carries no `About` block, so the fallback names it after
+        # the commander, the way the paste import does -- possibly numbered,
+        # because the fixture deck it was copied from may hold that name.
+        assert row["name"].startswith(done["commander"].split(",")[0])
         # the audit ran on landing -- the findings ARE the quality report
         assert conn.execute("SELECT COUNT(*) FROM finding WHERE deck_id=?",
                             (deck_id,)).fetchone()[0] > 0
@@ -175,6 +285,65 @@ def test_build_lands_a_verified_deck_audited_and_marked_llm():
         assert len(fake.calls) == 1
     finally:
         _cleanup(conn, deck_id)
+
+
+def test_the_model_names_the_deck_and_the_brief_does_not():
+    """A brief is a request; a name is what the deck turned out to be.
+
+    Typing "jeskai control - spicy" produced a deck called "Jeskai control -
+    spicy", because `theme[:60]` was the whole naming rule for a constructed
+    build. The model is now asked for a name, and it travels in the `About`
+    block the importer already skips.
+    """
+    conn = db.connect()
+    good, _, cmdr = _fixture_deck(conn)
+    named = "About\nName Grave Business\n" + good
+    events = list(advisor.build_deck(
+        conn, {"theme": "graveyard value - spicy", "commander": cmdr,
+               "format": "commander"},
+        provider=ScriptedProvider(named)))
+    deck_id = events[-1]["deck_id"]
+    try:
+        assert events[-1]["name"] == "Grave Business"
+        assert conn.execute("SELECT name FROM deck WHERE id=?",
+                            (deck_id,)).fetchone()[0] == "Grave Business"
+    finally:
+        _cleanup(conn, deck_id)
+
+
+def test_two_builds_of_one_commander_do_not_land_on_the_same_name():
+    """The paste import guarded against this; the build path did not, and a
+    real user's file holds decks 193 and 195 BOTH called Aurelia -- same
+    commander, same art, same count, indistinguishable in the grid."""
+    conn = db.connect()
+    good, _, cmdr = _fixture_deck(conn)
+    named = "About\nName Twice Over\n" + good
+    first = list(advisor.build_deck(conn, {"commander": cmdr, "format": "commander"},
+                                    provider=ScriptedProvider(named)))[-1]
+    second = list(advisor.build_deck(conn, {"commander": cmdr, "format": "commander"},
+                                     provider=ScriptedProvider(named)))[-1]
+    try:
+        assert first["name"] == "Twice Over"
+        assert second["name"] == "Twice Over (2)"
+    finally:
+        _cleanup(conn, first["deck_id"])
+        _cleanup(conn, second["deck_id"])
+
+
+def test_the_build_prompt_asks_for_a_name():
+    """The instruction and the reader are one change: if the preamble stops
+    asking, `parse_deck_name` finds nothing and the brief silently becomes the
+    title again."""
+    conn = db.connect()
+    good, _, cmdr = _fixture_deck(conn)
+    fake = ScriptedProvider(good)
+    events = list(advisor.build_deck(
+        conn, {"commander": cmdr, "format": "commander"}, provider=fake))
+    try:
+        system = "".join(b["text"] for b in fake.calls[0][0])
+        assert "About" in system and "Name <the deck's name>" in system
+    finally:
+        _cleanup(conn, events[-1]["deck_id"])
 
 
 def test_build_revises_once_when_the_engine_finds_problems():

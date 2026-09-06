@@ -94,6 +94,80 @@ def test_import_refuses_an_empty_paste():
         E.import_text(db.connect(), "Empty", "commander", "\n\n# nothing\n")
 
 
+# --------------------------------------------------------------------- name
+# A drafted deck names itself, and the name rides in the Arena `About` block
+# the parser already skips -- so the same text is a decklist to one function
+# and a title to the other, with no new dialect between them.
+
+def test_parse_deck_name_reads_the_about_block():
+    assert E.parse_deck_name(
+        "About\nName Jeskai Spice\n\nDeck\n4 Lightning Bolt\n") == "Jeskai Spice"
+    assert E.parse_deck_name(
+        "About\nName: Meren Reanimator\nDeck\n1 Sol Ring\n") == "Meren Reanimator"
+
+
+def test_a_named_list_still_parses_as_a_list():
+    """The two readings of one text must not interfere: the About block is
+    metadata to the parser and a title to `parse_deck_name`."""
+    text = "About\nName Jeskai Spice\n\nDeck\n4 Lightning Bolt\n"
+    assert E.parse_decklist(text) == [(4, "Lightning Bolt", "main")]
+
+
+def test_parse_deck_name_is_empty_when_there_is_no_block():
+    assert E.parse_deck_name("Deck\n4 Lightning Bolt\n") == ""
+    assert E.parse_deck_name("") == ""
+
+
+def test_unique_deck_name_numbers_a_taken_name():
+    """Both write paths share this now. The LLM build had no de-dupe at all,
+    which is how one user's file ended up with two decks called Aurelia."""
+    conn = db.connect()
+    taken = conn.execute("SELECT name FROM deck ORDER BY id").fetchone()[0]
+    assert E.unique_deck_name(conn, taken) == f"{taken} (2)"
+    assert E.unique_deck_name(conn, "Nothing Is Called This") == "Nothing Is Called This"
+    assert E.unique_deck_name(conn, "   ") == "New deck"
+
+
+def test_a_deck_id_is_never_reused():
+    """`INTEGER PRIMARY KEY` is a rowid alias, so SQLite hands the largest free
+    rowid to the next insert -- delete the newest deck, make another, and the
+    new one wears the dead deck's number. Measured live on deck 199, where the
+    Ask tab then showed the DELETED deck's conversation under its replacement
+    and posted it back as history, so the model apologised for card names it
+    had never got wrong.
+    """
+    conn = db.connect()
+    a = E.create_deck(conn, "seq test A", "commander")
+    b = E.create_deck(conn, "seq test B", "commander")
+    assert b > a
+    E.delete_deck(conn, b)
+    c = E.create_deck(conn, "seq test C", "commander")
+    try:
+        assert c != b, "the freed id came back -- a deleted deck's URL now opens this one"
+        assert c > b
+    finally:
+        for did in (a, c):
+            E.delete_deck(conn, did)
+
+
+def test_the_id_sequence_catches_up_to_a_bulk_ingest():
+    """`MAX(id)` is read alongside the stored mark, so a deck inserted by a path
+    that does not come through `create_deck` -- the ManaBox and Archidekt
+    ingests both write their own INSERT -- cannot leave the sequence behind and
+    collide with it later."""
+    conn = db.connect()
+    high = conn.execute("SELECT COALESCE(MAX(id),0) FROM deck").fetchone()[0] + 500
+    conn.execute("INSERT INTO deck (id, name, format, created_at) VALUES (?,?,?,?)",
+                 (high, "bulk ingest", "commander", "2026-01-01T00:00:00Z"))
+    conn.commit()
+    nxt = E.create_deck(conn, "after the ingest", "commander")
+    try:
+        assert nxt > high
+    finally:
+        conn.execute("DELETE FROM deck WHERE id IN (?,?)", (high, nxt))
+        conn.commit()
+
+
 # ------------------------------------------------------------------- export
 # The export exists so a deck can LEAVE, and the only proof that it can is
 # that this app's own parser reads back what it wrote. Anything that drifts

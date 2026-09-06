@@ -30,7 +30,15 @@ DELAY = 0.05
 # A token prints under its creature's name, so the corpus holds two rows called
 # "Tarmogoyf" -- the card and a Lhurgoyf token from `tm3c`. 87 token names
 # collide with a real card this way.
-_NOT_PLAYABLE = ("token", "double_faced_token", "emblem")
+#
+# `front_card` joined them 2026-09-06, found the same way and costing the same
+# kind of damage: the 291 Jumpstart theme dividers ("Airbending", "Artifacts",
+# "Pym Particles") are type_line `Card`, priceless, and 21 of their names
+# collide with a real card. **22 tournament decks had 65 maindeck slots
+# resolved to a divider**, all of them the Marvel sorcery `Pym Particles`
+# shadowed by its own Jumpstart front card. Two orders of magnitude smaller
+# than the token find (2,881 slots / 761 decks) and exactly the same bug.
+_NOT_PLAYABLE = ("token", "double_faced_token", "emblem", "front_card")
 _NP_Q = ",".join("?" * len(_NOT_PLAYABLE))
 
 

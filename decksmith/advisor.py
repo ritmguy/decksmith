@@ -20,7 +20,15 @@ import sqlite3
 from typing import Iterator, Protocol
 
 MAX_HISTORY = 20          # a chat drawer, not an archive
-MAX_ANSWER_TOKENS = 2048
+# `max_tokens` is a THINKING PLUS OUTPUT budget, and opus-5 is adaptive: one
+# measured answer to "what should I add to fix the ramp band" spent 619 of its
+# 1,310 output tokens on reasoning, and harder questions spend more. At 2,048
+# a question that made the model think came back cut off MID-SENTENCE, with a
+# clean `done` and no error -- the answer simply stopped, which reads as an
+# advisor that has nothing more to say. The ceiling is not a target: the model
+# still stops at `end_turn`, so raising it lengthens nothing and only stops
+# starving the answer. Truncation is now also SAID rather than swallowed.
+MAX_ANSWER_TOKENS = 6144
 MAX_DRAFT_TOKENS = 8192   # a 100-line decklist, with room for a stray preface
 SHORTLIST_PER_ROLE = 15
 OWNED_SLOTS = 8           # of the 15; the rest are reserved for cards you lack
@@ -35,8 +43,16 @@ Ground rules:
 - Answer in plain language for Magic players, not engineers. Be concise;
   a table question deserves a table-length answer.
 - When the findings already name the problem, lead with them.
-- Card suggestions are welcome and should be real cards, but tell the person
-  to check the Add-a-card search, which knows what actually exists.
+- NAME CARDS. When the deck needs something, say which cards, from the
+  material below: the findings carry the engine's own picks (with prices and
+  a `*owned*` mark), the upgrade plan is a costed list of swaps, and the
+  candidate section is real cards, legal in this format and inside this
+  deck's colours. Quote those before reaching for anything else. Cards from
+  your own memory are allowed when nothing here fits, but say which are which
+  -- the lists below are guaranteed to exist, and your recall is not.
+- Never answer a "what should I add" question by pointing at the Add-a-card
+  search. That box is for typing a name you have already been given; sending
+  someone there instead of naming a card is refusing the question.
 - The STATS line NAMES the population every baseline came from, and it differs
   by format -- 190 WotC precons for Commander, thousands of tournament decks
   for a constructed format. Cite the one it names; never assume precons. The
@@ -191,6 +207,13 @@ class AnthropicProvider:
                     yield {"type": "text", "text": delta.text}
                 elif kind == "thinking_delta":
                     yield {"type": "thinking", "text": delta.thinking}
+            # A cut-off answer that LOOKS finished is the worst of the three
+            # outcomes: the stream ends cleanly, the drawer stops, and the
+            # reader takes a half-sentence for the whole opinion. The engine
+            # refuses to report noise; this is the same rule applied to the
+            # part of the page a model writes.
+            if getattr(s.get_final_message(), "stop_reason", "") == "max_tokens":
+                yield {"type": "truncated", "text": ""}
 
 
 class OpenAICompatProvider:
@@ -363,6 +386,52 @@ class FallbackProvider:
 
 # ---------------------------------------------------------------- context
 
+def _payload_text(kind: str, payload: dict, pad: str = "    ") -> list[str]:
+    """A finding's payload as lines the model can quote back.
+
+    **The bug this exists to end.** `deck_context` used to pass a finding's
+    `claim` and `note` and drop the payload, so the advisor was handed "the
+    mana plan: swap in with 5 lands for $0.00" WITH THE FIVE LANDS DELETED --
+    the engine had already named them, priced them, marked the three this
+    player owns and said which card each one cuts. Asked what to add, the
+    model had nothing to answer with and the preamble told it to point at the
+    search box. It was not being cagey; it had been handed an empty hand.
+
+    Four kinds, the same four `findings.py` renders, so anything that module
+    can emit arrives here already shaped -- and `upgrade_lists()` returns the
+    `card_list` kind too, which is why the upgrade plan reuses this.
+    """
+    out: list[str] = []
+    if kind == "card_list":
+        for c in payload.get("cards") or []:
+            bits = [c["name"]]
+            if c.get("price"):
+                bits.append(f"${c['price']:.2f}")
+            if c.get("owned"):
+                bits.append("*owned*")
+            if c.get("tag"):
+                bits.append(f"({c['tag']})")
+            line = " ".join(bits)
+            if c.get("detail"):
+                line += f" — {c['detail']}"
+            out.append(pad + line)
+    elif kind == "table":
+        cols = payload.get("columns") or []
+        if cols:
+            out.append(pad + " · ".join(cols))
+        for r in payload.get("rows") or []:
+            out.append(pad + " · ".join(str(x) for x in r))
+    elif kind == "bands":
+        for r in payload.get("rows") or []:
+            band = (f"band {r['low']}-{r['high']}" if r.get("high") is not None
+                    else f"at least {r.get('low')}")
+            out.append(f"{pad}{r['label']} {r['value']} — {band}"
+                       f" ({r.get('status', 'ok')})")
+    elif kind == "prose":
+        out += [pad + b for b in (payload.get("bullets") or [])]
+    return out
+
+
 def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
     """The deck as compact text: what the engine measured, then the sheet.
 
@@ -424,17 +493,41 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
 
     findings = F.for_run(conn, deck_id)
     if findings:
-        out.append("\nAUDIT FINDINGS (authoritative):")
+        out.append("\nAUDIT FINDINGS (authoritative). Indented lines under a "
+                   "finding are the engine's own evidence -- named cards, "
+                   "prices, bands -- and may be quoted as measurements:")
         for f in findings:
-            note = (f.get("payload") or {}).get("note")
+            payload = f.get("payload") or {}
+            note = payload.get("note")
             out.append(f"- [{f['severity']}/{f['layer']}] {f['code']}: {f['claim']}"
                        + (f" ({note})" if note else ""))
+            out += _payload_text(f.get("kind") or "prose", payload)
     elif F.runs(conn, deck_id):
         out.append("\nAUDIT FINDINGS: none — the deck WAS checked and every "
                    "measurement came back inside its band. This is a clean "
                    "result, not a missing one.")
     else:
         out.append("\nAUDIT FINDINGS: none — the deck has not been checked yet.")
+
+    # The engine's own recommendations, which the Upgrades tab already draws
+    # and the advisor could not see. `upgrade.plan()` is not a finding -- it
+    # optimises across every recommendation rather than reporting one -- so it
+    # never reached the grounding document, and the advisor answered "what
+    # should I add" without the costed list of exactly that sitting one tab
+    # away. 0.04-0.27s measured on decks 197 and 196.
+    from . import upgrade as U
+    try:
+        blocks = F.upgrade_lists(U.plan(conn, deck_id))
+    except Exception:                 # advice must survive a planner that cannot
+        blocks = []
+    if blocks:
+        out.append("\nTHE ENGINE'S UPGRADE PLAN for this deck (what the "
+                   "Upgrades tab shows; prices are what an addition costs "
+                   "after any swap):")
+        for b in blocks:
+            out.append(f"{b['title']}"
+                       + (f" — {b['note']}" if b.get("note") else "") + ":")
+            out += _payload_text(b["kind"], b, pad="  ")
 
     out.append("\nCARDS:")
     for g in groups(cards):
@@ -444,6 +537,173 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
             qty = f"{c['quantity']}x " if c["quantity"] > 1 else ""
             cost = f" {c['mana_cost']}" if c.get("mana_cost") else ""
             out.append(f"  {qty}{c['name']}{cost}{roles}")
+    return "\n".join(out)
+
+
+def corpus_context(conn: sqlite3.Connection, deck_id: int) -> str:
+    """Cards that are NOT in this deck -- what the field plays and what the
+    corpus holds, filtered to this deck's format and colours.
+
+    The counterpart to `deck_context`, and deliberately a second function:
+    that one is everything true about the deck in front of the player, this
+    is everything the advisor may reach for outside it. The guarantees differ
+    -- there a measurement, here an existence proof -- and blurring them is
+    how "the engine measured 462 decks" turns into a card the model invented.
+
+    **Why this exists.** The BUILD path has had these anchors since it
+    shipped: `_shortlists` for the corpus, `_field_shortlists` for the
+    metagame, and they are the reason a drafted 100-card deck resolves. The
+    ASK path had neither. It could see one deck and nothing else in a
+    38,000-card corpus, which is why a question as ordinary as "what fixes
+    the ramp gap" came back as a pointer to the search box: the model was not
+    holding a single card it could name. 0.3s measured, and it is a cached
+    system block, so a follow-up question re-reads it at cache rates.
+    """
+    from . import audit as A, edit as E, archetypes as AR, formats as FMT
+    from . import sideboard as S
+
+    deck = conn.execute("SELECT * FROM deck WHERE id=?", (deck_id,)).fetchone()
+    if not deck:
+        raise ValueError(f"no deck {deck_id}")
+    fmt = deck["format"]
+    identity = "".join(sorted(A.deck_identity(conn, deck_id),
+                              key=lambda c: "WUBRG".index(c)))
+    have = {c["name"] for c in E.cards(conn, deck_id)}
+    out: list[str] = []
+
+    # What this deck's own archetype actually plays. Only for FIELD formats
+    # with a match: a Commander deck has no archetype and format-wide play
+    # rates for a constructed deck describe every deck and none of them --
+    # the same reason the role bands refuse to be read format-wide.
+    if FMT.get(fmt).population == FMT.FIELD:
+        cls = AR.classify_deck(conn, deck_id, fmt)
+        if cls["kind"] in ("archetype", "declared"):
+            arch = cls["archetype"]
+            for zone, label, limit in (("main", "MAIN", 40), ("side", "SIDE", 15)):
+                prof = S.profile(conn, arch, fmt, limit=limit, zone=zone)
+                if not prof["cards"]:
+                    continue
+                if zone == "main":
+                    out.append(
+                        f"\nWHAT {arch.upper()} ACTUALLY PLAYS across "
+                        f"{prof['decks']} ingested tournament decks (share of "
+                        f"those decks, average copies; `*have*` marks what "
+                        f"this deck already runs, so the rest is what it is "
+                        f"missing):")
+                out.append(f"{label}: " + "; ".join(
+                    f"{c['name']} {c['share'] * 100:.0f}% x{c['avg_copies']:g}"
+                    + (" *have*" if c["name"] in have else "")
+                    for c in prof["cards"]))
+                if zone == "main" and not prof["reliable"]:
+                    out.append(f"(only {prof['decks']} decks of this archetype "
+                               "are held — a sketch, not a consensus)")
+
+    # The role shortlists, filtered to the deck's OWN colours. A Jeskai deck
+    # asking what to add wants Jeskai answers; the builder passes a
+    # commander's identity here for the same reason, and a constructed deck's
+    # measured identity does the same job.
+    shortlist = _shortlists(conn, identity, fmt, None, False)
+    if shortlist:
+        out.append(shortlist)
+    return "\n".join(out).strip()
+
+
+# A one-word name must be long enough not to be ordinary English. The corpus
+# holds cards called "Fire", "Sear", "Negate", "Abrade", "Get Out" and
+# "Plains", and a question is a sentence -- matching those on sight would put
+# a card's rules text under half the questions ever asked. Eight characters
+# keeps Slagstorm, Omniscience and Fountainport and drops the rest; multi-word
+# windows are matched at any length, because "get out" appearing verbatim in a
+# question about a deck that runs Get Out is usually about the card.
+_SOLO_NAME_CHARS = 8
+_NAME_WINDOW = 6          # "The Legend of Roku // Avatar Roku" is the long tail
+_MAX_MENTIONS = 6         # a bounded block; a question naming 20 cards is a list
+
+
+def mentioned_cards(conn: sqlite3.Connection, deck_id: int, question: str) -> str:
+    """Cards NAMED IN THE QUESTION, looked up in the corpus.
+
+    **The gap this closes.** Asked "strike it rich?", the advisor answered
+    "it's not Standard-legal (Kaldheim is long rotated)" -- correct, and taken
+    entirely from the model's own weights while the engine's `legality` table
+    sat one query away. That is the house rule inverted: the model explained
+    and the engine did not measure. A rotating format is exactly where a
+    recalled legality is worth nothing, and it is the reason a real
+    conversation contains the sentence "I've already been wrong once here".
+
+    Resolution is exact, not fuzzy: `scanner.vocabulary()` is the same closed
+    set of 37,471 playable names a scan is matched into (tokens excluded, so
+    "Treasure" and "Clue" cannot resolve), and this walks the question's word
+    windows against it longest-first. A miss costs nothing; a false positive
+    costs a few tokens of context the model is free to ignore, which is why
+    the threshold above leans generous rather than clever.
+    """
+    from .annotate import SEEN, active_version
+    from .scanner import normalise, vocabulary
+
+    row = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()
+    fmt = row["format"] if row else ""
+    exact: dict[str, tuple[str, str]] = {}
+    for key, name, oid in vocabulary(conn).keys:
+        exact.setdefault(key, (name, oid))
+
+    words = normalise(question).split()
+    found: dict[str, str] = {}                       # oracle_id -> name
+    i = 0
+    while i < len(words) and len(found) < _MAX_MENTIONS:
+        for n in range(min(_NAME_WINDOW, len(words) - i), 0, -1):
+            if n == 1 and len(words[i]) < _SOLO_NAME_CHARS:
+                continue
+            hit = exact.get(" ".join(words[i:i + n]))
+            if hit:
+                found[hit[1]] = hit[0]
+                i += n - 1
+                break
+        i += 1
+    if not found:
+        return ""
+
+    oids = list(found)
+    marks = ",".join("?" * len(oids))
+    ver = active_version(conn)
+    roles: dict[str, list[str]] = {}
+    for oid, pred in conn.execute(
+            f"""SELECT oracle_id, predicate FROM card_predicate
+                WHERE version=? AND oracle_id IN ({marks})""", [ver, *oids]):
+        if pred != SEEN:
+            roles.setdefault(oid, []).append(pred)
+    have = {r[0] for r in conn.execute(
+        f"""SELECT oracle_id FROM deck_card
+            WHERE deck_id=? AND oracle_id IN ({marks})""", [deck_id, *oids])}
+
+    out = ["CARDS NAMED IN THE QUESTION, looked up in the corpus. Legality is "
+           "the format's own list and the price is the cheapest printing, so "
+           "these are MEASUREMENTS: they override anything you remember about "
+           "these cards, and a rotating format is exactly where your memory is "
+           "worth least."]
+    for r in conn.execute(
+            f"""SELECT c.oracle_id, c.name, c.mana_cost, c.type_line, c.oracle_text,
+                       (SELECT l.status FROM legality l WHERE l.oracle_id=c.oracle_id
+                         AND l.format=?) AS legal,
+                       (SELECT MIN(pr.price_usd) FROM corpus.printing pr
+                         WHERE pr.oracle_id=c.oracle_id AND pr.price_usd>0) AS price
+                FROM card c WHERE c.oracle_id IN ({marks})""", [fmt, *oids]):
+        bits = [r["name"]]
+        if r["mana_cost"]:
+            bits.append(r["mana_cost"])
+        bits.append(r["type_line"] or "")
+        legal = (r["legal"] or "not listed")
+        bits.append(f"{'LEGAL' if legal == 'legal' else 'NOT LEGAL'} in {fmt}"
+                    + (f" ({legal})" if legal not in ("legal", "not_legal") else ""))
+        if r["price"]:
+            bits.append(f"${r['price']:.2f}")
+        bits.append("already in this deck" if r["oracle_id"] in have
+                    else "not in this deck")
+        if roles.get(r["oracle_id"]):
+            bits.append("roles: " + ", ".join(sorted(roles[r["oracle_id"]])))
+        out.append("- " + " — ".join(b for b in bits if b))
+        if r["oracle_text"]:
+            out.append("    " + " / ".join(r["oracle_text"].splitlines()))
     return "\n".join(out)
 
 
@@ -490,14 +750,27 @@ def _ask_setup(conn: sqlite3.Connection, deck_id: int, question: str,
         raise ValueError("ask something")
     provider = provider or default_provider()
 
-    # Static preamble first, deck context second, both cached: follow-up
-    # questions in a conversation re-read the deck at cache rates.
+    # Static preamble, then the deck, then the corpus around it -- all three
+    # cached, so a follow-up question re-reads the lot at cache rates. The
+    # third block is what makes an answer nameable: without it the model
+    # holds one deck and no card outside it, and "what should I add" has no
+    # honest answer but a shrug.
     system = [
         {"type": "text", "text": PREAMBLE,
          "cache_control": {"type": "ephemeral"}},
         {"type": "text", "text": deck_context(conn, deck_id),
          "cache_control": {"type": "ephemeral"}},
     ]
+    corpus = corpus_context(conn, deck_id)
+    if corpus:
+        system.append({"type": "text", "text": corpus,
+                       "cache_control": {"type": "ephemeral"}})
+    # LAST and UNCACHED, because it is the only block that changes with the
+    # question: a cache breakpoint here would evict the three above it every
+    # turn. Cards the question names, looked up rather than recalled.
+    named = mentioned_cards(conn, deck_id, question)
+    if named:
+        system.append({"type": "text", "text": named})
     messages = []
     for m in (history or [])[-MAX_HISTORY:]:
         if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip():
@@ -519,6 +792,11 @@ the first time is cheaper for everyone than the revision.
 OUTPUT RULES -- absolute, and anything else fails the parser:
 - Output ONLY a decklist. No prose, no explanation, no commentary, no
   markdown, no code fences.
+- Begin with exactly two lines: `About`, then `Name <the deck's name>`. NAME
+  THE DECK YOURSELF -- two to four words a player would say out loud across a
+  table ("Meren Reanimator", "Jeskai Spice"). It is not the brief you were
+  handed: the brief is a request, the name is what the deck turned out to be,
+  and the person can rename it afterwards in one click.
 - Section headers go on their own line; card lines are `<count> <card name>`.
 - Card names must be spelled exactly as printed, with no set codes, no
   collector numbers, no category tags, no annotations of any kind.
@@ -1033,15 +1311,21 @@ def build_deck(conn: sqlite3.Connection, spec: dict,
     name = (spec.get("name") or "").strip()
     result = E.import_text(conn, name or "New deck", fmt, _fenced(draft))
     if not name:
-        # "Aurelia, Exemplar of Justice" names the deck "Aurelia" -- how the
-        # pod already talks about it. Same rule the paste import uses. A
-        # constructed deck has no commander to name it, so the theme does the
-        # job; without that fallback every Modern build landed as "New deck".
-        name = (result["commander"].split(",")[0] if result["commander"]
-                else theme[:60])
-        if name:
-            conn.execute("UPDATE deck SET name=? WHERE id=?",
-                         (name, result["deck_id"]))
+        # THE MODEL NAMES THE DECK. The brief is a request, not a title: a
+        # person who typed "jeskai control - spicy" got a deck called
+        # "Jeskai control - spicy", because `theme[:60]` was the whole rule
+        # for a constructed build. The drafted name is first, the commander's
+        # short name is the fallback the pod already speaks ("Aurelia"), and
+        # the brief is only the last resort.
+        name = (E.parse_deck_name(draft)
+                or (result["commander"].split(",")[0] if result["commander"]
+                    else theme[:60]))
+        # ...and it goes through the same de-dupe the paste import uses. This
+        # path had none, which is how two decks in this file are both called
+        # "Aurelia" -- same commander, same art, same count, one grid.
+        name = E.unique_deck_name(conn, name, exclude_id=result["deck_id"])
+        conn.execute("UPDATE deck SET name=? WHERE id=?",
+                     (name, result["deck_id"]))
     conn.execute("UPDATE deck SET source='llm' WHERE id=?", (result["deck_id"],))
     conn.commit()
     A.persist(conn, result["deck_id"], A.audit(conn, result["deck_id"]))

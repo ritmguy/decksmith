@@ -507,26 +507,28 @@ def _import_deck(user, name: str, fmt: str, text: str):
         result = E.import_text(conn, name or "New deck", fmt, text)
     except E.EditError as e:
         raise HTTPException(400, str(e))
-    if result["commander"] and not name:
-        # "Aurelia, Exemplar of Justice" names the deck "Aurelia" -- how the
-        # pod already talks about it. But several builds of one commander is
-        # the most common Commander case, and it produced two tiles called
-        # "Aurelia" with the same art, pips and card count. A taken short
-        # name falls back to the FULL commander name, which is more use to a
-        # player than "Aurelia (2)"; only when that is taken too does a
-        # number go on.
-        full = result["commander"]
-        taken = lambda n: conn.execute(
-            "SELECT 1 FROM deck WHERE name=? AND id!=?",
-            (n, result["deck_id"])).fetchone() is not None
-        auto = full.split(",")[0]
-        if taken(auto):
-            auto, i = full, 2
-            while taken(auto):
-                auto, i = f"{full} ({i})", i + 1
-        conn.execute("UPDATE deck SET name=? WHERE id=?",
-                     (auto, result["deck_id"]))
-        conn.commit()
+    if not name:
+        # A pasted list may carry its own name in an Arena `About` block --
+        # the exporter on the deck page does not write one, but Arena and
+        # Moxfield both do, and a list that says what it is called should
+        # arrive called that.
+        #
+        # Otherwise: "Aurelia, Exemplar of Justice" names the deck "Aurelia",
+        # which is how the pod already talks about it. Several builds of one
+        # commander is the most common Commander case, so a taken short name
+        # falls back to the FULL commander name -- more use to a player than
+        # "Aurelia (2)" -- and only then does `unique_deck_name` number it.
+        auto = E.parse_deck_name(text) or (
+            result["commander"].split(",")[0] if result["commander"] else "")
+        if auto:
+            if conn.execute("SELECT 1 FROM deck WHERE name=? AND id!=?",
+                            (auto, result["deck_id"])).fetchone():
+                auto = result["commander"] or auto
+            conn.execute(
+                "UPDATE deck SET name=? WHERE id=?",
+                (E.unique_deck_name(conn, auto, exclude_id=result["deck_id"]),
+                 result["deck_id"]))
+            conn.commit()
     A.persist(conn, result["deck_id"], A.audit(conn, result["deck_id"]))
     dname = conn.execute("SELECT name FROM deck WHERE id=?",
                          (result["deck_id"],)).fetchone()[0]
@@ -627,6 +629,14 @@ async def api_ask(deck_id: int, request: Request, user: str | None = Query(None)
     def sse():
         try:
             for ev in stream:
+                # A truncated answer is SAID. It arrives after the text, as an
+                # `error` -- the one contract slot for "something is wrong with
+                # what you are reading" -- so the drawer keeps the partial
+                # answer and puts a line under it. Silence here reads as an
+                # advisor with nothing more to say.
+                if ev["type"] == "truncated":
+                    yield f"data: {json.dumps({'error': 'That answer hit the length limit and stopped early — ask for the rest, or ask something narrower.'})}\n\n"
+                    continue
                 # Reasoning is never part of the answer, so it never rides on
                 # `delta` -- the drawer appends deltas into the reply it
                 # renders, and thinking there would print as the answer.

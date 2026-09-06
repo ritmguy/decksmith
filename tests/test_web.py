@@ -249,6 +249,37 @@ def test_one_users_url_cannot_reach_anothers_deck():
     assert client.get(f"/api/deck/{_a_deck()}?user=nobody-here").status_code == 400
 
 
+def test_a_truncated_answer_is_said_not_swallowed(monkeypatch):
+    """`max_tokens` is a thinking PLUS output budget on an adaptive model, so
+    an answer can stop mid-sentence with the stream ending cleanly -- measured:
+    619 of 1,310 output tokens went to reasoning on one ordinary question. The
+    route turns that into the contract's `error`, so the drawer keeps the
+    partial answer and says under it that there is more, rather than letting
+    half an opinion read as the whole one.
+    """
+    import json as _json
+    from web import app as webapp
+
+    class Cut:
+        def stream_events(self, system, messages, max_tokens):
+            yield {"type": "text", "text": "add ramp"}
+            yield {"type": "truncated", "text": ""}
+
+        def stream(self, system, messages, max_tokens):
+            yield "add ramp"
+
+    monkeypatch.setattr(webapp.advisor, "available", lambda: True)
+    monkeypatch.setattr(webapp.advisor, "default_provider", lambda: Cut())
+    r = client.post(f"/api/deck/{_a_deck()}/ask", json={"question": "what now?"})
+    events = [_json.loads(l[6:]) for l in r.text.splitlines()
+              if l.startswith("data: ")]
+    assert {"delta": "add ramp"} in events, "the partial answer must still arrive"
+    assert any("length limit" in (e.get("error") or "") for e in events)
+    # `truncated` must never ride on `delta`: the drawer concatenates those
+    # into the answer, so an empty delta is the shape of that bug.
+    assert all(e.get("delta") != "" for e in events)
+
+
 def test_ask_streams_sse_and_hides_without_a_key(monkeypatch):
     """The ask route is SSE over the provider seam; without a key it is a
     clean 503 and the UI never shows the tab (llm=false in every bundle)."""
