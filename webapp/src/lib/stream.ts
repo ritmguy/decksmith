@@ -26,11 +26,13 @@ export async function readSse(
   url: string,
   body: unknown,
   on: (e: SseEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   const r = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   })
   // A non-200 carries FastAPI's `detail`, which is the sentence worth showing
   // — "no LLM provider is configured" beats "Service Unavailable".

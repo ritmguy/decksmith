@@ -1,7 +1,7 @@
 <script lang="ts">
   import { get, post, del } from '../lib/api'
   import { link, withUser, route, setParams, navigate } from '../lib/router.svelte'
-  import { COLOR, ago, plural, nice, titleCase } from '../lib/util'
+  import { COLOR, ago, nice, severityLine, titleCase } from '../lib/util'
   import Pips from '../components/Pips.svelte'
   import DeckCards from '../components/DeckCards.svelte'
   import Findings from '../components/Findings.svelte'
@@ -143,12 +143,9 @@
 
   // D5's words, in Chris's voice. "Nothing broken" is a real statement about
   // a deck with warnings, so it leads whenever there is no error -- the old
-  // page said nothing at all and left the reader to count the rails.
-  const severityLine = $derived(
-    nErr && nWarn ? `${nErr} to fix. ${nWarn} worth a look.`
-    : nErr ? `${nErr} to fix.`
-    : nWarn ? `Nothing broken. ${plural(nWarn, 'thing')} worth a look.`
-    : 'Nothing broken.')
+  // page said nothing at all and left the reader to count the rails. The
+  // sentence moved to `util` when the build page started needing it too.
+  const sevline = $derived(severityLine(nErr, nWarn))
 
   // A clean archetype pass is a payload field, not a finding (D7/D13): the
   // work still gets credited without teaching every count to exclude it.
@@ -374,7 +371,7 @@
         <!-- What the list ADDS UP TO, before the list. Not one finding row
              contained the word "problem" or "warning" (5a finding 9); this is
              D5's vocabulary, and it is the sentence the tab's `!` stands for. -->
-        <p class="sevline" class:err={nErr} class:wrn={!nErr && nWarn}>{severityLine}</p>
+        <p class="sevline" class:err={nErr} class:wrn={!nErr && nWarn}>{sevline}</p>
         <Findings findings={bundle.findings} changes={bundle.changes} llm={bundle.llm} />
         {#if passLine}<p class="pass">{passLine}</p>{/if}
       {:else if bundle.runs.length}

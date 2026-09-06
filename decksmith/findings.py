@@ -256,6 +256,21 @@ def diff(conn: sqlite3.Connection, deck_id: int,
 
 # ---------------------------------------------------------------- upgrades
 
+def counts(conn, deck_id: int, run: str | None = None) -> dict:
+    """How many findings, by the two severities a reader acts on.
+
+    Exists because a deck that has just been CREATED said nothing about
+    itself: the build and the import both ended on "100 cards" and a link,
+    while the audit that ran on landing sat unread one page away. This app
+    measures; the moment it makes a deck is the worst possible moment to go
+    quiet about what it measured.
+    """
+    rows = for_run(conn, deck_id, run)
+    return {"errors": sum(1 for r in rows if r["severity"] == "error"),
+            "warns": sum(1 for r in rows if r["severity"] == "warn"),
+            "total": len(rows)}
+
+
 def upgrade_lists(plan: dict) -> list[dict]:
     """An upgrade plan as the same `card_list` shape a finding uses.
 

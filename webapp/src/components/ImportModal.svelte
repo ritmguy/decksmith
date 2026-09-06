@@ -14,9 +14,10 @@
   Props
     onresult  (payload) => void — the import result, owned by the page so both
               doorways report a landed deck the same way
-    onScan    () => void — hands over to the camera. NOT nested inside this
-              dialog: two stacked modals is worse than a handover (D2 already
-              says the scanner does not know where its names go).
+    onScan    (name, fmt, hasCommander) => void — hands over to the camera,
+              CARRYING what this dialog collected. NOT nested inside it: two
+              stacked modals is worse than a handover (D2 already says the
+              scanner does not know where its names go).
     onClose   () => void
 -->
 <script lang="ts">
@@ -25,7 +26,16 @@
   import State from './State.svelte'
 
   let { onresult, onScan, scan = false, onClose }:
-    { onresult: (r: any) => void; onScan: () => void; scan?: boolean
+    { onresult: (r: any) => void
+      // The scan carries the name and format THIS dialog collected. It used
+      // to carry neither: the build page's own scan button sent `{names,
+      // commander}` alone, so a scanned 60-card Modern deck landed as a
+      // Commander deck and was measured against 190 precons. A format that
+      // is silently wrong is exactly the wrong answer this engine refuses to
+      // give, so there is now one place a format is chosen and both doorways
+      // read it.
+      onScan: (name: string, fmt: string, hasCommander: boolean) => void
+      scan?: boolean
       onClose: () => void } = $props()
 
   let name = $state('')
@@ -41,8 +51,6 @@
   const measured = $derived(fmts.filter(f => f.measured))
   const unmeasured = $derived(fmts.filter(f => !f.measured))
   const chosen = $derived(fmts.find(f => f.key === fmt) ?? null)
-
-  export function commanderFormat() { return chosen?.has_commander ?? true }
 
   async function submit(e: SubmitEvent) {
     e.preventDefault()
@@ -72,13 +80,14 @@
         onclose={onClose} onclick={e => { if (e.target === dlg) shut() }}>
   <div class="cmpanel" bind:this={panel} tabindex="-1">
     <header class="cmhead">
-      <h2 class="exname" id="im-title">Paste a decklist</h2>
+      <h2 class="exname" id="im-title">Add a deck you have</h2>
       <button class="btn cmx" type="button" onclick={shut} aria-label="Close">×</button>
     </header>
 
     <div class="exbody">
-      <p class="exnote">From Moxfield, Archidekt, Arena, ManaBox or anywhere
-        else. Lines like <span class="mono">1 Sol Ring</span> are all it needs.</p>
+      <p class="exnote">Paste it from Moxfield, Archidekt, Arena, ManaBox or
+        anywhere else — lines like <span class="mono">1 Sol Ring</span> are all
+        it needs. The name and format below apply to a scan too.</p>
 
       {#if error}
         <State kind="failed" text="That import didn't work.">
@@ -134,7 +143,8 @@
         <!-- A handover, not a second dialog on top of this one. Same import
              underneath either way; only the way the names are gathered
              differs (D2). -->
-        <button class="btn scanbtn" type="button" disabled={busy} onclick={onScan}>
+        <button class="btn scanbtn" type="button" disabled={busy}
+                onclick={() => onScan(name, fmt, chosen?.has_commander ?? true)}>
           <span class="lens" aria-hidden="true"></span>Scan instead</button>
       {/if}
       <p class="cmwhere">checked as soon as it lands</p>

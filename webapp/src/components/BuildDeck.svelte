@@ -12,12 +12,19 @@
     spec       the brief, exactly the dict `/api/build` and `verify_draft`
                already read (plan D2: the spec survives, the chat fills it)
     onresult   (event) => void, given the `done` event
+    oncancel   () => void — the run was abandoned. SAFE by construction:
+               `build_deck` creates no deck, mutates nothing and deletes
+               nothing until the landing stage, so a build stopped before
+               then leaves no wreckage. Two minutes of watching a brief you
+               already know is wrong is the thing this exists to end.
 -->
 <script lang="ts">
   import { route } from '../lib/router.svelte'
   import { readSse } from '../lib/stream'
 
-  let { spec, onresult }: { spec: Record<string, any>; onresult: (r: any) => void } = $props()
+  let { spec, onresult, oncancel }:
+    { spec: Record<string, any>; onresult: (r: any) => void
+      oncancel: () => void } = $props()
 
   let stage = $state('drafting')
   let problems = $state<string[]>([])
@@ -62,7 +69,20 @@
 
   // Starts on mount: this component only exists once the brief is settled and
   // the person has pressed the button, so there is nothing left to wait for.
-  $effect(() => { void run() })
+  const ctl = new AbortController()
+  let stopped = $state(false)
+  $effect(() => {
+    void run()
+    // Unmounting IS abandoning: navigating away must not leave a fetch
+    // reading a stream into a component that no longer exists.
+    return () => ctl.abort()
+  })
+
+  function stop() {
+    stopped = true
+    ctl.abort()
+    oncancel()
+  }
 
   async function run() {
     stageSince = Date.now(); now = Date.now()
@@ -81,9 +101,10 @@
         if (d.stage && d.stage !== stage) { stage = d.stage; stageSince = Date.now() }
         if (d.problems) problems = d.problems as string[]
         if (d.stage === 'done') onresult(d)
-      })
+      }, ctl.signal)
     } catch (err: any) {
-      error = String(err.message ?? err)
+      // An abort is not a failure; it is the button working.
+      if (!stopped && err?.name !== 'AbortError') error = String(err.message ?? err)
     } finally {
       clearInterval(tick)
       busy = false; stage = ''; stageSince = 0
@@ -116,6 +137,11 @@
     {#if problems.length}
       <ul class="bullets">{#each problems as p}<li>{p}</li>{/each}</ul>
     {/if}
+    <p class="actions">
+      <button class="btn" type="button" onclick={stop}>Stop</button>
+      <span class="note">Nothing is written until the deck lands, so stopping
+        now leaves nothing behind.</span>
+    </p>
   {/if}
   {#if error}<p class="note" style="color:var(--error)">{error}</p>{/if}
 </div>

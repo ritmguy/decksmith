@@ -39,6 +39,19 @@ export function ago(iso: string): string {
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
+/** What a set of findings ADDS UP TO, in D5's vocabulary.
+ *
+ *  Lives here because two surfaces say it now: the deck page's findings tab,
+ *  and the moment a deck is created on the build page. Not one finding row
+ *  contains the word "problem" or "warning" (5a finding 9), so this sentence
+ *  is the whole vocabulary — and two copies of a vocabulary is how a
+ *  vocabulary stops being one. */
+export const severityLine = (nErr: number, nWarn: number) =>
+  nErr && nWarn ? `${nErr} to fix. ${nWarn} worth a look.`
+  : nErr ? `${nErr} to fix.`
+  : nWarn ? `Nothing broken. ${plural(nWarn, 'thing')} worth a look.`
+  : 'Nothing broken.'
+
 /** The ONE line under a format select, in the same slot whichever format is
  *  chosen, so the choice is informed BEFORE the paste (D3).
  *

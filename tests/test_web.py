@@ -135,6 +135,46 @@ def test_export_obeys_the_same_tenancy_rule_as_every_other_read(monkeypatch, tmp
     assert client.get(f"/api/deck/{did}/export?user=nobody").status_code == 404
 
 
+def test_a_created_deck_reports_what_the_audit_found():
+    """The audit runs the moment a deck lands, so the moment it is created is
+    the worst possible moment for this app to go quiet about measurement. Both
+    creation paths carry the counts; the page renders them in D5's words."""
+    r = client.post("/api/import", json={
+        "name": "Findings On Arrival", "format": "commander",
+        "decklist": "Commander\n1 Meren of Clan Nel Toth\nDeck\n1 Sol Ring\n"
+                    "40 Forest\n20 Swamp\n"})
+    assert r.status_code == 200
+    b = r.json()
+    assert b["findings"].keys() == {"errors", "warns", "total"}
+    # A 62-card Commander deck cannot be clean, so this proves the counts are
+    # real rather than a zeroed shape.
+    assert b["findings"]["errors"] >= 1
+    conn = db.connect()
+    assert b["findings"]["total"] == conn.execute(
+        """SELECT COUNT(*) FROM finding WHERE deck_id=? AND run_id=(
+               SELECT run_id FROM finding WHERE deck_id=?
+                ORDER BY created_at DESC LIMIT 1)""",
+        (b["deck_id"], b["deck_id"])).fetchone()[0]
+    conn.execute("DELETE FROM deck WHERE id=?", (b["deck_id"],)); conn.commit()
+
+
+def test_build_openers_come_from_the_real_field():
+    """The empty state used to CLAIM the engine knows what the format plays and
+    then offer three hardcoded sentences. These are measurements: archetype,
+    format and the share of decks that registered it."""
+    b = client.get("/api/build/openers").json()
+    assert b["openers"], "no field ingested at all?"
+    for o in b["openers"]:
+        assert o.keys() >= {"text", "format", "archetype", "share", "decks"}
+        assert 0 < o["share"] <= 1 and o["decks"] > 0
+        assert o["archetype"] in o["text"]
+    # most-played first, and capped -- a doorway, not the Sideboard page
+    shares = [o["share"] for o in b["openers"]]
+    assert shares == sorted(shares, reverse=True) and len(shares) <= 4
+    # Commander has no archetypes to offer and must not appear
+    assert all(o["format"] != "commander" for o in b["openers"])
+
+
 def test_upgrade_plan_renders_as_card_lists():
     b = client.get(f"/api/deck/{_a_deck()}/upgrade").json()
     assert "plan" in b and isinstance(b["blocks"], list)

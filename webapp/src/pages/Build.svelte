@@ -24,8 +24,9 @@
   repeated population note until this split them.
 -->
 <script lang="ts">
-  import { get, post } from '../lib/api'
+  import { get, post, formats, type Format } from '../lib/api'
   import { link, withUser } from '../lib/router.svelte'
+  import { severityLine } from '../lib/util'
   import { readSse } from '../lib/stream'
   import BuildDeck from '../components/BuildDeck.svelte'
   import ImportModal from '../components/ImportModal.svelte'
@@ -47,7 +48,9 @@
   // `/import` is still a URL. It opens this page with the dialog up, so a
   // bookmark keeps working and the modal is linkable.
   let importing = $state(route.path === '/import')
-  let scanning = $state(false)
+  // What the scanner is landing INTO, collected by the import dialog. Null
+  // when the camera is closed.
+  let scanning = $state<{ name: string; fmt: string; cmdr: boolean } | null>(null)
   // The settled brief. Arrives as its own SSE event, never dug out of prose.
   let spec = $state<Record<string, any> | null>(null)
   // The brief the RUN is using, frozen when the button is pressed: editing on
@@ -71,11 +74,13 @@
   async function land(names: string[], cmdr: string | null) {
     error = ''
     try {
-      landed(await post('/api/scan/land', { names, commander: cmdr }))
-      scanning = false
+      landed(await post('/api/scan/land', {
+        names, commander: cmdr,
+        name: scanning?.name ?? '', format: scanning?.fmt ?? 'commander' }))
     } catch (err: any) {
       error = String(err.message ?? err)
-      scanning = false
+    } finally {
+      scanning = null
     }
   }
 
@@ -85,11 +90,28 @@
     window.scrollTo({ top: 0 })
   }
 
-  const STARTERS = [
-    'Jeskai control in Standard, something spicy',
+  // The empty state used to CLAIM the engine knows the field and then offer
+  // three hardcoded sentences. These are the archetypes people are actually
+  // registering, with their share, so the first thing on the page is a
+  // measurement rather than an assertion about one.
+  let openers = $state<any[]>([])
+  $effect(() => {
+    get('/api/build/openers').then(r => (openers = r.openers ?? []))
+                             .catch(() => (openers = []))
+  })
+  // The fallback is not "nothing": a corpus with no ingested field still
+  // builds decks, it just cannot say what the field is doing.
+  const FALLBACK = [
     'A Meren graveyard deck for about $50',
-    'Modern, mostly cards I already own',
+    'Something aggressive I can build from cards I own',
   ]
+
+  // Editing the brief needs the format list the import dialog also reads --
+  // one cached fetch, one source of formats (C5).
+  let fmts = $state<Format[]>([])
+  $effect(() => { formats().then(f => (fmts = f)).catch(() => (fmts = [])) })
+  const specFmt = $derived(fmts.find(f => f.key === spec?.format) ?? null)
+  let editing = $state(false)
 
   async function send(q?: string) {
     const text = (q ?? draft).trim()
@@ -142,11 +164,8 @@
        have does not need a conversation; it needs a box to paste into. -->
   <p class="doorways">
     <span class="note">Already have a deck?</span>
-    <button class="btn" onclick={() => (importing = true)}>Paste a decklist</button>
-    {#if scan}
-      <button class="btn scanbtn" onclick={() => (scanning = true)}>
-        <span class="lens" aria-hidden="true"></span>Scan cards</button>
-    {/if}
+    <button class="btn" onclick={() => (importing = true)}
+      >{scan ? 'Paste or scan it' : 'Paste a decklist'}</button>
   </p>
 </header>
 
@@ -162,6 +181,14 @@
 {:else if result}
   <div class="result">
     <h2>{result.name} is in — {result.cards} card{result.cards === 1 ? '' : 's'}.</h2>
+    <!-- The audit ran the moment it landed, so the one thing this app is FOR
+         is already known here. Saying "100 cards" and stopping was the
+         creation flow going quiet about the measurement it had just taken. -->
+    {#if result.findings}
+      <p class="sevline" class:err={result.findings.errors}
+         class:wrn={!result.findings.errors && result.findings.warns}>
+        {severityLine(result.findings.errors, result.findings.warns)}</p>
+    {/if}
     {#if result.commander}<p class="note">Commander: {result.commander}</p>{/if}
     {#if result.unresolved?.length}
       <p class="note" style="color:var(--warn)">
@@ -183,7 +210,13 @@
         <p class="grounding">Name a commander, an archetype, a budget — or just
           a feeling. The engine knows what the format is actually playing.</p>
         <div class="starters">
-          {#each STARTERS as s}
+          {#each openers as o (o.text)}
+            <button class="btn opener" onclick={() => send(`${o.text}`)} disabled={busy}>
+              <span>{o.text}</span>
+              <span class="oshare">{(o.share * 100).toFixed(0)}% of the field</span>
+            </button>
+          {/each}
+          {#each openers.length ? [] : FALLBACK as s}
             <button class="btn" onclick={() => send(s)} disabled={busy}>{s}</button>
           {/each}
         </div>
@@ -212,29 +245,91 @@
          the builder and the verifier both read -- so the thing about to eat a
          minute of API time is legible before it starts. -->
     {#if spec && !running}
+      <!-- EDITABLE, and that is the point. The model set `prefer_owned` here
+           without being asked and picked no budget; changing either used to
+           mean typing a sentence and waiting another 10-20s for a model turn.
+           A brief is six known values, so direct manipulation beats a
+           conversation for adjusting it — this is the one virtue the deleted
+           form had, kept as the RESULT of the conversation rather than as a
+           parallel way in. -->
       <div class="briefcard">
         <p class="brieflead"><span class="exlabel">the brief</span>
-          <b>{spec.name}</b></p>
-        <p class="briefline">
-          <span>{spec.format}</span>
-          {#if spec.commander}<span class="dot">·</span><span>{spec.commander}</span>{/if}
-          {#if money(spec.budget)}<span class="dot">·</span><span>{money(spec.budget)}</span>{/if}
-          {#if spec.bracket}<span class="dot">·</span><span>bracket {spec.bracket}</span>{/if}
-          {#if spec.prefer_owned}<span class="dot">·</span><span>prefers cards you own</span>{/if}
+          {#if editing}
+            <input class="briefname" bind:value={spec.name} aria-label="Deck name"
+                   maxlength="120" />
+          {:else}
+            <b>{spec.name}</b>
+          {/if}
+          <span class="sp" style="flex:1"></span>
+          <button class="listtoggle" style="font-style:normal"
+                  onclick={() => (editing = !editing)}
+            >{editing ? 'done' : 'adjust'}</button>
         </p>
-        {#if spec.theme}<p class="note brieftheme">{spec.theme}</p>{/if}
+
+        {#if editing}
+          <div class="briefedit">
+            <label>Format
+              <select bind:value={spec.format}>
+                {#each fmts as f (f.key)}<option value={f.key}>{f.name}</option>{/each}
+              </select>
+            </label>
+            {#if specFmt?.has_commander}
+              <label class="grow">Commander
+                <input bind:value={spec.commander}
+                       placeholder="a legendary creature" />
+              </label>
+            {/if}
+            <label>Budget
+              <input type="number" min="0" step="10" bind:value={spec.budget}
+                     placeholder="$ whole deck" />
+            </label>
+            <label>Bracket
+              <select bind:value={spec.bracket}>
+                <option value={null}>any</option>
+                <option value={1}>1 — just for fun</option>
+                <option value={2}>2 — precon strength</option>
+                <option value={3}>3 — upgraded</option>
+                <option value={4}>4 — optimised</option>
+                <option value={5}>5 — cEDH</option>
+              </select>
+            </label>
+            <label class="check">
+              <input type="checkbox" bind:checked={spec.prefer_owned} />
+              Prefer cards I own
+            </label>
+            <label class="grow theme">Theme
+              <textarea bind:value={spec.theme} rows="3"
+                        placeholder="what the deck should do"></textarea>
+            </label>
+          </div>
+          {#if specFmt && !specFmt.measured}
+            <p class="note popnote unmeasured">Nothing measures {specFmt.name} yet —
+              the deck will be built and checked, but not compared.</p>
+          {/if}
+        {:else}
+          <p class="briefline">
+            <span>{spec.format}</span>
+            {#if spec.commander}<span class="dot">·</span><span>{spec.commander}</span>{/if}
+            {#if money(spec.budget)}<span class="dot">·</span><span>{money(spec.budget)}</span>{/if}
+            {#if spec.bracket}<span class="dot">·</span><span>bracket {spec.bracket}</span>{/if}
+            {#if spec.prefer_owned}<span class="dot">·</span><span>prefers cards you own</span>{/if}
+          </p>
+          {#if spec.theme}<p class="note brieftheme">{spec.theme}</p>{/if}
+        {/if}
+
         <div class="actions">
-          <button class="btn primary" onclick={() => (running = spec)} disabled={busy}
+          <button class="btn primary" onclick={() => (running = { ...spec })} disabled={busy}
             >Build it</button>
           <span class="note">A minute or two, and a few tens of cents of API
-            use. Say anything below to change it first.</span>
+            use. Adjust it here, or say anything below to change it.</span>
         </div>
       </div>
     {/if}
 
     {#if running}
       <BuildDeck spec={running}
-                 onresult={(r) => { result = r; window.scrollTo({ top: 0 }) }} />
+                 onresult={(r) => { result = r; window.scrollTo({ top: 0 }) }}
+                 oncancel={() => (running = null)} />
     {:else}
       <form class="composer" onsubmit={e => { e.preventDefault(); send() }}>
         <textarea bind:value={draft} onkeydown={key} disabled={busy} rows="2"
@@ -250,9 +345,13 @@
 
 {#if importing}
   <ImportModal {scan} onresult={landed}
-               onScan={() => { importing = false; scanning = true }}
+               onScan={(name, fmt, cmdr) => { importing = false
+                                              scanning = { name, fmt, cmdr } }}
                onClose={() => (importing = false)} />
 {/if}
 {#if scanning}
-  <Scanner commander={true} onDone={land} onClose={() => (scanning = false)} />
+  <!-- `commander` only controls whether a scanned card can be MARKED as the
+       commander, so it follows the format the dialog chose. -->
+  <Scanner commander={scanning.cmdr} onDone={land}
+           onClose={() => (scanning = null)} />
 {/if}

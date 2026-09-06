@@ -532,7 +532,10 @@ def _import_deck(user, name: str, fmt: str, text: str):
     A.persist(conn, result["deck_id"], A.audit(conn, result["deck_id"]))
     dname = conn.execute("SELECT name FROM deck WHERE id=?",
                          (result["deck_id"],)).fetchone()[0]
-    return _j(result | {"name": dname})
+    # What the audit that just ran actually found. Without it the one moment
+    # a deck is created is the one moment this app says nothing about it.
+    return _j(result | {"name": dname,
+                        "findings": F.counts(conn, result["deck_id"])})
 
 
 # ------------------------------------------------------------------ scanner
@@ -735,6 +738,34 @@ async def api_build(request: Request, user: str | None = Query(None)):
             conn.close()
     return StreamingResponse(sse(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/build/openers")
+def api_build_openers(user: str | None = Query(None)):
+    """Real openers for the builder's empty state, from the real field.
+
+    The empty state claimed "the engine knows what the format is actually
+    playing" and then offered three hardcoded sentences, which is the one
+    thing this page has over a generic chat box being asserted instead of
+    shown. These are the archetypes people are actually registering, with
+    their share, so the first thing a builder sees is a measurement.
+
+    Only formats with an ingested field appear; Commander has no archetypes
+    and is offered as itself.
+    """
+    conn = _conn(user)
+    out = []
+    for key, f in FM.FORMATS.items():
+        if f.has_commander:
+            continue
+        for w in S.field_weights(conn, key, 3):
+            out.append({"text": f"{w['archetype']} in {FM.get(key).name}",
+                        "format": key, "archetype": w["archetype"],
+                        "share": w["share"], "decks": w["decks"]})
+    # Most-played first across every format, then capped: this is a doorway,
+    # not the Sideboard page's field table.
+    out.sort(key=lambda o: o["share"], reverse=True)
+    return _j({"openers": out[:4]})
 
 
 @app.get("/api/sideboard")
