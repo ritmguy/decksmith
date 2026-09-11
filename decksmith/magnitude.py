@@ -1,0 +1,339 @@
+"""How much a card actually does, where that can be measured.
+
+`card_predicate` classifies -- ramp, card_advantage, lifegain, token_maker --
+and stops there. Its `value` column is a prose note, so a deck report can say
+"13 ramp cards, median 13 for the population" and never "19 mana from 9 of
+them, 4 unknown". This module fills that gap from `data/db/magic.db` and is
+careful about one thing above all: **an unmeasured card is unknown, not zero.**
+
+WHY ONLY FOUR ACTIONS. Measured against the v18 annotation on the 34,325-card
+clean join, the share of each role's cards carrying a summable quantity:
+
+    token_maker    CREATE_TOKEN            69.4%
+    recursion      RETURN_TO_*             50.1%
+    lifegain       GAIN_LIFE               48.4%
+    card_advantage DRAW                    43.9%
+    ramp           ADD_MANA                34.1%
+    counterspell   COUNTER_SPELL           84.0%  <- excluded
+    tutor          SEARCH                   2.3%  <- excluded
+
+`counterspell` is excluded despite the yield: `units` is 1.0 on every row
+(Counterspell, Cancel and Force of Will all 1.0), so it repeats what the
+predicate already said. `tutor` is excluded because its `units` is a
+search-breadth guess, not a quantity -- Vampiric Tutor reads 5.0 "cards" and
+draws none. `recursion` is left out of the first pass only because three
+actions map to it and the union needs its own decision.
+
+WHY THE SHORTFALL IS NOT A BUG. decksmith's roles are FUNCTIONAL; magic.db's
+actions are MECHANICAL. Of 1,366 ramp cards with no ADD_MANA row, the parse
+files them under SEARCH (fetchlands), COST_REDUCTION, CREATE_TOKEN (Treasure)
+and PLAY_EXTRA_LAND. Deciding a cost reducer is worth N mana is a judgment,
+and this module refuses to make it -- those cards come back unknown.
+
+WHAT IS DELIBERATELY NOT IMPORTED. magic.db also carries `per_mana`,
+`per_horizon`, `per_gated`, `uses` and `toll` -- a value model. It is left
+behind entirely. It scores a card's own drawback as upside (1,107 rows across
+846 cards mark `trigger_side='both'` with `affects_side='you'`, so Howling Mine
+rates 2.5 against Phyrexian Arena's 1.67 by counting opponents' draws as
+yours), it ranks Tome Scour above every real draw spell because `unit='cards'
+merges mill with draw, and it hardcodes a 5-6 turn game on ~32,000 rows.
+decksmith's own numbers come from a population and are already empirical;
+an a-priori rate would only dilute their provenance.
+"""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from .metagame import _NOT_PLAYABLE
+
+# art_series duplicates 2,243 real card names and planar collides on 2 ("Artist
+# Alley", "No Way Out"). Neither can be played, and leaving them in would make
+# those names ambiguous and drop the real card with them.
+_SKIP_LAYOUTS = _NOT_PLAYABLE + ("art_series", "planar")
+
+# The four in the table above that both clear a useful yield and say something
+# the predicate does not.
+ACTIONS = ("ADD_MANA", "DRAW", "GAIN_LIFE", "CREATE_TOKEN")
+
+# Marks a card magic.db's ability parse covered at all. Mirrors
+# `card_predicate._annotated`, and for the same reason: without it, "no row"
+# cannot be told apart from "parsed, and has no such ability".
+INDEXED = "_indexed"
+
+# A quantity is summable only when nothing about it was assumed. `amount_kind`
+# looks like this gate and is NOT one -- it is 94% `fixed` on ADD_MANA and
+# 0.03% on CREATE_TOKEN (1 row in 3,292), so it cannot separate Krenko, Mob
+# Boss ("create X tokens", assumed "3 goblins") from Hordeling Outburst
+# ("create three tokens"). Both read units=3.0, amount_kind='none'. The
+# `assumed` / `scales_with` / `has_x` triple does separate them, and it holds
+# back Selvala's ADD_MANA (declared "1 this turn" against a real 4-6) while
+# keeping her DRAW.
+_GATE = ("units IS NOT NULL AND COALESCE(assumed,'')='' "
+         "AND COALESCE(scales_with,'')='' AND COALESCE(has_x,0)=0")
+
+
+def name_index(conn: sqlite3.Connection) -> dict[str, str]:
+    """Card name -> oracle_id, for names that resolve to exactly ONE playable
+    card. Resolution happens once, HERE, and `card_magnitude` stores oracle_id
+    -- joining on name at read time is the mistake that once pointed 2,881
+    maindeck slots at token oracle_ids. 17 names stay ambiguous after the
+    layout filter (`Everythingamajig` has six Unstable variants); they are
+    dropped rather than guessed."""
+    q = ",".join("?" * len(_SKIP_LAYOUTS))
+    seen: dict[str, str | None] = {}
+    for name, oid in conn.execute(
+            f"SELECT name, oracle_id FROM card WHERE layout NOT IN ({q})", _SKIP_LAYOUTS):
+        seen[name] = None if name in seen else oid
+    return {n: o for n, o in seen.items() if o is not None}
+
+
+def import_from(conn: sqlite3.Connection, path: str | Path) -> dict[str, int]:
+    """Read `magic.db` into `card_magnitude`. Idempotent: replaces wholesale.
+
+    magic.db is an INPUT, like the MTGJSON precon file -- it cannot be
+    regenerated (no upstream, the pipeline is a co-worker's), so the corpus
+    holds a derived copy and the artifact stays on disk to rebuild it from.
+    """
+    path = Path(path)
+    if not path.exists():
+        return {"cards": 0, "rows": 0, "missing": 1}
+    idx = name_index(conn)
+    # ATTACH and DETACH both refuse to run inside a transaction, and a caller
+    # that has written anything since its last commit is in one. Bracketing the
+    # attach with commits is what lets this be called mid-session rather than
+    # only from a fresh connection.
+    conn.commit()
+    conn.execute("ATTACH DATABASE ? AS mag", (f"file:{path}?mode=ro",))
+    try:
+        marks = ",".join("?" * len(ACTIONS))
+        # Aggregated in SQL and read EAGERLY -- a StreamingResponse generator
+        # runs on another thread and sqlite connections do not cross threads.
+        agg = conn.execute(f"""
+            SELECT card_name, action,
+                   SUM(CASE WHEN {_GATE} THEN units END)      AS units,
+                   SUM(CASE WHEN {_GATE} THEN 1 ELSE 0 END)   AS abilities,
+                   SUM(CASE WHEN {_GATE} THEN 0 ELSE 1 END)   AS held,
+                   MIN(CASE WHEN {_GATE} THEN unit END)       AS unit
+              FROM mag.ability_index
+             WHERE action IN ({marks})
+             GROUP BY card_name, action""", ACTIONS).fetchall()
+        covered = [r[0] for r in conn.execute(
+            "SELECT DISTINCT card_name FROM mag.ability_index").fetchall()]
+    finally:
+        conn.commit()
+        conn.execute("DETACH DATABASE mag")
+
+    src = f"magic.db:{path.name}"
+    rows = []
+    for name, action, units, abilities, held, unit in agg:
+        oid = idx.get(name)
+        if oid is None:
+            continue
+        # `units` is NULL when every row for this action was held back: the
+        # ability exists and its size is not knowable. That is not zero.
+        rows.append((oid, action, units, unit, abilities or 0, held or 0, src))
+    seen = {r[0] for r in rows}
+    for name in covered:
+        oid = idx.get(name)
+        if oid is not None:
+            rows.append((oid, INDEXED, None, None, 0, 0, src))
+            seen.add(oid)
+
+    conn.execute("DELETE FROM card_magnitude")
+    conn.executemany(
+        "INSERT OR REPLACE INTO card_magnitude"
+        " (oracle_id, action, units, unit, abilities, held, source)"
+        " VALUES (?,?,?,?,?,?,?)", rows)
+    conn.commit()
+    return {"cards": len(seen), "rows": len(rows), "missing": 0}
+
+
+# A whole-deck `deck_totals()` lived here and was DELETED 2026-09-11 rather
+# than wired into anything. It summed `units` per action across a deck, and the
+# number could not be made honest:
+#
+#   * **It omitted every basic land while reporting `unknown: 0`.** Deck 196
+#     runs 10 Swamps and 12 Forests; a basic's mana ability is intrinsic, not
+#     printed, so magic.db has no text to parse and the cards carry no row at
+#     all. `ADD_MANA` came back "27 mana, 0 unknown" for a deck whose basics
+#     alone make 22. A floor is publishable when it is labelled as one; a
+#     completeness claim that is false is not.
+#   * **There is no honest denominator for a whole-deck action total.** `unknown`
+#     only counted cards whose row existed with NULL units, because "every card
+#     in the deck" is not a sensible denominator for ADD_MANA -- Lightning Bolt
+#     is not an unmeasured mana source. `role_magnitude` works precisely
+#     because the ROLE supplies the denominator.
+#   * **The mana question is already answered correctly elsewhere.** The strip's
+#     `sources` is lands + ramp (deck 196: 48 against a precon 45), measured
+#     against a population, with no parse in the path.
+#
+# If a whole-deck total is ever wanted, it needs a role or a type to scope it.
+
+
+def unindexed(conn: sqlite3.Connection, deck_id: int, src: str = "",
+              zones: tuple[str, ...] = ("main",)) -> int:
+    """Cards in the deck magic.db's ability parse never covered. Its build is
+    truncated -- 4,237 text-bearing cards, Panharmonicon and Deflecting Swat
+    among them.
+
+    KEPT, unwired, 2026-09-11. `role_magnitude` already folds "never parsed"
+    into its per-role `unknown`, so nothing calls this today. It stays because
+    it answers a different and honest question -- how much of a deck this
+    source has never seen at all -- in eight lines that cannot mislead: it
+    counts absence, so there is no total for it to overstate."""
+    marks = ",".join("?" * len(zones))
+    return conn.execute(f"""
+        SELECT COUNT(*) FROM {src}deck_card dc
+         WHERE dc.deck_id=? AND dc.zone IN ({marks})
+           AND NOT EXISTS(SELECT 1 FROM card_magnitude m
+                          WHERE m.oracle_id=dc.oracle_id AND m.action=?)""",
+        (deck_id, *zones, INDEXED)).fetchone()[0]
+
+
+# decksmith predicate -> magic.db tag(s) meaning roughly the same thing. Every
+# pair is HAND-VALIDATED and there is no mechanical way to derive them: tested
+# mechanically on `mass_land_denial`, a DESTROY-plus-land match produced 131
+# false "misses" by sweeping up every Stone Rain in the game, while decksmith's
+# 36 correctly include Back to Basics and Choke -- which are RESTRICTION, not
+# DESTROY. `predicates.py` already says why: "spot land destruction must NOT
+# match". Pairs whose two sides mean different things are left out entirely.
+OVERLAP: dict[str, tuple[str, ...]] = {
+    "counterspell":   ("counterspell",),
+    "token_maker":    ("tokens",),
+    "lifegain":       ("lifegain",),
+    "theft":          ("theft",),
+    "sac_outlet":     ("sac outlet",),
+    "graveyard_hate": ("graveyard hate",),
+    "recursion":      ("recursion",),
+    "ramp":           ("ramp",),
+    "anthem":         ("anthem",),
+    "card_advantage": ("draw",),
+    "removal_spot":   ("removal", "creature removal"),
+    "protection":     ("protection",),
+    "evasion_grant":  ("evasion",),
+    "stax":           ("stax",),
+    "tutor":          ("tutor", "creature tutor"),
+}
+
+
+def disagreements(conn: sqlite3.Connection, path: str | Path
+                  ) -> list[tuple[str, str, int, int, int]]:
+    """[(predicate, tag, both, ds_only, magicdb_only)] over the clean join.
+
+    Scoped to cards BOTH pipelines actually saw -- comparing against cards the
+    LLM pass never covered would count decksmith's silence as a disagreement,
+    which is the mistake `annotation_agreement.annotated()` exists to avoid.
+    """
+    from .annotate import active_version
+    ver = active_version(conn)
+    idx = name_index(conn)
+    conn.commit()
+    conn.execute("ATTACH DATABASE ? AS mag", (f"file:{Path(path)}?mode=ro",))
+    try:
+        scope = {oid for (oid,) in conn.execute(
+            "SELECT DISTINCT oracle_id FROM card_predicate WHERE version=?", (ver,))}
+        scope &= {idx[n] for (n,) in conn.execute(
+            "SELECT DISTINCT oracle_name FROM mag.card_tag") if n in idx}
+        out = []
+        for pred, tags in OVERLAP.items():
+            marks = ",".join("?" * len(tags))
+            # `extra_turn` and the other rule:v1 predicates carry no version of
+            # their own, so this reads whatever version each predicate has --
+            # the same thing audit.py does.
+            ds = {oid for (oid,) in conn.execute(
+                "SELECT DISTINCT oracle_id FROM card_predicate WHERE predicate=?",
+                (pred,))} & scope
+            mb = {idx[n] for (n,) in conn.execute(
+                f"SELECT DISTINCT oracle_name FROM mag.card_tag WHERE tag IN ({marks})",
+                tags) if n in idx} & scope
+            out.append((pred, tags[0], len(ds & mb), len(ds - mb), len(mb - ds)))
+    finally:
+        conn.commit()
+        conn.execute("DETACH DATABASE mag")
+    return sorted(out, key=lambda r: -(r[2] / max(r[2] + r[3] + r[4], 1)))
+
+
+# A decksmith ROLE to the magic.db ACTION that quantifies it. Only these four
+# have both a direct mechanical counterpart and a `units` that says something
+# the predicate does not -- `counterspell` reads 1.0 on every row and `tutor`'s
+# is a search-breadth guess, so neither is here. See the yield table above.
+ROLE_ACTION = {
+    "ramp":           "ADD_MANA",
+    "card_advantage": "DRAW",
+    "lifegain":       "GAIN_LIFE",
+    "token_maker":    "CREATE_TOKEN",
+}
+
+
+def role_magnitude(conn: sqlite3.Connection, deck_id: int, roles: tuple[str, ...],
+                   src: str = "", copies: bool = False, zone: str = "",
+                   version: int | None = None) -> dict[str, dict]:
+    """{role: {units, unit, cards, unknown}} for the deck, scoped to the role.
+
+    SCOPED, and that is the whole correctness of it. Summing every `ADD_MANA`
+    row in a deck answers a different question: 15 of deck 196's 21 such cards
+    are LANDS (Command Tower and friends carry a printed mana ability, basics
+    do not). "Your 13 ramp cards produce 19 mana" has to count the ramp cards.
+
+    **The signature mirrors `role_counts` deliberately** -- same `copies`,
+    `zone` and land exclusion -- because this number is printed NEXT TO that
+    one. Commander counts distinct cards across every zone (the commander is in
+    its own), constructed sums copies of the maindeck. Drift between the two
+    and `6 measured, 7 unknown` stops adding up to the 13 beside it, which is
+    the one thing a reader will check.
+
+    `unknown` is the count of the role's cards this cannot price, for any of
+    three reasons that all mean the same thing to a reader: the gate held the
+    quantity back, the card fills the role by a mechanism this action does not
+    describe (a fetchland ramps without ever adding mana), or magic.db never
+    parsed it. A caller that prints `units` without `unknown` is printing a
+    floor as a total.
+    """
+    from .annotate import active_version
+    from .cards import nonland_sql
+    ver = active_version(conn) if version is None else version
+    z = " AND dc.zone=?" if zone else ""
+    za = (zone,) if zone else ()
+    mult = "dc.quantity" if copies else "1"
+    agg = "SUM(dc.quantity)" if copies else "COUNT(DISTINCT dc.oracle_id)"
+    out: dict[str, dict] = {}
+    for role in roles:
+        action = ROLE_ACTION.get(role)
+        if action is None:
+            continue
+        try:
+            row = conn.execute(f"""
+            SELECT COALESCE(SUM(CASE WHEN m.units IS NOT NULL
+                                     THEN m.units * {mult} END), 0),
+                   {agg.replace("dc.quantity", "CASE WHEN m.units IS NOT NULL THEN dc.quantity END")
+                       .replace("DISTINCT dc.oracle_id",
+                                "DISTINCT CASE WHEN m.units IS NOT NULL THEN dc.oracle_id END")},
+                   CASE WHEN COUNT(DISTINCT m.unit)=1 THEN MIN(m.unit) END,
+                   {agg}
+              FROM {src}deck_card dc
+              JOIN card c ON c.oracle_id = dc.oracle_id
+              JOIN card_predicate p ON p.oracle_id = dc.oracle_id
+                   AND p.predicate = ? AND p.version = ?
+              LEFT JOIN card_magnitude m ON m.oracle_id = dc.oracle_id
+                   AND m.action = ?
+             WHERE dc.deck_id = ?{z} AND {nonland_sql("c")}""",
+                (role, ver, action, deck_id, *za)).fetchone()
+        except sqlite3.OperationalError as e:
+            # Graceful absence, the same posture as `advisor.available()`: a
+            # corpus built before migration 009, or one whose owner never
+            # received magic.db, has no `card_magnitude`. That is a missing
+            # OPTIONAL source, not a broken deck -- the role budget must still
+            # render, just without the second clause. Caught rather than probed
+            # because `sqlite_master` is per-SCHEMA: the table lives in the
+            # ATTACHed corpus, so a check against `main` (the user's file) says
+            # "missing" on every healthy deployment.
+            if "no such table: card_magnitude" not in str(e):
+                raise
+            return {}
+        units, measured, unit, total = row[0], row[1] or 0, row[2], row[3] or 0
+        if not total:
+            continue
+        out[role] = {"units": units, "unit": unit, "cards": measured,
+                     "unknown": total - measured, "action": action}
+    return out

@@ -31,3 +31,22 @@ def test_shroud_grant_vs_strip():
     assert not coherence.grants_shroud(
         "creatures your opponents control lose hexproof and shroud and can't have hexproof or shroud.")
     assert not coherence.grants_shroud("permanents your opponents control lose shroud until end of turn.")
+
+
+def test_extra_turn_counts_more_than_one():
+    """Time Stretch and Teferi, Master of Time give TWO turns and were missed
+    by `takes? an extra turn`. `extra_turns` is forbidden at bracket 1, so the
+    hardest card in the category was the one audit() could not see."""
+    for text in ("target player takes two extra turns after this one.",
+                 "-10: take two extra turns after this one.",
+                 "take an extra turn after this one."):
+        assert ("extra_turn", "produces") in predicates.extract(text), text
+
+
+def test_extra_turn_does_not_match_denial_or_restriction():
+    """3 corpus cards say "extra turns"; only 2 grant any. Anchoring on `take`
+    is what keeps the other one out."""
+    assert ("extra_turn", "produces") not in predicates.extract(
+        "medomai the ageless can't attack during extra turns.")
+    assert ("extra_turn", "produces") not in predicates.extract(
+        "if a player would begin an extra turn, that player skips that turn instead.")

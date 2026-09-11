@@ -72,8 +72,17 @@ def classify_search(phrase: str) -> str | None:
 # Each rule: predicate -> (role, [patterns], [exclusion patterns])
 RULES: dict[str, tuple[str, list[str], list[str]]] = {
     # --- extra turns ------------------------------------------------------
+    # The count matters: `an` alone missed the two cards that give MORE than
+    # one turn -- Time Stretch ("takes two extra turns") and Teferi, Master of
+    # Time ("-10: Take two extra turns"). `extra_turns` is a bracket rule,
+    # forbidden at 1 and discouraged at 2-3, and audit.py reads THIS pass with
+    # no version filter, so the worst offender in the category was the one
+    # bracket detection could not see. Anchoring on `take` is what keeps
+    # Medomai the Ageless ("can't attack during extra turns") and the denial
+    # effects ("would begin an extra turn") out: 3 corpus cards say "extra
+    # turns" and only 2 of them grant any.
     "extra_turn": ("produces", [
-        r"takes? an extra turn",
+        r"takes? (an|two|three|four|five|\d+) extra turns?",
     ], []),
 
     # --- mass land denial -------------------------------------------------

@@ -65,6 +65,38 @@ behind one interface and recording the upstream commit SHA with each pull, so a
 stall is detectable rather than silent.
 
 
+## D. Parsed card abilities — `magic.db`, and it has NO upstream
+
+| Source | Status | Notes |
+|---|---|---|
+| `data/db/magic.db` | **local file only** | 544MB SQLite from a co-worker, received 2026-09-11. 34,566 playable cards parsed into structured abilities. **Cannot be re-downloaded, re-probed or regenerated** — the pipeline that produced it is not ours. |
+
+**This is the most important row in this file, because it is the one that will
+be forgotten.** Every other source here can be re-fetched from a URL. This one
+cannot. If `data/db/magic.db` is lost, `card_magnitude` cannot be rebuilt and
+the only remedy is asking the co-worker again.
+
+- Treated as an ingest **input**, not a product: `decksmith ingest magnitude`
+  reads it into `corpus.sqlite.card_magnitude`, so the derived table is
+  rebuildable for as long as the file is present. `db.py`'s rule that the
+  corpus holds "everything `decksmith ingest` can rebuild" survives on that
+  condition and no other.
+- **Not** in the docker image and **not** in the deploy path. The web container
+  reads `card_magnitude` from the corpus; it never opens `magic.db`.
+- What is imported: quantities only, and only where nothing was assumed —
+  `ADD_MANA`, `DRAW`, `GAIN_LIFE`, `CREATE_TOKEN`. See `decksmith/magnitude.py`.
+- What is **not** imported: its value model (`per_mana`, `per_horizon`,
+  `per_gated`, `uses`, `toll`). It scores a card's own drawback as upside on
+  846 cards and hardcodes a 5–6 turn game. `tests/test_magnitude.py` asserts
+  those column names never appear in the read path.
+- Its own error rate is measurable: `forge_compare` holds 24,957 agreement rows
+  against Forge's card scripts over 15,407 cards — 93.8% on triggers, 99.8% on
+  `ADD_MANA`, 77% on `GAIN_CONTROL`.
+- Known hole: the ability build is truncated (runs b031/b032/b033 indexed
+  156/13/6 of ~1000 each). 4,237 text-bearing cards have no parsed abilities,
+  Deflecting Swat and Panharmonicon among them. The `_indexed` marker exists so
+  these read as unknown rather than zero.
+
 ## Legal
 Card data/text usable under WotC Fan Content Policy; card **images** are restricted.
 Review before anything public or commercial.

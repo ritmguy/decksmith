@@ -31,6 +31,9 @@
   const top = $derived(Math.max(
     1, ...p.rows.map((b: any) => b.high ?? b.low ?? 1)) * HEAD)
 
+  // Whole cards where the number is whole -- "9 mana", not "9.0 mana".
+  const fmt = (n: number) => Number.isInteger(n) ? String(n) : n.toFixed(1)
+
   function geom(b: any) {
     const lo = b.low ?? 0
     const hi = b.high ?? (lo ? lo * 1.6 : 1)
@@ -65,6 +68,17 @@
         {/if}
       </span>
       <span class="val">{bare ? `${b.low}–${b.high}` : b.value}</span>
+      <!-- The engine measured how much, not just how many -- but only for the
+           roles with a mechanical counterpart, and only for the cards whose
+           quantity was not assumed. `unknown` is printed BESIDE the total on
+           purpose: without it the number is a floor wearing a total's clothes.
+           `bare` is the yardstick with no deck laid against it, so it has
+           nothing to measure. -->
+      {#if !bare && b.magnitude}
+        <span class="mag">
+          {fmt(b.magnitude.units)} {b.magnitude.unit ?? 'total'} from {b.magnitude.cards}{#if b.magnitude.unknown}<span class="unk">&nbsp;· {b.magnitude.unknown} unknown</span>{/if}
+        </span>
+      {/if}
     </div>
   {/each}
 </div>

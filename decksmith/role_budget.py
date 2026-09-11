@@ -17,9 +17,15 @@ not absence of the role.
 from __future__ import annotations
 
 from . import formats
+from . import magnitude
 from .annotate import active_version
 
 import sqlite3
+
+from .cards import land_sql, nonland_sql
+
+LAND = land_sql("c")
+NONLAND = nonland_sql("c")
 
 
 
@@ -86,7 +92,7 @@ def empirical_baselines(conn: sqlite3.Connection,
                    WHERE p.oracle_id=dc.oracle_id AND p.version=?)
                  THEN dc.oracle_id END)
         FROM corpus.deck_card dc JOIN card c USING(oracle_id)
-        WHERE dc.deck_id IN ({marks}) AND c.type_line NOT LIKE '%Land%'
+        WHERE dc.deck_id IN ({marks}) AND {NONLAND}
         GROUP BY dc.deck_id""", (ver, *ids))}
     usable = [i for i in ids
               if cov.get(i, (0, 0))[0] and cov[i][1] / cov[i][0] >= COVERAGE_GATE]
@@ -199,7 +205,7 @@ def field_baselines(conn: sqlite3.Connection, fmt: str,
                         THEN m.count ELSE 0 END)
         FROM meta_deck_card m LEFT JOIN card c ON c.oracle_id = m.oracle_id
         WHERE m.deck_id IN ({marks}) AND m.zone = 'main'
-          AND (c.type_line IS NULL OR c.type_line NOT LIKE '%Land%')
+          AND {NONLAND}
         GROUP BY m.deck_id""", (ver, *ids))}
     usable = [i for i in ids
               if cov.get(i, (0, 0))[0] and cov[i][1] / cov[i][0] >= COVERAGE_GATE]
@@ -214,7 +220,7 @@ def field_baselines(conn: sqlite3.Connection, fmt: str,
             JOIN card c ON c.oracle_id = m.oracle_id
             JOIN card_predicate p ON p.oracle_id = m.oracle_id
             WHERE m.deck_id IN ({umarks}) AND m.zone = 'main'
-              AND c.type_line NOT LIKE '%Land%'
+              AND {NONLAND}
               AND p.version = ? AND p.predicate != '_annotated'
             GROUP BY m.deck_id, p.predicate""", (*usable, ver)):
         tally[did][role] = n
@@ -254,12 +260,15 @@ def evaluate_field(conn: sqlite3.Connection, deck_id: int, fmt: str,
         return None
     counts = role_counts(conn, deck_id, copies=True, zone="main")
     seen, total = coverage(conn, deck_id, zone="main", copies=True)
+    mag = magnitude.role_magnitude(conn, deck_id, tuple(targets),
+                                   copies=True, zone="main")
     rows = []
     for role, (lo, hi, src) in targets.items():
         n = counts.get(role, 0)
         status = "ok" if lo <= n <= hi else ("low" if n < lo else "high")
         rows.append({"role": role, "count": n, "low": lo, "high": hi,
-                     "status": status, "source": src})
+                     "status": status, "source": src,
+                     "magnitude": mag.get(role)})
     return {"coverage": seen, "nonland": total, "usable": seen > 0,
             "rows": rows, "counts": counts, "archetype": archetype,
             "n": field_baselines(conn, fmt, archetype)["n"]}
@@ -285,11 +294,11 @@ def coverage(conn: sqlite3.Connection, deck_id: int, src: str = "",
     seen_expr = ("SUM(dc.quantity)" if copies else "COUNT(DISTINCT dc.oracle_id)")
     total = conn.execute(f"""SELECT COALESCE({tot_expr}, 0) FROM {src}deck_card dc
         JOIN card c USING(oracle_id)
-        WHERE dc.deck_id=?{z} AND c.type_line NOT LIKE '%Land%'""",
+        WHERE dc.deck_id=?{z} AND {NONLAND}""",
         (deck_id, *za)).fetchone()[0]
     seen = conn.execute(f"""SELECT COALESCE({seen_expr}, 0) FROM {src}deck_card dc
         JOIN card c USING(oracle_id)
-        WHERE dc.deck_id=?{z} AND c.type_line NOT LIKE '%Land%'
+        WHERE dc.deck_id=?{z} AND {NONLAND}
           AND EXISTS(SELECT 1 FROM card_predicate p
                      WHERE p.oracle_id=dc.oracle_id AND p.version=?)""",
         (deck_id, *za, active_version(conn))).fetchone()[0]
@@ -327,7 +336,7 @@ def role_counts(conn: sqlite3.Connection, deck_id: int, src: str = "",
     return dict(conn.execute(f"""SELECT p.predicate, {agg}
         FROM {src}deck_card dc JOIN card c ON c.oracle_id=dc.oracle_id
         JOIN card_predicate p ON p.oracle_id=dc.oracle_id
-        WHERE dc.deck_id=?{z} AND c.type_line NOT LIKE '%Land%'
+        WHERE dc.deck_id=?{z} AND {NONLAND}
           AND p.version=? AND p.predicate!='_annotated'
         GROUP BY p.predicate""",
         (deck_id, *za, active_version(conn))).fetchall())
@@ -433,11 +442,19 @@ def evaluate(conn: sqlite3.Connection, deck_id: int) -> dict:
         WHERE dc.deck_id=? AND EXISTS(SELECT 1 FROM card_predicate p
             WHERE p.oracle_id=dc.oracle_id AND p.version=?)""",
         (deck_id, active_version(conn))).fetchone()[0]
+    targets = effective_targets(conn)
+    # How MUCH, beside how many. Only `ramp` and `card_advantage` of the seven
+    # targets have a mechanical counterpart worth printing; the rest come back
+    # absent and the row renders exactly as it did. Same `copies`/`zone` as
+    # `role_counts` above, so `6 measured, 7 unknown` adds up to the 13 it sits
+    # beside.
+    mag = magnitude.role_magnitude(conn, deck_id, tuple(targets))
     rows = []
-    for role, (lo, hi, src) in effective_targets(conn).items():
+    for role, (lo, hi, src) in targets.items():
         n = counts.get(role, 0)
         status = "ok" if lo <= n <= hi else ("low" if n < lo else "high")
         rows.append({"role": role, "count": n, "low": lo, "high": hi,
-                     "status": status, "source": src})
+                     "status": status, "source": src,
+                     "magnitude": mag.get(role)})
     return {"coverage": annotated_any, "nonland": total,
             "usable": annotated_any > 0, "rows": rows, "counts": counts}

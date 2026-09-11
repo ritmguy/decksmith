@@ -17,6 +17,8 @@ GROUP_ORDER = ("Commander", "Creatures", "Planeswalkers", "Instants",
 
 from .formats import SIZE_ZONES
 
+from .cards import casts_as_spell
+
 
 def bucket(c) -> str:
     if c["zone"] == "commander":
@@ -56,7 +58,10 @@ def curve(cards, zones: tuple[str, ...] = SIZE_ZONES) -> dict:
     for c in cards:
         if c["zone"] not in zones:
             continue
-        if "Land" in c["type_line"].split("//")[0]:
+        # `casts_as_spell`, not `not is_land`: a modal_dfc is a land slot AND
+        # a castable spell, and a curve is asking the second question. This
+        # was already the only site in the codebase doing it right by hand.
+        if not casts_as_spell(c["type_line"]):
             continue
         buckets[min(int(c["mana_value"] or 0), 7)] += c["quantity"]
     return {"buckets": buckets, "top": max(buckets) or 1}

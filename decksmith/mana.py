@@ -16,6 +16,11 @@ import sqlite3
 from functools import lru_cache
 from math import comb
 
+from .cards import land_sql, nonland_sql
+
+LAND = land_sql("c")
+NONLAND = nonland_sql("c")
+
 COLORS = ("W", "U", "B", "R", "G")
 TARGET = 0.90
 PIP_RE = re.compile(r"\{([^}]+)\}")
@@ -186,7 +191,7 @@ def castability(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
                FROM deck_card dc JOIN card c USING(oracle_id)
                WHERE dc.deck_id=? AND dc.zone IN ({marks})
                  AND c.mana_cost IS NOT NULL AND c.mana_cost != ''
-                 AND c.type_line NOT LIKE '%Land%'""", (deck_id, *SIZE_ZONES)):
+                 AND {NONLAND}""", (deck_id, *SIZE_ZONES)):
         turn = max(1, int(mv or 1))
         seen = cards_seen(turn)
         # Evaluate every face; the card is as castable as its EASIEST face.

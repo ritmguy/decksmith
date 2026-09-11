@@ -21,6 +21,11 @@ from __future__ import annotations
 import re
 import sqlite3
 
+from .cards import land_sql, nonland_sql
+
+LAND = land_sql("c")
+NONLAND = nonland_sql("c")
+
 
 class EditError(Exception):
     """A mutation that must not happen: unknown deck, unknown card, bad zone."""
@@ -177,7 +182,7 @@ def cards(conn: sqlite3.Connection, deck_id: int,
             FROM deck_card dc JOIN card c USING(oracle_id)
             WHERE {where}
             ORDER BY dc.zone <> 'commander',
-                     c.type_line LIKE '%Land%', c.mana_value, c.name""",
+                     {LAND}, c.mana_value, c.name""",
         params).fetchall()
     roles: dict[str, list[str]] = {}
     for oid, pred in conn.execute(

@@ -29,6 +29,11 @@ from . import db
 # deepest ingested field; it was written out twelve separate times.
 DEFAULT_FMT = "modern"
 
+# The co-worker's parsed-card artifact. An input, not a product: it has no
+# upstream and cannot be regenerated, so it lives beside the corpus rather
+# than being downloaded into it. See docs/SOURCES.md.
+MAGIC_DB = db.DB_DIR / "magic.db"
+
 
 def _ingest(args):
     from . import mtgjson, scryfall, spellbook
@@ -90,6 +95,37 @@ def _ingest(args):
         run("precons", _precons, "mtgjson_precon")
     if what in ("combos", "all"):
         run("combos", lambda: spellbook.ingest(conn).get("combos"), "spellbook")
+    if what in ("magnitude", "all"):
+        # magic.db is an INPUT that cannot be re-downloaded -- no upstream, the
+        # pipeline is a co-worker's. Running it here is what makes the derived
+        # `card_magnitude` rebuildable, which is the condition on corpus tables.
+        # Absent file: reports 0 and moves on, like any other optional source.
+        from . import magnitude
+        run("magnitude", lambda: magnitude.import_from(conn, MAGIC_DB).get("cards"),
+            "magic.db")
+    return 0
+
+
+def _magnitude(args):
+    """Where decksmith's annotations and magic.db's tags disagree.
+
+    A review queue, not a verdict -- `evaluate.py` already frames it that way.
+    Two independent annotators converge where a concept is crisp
+    (`counterspell` 85%) and diverge where it is subjective (`stax` 16%), and
+    the gradient itself is the finding.
+    """
+    from . import magnitude
+    conn = db.connect_corpus()
+    if args and args[0] == "import":
+        print(f"  {magnitude.import_from(conn, MAGIC_DB)}")
+        return 0
+    if not MAGIC_DB.exists():
+        print(f"no magic.db at {MAGIC_DB}"); return 1
+    for pred, tag, both, ds, mb in magnitude.disagreements(conn, MAGIC_DB):
+        union = both + ds + mb
+        print(f"  {pred:<16} vs {tag:<18} agree {both:>5}"
+              f"  ds-only {ds:>5}  magic.db-only {mb:>5}"
+              f"  {100.0*both/union if union else 0:>5.1f}%")
     return 0
 
 
@@ -529,7 +565,8 @@ def _user(args):
 COMMANDS = {"ingest": _ingest, "import": _import, "commander": _commander,
             "decks": _decks, "audit": _audit, "annotate": _annotate,
             "upgrade": _upgrade, "meta": _meta, "sideboard": _sideboard,
-            "user": _user, "serve": _serve, "annotations": _annotations}
+            "user": _user, "serve": _serve, "annotations": _annotations,
+            "magnitude": _magnitude}
 
 
 def main(argv=None) -> int:

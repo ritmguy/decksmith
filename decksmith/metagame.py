@@ -17,6 +17,11 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
+from .cards import land_sql, nonland_sql
+
+LAND = land_sql("c")
+NONLAND = nonland_sql("c")
+
 REPO = "brossignol/MTGODecklistCache"
 BACKUP_REPO = "Jiliac/MTGODecklistCache"
 LIVE_PATH = "Tournaments/mtgo.com_limited_data"
@@ -400,7 +405,7 @@ def playrate(conn: sqlite3.Connection, fmt: str, zone: str = "side",
     # Every deck runs lands, so without this the mainboard list is just a
     # basic-land census and tells you nothing about the metagame.
     land_filter = ("" if not exclude_lands else
-                   " AND (c.type_line IS NULL OR c.type_line NOT LIKE '%Land%')")
+                   f" AND {NONLAND}")
     rows = conn.execute(f"""
         SELECT m.card_name,
                COUNT(DISTINCT m.deck_id) decks,

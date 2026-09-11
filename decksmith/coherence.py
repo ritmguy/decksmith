@@ -16,6 +16,11 @@ from __future__ import annotations
 import re
 import sqlite3
 
+from .cards import land_sql, nonland_sql
+
+LAND = land_sql("c")
+NONLAND = nonland_sql("c")
+
 CARE_TYPES = ("enchantment", "artifact", "equipment", "creature", "land",
               "instant", "sorcery", "aura", "token", "counter")
 
@@ -52,8 +57,8 @@ def plan_alignment(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
     if not cmd:
         return []
     text = (cmd["oracle_text"] or "").lower()
-    nonland = conn.execute("""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
-        WHERE dc.deck_id=? AND c.type_line NOT LIKE '%Land%'""", (deck_id,)).fetchone()[0]
+    nonland = conn.execute(f"""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
+        WHERE dc.deck_id=? AND {NONLAND}""", (deck_id,)).fetchone()[0]
     out = []
     for t in CARE_TYPES:
         if t not in text or t not in CARE_FLOOR:

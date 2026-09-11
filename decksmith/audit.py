@@ -33,6 +33,11 @@ from .combos import CHEAP_MV, STRONG, TAG_NAME, deck_identity
 import uuid
 from datetime import datetime, timezone
 
+from .cards import land_sql, nonland_sql
+
+LAND = land_sql("c")
+NONLAND = nonland_sql("c")
+
 RAMP_SQL = """(c.oracle_text LIKE '%add {%' OR c.oracle_text LIKE '%Add {%'
     OR EXISTS(SELECT 1 FROM card_predicate p WHERE p.oracle_id=c.oracle_id
               AND p.predicate='tutor_land'))"""
@@ -66,14 +71,14 @@ def deck_stats(conn: sqlite3.Connection, deck_id: int, src: str = "",
             f"WHERE dc.deck_id=? AND dc.zone IN ({marks})")
     s = {
         "size":   one(f"SELECT SUM(dc.quantity) {base}"),
-        "lands":  one(f"SELECT SUM(dc.quantity) {base} AND c.type_line LIKE '%Land%'"),
-        "ramp":   one(f"SELECT SUM(dc.quantity) {base} AND c.type_line NOT LIKE '%Land%' AND {RAMP_SQL}"),
+        "lands":  one(f"SELECT SUM(dc.quantity) {base} AND {LAND}"),
+        "ramp":   one(f"SELECT SUM(dc.quantity) {base} AND {NONLAND} AND {RAMP_SQL}"),
         "gc":     one(f"SELECT SUM(dc.quantity) {base} AND c.is_game_changer=1"),
         # Lands excluded: basics carry nonzero edhrecSaltiness (Island 0.92),
         # so total-salt-with-lands mostly measures land count, not oppression.
         "salt":   one(f"SELECT SUM(c.salt*dc.quantity) {base} AND c.salt IS NOT NULL"
-                      f" AND c.type_line NOT LIKE '%Land%'"),
-        "avg_mv": conn.execute(f"SELECT AVG(c.mana_value) {base} AND c.type_line NOT LIKE '%Land%'",
+                      f" AND {NONLAND}"),
+        "avg_mv": conn.execute(f"SELECT AVG(c.mana_value) {base} AND {NONLAND}",
                                args).fetchone()[0] or 0,
     }
     for pred in ("tutor_broad", "tutor_typed", "extra_turn", "mass_land_denial"):
@@ -272,16 +277,16 @@ def _deck_source_baselines(conn: sqlite3.Connection, source: str,
                JOIN corpus.deck d ON d.id = dc.deck_id"""
     agg = conn.execute(f"""
         SELECT dc.deck_id,
-               COALESCE(SUM(CASE WHEN c.type_line LIKE '%Land%'
+               COALESCE(SUM(CASE WHEN {LAND}
                                  THEN dc.quantity END), 0),
-               COALESCE(SUM(CASE WHEN c.type_line NOT LIKE '%Land%' AND {RAMP_SQL}
+               COALESCE(SUM(CASE WHEN {NONLAND} AND {RAMP_SQL}
                                  THEN dc.quantity END), 0),
                COALESCE(SUM(CASE WHEN c.is_game_changer=1
                                  THEN dc.quantity END), 0),
                COALESCE(SUM(CASE WHEN c.salt IS NOT NULL
-                                  AND c.type_line NOT LIKE '%Land%'
+                                  AND {NONLAND}
                                  THEN c.salt * dc.quantity END), 0),
-               COALESCE(AVG(CASE WHEN c.type_line NOT LIKE '%Land%'
+               COALESCE(AVG(CASE WHEN {NONLAND}
                                  THEN c.mana_value END), 0)
         {scope} JOIN card c ON c.oracle_id = dc.oracle_id
         WHERE d.source = ?
@@ -354,14 +359,14 @@ def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
                JOIN meta_event e ON e.id = d.event_id"""
     agg = conn.execute(f"""
         SELECT m.deck_id,
-          COALESCE(SUM(CASE WHEN c.type_line LIKE '%Land%' THEN m.count END), 0),
-          COALESCE(SUM(CASE WHEN c.type_line NOT LIKE '%Land%' AND {RAMP_SQL}
+          COALESCE(SUM(CASE WHEN {LAND} THEN m.count END), 0),
+          COALESCE(SUM(CASE WHEN {NONLAND} AND {RAMP_SQL}
                             THEN m.count END), 0),
           COALESCE(SUM(CASE WHEN c.is_game_changer = 1 THEN m.count END), 0),
           COALESCE(SUM(CASE WHEN c.salt IS NOT NULL
-                             AND c.type_line NOT LIKE '%Land%'
+                             AND {NONLAND}
                             THEN c.salt * m.count END), 0),
-          COALESCE(AVG(CASE WHEN c.type_line NOT LIKE '%Land%'
+          COALESCE(AVG(CASE WHEN {NONLAND}
                             THEN c.mana_value END), 0),
           COALESCE(SUM(m.count), 0)
         {scope} JOIN card c ON c.oracle_id = m.oracle_id

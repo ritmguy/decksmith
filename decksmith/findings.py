@@ -133,7 +133,11 @@ def band_rows(rows: list[dict]) -> list[dict]:
     """
     return [{"label": r["role"], "value": r["count"],
              "low": r["low"], "high": r["high"],
-             "status": r.get("status", "ok")} for r in rows]
+             "status": r.get("status", "ok"),
+             # Absent, not null, when the role has no mechanical counterpart or
+             # magic.db was never imported -- the meter tests for presence.
+             **({"magnitude": r["magnitude"]} if r.get("magnitude") else {})}
+            for r in rows]
 
 
 def _bands(code: str, ev: dict) -> dict:

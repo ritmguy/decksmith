@@ -20,6 +20,11 @@ import sqlite3
 
 from . import mana
 
+from .cards import land_sql, nonland_sql
+
+LAND = land_sql("c")
+NONLAND = nonland_sql("c")
+
 # Text markers for lands that arrive tapped. Conditional tapped lands
 # ("unless you control two or more basics") still count as a risk, but a
 # smaller one, so they are penalised less than unconditional ones.
@@ -125,14 +130,14 @@ def candidates(conn: sqlite3.Connection, deck_id: int, limit: int = 25,
     in_deck = {r[0] for r in conn.execute(
         "SELECT oracle_id FROM deck_card WHERE deck_id=?", (deck_id,))}
 
-    rows = conn.execute("""
+    rows = conn.execute(f"""
         SELECT c.oracle_id, c.name, c.oracle_text, c.produced_mana,
                (SELECT MIN(p.price_usd) FROM printing p
                 WHERE p.oracle_id=c.oracle_id AND p.price_usd IS NOT NULL) price,
                EXISTS(SELECT 1 FROM collection_item ci
                       WHERE ci.oracle_id=c.oracle_id) owned
         FROM card c
-        WHERE c.type_line LIKE '%Land%'
+        WHERE {LAND}
           AND EXISTS(SELECT 1 FROM legality l WHERE l.oracle_id=c.oracle_id
                      AND l.format=? AND l.status='legal')
           AND c.produced_mana IS NOT NULL""", (fmt,)).fetchall()
