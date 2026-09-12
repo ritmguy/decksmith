@@ -4,12 +4,10 @@ Built on a synthetic magic.db rather than the real 544MB artifact, so the
 gate's behaviour is tested on a machine that has never seen the file.
 """
 import sqlite3
-import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db, magnitude
 
 

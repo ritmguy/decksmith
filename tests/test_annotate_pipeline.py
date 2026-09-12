@@ -5,9 +5,6 @@ validity, response parsing, and the card_predicate write. When a real key is
 added, only auth and the model response remain unproven.
 """
 import json
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from decksmith import annotate, db
 

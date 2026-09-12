@@ -34,6 +34,7 @@ import uuid
 from datetime import datetime, timezone
 
 from .cards import land_sql, nonland_sql
+from . import db
 
 LAND = land_sql("c")
 NONLAND = nonland_sql("c")
@@ -266,8 +267,7 @@ def _deck_source_baselines(conn: sqlite3.Connection, source: str,
                            label) -> dict:
     """Medians over every `corpus.deck` of one source. Joins on source rather
     than binding every deck id, for the reason `_field_baselines` learned."""
-    key = ("deck_source", source,
-           conn.execute("SELECT COUNT(*) FROM corpus.deck_card").fetchone()[0])
+    key = ("deck_source", source, db.corpus_epoch(conn))
     if key in _BASELINE_CACHE:
         return _BASELINE_CACHE[key]
     # `corpus.deck`, not `deck`: these are reference populations living in the
@@ -339,8 +339,7 @@ def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
     not compare" -- far better than comparing against zero and reporting every
     deck as infinitely over baseline.
     """
-    key = (fmt, conn.execute(
-        "SELECT COUNT(*) FROM meta_deck_card").fetchone()[0])
+    key = (fmt, db.corpus_epoch(conn))
     if key in _BASELINE_CACHE:
         return _BASELINE_CACHE[key]
 

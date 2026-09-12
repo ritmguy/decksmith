@@ -5,12 +5,9 @@ the failure mode was silent: the numbers keep rendering, they are just older
 than they look. `printings` carries PRICES, so a stale row there is why an
 upgrade costs what it says it costs.
 """
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import corpus, db
 
 

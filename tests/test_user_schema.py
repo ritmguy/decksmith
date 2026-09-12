@@ -7,11 +7,9 @@ table, every query against it raises at some unrelated moment, and the trigger
 is "this user is older than that feature" -- which nobody thinks to check.
 """
 import sqlite3
-import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db
 
 

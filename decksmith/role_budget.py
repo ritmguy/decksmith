@@ -23,6 +23,7 @@ from .annotate import active_version
 import sqlite3
 
 from .cards import land_sql, nonland_sql
+from . import db
 
 LAND = land_sql("c")
 NONLAND = nonland_sql("c")
@@ -71,8 +72,7 @@ def empirical_baselines(conn: sqlite3.Connection,
     """
     import statistics as st
     ver = active_version(conn)
-    key = (source, ver, conn.execute(
-        "SELECT COUNT(*) FROM card_predicate WHERE version=?", (ver,)).fetchone()[0])
+    key = (source, ver, db.corpus_epoch(conn))
     if key in _BASELINE_CACHE:
         return _BASELINE_CACHE[key]
     # corpus.deck -- the precon population, not the user's decks. See db.py.
@@ -179,8 +179,7 @@ def field_baselines(conn: sqlite3.Connection, fmt: str,
     75-card shape against a 60-card population.
     """
     ver = active_version(conn)
-    key = ("field", fmt, archetype, ver, conn.execute(
-        "SELECT COUNT(*) FROM card_predicate WHERE version=?", (ver,)).fetchone()[0])
+    key = ("field", fmt, archetype, ver, db.corpus_epoch(conn))
     if key in _BASELINE_CACHE:
         return _BASELINE_CACHE[key]
 

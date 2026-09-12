@@ -4,12 +4,9 @@ The parser is tested without a corpus (it is pure), the importer against the
 test copy. The dialects covered are the ones a pod actually pastes: Moxfield
 sections, Arena "(SET) 123" suffixes, MTGO "SB:", Archidekt markers.
 """
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db, edit as E  # noqa: E402
 
 assert "decksmith-test-" in str(db.CORPUS_PATH), (

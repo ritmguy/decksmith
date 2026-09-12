@@ -6,11 +6,12 @@
   import CardModal from './CardModal.svelte'
   import Scanner from './Scanner.svelte'
   import State from './State.svelte'
+  import type { Card, DeckBundle, Group } from '../lib/types'
 
-  let { bundle, onBundle }: { bundle: any; onBundle: (b: any) => void } = $props()
+  let { bundle, onBundle }: { bundle: DeckBundle; onBundle: (b: DeckBundle) => void } = $props()
 
-  const total = $derived(bundle.groups.reduce((n: number, g: any) => n + g.n, 0))
-  const distinct = $derived(bundle.groups.reduce((n: number, g: any) => n + g.cards.length, 0))
+  const total = $derived(bundle.groups.reduce((n: number, g: Group) => n + g.n, 0))
+  const distinct = $derived(bundle.groups.reduce((n: number, g: Group) => n + g.cards.length, 0))
 
   // Search-to-add, debounced like the htmx version was.
   let q = $state('')
@@ -72,7 +73,7 @@
     clearTimeout(timer)
     timer = setTimeout(search, 250)
   }
-  async function add(c: any) {
+  async function add(c: Card) {
     busy = true
     try {
       onBundle(await post(`/api/deck/${bundle.deck.id}/cards?oracle_id=${c.oracle_id}`))
@@ -82,7 +83,7 @@
       editErr = String(e.message ?? e)
     } finally { busy = false }
   }
-  async function remove(c: any) {
+  async function remove(c: Card) {
     busy = true
     try {
       onBundle(await post(
@@ -95,12 +96,12 @@
 
   // The open card, and the GROUP it belongs to -- `CardModal` flips through
   // that group and no further, so creatures stay among creatures (D9).
-  let open = $state<{ cards: any[]; i: number; label: string } | null>(null)
+  let open = $state<{ cards: Card[]; i: number; label: string } | null>(null)
 
   // Focus returns to the row of the card that was ON SCREEN when the modal
   // closed, not the row it was opened from: after flipping twenty cards, the
   // opening row is nowhere near where the player is now looking.
-  function closed(c: any) {
+  function closed(c: Card) {
     open = null
     queueMicrotask(() => {
       const sel = `[data-open="${CSS.escape(`${c.oracle_id}:${c.zone}`)}"]`

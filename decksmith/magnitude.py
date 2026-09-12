@@ -45,6 +45,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from . import db
 from .metagame import _NOT_PLAYABLE
 
 # art_series duplicates 2,243 real card names and planar collides on 2 ("Artist
@@ -146,6 +147,7 @@ def import_from(conn: sqlite3.Connection, path: str | Path) -> dict[str, int]:
         " (oracle_id, action, units, unit, abilities, held, source)"
         " VALUES (?,?,?,?,?,?,?)", rows)
     conn.commit()
+    db.touch_corpus()   # DELETE-then-INSERT wholesale
     return {"cards": len(seen), "rows": len(rows), "missing": 0}
 
 

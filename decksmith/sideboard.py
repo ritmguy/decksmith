@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from . import db
 
 MIN_DECKS = 25          # below this an archetype's sideboard is anecdote
 MIN_CARD_DECKS = 8      # below this a lift number is noise
@@ -57,11 +58,12 @@ def _name_index(conn: sqlite3.Connection) -> dict[str, tuple]:
     scope, which then read as an annotation gap. Order by legality so the
     playable printing claims the name.
 
-    Cached on the card count: this scans all 38,627 cards with a legality join,
-    and `plan()` calls it alongside `role_demand()`, which made the sideboard
-    page 1.8s. An ingest changes the count and invalidates it.
+    Cached on the corpus epoch: this scans all 38,627 cards with a legality
+    join, and `plan()` calls it alongside `role_demand()`, which made the
+    sideboard page 1.8s. It was keyed on `COUNT(*) FROM card`, which an ingest
+    that REPLACES a card's row rather than adding one does not move.
     """
-    key = conn.execute("SELECT COUNT(*) FROM card").fetchone()[0]
+    key = db.corpus_epoch(conn)
     if key in _INDEX_CACHE:
         return _INDEX_CACHE[key]
     idx: dict[str, tuple] = {}
@@ -220,8 +222,9 @@ _DEMAND_CACHE: dict = {}
 
 
 def _field_key(conn: sqlite3.Connection) -> tuple:
-    return (conn.execute("SELECT COUNT(*) FROM meta_deck_card").fetchone()[0],
-            conn.execute("SELECT COUNT(*) FROM card_predicate").fetchone()[0])
+    """Was two `COUNT(*)`s; both were blind to `reresolve()` and
+    `classify_all()`, which rewrite these tables in place."""
+    return db.corpus_epoch(conn)
 
 
 def role_demand(conn: sqlite3.Connection, fmt: str) -> dict:

@@ -7,10 +7,8 @@ evidence stops being drawn at all, in both consumers at once.
 """
 import json
 import re
-import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import audit, db, findings as F
 
 ROOT = Path(__file__).resolve().parent.parent

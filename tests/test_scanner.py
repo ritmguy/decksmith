@@ -14,12 +14,10 @@ accept about 40% and that is a known, measured limit of contrast and typography
 worse); every one of those failures refuses rather than guessing.
 """
 import json
-import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db, scanner
 
 BENCH = json.loads((Path(__file__).parent / "fixtures" / "scanner_bench.json")

@@ -4,7 +4,7 @@
 
 **Paste a decklist. Get told the truth about it.**
 
-Whetstone audits Commander and Modern decks against measured reality — 30,658 cards annotated across 19 roles, baselines drawn from 190 real precons, Karsten mana math — and says what it found in plain words, under the commander's own art. It doesn't guess, and it doesn't flatter.
+Whetstone audits Commander and Modern decks against measured reality — every card annotated by role, baselines drawn from real precons and a real tournament field, Karsten mana math — and says what it found in plain words, under the commander's own art. It doesn't guess, and it doesn't flatter.
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab.svg?logo=python&logoColor=white)](https://python.org)
 [![Svelte 5](https://img.shields.io/badge/svelte-5-ff3e00.svg?logo=svelte&logoColor=white)](https://svelte.dev)
@@ -28,7 +28,7 @@ Whetstone audits Commander and Modern decks against measured reality — 30,658 
 - 📏 **Band meters, not vibes** — each role's count drawn against the p20–p80 of 190 precons, so "too few" reads as *distance*. Castability is Karsten colored-source math over sources that count *copies* and *fetchlands* — a fetch is worth the colours it can actually find in your list.
 - ⚖️ **Every format judged by its own population** — Commander against the 190 precons, constructed against the ingested tournament field. A Modern deck's 22 lands is the field median, not "24 short"; brackets, salt and commander findings simply do not fire where they mean nothing.
 - 💰 **Upgrades that know your collection** — an exact knapsack over budget *and* deck slots, bracket-ceilinged, where cards you already own cost nothing.
-- 🧭 **The field** — tournament metagame from 654 events and 19,003 decks over four months (Modern 372/13,277, Standard 282/5,726): who you'll sit across from, what sideboards want, and what you could run in your colours.
+- 🧭 **The field** — a real tournament metagame, months deep in Modern and Standard (`decksmith corpus status` prints what is ingested right now): who you'll sit across from, what sideboards want, and what you could run in your colours.
 - 💬 **Ask the deck anything** — a chat tab grounded in *this* deck's own audit. It answers with the engine's numbers ("39 mana sources against a baseline of 46") and says so when the data cannot answer. Every finding carries an **Explain this** button that hands the question straight to it.
 - 🏗️ **"Build me a deck"** — name a commander or a theme, add a budget and a bracket, and the model drafts a list the **engine then verifies**: every card resolved against the corpus, colour identity, copy limits, format size and price all checked *before anything is written*. Hallucinated cards fail exactly like typos. One revision, then it lands audited — the findings are the quality report.
 - 🔬 **Corpus QA in the open** — the annotation layer scores itself against a 5,843-card hand baseline (micro-F1 **0.908**), with disputed and missed cards browsable per role.
@@ -52,8 +52,16 @@ cp .env.example .env                    # bind address, and a key if you want th
                                         # browser assets, onto the data mount
 docker compose up -d --build web        # build UI + API, serve on the tailnet
 docker compose logs web --tail 20
-docker compose run --rm ingest          # corpus refresh (behind the cli profile)
+docker compose run --rm ingest          # corpus refresh, ONCE, by hand
+docker compose up -d cron               # and daily from then on -- see below
 ```
+
+**`web` alone refreshes nothing.** The data ages out unless the `cron` service
+is up: it runs **supercronic** (`entrypoint.sh cron`) on `America/New_York`,
+which is what re-pulls Scryfall, re-ingests the metagame and re-resolves card
+names. A deploy that brings up `web` and stops there serves a corpus frozen on
+the day it was built — and nothing on the page says so. `DOPPLER_TOKEN` is how
+that service gets its secrets; `.env.example` documents it with the rest.
 
 `.env.example` documents every variable the code reads, in three parts: what
 Compose itself uses, what is passed **into** the containers, and what is host
@@ -79,7 +87,7 @@ python -m decksmith annotate estimate       # LLM cost before you spend
 python -m decksmith sideboard field         # what the metagame is
 ```
 
-The image holds only code; the ~460MB corpus lives on a bind mount of `./data`, shared with the host CLI so there is exactly one copy of the truth.
+The image holds only code; the corpus lives on a bind mount of `./data`, shared with the host CLI so there is exactly one copy of the truth.
 
 > Whetstone is a real Urza's Saga artifact — named in the Moxfield/Scryfall tradition of naming tools after cards. The display name is Whetstone; the engine, CLI, package and image all remain `decksmith`.
 
@@ -201,7 +209,7 @@ docker compose run --rm ingest                       # nightly corpus refresh
 docker compose --profile cli run --rm decksmith audit
 ```
 
-The image holds only code (150MB); the ~460MB corpus lives on a volume, since
+The image holds only code; the corpus lives on a volume, since
 the data changes daily and the code does not.
 
 ## Testing
@@ -214,20 +222,27 @@ redirect took before it writes anything.
 
 ## Status
 
-- [x] Corpus: 38,627 cards / 117,527 printings / 1,049 sets
+> **Numbers are not written down here.** `cron` refreshes the data daily and
+> nothing refreshes a sentence, so ~15 counts in this file had rotted by
+> 2026-09-04 — "284 tests" against 404, Modern "13,277" against 13,534,
+> "~460MB" against a corpus past 600MB. Run **`decksmith corpus status`** for
+> the live figures.
+
+
+- [x] Corpus: cards, printings and sets from Scryfall bulk
 - [x] Format legality, Game Changers flag, prices
 - [x] Commander brackets 1-5 + rules (verified vs WotC announcement)
 - [x] Predicates v1: tutors, extra turns, mass land denial
-- [x] MTGJSON precons: 190 Commander decks, 19,000 slots, 0 unmatched
+- [x] MTGJSON precons: the Commander deck population, 0 unmatched slots
 - [x] Empirical bracket-2 baselines derived from those precons
 - [x] ManaBox import: joins on Scryfall ID, 100% exact match
-- [x] AtomicCards: edhrecSaltiness + leadershipSkills (4,629 legal commanders)
+- [x] AtomicCards: edhrecSaltiness + leadershipSkills
 - [x] Karsten colored-source math -> MANA_UNCASTABLE / MANA_STRAINED
 - [x] Commander coherence (plan support, mentor reach) + shroud anti-synergy
-- [x] LLM role annotation pass (19 roles, batch + sync, cost-estimated)
+- [x] LLM role annotation pass (`roles.ROLES` is the taxonomy; batch + sync, cost-estimated)
 - [x] Role budgets over annotated roles (Commander vs 190 precons; constructed
       vs the tournament field, per archetype)
-- [x] Unified `decksmith` CLI, 284 tests, Dockerfile + compose
+- [x] Unified `decksmith` CLI, Dockerfile + compose
 - [x] Empirical role baselines from 10 fully-annotated precons
 - [x] Resumable cross-session annotation batching (`annotate next` / `load`)
 - [x] Mana-base repair: priced land plans, fill vs swap mode
@@ -338,7 +353,7 @@ of a win rate -- roughly 100 per pairing is the bar, and inventing precision
 below it is worse than saying nothing.
 
 What the sample does carry: field weights (3,119 classified decks), per-archetype
-sideboard profiles (Eldrazi alone has 412 decks), and within-archetype lift over
+sideboard profiles, and within-archetype lift over
 the 1,856 decks with recorded W/L.
 
 Lift holds archetype constant so the comparison does not just rediscover that

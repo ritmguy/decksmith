@@ -12,11 +12,9 @@ kept reporting `n=190` while every median silently became 0.0, because
 to make that specific silence loud.
 """
 import sqlite3
-import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import audit, db, role_budget
 
 assert "decksmith-test-" in str(db.CORPUS_PATH), (

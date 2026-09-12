@@ -6,12 +6,10 @@ are claimed in `web/app.py`'s docstring, so both are tested rather than
 asserted in prose.
 """
 import sqlite3
-import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db  # noqa: E402
 
 assert "decksmith-test-" in str(db.CORPUS_PATH), (
@@ -665,3 +663,49 @@ def test_one_users_url_cannot_land_a_scan_in_anothers_deck():
     r = client.post("/api/scan/land?user=nobody-at-all",
                     json={"names": ["Sol Ring"], "deck_id": _a_deck()})
     assert r.status_code in (400, 404)
+
+
+def test_deck_bundle_matches_the_typescript_contract():
+    """`webapp/src/lib/types.ts` is the frontend's picture of this payload, and
+    it was DERIVED from the payload -- so `svelte-check` can prove the page
+    reads the type correctly and can say nothing at all about whether the type
+    still matches the server. A field renamed in `app.py` would type-check
+    perfectly and render blank, which is the exact failure this plan exists to
+    stop. This is the other half of the seam.
+
+    Reads the type as text rather than importing a TS toolchain: there is no
+    node on the host, and the file's shape is stable enough that a regex over
+    one block is cheaper and more honest than a parser.
+    """
+    import re
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent
+           / "webapp" / "src" / "lib" / "types.ts").read_text()
+
+    def keys_of(block: str) -> set[str]:
+        m = re.search(rf"export type {block} = (?:Base & )?\{{(.*?)\n\}}", src, re.S)
+        assert m, f"{block} not found in types.ts"
+        return set(re.findall(r"^  (\w+)\??:", m.group(1), re.M))
+
+    declared = keys_of("DeckBundle") | keys_of("Base")
+    for fmt in ("commander", "modern"):
+        got = set(client.get(f"/api/deck/{_deck_in(fmt)}").json())
+        missing = declared - got
+        assert not missing, f"{fmt}: types.ts declares fields the API does not send: {missing}"
+        # The reverse is NOT asserted: the server may send more than the page
+        # has bothered to type, and typing a field nobody reads is busywork.
+
+
+def test_sideboard_payload_matches_the_typescript_contract():
+    """Same seam, the other payload the plan named. `/api/sideboard` carries no
+    `_base()`, so `Base` is deliberately NOT unioned in here -- asserting it
+    would encode the envelope inconsistency as if it were intended."""
+    import re
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent
+           / "webapp" / "src" / "lib" / "types.ts").read_text()
+    m = re.search(r"export type SideboardPayload = \{(.*?)\n\}", src, re.S)
+    assert m, "SideboardPayload not found in types.ts"
+    declared = set(re.findall(r"^  (\w+)\??:", m.group(1), re.M))
+    got = set(client.get("/api/sideboard?format=modern").json())
+    assert not declared - got, f"types.ts declares fields the API does not send: {declared - got}"

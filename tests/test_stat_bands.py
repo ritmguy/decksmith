@@ -13,12 +13,9 @@ HTTP tests because each is a property of the engine and not of the wire:
   * The claims read as sentences. "player decks p20-p80, n=812" and
     "1 further spell(s)" were the literal strings on the page.
 """
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import audit as A, db, edit as E, formats, role_budget  # noqa: E402
 
 

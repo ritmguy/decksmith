@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import urllib.request
+from . import db
 
 REPO = "Badaro/MTGOFormatData"
 API = "https://api.github.com"
@@ -297,6 +298,7 @@ def classify_all(conn: sqlite3.Connection, fmt: str) -> dict:
     conn.executemany("UPDATE meta_deck SET archetype=?, archetype_kind=? WHERE id=?",
                      updates)
     conn.commit()
+    db.touch_corpus()   # fills archetype in place; no COUNT(*) moves
     return stats
 
 

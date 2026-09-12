@@ -23,7 +23,12 @@
  * chat is right anyway -- on a database that already recycled one, and on any
  * future path that inserts a deck without going through there.
  */
-export type Msg = { role: 'user' | 'assistant'; content: string }
+// `thinking` arrived with the reasoning-delta work and this type never learned
+// about it -- fine at runtime, wrong on paper, and invisible because nothing
+// ran svelte-check. It is the first thing that tooling ever caught. Optional
+// because only an assistant reply carries one, and only when the model streams
+// reasoning; `content` is always present.
+export type Msg = { role: 'user' | 'assistant'; content: string; thinking?: string }
 
 export const askbus = $state({
   pending: '',

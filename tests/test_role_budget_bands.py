@@ -6,9 +6,6 @@ rejected 56% of them for `protection` and 14% for `removal_spot`. These tests
 pin the property that failure violated: a band derived from a population must
 describe that population.
 """
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db, role_budget
 
 # This file now contains a test that WRITES a card_predicate row and deletes it

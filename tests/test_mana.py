@@ -1,8 +1,5 @@
 """Mana math. Probabilities are checked against hand-computed values so a
 refactor that silently changes the model fails loudly."""
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import mana
 
 

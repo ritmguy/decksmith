@@ -15,9 +15,8 @@ GROUP_ORDER = ("Commander", "Creatures", "Planeswalkers", "Instants",
                "Lands", "Sideboard", "Maybeboard")
 
 
-from .formats import SIZE_ZONES
-
 from .cards import casts_as_spell
+from .formats import SIZE_ZONES
 
 
 def bucket(c) -> str:

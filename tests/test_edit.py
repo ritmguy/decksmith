@@ -3,13 +3,11 @@
 The point of writes is not that a row changes -- it is that changing a card
 moves what the audit says. The last test here is the one that matters.
 """
-import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db, role_budget, edit as E  # noqa: E402
 
 assert "decksmith-test-" in str(db.CORPUS_PATH), (

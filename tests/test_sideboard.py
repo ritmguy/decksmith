@@ -4,9 +4,6 @@ The module refuses to report what 405 matches cannot support, so most of these
 assert a REFUSAL rather than a number -- that restraint is the feature, and it
 is what would quietly break if a threshold moved.
 """
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import cli, db, sideboard as S
 
 

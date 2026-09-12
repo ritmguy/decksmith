@@ -12,6 +12,10 @@
     decksmith user [list | add <name>]        one database per person
     decksmith serve [host] [port]            read-only web view (default :8811)
     decksmith annotations export [file]      back up the hand pass + paid runs
+    decksmith corpus status                  live counts -- do not type these
+                                             into prose, they rot
+    decksmith magnitude [import]             how-much quantities from magic.db;
+                                             bare, prints the disagreement queue
     decksmith sideboard [field | profile <archetype> | lift <archetype>
                         | matchups | demand | plan <colors>] [format]
 """
@@ -42,26 +46,15 @@ def _ingest(args):
     # corpus as `main` -- bare table names here mean corpus tables.
     conn = db.connect_corpus()
     db.init_schema(conn)
-    # SORTED, and that is not cosmetic. `glob` returns filesystem order, which
-    # on this repo is 003, 002, 006, 004, 005, 008, 007 -- so
-    # `006_archetypes.sql` ALTERed `meta_deck` before `005_metagame.sql`
-    # created it. The bare `except` below swallowed the failure, and a FRESH
-    # database therefore came up with no `meta_deck.archetype` and no
-    # `idx_meta_deck_arch` until someone happened to run `ingest` a second
-    # time, which silently fixed it.
-    sql_dir = Path(__file__).resolve().parent.parent.joinpath("sql")
-    for f in sorted(sql_dir.glob("0*.sql")):
-        try:
-            conn.executescript(f.read_text())
-        except Exception as e:
-            # These files are re-applied on EVERY ingest, so an ALTER that
-            # already landed raises every time -- that one is genuinely
-            # idempotent-by-intent and stays quiet. Anything else is a real
-            # migration failure, and it is not allowed to be silent again.
-            msg = str(e).lower()
-            if "duplicate column name" not in msg and "already exists" not in msg:
-                print(f"[migration] {f.name}: {e}", file=sys.stderr)
-    conn.commit()
+    # Migrations live in db.apply_migrations: ordered by NUMBER (glob returned
+    # 003, 002, 006, 004, 005, 008, 007 on this repo) and gated on
+    # `PRAGMA user_version`, so they stop re-running once stamped.
+    mig = db.apply_migrations(conn)
+    for name, err in mig["failed"]:
+        print(f"[migration] {name}: {err}", file=sys.stderr)
+    if mig["applied"]:
+        print(f"[migrations] {mig['from']} -> {mig['to']}: "
+              f"{', '.join(mig['applied'])}")
 
     # EVERY source logs, and this path especially: the compose `ingest` service
     # runs `ingest all` through here, while a former `scripts/ingest.py` was what
@@ -127,6 +120,68 @@ def _magnitude(args):
               f"  ds-only {ds:>5}  magic.db-only {mb:>5}"
               f"  {100.0*both/union if union else 0:>5.1f}%")
     return 0
+
+
+def _corpus(args):
+    """The live counts, so prose does not have to carry them.
+
+    Every number in README.md was typed by hand and ~15 of them had rotted by
+    2026-09-04: "284 tests" against 404, Modern "13,277" against 13,534,
+    Eldrazi "412 decks" against 1,524, "~460MB" against a corpus that had
+    grown past 600MB. They rot because `cron` refreshes the data daily and
+    nothing refreshes the sentence. The fix is not to correct them; it is to
+    stop writing them down.
+    """
+    from . import magnitude
+    conn = db.connect_corpus()
+    one = lambda sql, *a: (conn.execute(sql, a).fetchone() or [0])[0] or 0
+    ver = conn.execute("PRAGMA user_version").fetchone()[0]
+
+    print(f"corpus  {db.CORPUS_PATH}")
+    size = db.CORPUS_PATH.stat().st_size / 1e6 if db.CORPUS_PATH.exists() else 0
+    print(f"  {'size':<22}{size:,.0f} MB   (schema v{ver})")
+    for label, sql in (
+            ("cards", "SELECT COUNT(*) FROM card"),
+            ("printings", "SELECT COUNT(*) FROM printing"),
+            ("sets", "SELECT COUNT(DISTINCT set_code) FROM printing"),
+            ("combos", "SELECT COUNT(*) FROM combo"),
+            ("precon decks", "SELECT COUNT(*) FROM deck WHERE source='mtgjson_precon'"),
+            ("player decks", "SELECT COUNT(*) FROM deck WHERE source='archidekt'")):
+        print(f"  {label:<22}{one(sql):,}")
+
+    from .annotate import active_version
+    av = active_version(conn)
+    print(f"  {'annotated cards':<22}{one('SELECT COUNT(DISTINCT oracle_id) FROM card_predicate WHERE version=?', av):,}"
+          f"   (annotation v{av})")
+    # Two different numbers have both been called "roles" in the docs. The
+    # taxonomy the LLM pass is asked for is `roles.ROLES`; what is actually IN
+    # the corpus also carries the rule:v1 families (tutor_broad, tutor_typed,
+    # tutor_land, extra_turn, mass_land_denial, stax_tax), which the model is
+    # never asked for. Naming both is the only way the pair stops being
+    # confused for one another.
+    from .roles import ROLES
+    preds = one("SELECT COUNT(DISTINCT predicate) FROM card_predicate"
+                ' WHERE predicate<>"_annotated"')
+    print(f"  {'LLM roles (taxonomy)':<22}{len(ROLES):,}")
+    print(f"  {'predicates in corpus':<22}{preds:,}   (incl. rule:v1 families)")
+    print(f"  {'magnitudes':<22}{one('SELECT COUNT(*) FROM card_magnitude') if _has(conn, 'card_magnitude') else 0:,}")
+
+    print("metagame")
+    rows = conn.execute("""SELECT e.format, COUNT(DISTINCT e.id), COUNT(DISTINCT d.id),
+             MIN(e.date), MAX(e.date)
+        FROM meta_event e LEFT JOIN meta_deck d ON d.event_id=e.id
+        GROUP BY e.format ORDER BY 3 DESC""").fetchall()
+    for fmt, events, decks, lo, hi in rows or []:
+        print(f"  {fmt:<22}{decks:,} decks / {events:,} events   {lo} .. {hi}")
+    if not rows:
+        print("  (none ingested)")
+    return 0
+
+
+def _has(conn, table: str) -> bool:
+    return bool(conn.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?",
+        (table,)).fetchone()[0])
 
 
 def _import(args):
@@ -566,7 +621,7 @@ COMMANDS = {"ingest": _ingest, "import": _import, "commander": _commander,
             "decks": _decks, "audit": _audit, "annotate": _annotate,
             "upgrade": _upgrade, "meta": _meta, "sideboard": _sideboard,
             "user": _user, "serve": _serve, "annotations": _annotations,
-            "magnitude": _magnitude}
+            "magnitude": _magnitude, "corpus": _corpus}
 
 
 def main(argv=None) -> int:

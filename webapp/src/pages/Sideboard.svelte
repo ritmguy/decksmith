@@ -4,10 +4,11 @@
   import { COLOR, arch, nice, plural, titleCase } from '../lib/util'
   import Shares from '../components/Shares.svelte'
   import State from '../components/State.svelte'
+  import type { SideboardPayload, TrendMonth } from '../lib/types'
 
   // The constructed metagame. Commander is NOT here and must not arrive: it
   // has no sideboard and no tournament field, and it has its own page.
-  let data = $state<any | null>(null)
+  let data = $state<SideboardPayload | null>(null)
   let failed = $state(false)
   let tries = $state(0)
   let showAll = $state(false)
@@ -39,9 +40,9 @@
   // its CHANGE column read "-9.3" in the same weight as a real trend (5a
   // finding 23). The engine marks the month; the table greys it and names the
   // last complete one, so the reader can see which column the change is from.
-  const partialMonth = $derived(data?.trend.months.find((m: any) => m.partial)?.month ?? '')
+  const partialMonth = $derived(data?.trend.months.find((m: TrendMonth) => m.partial)?.month ?? '')
   const lastComplete = $derived([...(data?.trend.months ?? [])]
-    .reverse().find((m: any) => !m.partial)?.month ?? '')
+    .reverse().find((m: TrendMonth) => !m.partial)?.month ?? '')
 
   // The engine's note ends in a shell command (`sideboard.py`), which is right
   // for the CLI and wrong in a browser for a pod of Magic players (5a finding

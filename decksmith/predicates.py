@@ -13,6 +13,7 @@ import json
 import re
 import sqlite3
 from pathlib import Path
+from . import db
 
 VERSION = 1
 SOURCE = "rule:v1"
@@ -147,4 +148,7 @@ def annotate_corpus(conn: sqlite3.Connection) -> dict[str, int]:
         " (oracle_id, predicate, role, value, confidence, source, version)"
         " VALUES (?,?,?,?,?,?,?)", rows)
     conn.commit()
+    # DELETE-then-INSERT: a rule change that swaps one card for another leaves
+    # the row count identical while every baseline built on it moves.
+    db.touch_corpus()
     return counts

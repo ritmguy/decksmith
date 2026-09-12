@@ -1,8 +1,5 @@
 """The eval harness decides whether to spend $28.61, so its arithmetic is
 verified against synthetic runs with known answers."""
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db, evaluate
 
 FAKE = 99          # a scratch version, never a real run

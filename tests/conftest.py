@@ -44,6 +44,30 @@ for _u in sorted((REAL_DIR / "users").glob("*.sqlite")) if (REAL_DIR / "users").
 os.environ["DECKSMITH_DB_DIR"] = str(_tmp)
 
 
+def pytest_configure(config) -> None:
+    """Say WHY, once, when the corpus is not there.
+
+    Measured 2026-09-11 on a tree with no `data/db`: **231 failed, 129 passed,
+    37 errors, 0 skipped.** The suite does not pass vacuously -- the worry in
+    `plans/INDEX.md` item 2 -- it fails hard, and it fails as 231 separate
+    `no such table: card` tracebacks that say nothing about the cause. The
+    tests that need a corpus are the majority and are not marked, so this does
+    not skip them; it makes the wall legible instead of silent.
+    """
+    corpus = _tmp / "corpus.sqlite"
+    if corpus.exists() and corpus.stat().st_size > 0:
+        return
+    config.stash  # touch, so a bare pytest still imports cleanly
+    print(
+        f"\n{'=' * 72}\n"
+        f"  NO CORPUS at {REAL_DIR / 'corpus.sqlite'}\n\n"
+        f"  ~230 of these tests measure against the shared corpus (cards,\n"
+        f"  printings, the metagame, the 190 precons) and will fail with\n"
+        f"  'no such table'. That is a missing 600MB database, not a broken\n"
+        f"  tree. Build it with:  decksmith ingest all\n"
+        f"{'=' * 72}\n")
+
+
 @atexit.register
 def _cleanup() -> None:
     # Belt and braces: only ever remove a directory this module made, inside

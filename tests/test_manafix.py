@@ -1,7 +1,4 @@
 """Land recommendation. These cases are the ones that were actually wrong."""
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db, manafix
 
 

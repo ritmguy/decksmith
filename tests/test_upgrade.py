@@ -1,7 +1,4 @@
 """Budget planning. The knapsack cases encode failures that actually happened."""
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db, upgrade
 
 

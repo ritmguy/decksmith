@@ -6,12 +6,9 @@ is its honesty: a score that is not a fact has to be reported as not-a-fact.
 not "wrong" -- showing it as a failing role would send someone off to fix a
 role that is fine.
 """
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import corpus as C, db  # noqa: E402
 from decksmith.roles import ADDED_AFTER_BASELINE, ROLES  # noqa: E402
 

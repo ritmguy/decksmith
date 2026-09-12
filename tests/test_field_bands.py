@@ -9,12 +9,9 @@ These tests pin the properties that make the band worth printing, and the two
 unit questions Commander never had to ask -- copies vs distinct cards, and
 maindeck vs the whole 75.
 """
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import archetypes, db, role_budget
 
 FMT = "modern"

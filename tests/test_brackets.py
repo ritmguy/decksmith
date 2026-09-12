@@ -1,6 +1,3 @@
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import audit, db
 
 BASE = {"gc": 0, "mass_land_denial": 0, "extra_turn": 0, "combo_2card_strong": 0}

@@ -79,6 +79,58 @@ def user_path(name: str) -> Path:
     return USERS_DIR / f"{name}.sqlite"
 
 
+# ---------------------------------------------------------------- cache epoch
+#
+# Every long-lived cache here was keyed on a `COUNT(*)` standing in for "has
+# the corpus changed", and a count cannot see a change that REPLACES rows
+# rather than adding them. Two real mutators do exactly that:
+# `metagame.reresolve()` rewrites `meta_deck_card.oracle_id` in place, and
+# `archetypes.classify_all()` fills `meta_deck.archetype` -- neither moves
+# `COUNT(*) FROM meta_deck_card`, which is what `audit._BASELINE_CACHE` and
+# `metagame._PLAYRATE_CACHE` were keyed on. The baselines change; the key does
+# not; the stale answer is served until the process restarts.
+#
+# `PRAGMA data_version` is the primitive SQLite provides for precisely this: it
+# changes when ANOTHER connection commits, and is stable across reads. That
+# covers the deployment shape -- a long-running web process reading while cron
+# and the CLI write from their own processes. Measured against the counts it
+# replaces, it is also free: the count it displaces in `role_budget` cost 74ms.
+#
+# It does NOT bump for commits on the SAME connection (documented SQLite
+# behaviour, verified 2026-09-11), so `touch_corpus()` covers the in-process
+# case -- a CLI that ingests and then reads, or a test that writes annotations
+# and asks for a baseline. Mutators call it; `annotate.py` deliberately does
+# not, because that file is off limits and it runs as its own CLI process,
+# where `data_version` already sees it.
+_LOCAL_EPOCH = 0
+
+
+def touch_corpus() -> None:
+    """Invalidate every corpus-derived cache in THIS process.
+
+    Call after mutating corpus content on a connection those caches may also
+    be reading from. Cross-process writers need nothing: `data_version` sees
+    them.
+    """
+    global _LOCAL_EPOCH
+    _LOCAL_EPOCH += 1
+
+
+def corpus_epoch(conn: sqlite3.Connection) -> tuple[int, int]:
+    """A cache key component that changes whenever corpus content changes.
+
+    Replaces the `COUNT(*)` proxies. Use it as ONE element of a key whose other
+    elements are the genuine parameters (source, format, archetype, version) --
+    it answers "is what I cached still valid", not "what did I cache".
+    """
+    # `corpus` when the user's file is `main` and the corpus is ATTACHed
+    # (`connect`), `main` when the corpus IS the database (`connect_corpus`).
+    # Reading the wrong schema's counter would miss every corpus write.
+    names = {r[1] for r in conn.execute("PRAGMA database_list")}
+    schema = "corpus" if "corpus" in names else "main"
+    return (conn.execute(f"PRAGMA {schema}.data_version").fetchone()[0], _LOCAL_EPOCH)
+
+
 def _tune(conn: sqlite3.Connection) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -144,6 +196,67 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
     created_at  TEXT NOT NULL
 )""",)
+
+
+# ------------------------------------------------------------ corpus migrations
+#
+# TWO MECHANISMS, AND THE BOUNDARY IS THIS: `sql/0*.sql` migrates the CORPUS,
+# `_migrate_user` below migrates a USER's file. They are not interchangeable
+# and a new column belongs to whichever database owns the table -- corpus for
+# `card`/`printing`/`combo`/`meta_*`/`card_predicate`/`card_magnitude`, user for
+# `deck`/`deck_card`/`collection_item`/`finding`. The user side stays in Python
+# because a user file is created on demand, in-process, for a person who has
+# never run `ingest`; the corpus side is a file per change because `ingest` is
+# the only thing that writes it and the files are the record of what changed.
+#
+# `PRAGMA user_version` is what makes "has this migration run?" answerable. It
+# was 0 on both databases, so the only way to know was to read `sqlite_master`
+# and look for the column -- which is also why every migration had to be
+# written idempotent and re-executed on EVERY ingest, with a bare `except`
+# swallowing the "duplicate column name" each one raised. They stay idempotent
+# (that is a good property, not a workaround), but they no longer re-run.
+def apply_migrations(conn: sqlite3.Connection, sql_dir: Path | None = None) -> dict:
+    """Apply `sql/0NN_*.sql` newer than `PRAGMA user_version`, then stamp it.
+
+    Ordering is by the NUMBER, not by filesystem order: `glob` returned
+    `003, 002, 006, 004, 005, 008, 007` on this repo, so `006_archetypes.sql`
+    ALTERed `meta_deck` before `005_metagame.sql` created it.
+
+    A database stamped 0 with every migration already applied -- which is every
+    existing corpus -- re-applies them once, harmlessly, because they are
+    idempotent, and is then stamped. After that an ingest does no schema work.
+    """
+    sql_dir = sql_dir or ROOT / "sql"
+    have = conn.execute("PRAGMA user_version").fetchone()[0]
+    files = []
+    for f in sql_dir.glob("0*.sql"):
+        head = f.stem.split("_", 1)[0]
+        if head.isdigit():
+            files.append((int(head), f))
+    files.sort()
+    ran, failed = [], []
+    for n, f in files:
+        if n <= have:
+            continue
+        try:
+            conn.executescript(f.read_text())
+            ran.append(f.name)
+        except Exception as e:
+            # An idempotent re-apply is expected and quiet; anything else is a
+            # real migration failure and is not allowed to be silent again.
+            msg = str(e).lower()
+            if "duplicate column name" in msg or "already exists" in msg:
+                ran.append(f.name)
+            else:
+                failed.append((f.name, str(e)))
+    newest = max((n for n, _ in files), default=have)
+    if newest > have and not failed:
+        # Not parameterisable -- PRAGMA takes a literal. `newest` is an int
+        # parsed from the filename, so there is nothing to inject.
+        conn.execute(f"PRAGMA user_version = {int(newest)}")
+    conn.commit()
+    return {"from": have, "to": conn.execute("PRAGMA user_version").fetchone()[0],
+            "applied": ran, "failed": failed}
 
 
 def _migrate_user(conn: sqlite3.Connection) -> None:

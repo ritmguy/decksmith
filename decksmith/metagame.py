@@ -18,6 +18,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 from .cards import land_sql, nonland_sql
+from . import db
 
 LAND = land_sql("c")
 NONLAND = nonland_sql("c")
@@ -159,6 +160,7 @@ def reresolve(conn: sqlite3.Connection) -> dict:
                      (SELECT oracle_id FROM card WHERE layout IN ({_NP_Q})))""",
             [(oid, name, *_NOT_PLAYABLE) for name, oid in fixed])
         conn.commit()
+        db.touch_corpus()   # rewrites oracle_id in place; no COUNT(*) moves
     slots = conn.execute(
         "SELECT COALESCE(SUM(count), 0) FROM meta_deck_card WHERE oracle_id IS NULL"
     ).fetchone()[0]
@@ -381,8 +383,7 @@ def playrate(conn: sqlite3.Connection, fmt: str, zone: str = "side",
     Share matters more than raw count: "in 46% of decks" is a metagame fact,
     "appeared 1,700 times" is an artefact of how many events were ingested.
     """
-    ck = (fmt, zone, limit, winners_only, exclude_lands,
-          conn.execute("SELECT COUNT(*) FROM meta_deck_card").fetchone()[0])
+    ck = (fmt, zone, limit, winners_only, exclude_lands, db.corpus_epoch(conn))
     if ck in _PLAYRATE_CACHE:
         # Fresh row dicts, not the cached ones. `/api/sideboard` writes
         # `win_share` onto every returned row, which would otherwise be a write

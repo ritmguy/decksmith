@@ -1,0 +1,231 @@
+// The frontend/backend seam, written down.
+//
+// `web/app.py` declares no `response_model` and every route returns a raw dict
+// through `_j()`, so a renamed field is not a compile error, not a test
+// failure and not a runtime exception -- it is a blank space on a page. These
+// types do not add safety so much as turn on safety that was already paid for:
+// `svelte-check` has run in `npm run build` since 2026-09-11 and will now fail
+// the build, and the image, on a field that no longer exists.
+//
+// DERIVED FROM THE LIVE PAYLOAD (`/api/deck/196`, 2026-09-11), not from
+// reading the server and hoping. Where the server can send null it is typed
+// `| null` rather than optional, because the key is always present.
+//
+// NOT COVERED, and these need tests rather than types:
+//   * `Shares` takes its field name as a string prop (`valueKey="decks"`),
+//     so the compiler cannot see which key it reads.
+//   * SSE event keys are string-matched in `lib/stream.ts` consumers.
+//   * `finding.payload` is genuinely polymorphic -- its shape follows `kind`,
+//     and `Finding.svelte` switches on that at runtime.
+
+/** `_base()` -- rides on exactly 4 of ~24 API routes (deck bundle, /meta,
+ *  /decks, /command-zone). A page cannot assume these exist elsewhere. */
+export type Base = {
+  user: string
+  users: string[]
+  llm: boolean
+  scan: boolean
+}
+
+export type Deck = {
+  id: number
+  name: string
+  format: string
+  source: string | null
+  source_ref: string | null
+  notes: string | null
+  created_at: string
+  updated_at: string | null
+  target_bracket: number | null
+  detected_bracket: number | null
+  archetype: string | null
+}
+
+/** One printing, attached to a card row. `is_promo` is an INT from SQLite,
+ *  not a bool. */
+export type Print = {
+  oracle_id: string
+  scryfall_id: string
+  set_code: string
+  set_name: string
+  collector_number: string
+  rarity: string
+  released_at: string | null
+  image_normal: string | null
+  price_usd: number | null
+  is_promo: number
+  owned: boolean
+}
+
+export type Card = {
+  oracle_id: string
+  quantity: number
+  zone: string
+  name: string
+  mana_cost: string | null
+  type_line: string | null
+  /** REAL, not int: Un-set halves are 0.5. */
+  mana_value: number | null
+  /** A JSON-encoded STRING, not an array -- it arrives straight from the
+   *  column. `Pips` parses it. */
+  color_identity: string
+  oracle_text: string | null
+  roles: string[]
+  print?: Print
+  /** Only on SEARCH results (`/api/deck/{id}/search`), where the page marks a
+   *  card already in the list. Absent on the deck's own rows. */
+  in_deck?: boolean
+}
+
+export type Group = { label: string; cards: Card[]; n: number }
+
+/** One strip cell. Objects, not the 4-tuple this used to be: it was
+ *  destructured by POSITION, so reordering a column silently mislabelled
+ *  every stat. `verdict` is computed server-side (D1) -- never in the page. */
+export type StripCell = {
+  key: string
+  label: string
+  value: string
+  base: string | null
+  who: string
+  low: number | null
+  high: number | null
+  verdict: 'below' | 'typical' | 'above' | null
+}
+
+export type Stats = {
+  size: number
+  lands: number
+  ramp: number
+  sources: number
+  gc: number
+  salt: number
+  avg_mv: number
+  tutors: number
+  combos: number
+} & Record<string, number>
+
+export type Finding = {
+  id: number
+  code: string
+  layer: string
+  severity: 'error' | 'warn' | 'info'
+  claim: string
+  kind: string
+  /** Shape follows `kind`; `Finding.svelte` switches on it at runtime. */
+  payload: Record<string, unknown>
+}
+
+export type Run = {
+  run_id: string
+  created_at: string
+  n: number
+  errors: number
+  warns: number
+}
+
+export type Curve = { buckets: number[]; top: number }
+
+/** `null` for Commander, which has no tournament field to match against. */
+export type Archetype = {
+  archetype: string | null
+  kind: 'archetype' | 'declared' | 'unavailable' | string
+  declared: string | null
+  candidates: { archetype: string; decks: number }[]
+  /** A clean role pass is a payload field, not a finding (D7/D13). */
+  pass: { archetype: string; n: number; roles: string[] } | null
+}
+
+/** `null` in Commander, which has no sideboard. */
+export type Sideboard = {
+  size: number
+  lands: number
+  avg_mv: number
+  salt: number
+  curve: Curve
+}
+
+export type Changes = {
+  resolved: string[]
+  appeared: string[]
+  persisting: string[]
+}
+
+/** What `/api/deck/{id}` returns. `Deck.svelte` reads ~20 fields of it. */
+export type DeckBundle = Base & {
+  deck: Deck
+  archetype: Archetype | null
+  sideboard: Sideboard | null
+  identity: string[]
+  stats: Stats
+  strip: StripCell[]
+  baseline: { label: string; n: number; labels: Record<string, string> }
+  runs: Run[]
+  current: string | null
+  compared_to: string | null
+  changes: Changes
+  findings: Finding[]
+  groups: Group[]
+  curve: Curve
+  cmdr: Card | null
+}
+
+// --------------------------------------------------------------- /api/sideboard
+//
+// `Sideboard.svelte` reads eight top-level keys and a further ~20 nested ones
+// off a `$state<any>`. Typed from the live payload (`?format=modern`).
+// NOTE: `/api/sideboard` does NOT carry `_base()`, so there is no `user`/`llm`
+// here -- one of four routes that do against ~20 that do not.
+
+export type FieldRow = {
+  archetype: string
+  kind: string
+  decks: number
+  share: number
+  winning: number
+  win_rate: number
+}
+
+export type TrendMonth = { month: string; decks: number; partial: boolean }
+
+export type TrendRow = {
+  archetype: string
+  decks: number
+  counts: number[]
+  shares: number[]
+  change: number | null
+}
+
+export type Staple = {
+  name: string
+  decks: number
+  share: number
+  avg_copies: number
+  pool: number
+  /** Written onto the row by `/api/sideboard`; see the cache note in
+   *  `metagame.mainboard` about why the cached rows are copied first. */
+  win_share: number
+}
+
+export type RoleDemand = { role: string; slots: number; share: number }
+
+export type PlanGroup = RoleDemand & {
+  cards: { name: string; slots: number }[]
+}
+
+export type SideboardPayload = {
+  fmt: string
+  colors: string
+  formats: string[]
+  field: FieldRow[]
+  trend: { format: string; months: TrendMonth[]; rows: TrendRow[] }
+  staples: Staple[]
+  winner_pool: number
+  demand: { format: string; slots: number; annotated: number; coverage: number
+            roles: RoleDemand[] }
+  plan: { colors: string; format: string; coverage: number; groups: PlanGroup[] }
+  /** `usable: false` is the refusal-to-report-noise signal, with `note`
+   *  carrying why. */
+  matchups: { matches: number; pairings: number; largest_pairing: number
+              usable: boolean; note: string }
+}

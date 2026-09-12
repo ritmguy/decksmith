@@ -4,12 +4,9 @@ No test here touches the network. The provider is the seam, so a fake
 provider IS the test double -- which is the point of having the seam.
 """
 import json
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import advisor, db  # noqa: E402
 
 assert "decksmith-test-" in str(db.CORPUS_PATH), (

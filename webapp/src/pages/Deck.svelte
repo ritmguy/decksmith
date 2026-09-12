@@ -10,9 +10,10 @@
   import State from '../components/State.svelte'
   import ExportModal from '../components/ExportModal.svelte'
   import { askbus, scopeOf } from '../lib/askbus.svelte'
+  import type { DeckBundle, Finding, Run } from '../lib/types'
 
   let { id }: { id: number } = $props()
-  let bundle = $state<any | null>(null)
+  let bundle = $state<DeckBundle | null>(null)
   let tab = $state('cards')
   let stamp = $state(0)
   let error = $state('')
@@ -37,7 +38,7 @@
   // question waits on the bus, AskDeck consumes it when it mounts here.
   $effect(() => { if (askbus.pending) tab = 'ask' })
 
-  function fresh(b: any) { bundle = b; stamp += 1 }
+  function fresh(b: DeckBundle) { bundle = b; stamp += 1 }
   async function recheck() { fresh(await post(`/api/deck/${id}/audit`)) }
 
   // Deleting is two clicks, never one: the confirm state is the guard, since
@@ -68,11 +69,15 @@
   let nameEl = $state<HTMLInputElement | null>(null)
 
   function openRename() {
+    // Guarded, not asserted: these are only reachable from markup inside
+    // `{#if bundle}`, which the checker cannot see, and a guard is honest
+    // where a `!` is a promise nothing enforces.
+    if (!bundle) return
     nameDraft = bundle.deck.name
     renaming = true
   }
   async function commitRename() {
-    if (!renaming || renameBusy) return
+    if (!renaming || renameBusy || !bundle) return
     const next = nameDraft.trim()
     if (!next || next === bundle.deck.name) { renaming = false; return }
     renameBusy = true
@@ -106,7 +111,7 @@
   const archLabel = $derived(
     !arch ? ''
     : arch.kind === 'declared' || arch.kind === 'archetype' ? arch.archetype
-    : arch.kind === 'unavailable' ? `no ${bundle.deck.format} field ingested`
+    : arch.kind === 'unavailable' ? `no ${bundle?.deck.format} field ingested`
     : 'archetype not matched')
 
   function openArch() {
@@ -127,8 +132,8 @@
 
   const a1 = $derived(bundle?.identity[0] ? COLOR[bundle.identity[0]] : 'var(--ink-3)')
   const a2 = $derived(bundle?.identity.length ? COLOR[bundle.identity[bundle.identity.length - 1]] : 'var(--rule)')
-  const nErr = $derived(bundle?.findings.filter((f: any) => f.severity === 'error').length ?? 0)
-  const nWarn = $derived(bundle?.findings.filter((f: any) => f.severity === 'warn').length ?? 0)
+  const nErr = $derived(bundle?.findings.filter((f: Finding) => f.severity === 'error').length ?? 0)
+  const nWarn = $derived(bundle?.findings.filter((f: Finding) => f.severity === 'warn').length ?? 0)
   const viewingOld = $derived(bundle && bundle.runs.length && bundle.current !== bundle.runs[0].run_id)
 
   // The strip's verdict (D1). The word is the signal and the arrow only
@@ -146,6 +151,11 @@
   // page said nothing at all and left the reader to count the rails. The
   // sentence moved to `util` when the build page started needing it too.
   const sevline = $derived(severityLine(nErr, nWarn))
+
+  // Hoisted out of the markup: TypeScript's narrowing of `bundle` does not
+  // survive into a nested callback, so `.find(r => ... bundle.current)` read
+  // as possibly-null even inside `{#if bundle}`.
+  const runShown = $derived(bundle?.runs.find((r: Run) => r.run_id === bundle?.current))
 
   // A clean archetype pass is a payload field, not a finding (D7/D13): the
   // work still gets credited without teaching every count to exclude it.
@@ -337,7 +347,7 @@
             <span class="tlabel">Last checked {ago(bundle.runs[0].created_at)}</span>
           {:else}
             <span class="tlabel">Viewing an older check
-              ({ago(bundle.runs.find((r: any) => r.run_id === bundle.current)?.created_at ?? '')})</span>
+              ({ago(runShown?.created_at ?? '')})</span>
             <a href={withUser(`/deck/${id}`)} use:link
                onclick={() => setParams({ run: null })}>back to the latest</a>
           {/if}

@@ -5,10 +5,8 @@
 sites. These pin the distinction that fixed it.
 """
 import sqlite3
-import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith.cards import casts_as_spell, is_land, land_sql, nonland_sql
 
 JOURNEY = "Legendary Enchantment — Aura // Legendary Land"   # transform
