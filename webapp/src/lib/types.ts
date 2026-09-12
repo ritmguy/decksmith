@@ -229,3 +229,20 @@ export type SideboardPayload = {
   matchups: { matches: number; pairings: number; largest_pairing: number
               usable: boolean; note: string }
 }
+
+/** The `how much` clause under a role-budget band. `units` is **null**, never
+ *  0, when nothing in that role carried a summable quantity -- 0 would state a
+ *  measurement of zero where there is no measurement. */
+export type Magnitude = {
+  units: number | null
+  unit: string | null
+  cards: number
+  /** Parsed, and fills the role by a DIFFERENT mechanism -- a fetchland ramps
+   *  without adding mana; True Conviction is an anthem granting double strike
+   *  and zero stat points. We know what these do. */
+  elsewhere: number
+  /** The size genuinely cannot be known: a scaling quantity the gate held
+   *  back, or a card magic.db never parsed. */
+  unknown: number
+  action: string
+}

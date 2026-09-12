@@ -34,6 +34,18 @@
   // Whole cards where the number is whole -- "9 mana", not "9.0 mana".
   const fmt = (n: number) => Number.isInteger(n) ? String(n) : n.toFixed(1)
 
+  // `another way` and `unknown` are NOT the same thing and were both printed
+  // as "unknown" until 2026-09-12. Meren's seven unmeasured ramp cards are
+  // fetchlands and Treasure makers -- they ramp, just never by adding mana,
+  // and we know exactly what they do. Only a held-back scaling quantity or a
+  // card magic.db never parsed is genuinely unknown.
+  function qualify(m: any): string {
+    const parts = []
+    if (m.elsewhere) parts.push(`${m.elsewhere} another way`)
+    if (m.unknown) parts.push(`${m.unknown} unknown`)
+    return parts.length ? `\u00a0· ${parts.join(', ')}` : ''
+  }
+
   function geom(b: any) {
     const lo = b.low ?? 0
     const hi = b.high ?? (lo ? lo * 1.6 : 1)
@@ -76,7 +88,10 @@
            nothing to measure. -->
       {#if !bare && b.magnitude}
         <span class="mag">
-          {fmt(b.magnitude.units)} {b.magnitude.unit ?? 'total'} from {b.magnitude.cards}{#if b.magnitude.unknown}<span class="unk">&nbsp;· {b.magnitude.unknown} unknown</span>{/if}
+          {#if b.magnitude.units === null}<!--
+            -->Nothing measurable{:else}<!--
+            -->{fmt(b.magnitude.units)} {b.magnitude.unit} from {b.magnitude.cards}{/if}<!--
+          --><span class="unk">{qualify(b.magnitude)}</span>
         </span>
       {/if}
     </div>

@@ -39,6 +39,14 @@ TARGETS: dict[str, tuple[int, int, str]] = {
     "protection":     (2, 5,  "heuristic"),
     "recursion":      (2, 5,  "heuristic"),
     "tutor":          (0, 3,  "heuristic"),
+    # Added 2026-09-12. Every creature tribe has a lord -- 130 cards in the
+    # corpus read "Other <Tribe>s you control get +N/+N" and 82% carry this
+    # role, the misses being until-end-of-turn pumps the definition excludes on
+    # purpose. The band looks thin (player median 0, 0-2) because most
+    # Commander decks are not tribal, NOT because the role is rare: 41% of the
+    # 814 run at least one. A deck on 3+ is telling you it goes wide, which is
+    # the thing worth surfacing.
+    "anthem":         (0, 3,  "heuristic"),
 }
 
 

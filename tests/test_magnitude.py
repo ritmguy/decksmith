@@ -196,6 +196,7 @@ def test_role_magnitude_is_scoped_to_the_role_and_excludes_lands(corpus, magic_d
     assert m["ramp"]["units"] == 2.0          # Sol Ring only; Tower excluded
     assert m["ramp"]["cards"] == 1
     assert m["ramp"]["unknown"] == 2          # Selvala (held), Panharmonicon (unparsed)
+    assert m["ramp"]["elsewhere"] == 0        # neither ramps by another mechanism
 
 
 def test_role_magnitude_denominator_matches_role_counts(corpus, magic_db):
@@ -236,3 +237,62 @@ def test_roles_with_no_mechanical_counterpart_are_absent(corpus, magic_db):
     m = magnitude.role_magnitude(corpus, 1, ("tutor", "counterspell", "removal_spot"),
                                  version=1)
     assert m == {}
+
+
+def test_buff_counts_stat_points_and_holds_back_the_scaling_ones(corpus, magic_db):
+    """`anthem` -> BUFF is the fifth action, taken 2026-09-12. Its unit is
+    STAT POINTS uniformly across all 4,191 rows, so +1/+1 is 2 and +2/+2 is 4 --
+    the only one of these that tells five small anthems from two large ones.
+    Coat of Arms ("+1/+1 for each other creature") must not be summed."""
+    corpus.executemany("INSERT INTO card VALUES (?,?,'normal','Enchantment')",
+                       [("oid-Anthem", "Glorious Anthem"), ("oid-Coat", "Coat of Arms")])
+    corpus.executemany("INSERT INTO deck_card VALUES (1,?,'main',1)",
+                       [("oid-Anthem",), ("oid-Coat",)])
+    corpus.executemany("INSERT INTO card_predicate VALUES (?,'anthem','is',NULL,1.0,'t',1)",
+                       [("oid-Anthem",), ("oid-Coat",)])
+    c = sqlite3.connect(magic_db)
+    c.executemany(f"INSERT INTO ability_index VALUES ({','.join('?'*len(ABILITY_COLS))})", [
+        ("Glorious Anthem", "BUFF", 2.0, "stat points", "none", "", "", 0),
+        ("Coat of Arms", "BUFF", 6.0, "stat points", "ref", "", "each other creature", 0),
+    ])
+    c.commit(); c.close()
+    magnitude.import_from(corpus, magic_db)
+    m = magnitude.role_magnitude(corpus, 1, ("anthem",), version=1)["anthem"]
+    assert m["units"] == 2.0, "Coat of Arms scales; it must not be summed"
+    assert m["cards"] == 1 and m["unknown"] == 1
+
+
+def test_nothing_measurable_reports_null_not_zero(corpus, magic_db):
+    """Deck 192 runs two anthems and neither carries a summable quantity.
+    `0 stat points from 0` would state a measurement of zero where there is no
+    measurement -- the one thing this module exists to avoid."""
+    corpus.execute("INSERT INTO card VALUES ('oid-Coat','Coat of Arms','normal','Enchantment')")
+    corpus.execute("INSERT INTO deck_card VALUES (1,'oid-Coat','main',1)")
+    corpus.execute("INSERT INTO card_predicate VALUES ('oid-Coat','anthem','is',NULL,1.0,'t',1)")
+    c = sqlite3.connect(magic_db)
+    c.execute(f"INSERT INTO ability_index VALUES ({','.join('?'*len(ABILITY_COLS))})",
+              ("Coat of Arms", "BUFF", 6.0, "stat points", "ref", "", "each other creature", 0))
+    c.commit(); c.close()
+    magnitude.import_from(corpus, magic_db)
+    m = magnitude.role_magnitude(corpus, 1, ("anthem",), version=1)["anthem"]
+    assert m["units"] is None and m["cards"] == 0 and m["unknown"] == 1
+
+
+def test_another_mechanism_is_not_the_same_as_unknown(corpus, magic_db):
+    """True Conviction is an anthem that grants double strike and lifelink and
+    ZERO stat points -- parsed, understood, and simply not a stat buff. Calling
+    it "unknown" on screen would claim we failed to measure something we read
+    perfectly well. Same shape as a fetchland under `ramp`."""
+    corpus.execute("INSERT INTO card VALUES"
+                   " ('oid-TC','True Conviction','normal','Enchantment')")
+    corpus.execute("INSERT INTO deck_card VALUES (1,'oid-TC','main',1)")
+    corpus.execute("INSERT INTO card_predicate VALUES"
+                   " ('oid-TC','anthem','is',NULL,1.0,'t',1)")
+    c = sqlite3.connect(magic_db)
+    c.execute(f"INSERT INTO ability_index VALUES ({','.join('?'*len(ABILITY_COLS))})",
+              ("True Conviction", "GRANT_KEYWORD", 1.0, "keywords", "none", "", "", 0))
+    c.commit(); c.close()
+    magnitude.import_from(corpus, magic_db)
+    m = magnitude.role_magnitude(corpus, 1, ("anthem",), version=1)["anthem"]
+    assert m["elsewhere"] == 1, "parsed, and does the role another way"
+    assert m["unknown"] == 0, "nothing here is unknown"

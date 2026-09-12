@@ -14,6 +14,7 @@ clean join, the share of each role's cards carrying a summable quantity:
     lifegain       GAIN_LIFE               48.4%
     card_advantage DRAW                    43.9%
     ramp           ADD_MANA                34.1%
+    anthem         BUFF                    85.1%
     counterspell   COUNTER_SPELL           84.0%  <- excluded
     tutor          SEARCH                   2.3%  <- excluded
 
@@ -55,7 +56,7 @@ _SKIP_LAYOUTS = _NOT_PLAYABLE + ("art_series", "planar")
 
 # The four in the table above that both clear a useful yield and say something
 # the predicate does not.
-ACTIONS = ("ADD_MANA", "DRAW", "GAIN_LIFE", "CREATE_TOKEN")
+ACTIONS = ("ADD_MANA", "DRAW", "GAIN_LIFE", "CREATE_TOKEN", "BUFF")
 
 # Marks a card magic.db's ability parse covered at all. Mirrors
 # `card_predicate._annotated`, and for the same reason: without it, "no row"
@@ -265,6 +266,12 @@ ROLE_ACTION = {
     "card_advantage": "DRAW",
     "lifegain":       "GAIN_LIFE",
     "token_maker":    "CREATE_TOKEN",
+    # `BUFF` counts STAT POINTS, uniformly across all 4,191 of its rows, so
+    # +1/+1 is 2 and +2/+2 is 4. Thin next to mana or cards -- it is the
+    # weakest of the useful set and was deferred once for that -- but it is the
+    # only one of these that distinguishes five small anthems from two large
+    # ones, which is the question a go-wide deck is actually asking.
+    "anthem":         "BUFF",
 }
 
 
@@ -285,12 +292,17 @@ def role_magnitude(conn: sqlite3.Connection, deck_id: int, roles: tuple[str, ...
     and `6 measured, 7 unknown` stops adding up to the 13 beside it, which is
     the one thing a reader will check.
 
-    `unknown` is the count of the role's cards this cannot price, for any of
-    three reasons that all mean the same thing to a reader: the gate held the
-    quantity back, the card fills the role by a mechanism this action does not
-    describe (a fetchland ramps without ever adding mana), or magic.db never
-    parsed it. A caller that prints `units` without `unknown` is printing a
-    floor as a total.
+    The remainder splits in two, because they do NOT mean the same thing to a
+    reader and calling both "unknown" is wrong on screen:
+
+      * `elsewhere` -- the card was parsed and simply does this role by another
+        mechanism. A fetchland ramps without ever adding mana; True Conviction
+        is an anthem that grants double strike and lifelink and zero stat
+        points. We know exactly what these do. 7% of anthems are this.
+      * `unknown` -- the size genuinely cannot be known: the gate held a
+        scaling quantity back, or magic.db never parsed the card at all.
+
+    A caller that prints `units` without both is printing a floor as a total.
     """
     from .annotate import active_version
     from .cards import nonland_sql
@@ -299,6 +311,16 @@ def role_magnitude(conn: sqlite3.Connection, deck_id: int, roles: tuple[str, ...
     za = (zone,) if zone else ()
     mult = "dc.quantity" if copies else "1"
     agg = "SUM(dc.quantity)" if copies else "COUNT(DISTINCT dc.oracle_id)"
+    def tally(expr: str) -> str:
+        """The role-card count, restricted to those matching `expr`."""
+        return (agg.replace("dc.quantity", f"CASE WHEN {expr} THEN dc.quantity END")
+                   .replace("DISTINCT dc.oracle_id",
+                            f"DISTINCT CASE WHEN {expr} THEN dc.oracle_id END"))
+
+    # `elsewhere` is "parsed, and has no ability of this kind"; the `_indexed`
+    # marker is what tells that apart from "never parsed".
+    seen = ("EXISTS(SELECT 1 FROM card_magnitude i WHERE i.oracle_id=dc.oracle_id"
+            f" AND i.action='{INDEXED}')")
     out: dict[str, dict] = {}
     for role in roles:
         action = ROLE_ACTION.get(role)
@@ -308,11 +330,10 @@ def role_magnitude(conn: sqlite3.Connection, deck_id: int, roles: tuple[str, ...
             row = conn.execute(f"""
             SELECT COALESCE(SUM(CASE WHEN m.units IS NOT NULL
                                      THEN m.units * {mult} END), 0),
-                   {agg.replace("dc.quantity", "CASE WHEN m.units IS NOT NULL THEN dc.quantity END")
-                       .replace("DISTINCT dc.oracle_id",
-                                "DISTINCT CASE WHEN m.units IS NOT NULL THEN dc.oracle_id END")},
+                   {tally("m.units IS NOT NULL")},
                    CASE WHEN COUNT(DISTINCT m.unit)=1 THEN MIN(m.unit) END,
-                   {agg}
+                   {agg},
+                   {tally(f"m.oracle_id IS NULL AND {seen}")}
               FROM {src}deck_card dc
               JOIN card c ON c.oracle_id = dc.oracle_id
               JOIN card_predicate p ON p.oracle_id = dc.oracle_id
@@ -334,8 +355,17 @@ def role_magnitude(conn: sqlite3.Connection, deck_id: int, roles: tuple[str, ...
                 raise
             return {}
         units, measured, unit, total = row[0], row[1] or 0, row[2], row[3] or 0
+        elsewhere = row[4] or 0
         if not total:
             continue
-        out[role] = {"units": units, "unit": unit, "cards": measured,
-                     "unknown": total - measured, "action": action}
+        # `units` is None, not 0, when NOTHING was measurable. Deck 192 runs
+        # two anthems and neither carries a summable quantity: reporting that
+        # as `0 stat points from 0` states a measurement of zero where there
+        # is no measurement at all, which is the one thing this module exists
+        # to avoid. The unknown count still rides along, so the reader learns
+        # the cards are there and the size is not knowable.
+        out[role] = {"units": units if measured else None,
+                     "unit": unit, "cards": measured,
+                     "elsewhere": elsewhere,
+                     "unknown": total - measured - elsewhere, "action": action}
     return out
