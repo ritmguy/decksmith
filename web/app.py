@@ -22,6 +22,8 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
+from contextlib import asynccontextmanager
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -34,7 +36,60 @@ from decksmith import (advisor, archetypes as AR, audit as A, upgrade as B,  # n
                        findings as F, formats as FM, metagame as MG,
                        scanner as SC, sheet, sideboard as S)
 
-app = FastAPI(title="whetstone (decksmith)")
+
+def _warm_baselines() -> None:
+    """Build the population baselines BEFORE the server accepts a request.
+
+    Measured 2026-09-12 on a freshly restarted container: the landing page came
+    back in 0.12s and **the first deck view took 4.2s for Modern, 1.6s for
+    Commander** -- almost all of it `audit.baselines()` filling its cache
+    (2,549ms for Modern, which aggregates 13,534 tournament decks, against
+    1,159ms for Commander's 1,004 precons and player decks). Neither cost is
+    deck-specific, which is why the SECOND deck came back in 0.2s. Chris
+    deploys after every code change, so in practice every session opened the
+    landing page, clicked a deck, and watched "Measuring this deck..." for four
+    seconds.
+
+    SYNCHRONOUS, and that is the point. A background thread was tried first and
+    made the race WORSE: a request arriving mid-warm recomputed the same
+    baselines alongside it and took **6.6s**, against 4.2s with no warmer at
+    all. Blocking startup moves the whole cost off the page and onto the
+    deploy, where nobody is watching -- ~6s, inside the healthcheck's
+    `start_period: 15s`.
+
+    Per format rather than one try around the loop: a format with no ingested
+    population must not stop the others being warmed. Failures are printed and
+    swallowed -- a cold cache is slow, but a warmer that raises would take the
+    whole app down for a performance optimisation.
+    """
+    t0 = time.perf_counter()
+    try:
+        conn = db.connect(corpus_readonly=True)
+    except Exception as e:                            # never fatal
+        print(f"[warm] skipped: {e}", flush=True)
+        return
+    for fmt in FM.FORMATS:
+        try:
+            A.baselines(conn, fmt)
+        except Exception as e:
+            print(f"[warm] {fmt}: {e}", flush=True)
+    try:
+        BU.effective_targets(conn)
+    except Exception as e:
+        print(f"[warm] targets: {e}", flush=True)
+    print(f"[warm] baselines ready in {time.perf_counter() - t0:.1f}s", flush=True)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """`lifespan`, not the deprecated `@app.on_event("startup")`.
+    Sync inside an async hook on purpose: nothing is being served yet,
+    so blocking the loop here is exactly the intent."""
+    _warm_baselines()
+    yield
+
+
+app = FastAPI(title="whetstone (decksmith)", lifespan=lifespan)
 
 DIST = Path(__file__).parent / "dist"
 app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")),
