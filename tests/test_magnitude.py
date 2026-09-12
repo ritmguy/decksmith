@@ -37,9 +37,15 @@ ROWS = [
 def magic_db(tmp_path):
     p = tmp_path / "magic.db"
     c = sqlite3.connect(p)
-    c.execute(f"CREATE TABLE ability_index ({','.join(ABILITY_COLS)})")
+    # `zone_from` carries a DEFAULT so the row tuples below stay positional
+    # against ABILITY_COLS. Only recursion ever needed a non-'none' value, and
+    # recursion is deliberately unmapped -- see the rejection note in
+    # magnitude.py.
+    c.execute(f"CREATE TABLE ability_index ({','.join(ABILITY_COLS)},"
+              " zone_from TEXT DEFAULT 'none')")
     c.execute("CREATE TABLE card_tag (oracle_name TEXT, tag TEXT)")
-    c.executemany(f"INSERT INTO ability_index VALUES ({','.join('?'*len(ABILITY_COLS))})", ROWS)
+    c.executemany(f"INSERT INTO ability_index ({','.join(ABILITY_COLS)})"
+              f" VALUES ({','.join('?'*len(ABILITY_COLS))})", ROWS)
     c.commit(); c.close()
     return p
 
@@ -53,7 +59,12 @@ def corpus(tmp_path):
                            type_line TEXT);
         CREATE TABLE deck_card (deck_id INT, oracle_id TEXT, zone TEXT, quantity INT);
     """)
-    c.executescript((Path(__file__).resolve().parent.parent / "sql" / "009_magnitude.sql").read_text())
+    # EVERY magnitude migration, in order -- 010 recreates the table 009
+    # made, so naming one file froze the fixture a schema behind and every
+    # test failed on `no such column: zone_from`.
+    for f in sorted((Path(__file__).resolve().parent.parent / "sql")
+                    .glob("0*_magnitude*.sql")):
+        c.executescript(f.read_text())
     names = ["Sol Ring", "Divination", "Selvala", "Hordeling", "Krenko", "March",
              "Lingering Souls", "Lightning Bolt", "Panharmonicon"]
     c.executemany("INSERT INTO card VALUES (?,?,'normal','Artifact')",
@@ -155,7 +166,8 @@ def test_mixed_token_sizes_do_not_borrow_one_label(corpus, magic_db):
     corpus.executemany("INSERT INTO card_predicate VALUES (?,?,'is',NULL,1.0,'t',1)",
                        [("oid-Bitterblossom", "token_maker"), ("oid-Hordeling", "token_maker")])
     c = sqlite3.connect(magic_db)
-    c.execute(f"INSERT INTO ability_index VALUES ({','.join('?'*len(ABILITY_COLS))})",
+    c.execute(f"INSERT INTO ability_index ({','.join(ABILITY_COLS)})"
+              f" VALUES ({','.join('?'*len(ABILITY_COLS))})",
               ("Bitterblossom", "CREATE_TOKEN", 1.0, "1/1 Faerie tokens", "fixed", "", "", 0))
     c.commit(); c.close()
     magnitude.import_from(corpus, magic_db)
@@ -251,7 +263,8 @@ def test_buff_counts_stat_points_and_holds_back_the_scaling_ones(corpus, magic_d
     corpus.executemany("INSERT INTO card_predicate VALUES (?,'anthem','is',NULL,1.0,'t',1)",
                        [("oid-Anthem",), ("oid-Coat",)])
     c = sqlite3.connect(magic_db)
-    c.executemany(f"INSERT INTO ability_index VALUES ({','.join('?'*len(ABILITY_COLS))})", [
+    c.executemany(f"INSERT INTO ability_index ({','.join(ABILITY_COLS)})"
+              f" VALUES ({','.join('?'*len(ABILITY_COLS))})", [
         ("Glorious Anthem", "BUFF", 2.0, "stat points", "none", "", "", 0),
         ("Coat of Arms", "BUFF", 6.0, "stat points", "ref", "", "each other creature", 0),
     ])
@@ -270,7 +283,8 @@ def test_nothing_measurable_reports_null_not_zero(corpus, magic_db):
     corpus.execute("INSERT INTO deck_card VALUES (1,'oid-Coat','main',1)")
     corpus.execute("INSERT INTO card_predicate VALUES ('oid-Coat','anthem','is',NULL,1.0,'t',1)")
     c = sqlite3.connect(magic_db)
-    c.execute(f"INSERT INTO ability_index VALUES ({','.join('?'*len(ABILITY_COLS))})",
+    c.execute(f"INSERT INTO ability_index ({','.join(ABILITY_COLS)})"
+              f" VALUES ({','.join('?'*len(ABILITY_COLS))})",
               ("Coat of Arms", "BUFF", 6.0, "stat points", "ref", "", "each other creature", 0))
     c.commit(); c.close()
     magnitude.import_from(corpus, magic_db)
@@ -289,10 +303,38 @@ def test_another_mechanism_is_not_the_same_as_unknown(corpus, magic_db):
     corpus.execute("INSERT INTO card_predicate VALUES"
                    " ('oid-TC','anthem','is',NULL,1.0,'t',1)")
     c = sqlite3.connect(magic_db)
-    c.execute(f"INSERT INTO ability_index VALUES ({','.join('?'*len(ABILITY_COLS))})",
+    c.execute(f"INSERT INTO ability_index ({','.join(ABILITY_COLS)})"
+              f" VALUES ({','.join('?'*len(ABILITY_COLS))})",
               ("True Conviction", "GRANT_KEYWORD", 1.0, "keywords", "none", "", "", 0))
     c.commit(); c.close()
     magnitude.import_from(corpus, magic_db)
     m = magnitude.role_magnitude(corpus, 1, ("anthem",), version=1)["anthem"]
     assert m["elsewhere"] == 1, "parsed, and does the role another way"
     assert m["unknown"] == 0, "nothing here is unknown"
+
+
+def test_recursion_is_not_mapped_and_that_is_deliberate():
+    """`RETURN_TO_BATTLEFIELD`'s units are a VALUATION, not a count: 237 of its
+    undeclared graveyard rows return a creature and read 4.0, while the 1.0
+    rows are lands. Animate Dead returns one creature and reads 4. Summing that
+    against `RETURN_TO_HAND`'s honest 1-per-card is the `unit='cards'` merge
+    that put Tome Scour above every draw spell.
+
+    Pinned because recursion is the most attractive remaining candidate -- 2,391
+    cards, 47.8% with a summable graveyard row -- and the reason it fails is
+    invisible unless you check a card by hand."""
+    assert "recursion" not in magnitude.ROLE_ACTION
+    for action in ("RETURN_TO_BATTLEFIELD", "PUT_ONTO_BATTLEFIELD"):
+        assert action not in magnitude.ACTIONS, action
+
+
+def test_every_mapped_action_has_a_hand_verified_anchor():
+    """The gate guards DECLARED uncertainty only -- `assumed` was empty on all
+    507 of the rows above. The only defence is checking one known card per
+    action, so a new mapping cannot be added without one."""
+    anchors = {"ADD_MANA": "Sol Ring", "DRAW": "Divination",
+               "CREATE_TOKEN": "Hordeling Outburst", "BUFF": "Glorious Anthem",
+               "GAIN_LIFE": None}
+    for spec in magnitude.ROLE_ACTION.values():
+        for action in spec.actions:
+            assert action in anchors, f"{action} has no hand-verified anchor"

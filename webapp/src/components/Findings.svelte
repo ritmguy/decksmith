@@ -1,6 +1,8 @@
 <script lang="ts">
   import Finding from './Finding.svelte'
   import { plural } from '../lib/util'
+  // Aliased: `Finding` is already the component imported above.
+  import type { Changes, Finding as FindingRow } from '../lib/types'
 
   // The engine's layers, in the reader's words. diagnosis -> measurement ->
   // prescription stays the spine; only the words on it are the reader's.
@@ -12,7 +14,7 @@
   const LAYERS = ['diagnosis', 'measurement', 'prescription']
 
   let { findings, changes = null, llm = false }:
-    { findings: any[]; changes?: any; llm?: boolean } = $props()
+    { findings: FindingRow[]; changes?: Changes | null; llm?: boolean } = $props()
 </script>
 
 {#each LAYERS as layer (layer)}

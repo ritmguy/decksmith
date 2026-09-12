@@ -3,6 +3,7 @@
   import { link, withUser } from '../lib/router.svelte'
   import { nice } from '../lib/util'
   import State from '../components/State.svelte'
+  import type { RoleScore } from '../lib/types'
 
   let data = $state<any | null>(null)
   let failed = $state(false)
@@ -19,10 +20,10 @@
   const retry = () => tries++
 
   const sorted = $derived(data
-    ? [...data.roles].sort((a: any, b: any) => (a.f1 ?? 2) - (b.f1 ?? 2)) : [])
+    ? [...data.roles].sort((a: RoleScore, b: RoleScore) => (a.f1 ?? 2) - (b.f1 ?? 2)) : [])
   const unscorable = $derived(data
-    ? data.roles.filter((r: any) => r.post_baseline)
-        .map((r: any) => nice(r.role)).join(', ') : '')
+    ? data.roles.filter((r: RoleScore) => r.post_baseline)
+        .map((r: RoleScore) => nice(r.role)).join(', ') : '')
 
   // The payload carries `micro_f1` but not the precision and recall it was
   // computed from -- `evaluate.score` returns all three and `role_summary`

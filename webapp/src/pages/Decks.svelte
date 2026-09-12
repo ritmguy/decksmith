@@ -4,6 +4,7 @@
   import { COLOR, ago, plural, titleCase } from '../lib/util'
   import Pips from '../components/Pips.svelte'
   import State from '../components/State.svelte'
+  import type { DeckSummary } from '../lib/types'
 
   let data = $state<any | null>(null)
   let error = $state('')
@@ -21,9 +22,9 @@
     document.title = 'decks · Whetstone'
     load()
   })
-  const errs = $derived(data?.decks.reduce((n: number, d: any) => n + d.errors, 0) ?? 0)
-  const wrns = $derived(data?.decks.reduce((n: number, d: any) => n + d.warns, 0) ?? 0)
-  const cards = $derived(data?.decks.reduce((n: number, d: any) => n + d.cards, 0) ?? 0)
+  const errs = $derived(data?.decks.reduce((n: number, d: DeckSummary) => n + d.errors, 0) ?? 0)
+  const wrns = $derived(data?.decks.reduce((n: number, d: DeckSummary) => n + d.warns, 0) ?? 0)
+  const cards = $derived(data?.decks.reduce((n: number, d: DeckSummary) => n + d.cards, 0) ?? 0)
 
   // Split by format, most-recently-updated first within each. The server
   // already returns them in that order, so the grouping preserves it -- and

@@ -16,9 +16,10 @@
 -->
 <script lang="ts">
   import Mana from './Mana.svelte'
+  import type { Card } from '../lib/types'
 
   let { card, onOpen, onRemove }: {
-    card: any; onOpen: () => void; onRemove: (c: any) => void
+    card: Card; onOpen: () => void; onRemove: (c: Card) => void
   } = $props()
 
   // Armed, not modal: a confirm that never disarms itself becomes a second

@@ -34,6 +34,7 @@
   import Scanner from '../components/Scanner.svelte'
   import State from '../components/State.svelte'
   import { route } from '../lib/router.svelte'
+  import type { LandingResult } from '../lib/types'
 
   type Msg = { role: 'user' | 'assistant'; content: string; thinking?: string }
 
@@ -84,7 +85,7 @@
     }
   }
 
-  function landed(r: any) {
+  function landed(r: LandingResult) {
     result = r
     importing = false
     window.scrollTo({ top: 0 })
@@ -151,7 +152,8 @@
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
   }
 
-  const money = (v: any) => (v === null || v === undefined || v === '' ? null : `$${v}`)
+  const money = (v: string | number | null | undefined) =>
+    (v === null || v === undefined || v === '' ? null : `$${v}`)
 </script>
 
 <header class="pagehead">

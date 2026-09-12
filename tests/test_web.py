@@ -696,6 +696,34 @@ def test_deck_bundle_matches_the_typescript_contract():
         # has bothered to type, and typing a field nobody reads is busywork.
 
 
+def _declared(block: str) -> set[str]:
+    """Top-level keys `types.ts` declares for one type. Read as TEXT: there is
+    no node on the host, and a regex over one block is cheaper and more honest
+    than standing up a TS toolchain to parse a file this stable."""
+    import re
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent
+           / "webapp" / "src" / "lib" / "types.ts").read_text()
+    m = re.search(rf"export type {block} = (?:Base & )?\{{(.*?)\n\}}", src, re.S)
+    assert m, f"{block} not found in types.ts"
+    return set(re.findall(r"^  (\w+)\??:", m.group(1), re.M))
+
+
+def test_list_payloads_match_the_typescript_contract():
+    """`/api/decks` and `/api/corpus`, typed 2026-09-12 when the last of the
+    `: any` went. Same seam as the deck bundle: svelte-check proves the page
+    reads the type, and only this proves the type still matches the server."""
+    for block, url, has_base in (("DecksPayload", "/api/decks", True),
+                                 ("CorpusPayload", "/api/corpus", False)):
+        declared = _declared(block) | (_declared("Base") if has_base else set())
+        got = set(client.get(url).json())
+        assert not declared - got, f"{url}: types.ts declares {declared - got}"
+        if not has_base:
+            # /api/corpus carries no `_base()`. Asserting it did would encode
+            # the envelope inconsistency as though it were intended.
+            assert "llm" not in got, "corpus grew an envelope; update types.ts"
+
+
 def test_sideboard_payload_matches_the_typescript_contract():
     """Same seam, the other payload the plan named. `/api/sideboard` carries no
     `_base()`, so `Base` is deliberately NOT unioned in here -- asserting it

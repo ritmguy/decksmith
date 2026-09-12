@@ -1,6 +1,7 @@
 <script lang="ts">
   import Mana from './Mana.svelte'
-  let { p }: { p: any } = $props()
+  import type { TablePayload } from '../lib/types'
+  let { p }: { p: TablePayload } = $props()
 </script>
 
 <div class="tblwrap">

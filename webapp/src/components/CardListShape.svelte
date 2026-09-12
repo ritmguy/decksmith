@@ -1,5 +1,6 @@
 <script lang="ts">
-  let { p }: { p: any } = $props()
+  import type { CardsPayload } from '../lib/types'
+  let { p }: { p: CardsPayload } = $props()
 </script>
 
 <ul class="cards">

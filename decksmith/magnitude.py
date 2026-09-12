@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from typing import NamedTuple
 
 from . import db
 from .metagame import _NOT_PLAYABLE
@@ -56,7 +57,6 @@ _SKIP_LAYOUTS = _NOT_PLAYABLE + ("art_series", "planar")
 
 # The four in the table above that both clear a useful yield and say something
 # the predicate does not.
-ACTIONS = ("ADD_MANA", "DRAW", "GAIN_LIFE", "CREATE_TOKEN", "BUFF")
 
 # Marks a card magic.db's ability parse covered at all. Mirrors
 # `card_predicate._annotated`, and for the same reason: without it, "no row"
@@ -112,14 +112,14 @@ def import_from(conn: sqlite3.Connection, path: str | Path) -> dict[str, int]:
         # Aggregated in SQL and read EAGERLY -- a StreamingResponse generator
         # runs on another thread and sqlite connections do not cross threads.
         agg = conn.execute(f"""
-            SELECT card_name, action,
+            SELECT card_name, action, COALESCE(NULLIF(zone_from,''),'none') AS zf,
                    SUM(CASE WHEN {_GATE} THEN units END)      AS units,
                    SUM(CASE WHEN {_GATE} THEN 1 ELSE 0 END)   AS abilities,
                    SUM(CASE WHEN {_GATE} THEN 0 ELSE 1 END)   AS held,
                    MIN(CASE WHEN {_GATE} THEN unit END)       AS unit
               FROM mag.ability_index
              WHERE action IN ({marks})
-             GROUP BY card_name, action""", ACTIONS).fetchall()
+             GROUP BY card_name, action, zf""", ACTIONS).fetchall()
         covered = [r[0] for r in conn.execute(
             "SELECT DISTINCT card_name FROM mag.ability_index").fetchall()]
     finally:
@@ -128,25 +128,25 @@ def import_from(conn: sqlite3.Connection, path: str | Path) -> dict[str, int]:
 
     src = f"magic.db:{path.name}"
     rows = []
-    for name, action, units, abilities, held, unit in agg:
+    for name, action, zf, units, abilities, held, unit in agg:
         oid = idx.get(name)
         if oid is None:
             continue
         # `units` is NULL when every row for this action was held back: the
         # ability exists and its size is not knowable. That is not zero.
-        rows.append((oid, action, units, unit, abilities or 0, held or 0, src))
+        rows.append((oid, action, zf, units, unit, abilities or 0, held or 0, src))
     seen = {r[0] for r in rows}
     for name in covered:
         oid = idx.get(name)
         if oid is not None:
-            rows.append((oid, INDEXED, None, None, 0, 0, src))
+            rows.append((oid, INDEXED, "none", None, None, 0, 0, src))
             seen.add(oid)
 
     conn.execute("DELETE FROM card_magnitude")
     conn.executemany(
         "INSERT OR REPLACE INTO card_magnitude"
-        " (oracle_id, action, units, unit, abilities, held, source)"
-        " VALUES (?,?,?,?,?,?,?)", rows)
+        " (oracle_id, action, zone_from, units, unit, abilities, held, source)"
+        " VALUES (?,?,?,?,?,?,?,?)", rows)
     conn.commit()
     db.touch_corpus()   # DELETE-then-INSERT wholesale
     return {"cards": len(seen), "rows": len(rows), "missing": 0}
@@ -257,22 +257,69 @@ def disagreements(conn: sqlite3.Connection, path: str | Path
     return sorted(out, key=lambda r: -(r[2] / max(r[2] + r[3] + r[4], 1)))
 
 
-# A decksmith ROLE to the magic.db ACTION that quantifies it. Only these four
-# have both a direct mechanical counterpart and a `units` that says something
-# the predicate does not -- `counterspell` reads 1.0 on every row and `tutor`'s
-# is a search-breadth guess, so neither is here. See the yield table above.
-ROLE_ACTION = {
-    "ramp":           "ADD_MANA",
-    "card_advantage": "DRAW",
-    "lifegain":       "GAIN_LIFE",
-    "token_maker":    "CREATE_TOKEN",
+class Mapping(NamedTuple):
+    """How a decksmith ROLE is measured out of magic.db's parse.
+
+    `zone_from` is not decoration. `recursion` is defined by a zone rather than
+    a verb -- "moves a card out of YOUR OWN graveyard" -- and the verb is not a
+    safe proxy for it: **RETURN_TO_HAND is 768 rows from the battlefield
+    against 721 from a graveyard**, so a total built on the action alone counts
+    every Unsummon in the format as recursion. That is the same shape as the
+    `mass_land_denial` mapping that produced 131 false misses, and it is why
+    these pairs stay hand-validated.
+
+    `unit` overrides the row's own label where the actions disagree about a
+    word for the same thing: RETURN_TO_HAND calls its quantity "targets" and
+    RETURN_TO_BATTLEFIELD calls it "cards", and both count cards leaving a
+    graveyard, so the role names it once.
+    """
+    actions: tuple[str, ...]
+    zone_from: str | None = None
+    unit: str | None = None
+
+
+# Only roles that BOTH clear a useful yield and say something the predicate
+# does not. `counterspell` reads 1.0 on every row and `tutor`'s units are a
+# search-breadth guess; neither is here. See the yield table above.
+ROLE_ACTION: dict[str, Mapping] = {
+    "ramp":           Mapping(("ADD_MANA",)),
+    "card_advantage": Mapping(("DRAW",)),
+    "lifegain":       Mapping(("GAIN_LIFE",)),
+    "token_maker":    Mapping(("CREATE_TOKEN",)),
     # `BUFF` counts STAT POINTS, uniformly across all 4,191 of its rows, so
-    # +1/+1 is 2 and +2/+2 is 4. Thin next to mana or cards -- it is the
-    # weakest of the useful set and was deferred once for that -- but it is the
-    # only one of these that distinguishes five small anthems from two large
-    # ones, which is the question a go-wide deck is actually asking.
-    "anthem":         "BUFF",
+    # +1/+1 is 2 and +2/+2 is 4 -- the only one of these that tells five small
+    # anthems from two large ones.
+    "anthem":         Mapping(("BUFF",)),
 }
+
+# RECURSION IS DELIBERATELY ABSENT. Attempted 2026-09-12 and rejected on the
+# measurement, which is worth keeping because the reason is not obvious and the
+# role otherwise looks like the best remaining candidate (2,391 cards, 47.8%
+# with a summable graveyard-origin row).
+#
+# `RETURN_TO_BATTLEFIELD`'s `units` is **not a count of cards**. It is a
+# valuation keyed to what comes back: of its 507 undeclared graveyard rows,
+# **237 return a creature card and read 4.0, while the 1.0 rows are lands and
+# artifacts** -- Animate Dead returns exactly one creature and reads 4, Goblin
+# Welder returns one artifact and reads 1. `RETURN_TO_HAND` meanwhile is an
+# honest count: Regrowth 1, Eternal Witness 1.
+#
+# So the two halves of the role are in different units with no stated
+# conversion, and summing them is the `unit='cards'` merge that put Tome Scour
+# above every draw spell. Taking only the hand half is worse than nothing: it
+# would report Meren, a reanimator deck, as "4 cards back" while filing its
+# eight reanimation spells under `elsewhere`, inverting the deck's whole plan.
+#
+# **THE GATE DOES NOT CATCH THIS**, and that is the lesson. `assumed` is empty
+# on all 507 rows, so `assumed`/`scales_with`/`has_x` passes a number that was
+# silently substituted for a count. The gate guards DECLARED uncertainty only.
+# Every action in the mapping above was hand-verified against a known card for
+# exactly this reason -- Sol Ring 2 mana, Divination 2 cards, Hordeling
+# Outburst 3 tokens, Glorious Anthem 2 stat points -- and any new one must be.
+
+# Every action any mapping reads, which is what `import_from` pulls.
+ACTIONS: tuple[str, ...] = tuple(dict.fromkeys(
+    a for m in ROLE_ACTION.values() for a in m.actions))
 
 
 def role_magnitude(conn: sqlite3.Connection, deck_id: int, roles: tuple[str, ...],
@@ -323,9 +370,14 @@ def role_magnitude(conn: sqlite3.Connection, deck_id: int, roles: tuple[str, ...
             f" AND i.action='{INDEXED}')")
     out: dict[str, dict] = {}
     for role in roles:
-        action = ROLE_ACTION.get(role)
-        if action is None:
+        spec = ROLE_ACTION.get(role)
+        if spec is None:
             continue
+        # A role may span several actions (recursion returns a card to hand,
+        # to the battlefield or to the library) and may require a zone.
+        amarks = ",".join("?" * len(spec.actions))
+        zf = " AND m.zone_from = ?" if spec.zone_from else ""
+        zargs = (spec.zone_from,) if spec.zone_from else ()
         try:
             row = conn.execute(f"""
             SELECT COALESCE(SUM(CASE WHEN m.units IS NOT NULL
@@ -339,9 +391,9 @@ def role_magnitude(conn: sqlite3.Connection, deck_id: int, roles: tuple[str, ...
               JOIN card_predicate p ON p.oracle_id = dc.oracle_id
                    AND p.predicate = ? AND p.version = ?
               LEFT JOIN card_magnitude m ON m.oracle_id = dc.oracle_id
-                   AND m.action = ?
+                   AND m.action IN ({amarks}){zf}
              WHERE dc.deck_id = ?{z} AND {nonland_sql("c")}""",
-                (role, ver, action, deck_id, *za)).fetchone()
+                (role, ver, *spec.actions, *zargs, deck_id, *za)).fetchone()
         except sqlite3.OperationalError as e:
             # Graceful absence, the same posture as `advisor.available()`: a
             # corpus built before migration 009, or one whose owner never
@@ -365,7 +417,10 @@ def role_magnitude(conn: sqlite3.Connection, deck_id: int, roles: tuple[str, ...
         # to avoid. The unknown count still rides along, so the reader learns
         # the cards are there and the size is not knowable.
         out[role] = {"units": units if measured else None,
-                     "unit": unit, "cards": measured,
+                     # The mapping names the unit where its actions disagree
+                     # about a word for the same thing ("targets" vs "cards").
+                     "unit": spec.unit or unit, "cards": measured,
                      "elsewhere": elsewhere,
-                     "unknown": total - measured - elsewhere, "action": action}
+                     "unknown": total - measured - elsewhere,
+                     "action": "/".join(spec.actions)}
     return out

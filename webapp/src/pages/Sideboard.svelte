@@ -12,7 +12,12 @@
   let failed = $state(false)
   let tries = $state(0)
   let showAll = $state(false)
-  const fmt = $derived(route.params.get('fmt') ?? 'modern')
+  // `format`, matching the API and the POST bodies -- but `fmt` is still READ,
+  // because a bookmark saved before 2026-09-12 carries it and silently showing
+  // Modern instead is the exact failure the rename exists to remove. Only
+  // `format` is ever written.
+  const fmt = $derived(route.params.get('format')
+                       ?? route.params.get('fmt') ?? 'modern')
   const colors = $derived(route.params.get('colors') ?? 'WUBRG')
 
   $effect(() => {
@@ -21,7 +26,7 @@
     failed = false               // `data` is kept across a refetch; the catch
                                  // nulls it, so a failure still reaches the
                                  // failed state without flashing the page.
-    get(`/api/sideboard?fmt=${fmt}&colors=${colors}`)
+    get(`/api/sideboard?format=${fmt}&colors=${colors}`)
       .then(d => (data = d)).catch(() => { data = null; failed = true })
   })
   const retry = () => tries++
@@ -63,7 +68,10 @@
     <span class="views">
       {#each data.formats as f (f)}
         <a href="#top" aria-current={f === fmt ? 'true' : 'false'}
-           onclick={e => { e.preventDefault(); setParams({ fmt: f }); toTop() }}>{f}</a>
+           onclick={e => { e.preventDefault()
+                             // Clear the old spelling, or a bookmarked `fmt`
+                             // would sit in the URL contradicting `format`.
+                             setParams({ format: f, fmt: null }); toTop() }}>{f}</a>
       {/each}
     </span>
   </header>

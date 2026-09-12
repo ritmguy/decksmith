@@ -24,9 +24,10 @@
   import { post, formats, type Format } from '../lib/api'
   import { populationNote } from '../lib/util'
   import State from './State.svelte'
+  import type { LandingResult } from '../lib/types'
 
   let { onresult, onScan, scan = false, onClose }:
-    { onresult: (r: any) => void
+    { onresult: (r: LandingResult) => void
       // The scan carries the name and format THIS dialog collected. It used
       // to carry neither: the build page's own scan button sent `{names,
       // commander}` alone, so a scanned 60-card Modern deck landed as a

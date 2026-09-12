@@ -4,9 +4,10 @@
   import CardListShape from './CardListShape.svelte'
   import TableShape from './TableShape.svelte'
   import BandsShape from './BandsShape.svelte'
+  import type { BandsPayload, CardsPayload, Finding, TablePayload } from '../lib/types'
 
   let { f, isNew = false, llm = false }:
-    { f: any; isNew?: boolean; llm?: boolean } = $props()
+    { f: Finding; isNew?: boolean; llm?: boolean } = $props()
   const p = $derived(f.payload ?? {})
   const hasBody = $derived(
     (p.cards?.length ?? 0) + (p.rows?.length ?? 0) + (p.bullets?.length ?? 0) > 0)
@@ -38,9 +39,13 @@
   </summary>
   <div class="f-body">
     {#if hasBody}
-      {#if f.kind === 'card_list'}<CardListShape {p} />
-      {:else if f.kind === 'table'}<TableShape {p} />
-      {:else if f.kind === 'bands'}<BandsShape {p} />
+      <!-- The cast sits ON the `kind` check because that check is the only
+           thing that proves the shape. `payload` is polymorphic by design and
+           the compiler cannot follow a runtime switch; putting the assertion
+           anywhere else would be asserting something nothing had tested. -->
+      {#if f.kind === 'card_list'}<CardListShape p={p as CardsPayload} />
+      {:else if f.kind === 'table'}<TableShape p={p as unknown as TablePayload} />
+      {:else if f.kind === 'bands'}<BandsShape p={p as unknown as BandsPayload} />
       {:else if p.bullets}
         <ul class="bullets">{#each p.bullets as b}<li>{b}</li>{/each}</ul>
       {/if}

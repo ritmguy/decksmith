@@ -769,8 +769,14 @@ def api_build_openers(user: str | None = Query(None)):
 
 
 @app.get("/api/sideboard")
-def api_sideboard(user: str | None = Query(None), fmt: str = Query("modern"),
+def api_sideboard(user: str | None = Query(None), format: str = Query("modern"),
                   colors: str = Query("WUBRG")):
+    # `format` shadows the builtin inside this function only, which is the
+    # price of naming the QUERY PARAM the same thing the JSON bodies already
+    # call it. `fmt` stays the engine's word -- `formats.get(fmt)` -- and does
+    # not have to leak into the URL. Renamed 2026-09-12: this was the last
+    # `fmt` on the wire, against `format` in all three POST bodies.
+    fmt = format
     """The constructed field, not your deck. Identical for every user.
 
     Commander is deliberately absent: it has no sideboard and no tournament
@@ -817,7 +823,7 @@ def api_sideboard(user: str | None = Query(None), fmt: str = Query("modern"),
     ingested = [r[0] for r in conn.execute(
         """SELECT e.format FROM meta_event e GROUP BY e.format
            ORDER BY COUNT(*) DESC""")]
-    return _j({"fmt": fmt, "colors": colors, "formats": ingested,
+    return _j({"format": fmt, "colors": colors, "formats": ingested,
                "field": field,
                "trend": MG.trend(conn, fmt, 6),
                "staples": staples, "winner_pool": wpool,

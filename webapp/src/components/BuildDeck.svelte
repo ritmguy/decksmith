@@ -21,9 +21,10 @@
 <script lang="ts">
   import { route } from '../lib/router.svelte'
   import { readSse } from '../lib/stream'
+  import type { LandingResult } from '../lib/types'
 
   let { spec, onresult, oncancel }:
-    { spec: Record<string, any>; onresult: (r: any) => void
+    { spec: Record<string, unknown>; onresult: (r: LandingResult) => void
       oncancel: () => void } = $props()
 
   let stage = $state('drafting')
@@ -100,7 +101,7 @@
         if (d.stage === 'revising') { draft = ''; thinking = '' }
         if (d.stage && d.stage !== stage) { stage = d.stage; stageSince = Date.now() }
         if (d.problems) problems = d.problems as string[]
-        if (d.stage === 'done') onresult(d)
+        if (d.stage === 'done') onresult(d as unknown as LandingResult)
       }, ctl.signal)
     } catch (err: any) {
       // An abort is not a failure; it is the button working.

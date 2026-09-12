@@ -113,7 +113,7 @@ export type Finding = {
   claim: string
   kind: string
   /** Shape follows `kind`; `Finding.svelte` switches on it at runtime. */
-  payload: Record<string, unknown>
+  payload: FindingPayload
 }
 
 export type Run = {
@@ -214,7 +214,9 @@ export type PlanGroup = RoleDemand & {
 }
 
 export type SideboardPayload = {
-  fmt: string
+  /** `format`, not `fmt`: `fmt` is the ENGINE's word (`formats.get(fmt)`) and
+   *  was the last one left on the wire. Renamed 2026-09-12. */
+  format: string
   colors: string
   formats: string[]
   field: FieldRow[]
@@ -245,4 +247,147 @@ export type Magnitude = {
    *  back, or a card magic.db never parsed. */
   unknown: number
   action: string
+}
+
+// ------------------------------------------------------------- /api/decks
+
+export type DeckSummary = {
+  id: number
+  name: string
+  format: string
+  detected_bracket: number | null
+  source: string | null
+  updated_at: string | null
+  cards: number
+  identity: string[]
+  errors: number
+  warns: number
+  audited: boolean
+  commander: string | null
+}
+
+export type DecksPayload = Base & {
+  decks: DeckSummary[]
+}
+
+// ------------------------------------------------------------ /api/corpus
+//
+// No `_base()` here -- one of the ~20 routes that do not carry it.
+
+/** One role's agreement against the hand baseline. `scored` is false when the
+ *  support is under 25 or the baseline predates the role: two ways a score is
+ *  not a fact, so `precision`/`recall`/`f1` must not be read without it. */
+export type RoleScore = {
+  role: string
+  count: number
+  baseline: number
+  support: number
+  scored: boolean
+  post_baseline: boolean
+  precision: number | null
+  recall: number | null
+  f1: number | null
+  fp: number
+  fn: number
+  definition: string
+}
+
+export type Freshness = {
+  source: string
+  detail: string
+  rows: number
+  last: string | null
+  status: string
+  age_days: number | null
+  limit_days: number
+  stale: boolean
+}
+
+export type CorpusPayload = {
+  version: number
+  cards: number
+  roles: RoleScore[]
+  overlap: number
+  micro_f1: number | null
+  exact: number | null
+  freshness: Freshness[]
+}
+
+// -------------------------------------------------------- finding payloads
+//
+// `finding.payload` is genuinely polymorphic -- its shape follows `kind`, and
+// `Finding.svelte` switches on that at runtime. These are the three shapes the
+// renderers accept; a type cannot prove the switch picked the right one, so
+// that part stays the renderer's job.
+
+/** The band meter. Also the Command Zone's yardstick, where `bare` draws the
+ *  band with no needle and `value` is not read. */
+export type BandRow = {
+  label: string
+  value: number
+  low: number | null
+  high: number | null
+  status: 'ok' | 'low' | 'high' | string
+  magnitude?: Magnitude
+}
+
+export type PayloadCard = {
+  name: string
+  tag?: string
+  owned?: boolean
+  price?: number
+  detail?: string
+  note?: string
+}
+
+/** What `Finding.svelte` can PROBE before it knows the shape. It tests
+ *  `cards`/`rows`/`bullets` for a body, then dispatches on `f.kind` -- and
+ *  that switch is what proves which of the three shapes below it really is.
+ *  The compiler cannot follow that, so the cast lives at the dispatch, next to
+ *  the check that justifies it. */
+export type FindingPayload = {
+  cards?: PayloadCard[]
+  rows?: unknown[]
+  bullets?: string[]
+  columns?: string[]
+  note?: string | null
+  [key: string]: unknown
+}
+
+export type CardsPayload = { cards: PayloadCard[] }
+export type TablePayload = { columns: string[]; rows: (string | number)[][] }
+export type BandsPayload = { rows: BandRow[]; note?: string | null }
+
+/** A row for `Shares`, which takes its field names as STRING PROPS
+ *  (`valueKey="decks"`). The compiler cannot see which key is read, so the
+ *  component coerces once through `lab()`/`val()`; only the fields it reads by
+ *  a literal name can be typed here. */
+export type ShareRow = {
+  kind?: string
+  share?: number
+  [key: string]: string | number | undefined
+}
+
+// ----------------------------------------------------- landing a new deck
+//
+// `/api/import` and the build stream's terminal `stage: "done"` event return
+// the SAME shape, not a `DeckBundle` -- a summary of what landed. Typing them
+// as a bundle compiled fine and would have handed the page an object with no
+// `deck`, `stats` or `strip` on it.
+
+export type LandingResult = {
+  deck_id: number
+  name: string
+  cards: number
+  /** Names the resolver could not match -- reported BY NAME, never swallowed. */
+  unresolved: string[]
+  commander: string | null
+  /** `/api/import` only. */
+  distinct?: number
+  /** `/api/import` only. The audit that ran on landing, so the result can say
+   *  what it found rather than just "100 cards" and a link. */
+  findings?: { errors: number; warns: number; total: number }
+  /** The build stream only. */
+  stage?: string
+  elapsed_ms?: number
 }

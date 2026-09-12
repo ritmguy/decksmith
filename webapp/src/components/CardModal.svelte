@@ -28,10 +28,11 @@
   import Mana from './Mana.svelte'
   import State from './State.svelte'
   import { nice } from '../lib/util'
+  import type { Card } from '../lib/types'
 
   let { cards, index, group, onIndex, onClose }: {
-    cards: any[]; index: number; group: string
-    onIndex: (i: number) => void; onClose: (card: any) => void
+    cards: Card[]; index: number; group: string
+    onIndex: (i: number) => void; onClose: (card: Card) => void
   } = $props()
 
   const card = $derived(cards[index])
