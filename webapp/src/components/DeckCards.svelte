@@ -4,6 +4,7 @@
   import Curve from './Curve.svelte'
   import CardRow from './CardRow.svelte'
   import CardModal from './CardModal.svelte'
+  import SwapModal from './SwapModal.svelte'
   import Scanner from './Scanner.svelte'
   import State from './State.svelte'
   import type { Card, DeckBundle, Group } from '../lib/types'
@@ -73,25 +74,44 @@
     clearTimeout(timer)
     timer = setTimeout(search, 250)
   }
-  async function add(c: Card) {
+  // One wrapper for every mutation: each returns the whole re-audited bundle,
+  // so the client swaps state rather than patching a field it happens to know
+  // about -- the same contract `rename` set.
+  async function edit(path: string, after?: () => void) {
     busy = true
     try {
-      onBundle(await post(`/api/deck/${bundle.deck.id}/cards?oracle_id=${c.oracle_id}`))
-      c.in_deck = true
+      onBundle(await post(`/api/deck/${bundle.deck.id}/${path}`))
+      after?.()
       editErr = ''
     } catch (e: any) {
       editErr = String(e.message ?? e)
     } finally { busy = false }
   }
-  async function remove(c: Card) {
-    busy = true
-    try {
-      onBundle(await post(
-        `/api/deck/${bundle.deck.id}/cards/remove?oracle_id=${c.oracle_id}&zone=${c.zone}`))
-      editErr = ''
-    } catch (e: any) {
-      editErr = String(e.message ?? e)
-    } finally { busy = false }
+
+  // `zone` on every one of these. Its absence was the whole bug: the add path
+  // defaulted to `main`, so the command zone could be emptied and never
+  // refilled and a sideboard could not be added to at all.
+  const add = (c: Card) =>
+    edit(`cards?oracle_id=${c.oracle_id}&zone=${c.zone ?? 'main'}`,
+         () => (c.in_deck = true))
+
+  const remove = (c: Card) =>
+    edit(`cards/remove?oracle_id=${c.oracle_id}&zone=${c.zone}`)
+
+  // The search results are not in the deck yet, so they carry no zone -- a
+  // card added from the Add box goes to the main deck by definition.
+  const addNew = (c: Card) =>
+    edit(`cards?oracle_id=${c.oracle_id}`, () => (c.in_deck = true))
+
+  // What the row's `⇄` opens, and what the dialog's pick then performs. One
+  // request, so the audit never runs against a deck one card short.
+  let swapping = $state<Card | null>(null)
+  function swapFor(into: Card) {
+    const out = swapping
+    swapping = null
+    if (!out) return
+    edit(`cards/swap?out=${out.oracle_id}&into=${into.oracle_id}`
+         + `&zone=${out.zone ?? 'main'}`)
   }
 
   // The open card, and the GROUP it belongs to -- `CardModal` flips through
@@ -147,7 +167,7 @@
           <span class="cname">{c.name}
             <span class="detail">{c.type_line}</span></span>
           <span class="price"><Mana cost={c.mana_cost} /></span>
-          <button class="btn add" onclick={() => add(c)}>
+          <button class="btn add" onclick={() => addNew(c)}>
             {c.in_deck ? 'Add another' : 'Add'}</button>
         </li>
       {/each}
@@ -188,7 +208,8 @@
         <div class="ghead"><h3>{g.label}</h3><span class="n">{g.n}</span></div>
         <ul class="cards">
           {#each g.cards as c, i (c.oracle_id + c.zone)}
-            <CardRow card={c} onRemove={remove}
+            <CardRow card={c} onRemove={remove} onAdd={add}
+                     onSwap={() => (swapping = c)}
                      onOpen={() => (open = { cards: g.cards, i, label: g.label })} />
           {/each}
         </ul>
@@ -197,6 +218,11 @@
   </div>
 </div>
 <p class="note">Card images and prices come from Scryfall.</p>
+
+{#if swapping}
+  <SwapModal deckId={bundle.deck.id} card={swapping}
+             onSwap={swapFor} onClose={() => (swapping = null)} />
+{/if}
 
 {#if open}
   <CardModal cards={open.cards} index={open.i} group={open.label}

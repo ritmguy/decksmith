@@ -44,7 +44,21 @@ DELAY = 0.05
 # resolved to a divider**, all of them the Marvel sorcery `Pym Particles`
 # shadowed by its own Jumpstart front card. Two orders of magnitude smaller
 # than the token find (2,881 slots / 761 decks) and exactly the same bug.
-_NOT_PLAYABLE = ("token", "double_faced_token", "emblem", "front_card")
+#
+# **`art_series`, `planar`, `scheme` and `vanguard` joined 2026-09-12**, found
+# from the other end: the deck editor's ADD box offered `Sol Ring // Sol Ring`,
+# type_line `Card // Card`, with a button next to it. `magnitude._SKIP_LAYOUTS`
+# had already worked out that art_series duplicates 2,243 real names and planar
+# collides on 2 -- and fixed it LOCALLY, so the knowledge sat in one module
+# while `_name_index`, the scanner and the editor all stayed exposed. This is
+# that fix promoted to where it belongs.
+#
+# Verified safe before widening: 2,657 names leave the index and **not one has
+# a mana cost**. Every type_line is `Card // Card` (2,243), `Vanguard` (107),
+# `Scheme`/`Ongoing Scheme` (102), `Phenomenon` (21) or `Plane — X`. No real
+# deck card is lost, which is the only question that mattered.
+_NOT_PLAYABLE = ("token", "double_faced_token", "emblem", "front_card",
+                 "art_series", "planar", "scheme", "vanguard")
 _NP_Q = ",".join("?" * len(_NOT_PLAYABLE))
 
 

@@ -22,6 +22,7 @@ import re
 import sqlite3
 
 from .cards import land_sql, nonland_sql
+from .metagame import _NOT_PLAYABLE, _NP_Q
 
 LAND = land_sql("c")
 NONLAND = nonland_sql("c")
@@ -42,9 +43,20 @@ def _deck(conn: sqlite3.Connection, deck_id: int) -> sqlite3.Row:
 
 
 def _card(conn: sqlite3.Connection, oracle_id: str) -> sqlite3.Row:
+    """The corpus row to write, refusing anything that cannot go in a deck.
+
+    The second of the module's three guards, and the LAST line of defence for
+    the `_NOT_PLAYABLE` family: `search` and `resolve_entries` both filter
+    below, but they resolve NAMES, and this takes an `oracle_id` straight off
+    the wire. A token's id is a real id -- a deck holding one reads as merely
+    an odd card, not as corrupt, because `reresolve()` heals NULL and
+    non-playable-RESOLVED rows in `meta_deck_card` and has no counterpart for
+    `deck_card`. Cheaper to refuse the write than to find it later.
+    """
     row = conn.execute(
-        "SELECT oracle_id, name, color_identity, type_line FROM card WHERE oracle_id=?",
-        (oracle_id,)).fetchone()
+        f"""SELECT oracle_id, name, color_identity, type_line FROM card
+            WHERE oracle_id=? AND layout NOT IN ({_NP_Q})""",
+        (oracle_id, *_NOT_PLAYABLE)).fetchone()
     if not row:
         raise EditError(f"no card {oracle_id}")
     return row
@@ -56,17 +68,26 @@ def search(conn: sqlite3.Connection, q: str, limit: int = 20,
 
     Ranked so that typing "sol" surfaces Sol Ring rather than the 200 cards with
     "sol" somewhere in the middle of a longer name.
+
+    `_NOT_PLAYABLE` excluded for the same reason `metagame._name_index()`
+    excludes it, one step earlier: this is the ADD box, so an unfiltered search
+    does not merely miscount a corpus, it offers the wrong thing with a button
+    next to it. Measured 2026-09-12: "sol ring" returned 2 rows, the second
+    being the Jumpstart divider `Sol Ring // Sol Ring`, type_line `Card // Card`
+    -- no mana cost, no legality, no price. Same for "lightning bolt" and
+    "forest". 1,369 such rows sit in `card`.
     """
     q = (q or "").strip()
     if len(q) < 2:
         return []
     like = f"%{q}%"
     rows = conn.execute(
-        """SELECT oracle_id, name, mana_cost, type_line, color_identity
+        f"""SELECT oracle_id, name, mana_cost, type_line, color_identity
            FROM card WHERE name LIKE ? COLLATE NOCASE
+             AND layout NOT IN ({_NP_Q})
            ORDER BY CASE WHEN name LIKE ? COLLATE NOCASE THEN 0 ELSE 1 END,
                     length(name), name
-           LIMIT ?""", (like, f"{q}%", limit)).fetchall()
+           LIMIT ?""", (like, *_NOT_PLAYABLE, f"{q}%", limit)).fetchall()
     have = set()
     if deck_id is not None:
         have = {r[0] for r in conn.execute(
@@ -122,6 +143,213 @@ def remove_card(conn: sqlite3.Connection, deck_id: int, oracle_id: str,
             (deck_id, oracle_id, zone))
     conn.commit()
     return {"quantity": left}
+
+
+def swap_card(conn: sqlite3.Connection, deck_id: int, out_oid: str,
+              in_oid: str, zone: str = "main", quantity: int = 1) -> dict:
+    """Cut `quantity` of one card for the same number of another, in one call.
+
+    Not sugar over `remove_card` + `add_card`. Two things only this can do:
+
+    **It never shows the caller a deck that is not a deck.** Done as two
+    mutations, the web layer re-audits between them -- `_mutate` persists an
+    audit per call -- so a 100-card Commander deck is measured at 99 and every
+    band that depends on size is briefly wrong. `audit` has no notion of "mid
+    edit" and should not grow one.
+
+    **It keeps the zone.** A swap in the command zone stays in the command
+    zone, which is the only way to change a commander at all: the add path
+    defaulted to `main`, so removing a commander left a deck that no affordance
+    in the app could give one back.
+
+    Both cards are validated BEFORE anything is written -- `_card` raises on an
+    unknown or non-playable id, and discovering that after the cut would leave
+    the deck short a card with nothing to put back.
+    """
+    if zone not in ZONES:
+        raise EditError(f"unknown zone {zone!r}")
+    if quantity < 1:
+        raise EditError("quantity must be at least 1")
+    if out_oid == in_oid:
+        raise EditError("that is already the card in this slot")
+    _deck(conn, deck_id)
+    out_card, in_card = _card(conn, out_oid), _card(conn, in_oid)
+
+    row = conn.execute(
+        "SELECT quantity FROM deck_card WHERE deck_id=? AND oracle_id=? AND zone=?",
+        (deck_id, out_oid, zone)).fetchone()
+    if not row:
+        raise EditError("that card is not in this deck")
+    if row[0] < quantity:
+        raise EditError(
+            f"only {row[0]} copies of {out_card['name']} to cut, not {quantity}")
+
+    left = row[0] - quantity
+    if left:
+        conn.execute(
+            "UPDATE deck_card SET quantity=? WHERE deck_id=? AND oracle_id=? AND zone=?",
+            (left, deck_id, out_oid, zone))
+    else:
+        conn.execute(
+            "DELETE FROM deck_card WHERE deck_id=? AND oracle_id=? AND zone=?",
+            (deck_id, out_oid, zone))
+    conn.execute(
+        """INSERT INTO deck_card (deck_id, oracle_id, zone, quantity)
+           VALUES (?,?,?,?)
+           ON CONFLICT(deck_id, oracle_id, zone)
+           DO UPDATE SET quantity = quantity + excluded.quantity""",
+        (deck_id, in_oid, zone, quantity))
+    conn.commit()
+    return {"out": out_card["name"], "in": in_card["name"],
+            "zone": zone, "quantity": quantity}
+
+
+def _wanted(conn: sqlite3.Connection, text: str
+            ) -> tuple[dict[tuple[str, str], int], list[str]]:
+    """A pasted list as `{(oracle_id, zone): quantity}`, plus what did not
+    resolve. The shape `deck_card` is already in, so a diff is a dict compare
+    rather than a second parser."""
+    entries = parse_decklist(text)
+    if not entries:
+        raise EditError("no cards found in that list")
+    resolved, unresolved = resolve_entries(conn, entries)
+    merged: dict[tuple[str, str], int] = {}
+    for qty, oid, zone, _ in resolved:
+        merged[(oid, zone)] = merged.get((oid, zone), 0) + qty
+    return merged, unresolved
+
+
+def _held(conn: sqlite3.Connection, deck_id: int) -> dict[tuple[str, str], int]:
+    return {(o, z): q for o, z, q in conn.execute(
+        "SELECT oracle_id, zone, quantity FROM deck_card WHERE deck_id=?",
+        (deck_id,))}
+
+
+def diff_text(conn: sqlite3.Connection, deck_id: int, text: str) -> dict:
+    """What a pasted list WOULD change about this deck, changing nothing.
+
+    The preview half of paste-to-update, and it exists because there is no undo
+    anywhere in this application. `import_text` only ever CREATES, so the
+    natural move after editing a physical deck -- "here is the new list" --
+    produced a second deck instead of updating the first; this user already has
+    two decks called "Aurelia" from a different instance of that same root
+    cause. Replacing outright would have been the smaller change and the wrong
+    one: a mis-pasted list would silently destroy an evening's work with
+    nothing to restore it from.
+
+    Reports `unresolved` the way `import_text` does, for the same reason -- a
+    typo swallowed silently surfaces later as a deck mysteriously one card
+    short, and here it would surface as a CUT nobody asked for.
+    """
+    _deck(conn, deck_id)
+    want, unresolved = _wanted(conn, text)
+    have = _held(conn, deck_id)
+    oids = sorted({o for o, _ in have} | {o for o, _ in want})
+    names = dict(conn.execute(
+        f"SELECT oracle_id, name FROM card WHERE oracle_id IN ({','.join('?' * len(oids))})",
+        oids)) if oids else {}
+
+    add, cut, change = [], [], []
+    for key in sorted(set(have) | set(want), key=lambda k: (k[1], names.get(k[0], ""))):
+        oid, zone = key
+        was, now = have.get(key, 0), want.get(key, 0)
+        if was == now:
+            continue
+        row = {"oracle_id": oid, "name": names.get(oid, oid), "zone": zone,
+               "was": was, "now": now}
+        (add if not was else cut if not now else change).append(row)
+
+    return {"add": add, "cut": cut, "change": change,
+            "unchanged": sum(1 for k, q in have.items() if want.get(k) == q),
+            "unresolved": unresolved,
+            "cards": sum(want.values()), "was_cards": sum(have.values()),
+            "changes": len(add) + len(cut) + len(change)}
+
+
+def replace_from_text(conn: sqlite3.Connection, deck_id: int, text: str) -> dict:
+    """Make this deck BE the pasted list. The apply half of `diff_text`.
+
+    Resolution is done again rather than carried over from the preview, so the
+    apply cannot act on a list the caller edited between the two calls -- and
+    the return is a fresh diff of what it actually did, not the one that was
+    shown. If the corpus changed under it, the answer says so instead of
+    claiming the preview.
+
+    One commit, so no reader ever sees the deck half-replaced, and one audit
+    afterwards from the caller rather than per card.
+    """
+    _deck(conn, deck_id)
+    want, unresolved = _wanted(conn, text)
+    # A list that parsed but resolved to NOTHING would otherwise delete every
+    # row and insert none -- a paste of 100 misspelled lines silently emptying
+    # a deck, which is the exact outcome the preview step exists to prevent.
+    if not want:
+        raise EditError(
+            "not one line in that list matched a card — nothing was changed")
+    for oid, _ in want:
+        _card(conn, oid)            # refuse the whole paste, not part of it
+    applied = diff_text(conn, deck_id, text)
+    conn.execute("DELETE FROM deck_card WHERE deck_id=?", (deck_id,))
+    conn.executemany(
+        "INSERT INTO deck_card (deck_id, oracle_id, zone, quantity) VALUES (?,?,?,?)",
+        [(deck_id, o, z, q) for (o, z), q in want.items()])
+    conn.commit()
+    return applied | {"unresolved": unresolved}
+
+
+def reresolve_deck_cards(conn: sqlite3.Connection) -> list[dict]:
+    """Repoint a user's deck rows that landed on a non-playable entity.
+
+    The counterpart `metagame.reresolve()` never had. It could not exist before
+    now for a structural reason: `meta_deck_card` keeps `card_name` RAW on
+    purpose -- "the index improves over time while the data does not" -- and
+    `deck_card` has no such column, so a damaged row carries no record of what
+    was typed. The only handle left is the non-playable row's OWN name, and for
+    this whole family that name is the real card's name (a token carries its
+    creature's, an art card carries its card's, a Jumpstart divider carries the
+    spell's). The bug's own signature is what makes the repair possible.
+
+    Found live 2026-09-12 by the standing guard in `tests/test_edit.py`: deck
+    193 "Aurelia" held `Needleverge Pathway // Needleverge Pathway`, layout
+    `art_series`, type_line **`Card // Card` where `Land // Land` belonged** --
+    so the deck measured 36 lands against a real 37, and every mana finding was
+    computed on the wrong number. One row, one land, and nothing anywhere said
+    so.
+
+    Returns what it changed, and says nothing about rows it cannot place rather
+    than guessing -- `refuse to report noise` applies to repairs too.
+    """
+    healed: list[dict] = []
+    rows = conn.execute(
+        f"""SELECT dc.deck_id, dc.oracle_id, dc.zone, dc.quantity, c.name, c.layout
+            FROM deck_card dc JOIN card c ON c.oracle_id = dc.oracle_id
+            WHERE c.layout IN ({_NP_Q})""", _NOT_PLAYABLE).fetchall()
+    for deck_id, oid, zone, qty, name, layout in rows:
+        front = name.split(" // ")[0]
+        real = conn.execute(
+            f"""SELECT oracle_id, name FROM card
+                WHERE (name = ? OR name LIKE ?) AND layout NOT IN ({_NP_Q})
+                ORDER BY length(name) LIMIT 1""",
+            (front, front + " // %", *_NOT_PLAYABLE)).fetchone()
+        if not real:
+            continue
+        # The real card may ALREADY be in this zone -- a deck holding both the
+        # art card and the land it duplicates is the likeliest shape. Merge
+        # rather than collide with the (deck_id, oracle_id, zone) unique index.
+        conn.execute(
+            """INSERT INTO deck_card (deck_id, oracle_id, zone, quantity)
+               VALUES (?,?,?,?)
+               ON CONFLICT(deck_id, oracle_id, zone)
+               DO UPDATE SET quantity = quantity + excluded.quantity""",
+            (deck_id, real[0], zone, qty))
+        conn.execute(
+            "DELETE FROM deck_card WHERE deck_id=? AND oracle_id=? AND zone=?",
+            (deck_id, oid, zone))
+        healed.append({"deck_id": deck_id, "zone": zone, "quantity": qty,
+                       "from": name, "layout": layout, "to": real[1]})
+    if healed:
+        conn.commit()
+    return healed
 
 
 def printings(conn: sqlite3.Connection, oracle_ids: list[str]) -> dict:
@@ -463,7 +691,23 @@ def resolve_entries(conn: sqlite3.Connection,
     """
     # lower(name) -> oracle_id, with the front face of a split card as a
     # fallback -- the same two-step ManaBox resolution uses.
-    n2o = dict(conn.execute("SELECT lower(name), oracle_id FROM card"))
+    #
+    # `_NOT_PLAYABLE` excluded, and the exclusion is load-bearing rather than
+    # tidy: this is a plain `dict()`, so the LAST row of a duplicated name wins,
+    # and a token carries its creature's name. Measured 2026-09-12 on the 38,627
+    # -card corpus: **45 names where a real card exists and the token won** --
+    # pasting "Ajani's Pridemate" or "Champion of Wits" landed a `Token
+    # Creature` with no mana cost, wrong type line, wrong legality, wrong price.
+    # A further 46 names reached a non-playable through `faces` alone (the
+    # `bounty:` rows, `base race`, `booster sleuth`).
+    #
+    # It survived this long because it is invisible at the only place anyone
+    # looks: the import reports UNRESOLVED lines, and these lines resolve. They
+    # just resolve to the wrong entity, and `reresolve()` -- which heals exactly
+    # this for `meta_deck_card` -- has never had a `deck_card` counterpart.
+    n2o = dict(conn.execute(
+        f"SELECT lower(name), oracle_id FROM card WHERE layout NOT IN ({_NP_Q})",
+        _NOT_PLAYABLE))
     faces = {k.split(" // ")[0]: v for k, v in n2o.items() if " // " in k}
     resolved: list[tuple[int, str, str, str]] = []
     unresolved: list[str] = []

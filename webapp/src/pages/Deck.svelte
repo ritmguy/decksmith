@@ -9,6 +9,7 @@
   import AskDeck from '../components/AskDeck.svelte'
   import State from '../components/State.svelte'
   import ExportModal from '../components/ExportModal.svelte'
+  import PasteModal from '../components/PasteModal.svelte'
   import { askbus, scopeOf } from '../lib/askbus.svelte'
   import type { DeckBundle, Finding, Run } from '../lib/types'
 
@@ -58,6 +59,7 @@
   // The export lives in a dialog (ExportModal): it fetches the list on mount,
   // so there is nothing here to keep fresh and no second copy of the dialect.
   let exporting = $state(false)
+  let pasting = $state(false)
 
   // Renaming is reversible, so it takes no confirm step -- unlike deleting,
   // which is two clicks because a deck is somebody's evening. Enter commits,
@@ -319,6 +321,11 @@
            row of text: a tab changes the view, these two do something. -->
       <span class="tabacts">
         <button class="btn" onclick={() => (exporting = true)}>Export</button>
+        <!-- Export's opposite number, and it sits next to it because they are
+             the same thought in two directions. The list goes OUT here and
+             comes back IN here; before this it could only come back as a
+             second deck. -->
+        <button class="btn" onclick={() => (pasting = true)}>Update from list</button>
         <button class="btn danger" onclick={() => (confirming = true)}
           >Delete deck</button>
       </span>
@@ -326,6 +333,11 @@
 
     {#if exporting}
       <ExportModal deckId={id} cards={nCards} onClose={() => (exporting = false)} />
+    {/if}
+
+    {#if pasting}
+      <PasteModal deckId={id} name={titleCase(bundle.deck.name)}
+                  onDone={fresh} onClose={() => (pasting = false)} />
     {/if}
 
     {#if confirming}

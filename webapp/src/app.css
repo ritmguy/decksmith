@@ -1395,3 +1395,80 @@ table.trend .subhead td.partial{color:var(--ink-3);opacity:.72}
   margin:var(--s2) 0 0;padding:.4rem .7rem;background:var(--info-bg);
   border-left:2px solid var(--info);border-radius:var(--radius);color:var(--ink-2)}
 .note.scannote .btn.rm{margin-left:auto}
+
+/* ------------------------------------------ the row's edits (2026-09-12) */
+/* `− n +` is ONE control, not two buttons with a number between them: the
+   quantity sits inside the group that changes it, so the pair reads as a
+   stepper rather than as two more row actions competing with `⇄`. The old row
+   could only say `one copy, out` -- cutting a 4-of was 8 clicks and 4 full
+   re-audits, and 56 Forest was 112.
+
+   Quiet until wanted, the rule `.btn.rm` already set and for the same measured
+   reason: on an 80-row phone list a bordered box per row read as a column of
+   empty boxes. Three of them per row would have read as a form. */
+.qstep{display:inline-flex;align-items:center;gap:.1rem;flex:none}
+.qstep .qty{min-width:1.1rem;text-align:center}
+.btn.qplus,.btn.swapbtn{padding:.25rem .45rem;font-size:14px;flex:none;
+  color:var(--ink-3);border-color:transparent;background:none;line-height:1}
+.btn.qplus:hover,.btn.qplus:focus-visible,
+.btn.swapbtn:hover,.btn.swapbtn:focus-visible{
+  color:var(--info);border-color:var(--info);background:var(--panel)}
+/* Armed, the stepper collapses to the word: `remove?` needs the width, and a
+   `+` still sitting beside a confirm is an invitation to undo a decision the
+   row has not finished making. */
+.qstep.armed{gap:0}
+.btn.swapbtn{margin-left:auto;font-size:15px}
+
+@media(max-width:720px){
+  /* 44px each would spend 132px of a 390px row on controls. The row is 44px
+     TALL, which is what the touch target actually needs; the stepper pair
+     keeps a comfortable width without eating the card's name. */
+  .qstep .btn{min-width:36px;min-height:44px}
+  .btn.swapbtn{min-width:44px;min-height:44px}
+}
+
+/* ------------------------------------------------------- the swap dialog */
+/* Reuses `.cmodal`/`.cmpanel` -- one modal surface on this page, as the card
+   viewer and the export dialog already share. */
+.swpanel{width:min(30rem,100%)}
+.swtitle{font:400 20px/1.1 "Cinzel",serif;margin:0}
+.swbody{padding:var(--s2) var(--s3) var(--s3);overflow-y:auto}
+.swlabel{font:500 10px/1 "IBM Plex Mono",monospace;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--ink-3);flex:none;min-width:1.6rem}
+.swout{display:flex;gap:.5rem;align-items:baseline;margin:0 0 var(--s2);
+  padding-bottom:var(--s2);border-bottom:1px solid var(--rule)}
+.swzone{font:500 10px/1 "IBM Plex Mono",monospace;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2);border:1px solid var(--rule-2);
+  border-radius:var(--radius);padding:.15rem .3rem}
+.swfind{display:flex;gap:.5rem;align-items:center;margin:0 0 var(--s2)}
+.swfind input{flex:1;min-width:0}
+.swresults{margin:0;max-height:15rem}
+.note.swhint{margin:0}
+
+/* ------------------------------------------------- the paste diff dialog */
+/* Wider than the swap picker: this holds a 100-line decklist AND the diff of
+   it, and a 30rem column would wrap `Assemble the Legion` in a list whose
+   whole job is to be read line by line. */
+.papanel{width:min(38rem,100%)}
+.pabody{padding:var(--s2) var(--s3) var(--s3);overflow-y:auto}
+.palist{margin:var(--s2) 0 0}
+
+.padiff-head{font:400 14px/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
+  margin:var(--s2) 0 .35rem;padding-top:var(--s2);border-top:1px solid var(--rule)}
+.padiff-head b{color:var(--ink);font-weight:600}
+/* The diff is DATA, so it is mono and it is aligned: a cut and an add differ
+   by one glyph in the same column, which is how a list of twelve changes is
+   scanned rather than read. Colour seconds the mark and never carries it
+   alone -- the same rule the finding severities follow. */
+.padiff{list-style:none;margin:0;padding:0;max-height:14rem;overflow-y:auto;
+  border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel)}
+.padiff li{display:flex;gap:.5rem;align-items:baseline;padding:.22rem .6rem;
+  font:400 14px/1.5 "Alegreya Sans",sans-serif}
+.padiff li+li{border-top:1px solid var(--rule)}
+.padiff .dmark,.padiff .dq{font:500 12px/1.4 "IBM Plex Mono",monospace;flex:none}
+.padiff .dmark{min-width:.8rem;text-align:center}
+.padiff .dq{min-width:2.6rem;text-align:right;color:var(--ink-3)}
+.padiff .cname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.d-cut .dmark{color:var(--error)}
+.d-add .dmark{color:var(--info)}
+.d-chg .dmark{color:var(--warn)}

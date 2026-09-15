@@ -53,7 +53,14 @@ from .metagame import _NOT_PLAYABLE
 # art_series duplicates 2,243 real card names and planar collides on 2 ("Artist
 # Alley", "No Way Out"). Neither can be played, and leaving them in would make
 # those names ambiguous and drop the real card with them.
-_SKIP_LAYOUTS = _NOT_PLAYABLE + ("art_series", "planar")
+#
+# This list USED to add those two itself. 2026-09-12 they moved into
+# `_NOT_PLAYABLE` (with `scheme` and `vanguard`) because every other name-
+# resolving module needed the same exclusion and none of them had it -- the
+# editor's add box was offering art cards. Kept as an alias, not deleted: the
+# name says what this module needs, and a future layout may again be worth
+# skipping HERE before it is proven safe to skip everywhere.
+_SKIP_LAYOUTS = _NOT_PLAYABLE
 
 # The four in the table above that both clear a useful yield and say something
 # the predicate does not.

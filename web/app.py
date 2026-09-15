@@ -479,6 +479,13 @@ def api_search(deck_id: int, user: str | None = Query(None), q: str = Query(""))
     return _j({"results": E.search(conn, q, deck_id=deck_id)})
 
 
+# A bound on one edit, not on a deck. 999 is past anything a real list holds
+# (the largest legal entry is a basic land count, and 56 Forest is already
+# absurd) and it keeps a fat-fingered or hand-crafted query from writing a
+# quantity the audit then has to reason about.
+MAX_QTY = 999
+
+
 def _mutate(user, deck_id, fn):
     conn = _writable(user, deck_id)
     try:
@@ -493,18 +500,90 @@ def _mutate(user, deck_id, fn):
 
 @app.post("/api/deck/{deck_id}/cards")
 def api_add_card(deck_id: int, oracle_id: str = Query(...),
-                 zone: str = Query("main"), user: str | None = Query(None)):
+                 zone: str = Query("main"),
+                 qty: int = Query(1, ge=1, le=MAX_QTY),
+                 user: str | None = Query(None)):
+    """Add `qty` copies to `zone`.
+
+    Both parameters existed on `E.add_card` from the day it was written and
+    neither was ever exposed. The cost was not theoretical: the browser could
+    say `one copy, into main` and nothing else, so **a 4-of took four round
+    trips and four full re-audits**, and the `commander` zone was unreachable
+    -- remove a commander and no affordance in the app could put one back.
+    """
     return _mutate(user, deck_id,
-                   lambda c: E.add_card(c, deck_id, oracle_id, zone=zone))
+                   lambda c: E.add_card(c, deck_id, oracle_id,
+                                        quantity=qty, zone=zone))
 
 
 @app.post("/api/deck/{deck_id}/cards/remove")
 def api_remove_card(deck_id: int, oracle_id: str = Query(...),
-                    zone: str = Query("main"), user: str | None = Query(None)):
+                    zone: str = Query("main"),
+                    qty: int = Query(1, ge=1, le=MAX_QTY),
+                    user: str | None = Query(None)):
     # The list shows every zone, so the client says which one it is removing
     # from -- defaulting to `main` once made the commander unremovable.
     return _mutate(user, deck_id,
-                   lambda c: E.remove_card(c, deck_id, oracle_id, 1, zone))
+                   lambda c: E.remove_card(c, deck_id, oracle_id, qty, zone))
+
+
+@app.post("/api/deck/{deck_id}/cards/swap")
+def api_swap_card(deck_id: int, out: str = Query(...), into: str = Query(...),
+                  zone: str = Query("main"),
+                  qty: int = Query(1, ge=1, le=MAX_QTY),
+                  user: str | None = Query(None)):
+    """Cut one card for another in a single mutation.
+
+    One route because `_mutate` re-audits per call: as two, the audit in the
+    middle measures a 100-card deck at 99 and reports every size-dependent band
+    against it. `out` and `into` rather than `from`/`to` -- `from` is a Python
+    keyword and FastAPI reads the parameter name.
+    """
+    return _mutate(user, deck_id,
+                   lambda c: E.swap_card(c, deck_id, out, into,
+                                         zone=zone, quantity=qty))
+
+
+@app.post("/api/deck/{deck_id}/paste/preview")
+async def api_paste_preview(deck_id: int, request: Request,
+                            user: str | None = Query(None)):
+    """What a pasted list would change about this deck. Writes nothing.
+
+    A separate route from the apply, and not a flag on it, because the whole
+    point is that the two are separated BY A HUMAN. There is no undo in this
+    application; a mis-pasted list that replaced a deck outright would destroy
+    it with nothing to restore from.
+    """
+    conn = _conn(user)
+    if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
+        raise HTTPException(404, f"no deck {deck_id} for this user")
+    body = await request.json()
+    try:
+        return _j(E.diff_text(conn, deck_id, body.get("decklist") or ""))
+    except E.EditError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/deck/{deck_id}/paste")
+async def api_paste(deck_id: int, request: Request,
+                    user: str | None = Query(None)):
+    """Make this deck BE the pasted list, and say what that did.
+
+    `import_text` only ever CREATES, so re-pasting an edited list made a SECOND
+    deck -- this user already has two called "Aurelia" from the same root
+    cause. Shaped like `/api/scan/land`: the bundle under `deck`, the report
+    beside it, because the client swaps whole state and reads the report once.
+    """
+    body = await request.json()
+    text = body.get("decklist") or ""
+    applied: dict = {}
+
+    def go(conn):
+        nonlocal applied
+        applied = E.replace_from_text(conn, deck_id, text)
+
+    bundle = _mutate(user, deck_id, go)
+    return _j({"deck": bundle, "applied": applied})
 
 
 @app.get("/api/deck/{deck_id}/upgrade")
