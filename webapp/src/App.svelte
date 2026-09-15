@@ -12,6 +12,7 @@
   import Login from './pages/Login.svelte'
   import Account from './pages/Account.svelte'
   import Admin from './pages/Admin.svelte'
+  import Guide from './pages/Guide.svelte'
 
   const deckMatch = $derived(route.path.match(/^\/deck\/(\d+)$/))
   const roleMatch = $derived(route.path.match(/^\/corpus\/([^/]+)$/))
@@ -23,6 +24,10 @@
   <Nav bare={route.path === '/login'} />
   {#if route.path === '/login'}
     <Login />
+  {:else if route.path === '/guide'}
+    <!-- Open to a signed-out reader: it calls no API, and the nav asks who is
+         looking without the redirect a 401 normally triggers. -->
+    <Guide />
   {:else if route.path === '/account'}
     <Account />
   {:else if route.path === '/admin'}

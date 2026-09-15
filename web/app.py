@@ -486,9 +486,11 @@ def api_admin_usage(user: str = Depends(_me)):
 
 
 def _provider():
+    # ValueError too: a non-Anthropic provider with no model configured raises
+    # it, and uncaught that was a 500 while `llm` still read true.
     try:
         return advisor.default_provider()
-    except RuntimeError as e:
+    except (RuntimeError, ValueError) as e:
         raise HTTPException(503, str(e))
 
 

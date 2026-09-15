@@ -15,7 +15,14 @@ from pathlib import Path
 
 import ijson
 
-BULK = Path(__file__).resolve().parent.parent / "data" / "raw" / "cs_variants.json"
+from .scryfall import RAW_DIR
+
+# Under DECKSMITH_RAW like every other bulk file. It was built from the source
+# tree -- `/app/data/raw` inside the image, where nothing lives -- so the
+# weekly `cron` run on 2026-09-13 found no file and, because the tables were
+# emptied first, left the live corpus with ZERO combos: no combo findings, no
+# combo upgrades, and bracket detection blind to two-card lines.
+BULK = RAW_DIR / "cs_variants.json"
 BATCH = 2000
 
 TAGS = {"R": "Ruthless", "S": "Spicy", "P": "Powerful", "O": "Oddball",
@@ -23,6 +30,13 @@ TAGS = {"R": "Ruthless", "S": "Spicy", "P": "Powerful", "O": "Oddball",
 
 
 def ingest(conn: sqlite3.Connection, path: Path = BULK) -> dict:
+    # Refuse BEFORE deleting anything. A refresh that cannot read its input
+    # must leave yesterday's combos in place, not an empty table that every
+    # page then reads as "this deck has no combos" with full confidence.
+    path = Path(path)
+    if not path.is_file() or path.stat().st_size == 0:
+        raise FileNotFoundError(
+            f"no Commander Spellbook bulk file at {path} -- nothing was changed")
     known = {r[0] for r in conn.execute("SELECT oracle_id FROM card")}
     for t in ("combo_legality", "combo_produces", "combo_card", "combo"):
         conn.execute(f"DELETE FROM {t}")

@@ -303,6 +303,9 @@ export type DeckSummary = {
   warns: number
   audited: boolean
   commander: string | null
+  /** The commander's scan, or null -- every constructed deck, and a Commander
+   *  deck whose commander has no printing on file. */
+  art: string | null
 }
 
 export type DecksPayload = Base & {

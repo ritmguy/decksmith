@@ -8,6 +8,7 @@
   import Upgrade from '../components/Upgrade.svelte'
   import AskDeck from '../components/AskDeck.svelte'
   import State from '../components/State.svelte'
+  import StatCell from '../components/StatCell.svelte'
   import ExportModal from '../components/ExportModal.svelte'
   import PasteModal from '../components/PasteModal.svelte'
   import { askbus, scopeOf } from '../lib/askbus.svelte'
@@ -145,11 +146,6 @@
   const nWarn = $derived(bundle?.findings.filter((f: Finding) => f.severity === 'warn').length ?? 0)
   const viewingOld = $derived(bundle && bundle.runs.length && bundle.current !== bundle.runs[0].run_id)
 
-  // The strip's verdict (D1). The word is the signal and the arrow only
-  // repeats it, so nothing here rides on colour alone; `typical` gets no
-  // arrow because there is no direction to point in.
-  const ARROW: Record<string, string> = { above: '▲', below: '▼', typical: '' }
-
   // `deck_stats` measures the MAINDECK now, so `stats.size` is 60 on a
   // 60+15 Modern deck. The card list and the delete confirm are about every
   // card in the deck, not the measured ones.
@@ -282,14 +278,7 @@
            814 player decks, so one word for the whole strip would be wrong
            for four of the six. It used to hide in a hover `title`, which does
            not exist on the phone this app is read on at a table. -->
-      {#each bundle.strip as s (s.key)}
-        <div class="stat">
-          <dt>{s.label}</dt>
-          <dd>{s.value}{#if s.verdict}<span class="verdict {s.verdict}"
-            >{ARROW[s.verdict]} {s.verdict}</span>{/if}<span class="base"
-            >{s.base !== null ? `${s.who} ${s.base}` : ' '}</span></dd>
-        </div>
-      {/each}
+      {#each bundle.strip as s (s.key)}<StatCell cell={s} />{/each}
     </dl>
 
     <!-- The sideboard DESCRIBES, it does not judge (D11): `_field_baselines`

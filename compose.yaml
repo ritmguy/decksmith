@@ -1,10 +1,13 @@
-# Three services over one BIND MOUNT of ./data:
-#   decksmith  -- on-demand CLI (audit, import, annotate)
-#   web        -- the tailnet web view (the always-on one)
-#   ingest     -- corpus refresh; a batch job with a completely different
+# Four services over one BIND MOUNT of ./data, all running one image:
+#   decksmith  -- on-demand CLI (audit, import, annotate, user)
+#   web        -- the web app (the always-on one)
+#   cron       -- scheduled refreshes (supercronic against ./crontab)
+#   ingest     -- corpus refresh by hand; a batch job with a completely different
 #                 cadence from anything interactive.
+# Rebuilding the image for `web` alone leaves `cron` on the old code until it is
+# recreated: `docker compose up -d --build web cron`.
 #
-# Secrets reach all three by EITHER route -- the `${VAR:-}` lines below, or
+# Secrets reach them by EITHER route -- the `${VAR:-}` lines below, or
 # Doppler when DOPPLER_TOKEN is set (entrypoint.sh, docs/doppler.md). Doppler
 # wins where both supply a name.
 #
@@ -42,9 +45,10 @@ services:
       - DECKSMITH_ANNOTATION_VERSION
     profiles: ["cli"]
 
-  # The read-only web view. Bind to the tailnet address rather than 0.0.0.0:
-  # reaching the host IS the authentication, so exposing it wider removes the
-  # only thing standing in front of it.
+  # The web app. Every page is behind a name + password sign-in since
+  # 2026-09-15 (docs/accounts.md), but sign-up is OPEN, so the bind address
+  # still decides who can make an account and spend the model key. Prefer the
+  # tailnet address to 0.0.0.0, and remember the app speaks plain HTTP.
   web:
     build: .
     image: decksmith:latest

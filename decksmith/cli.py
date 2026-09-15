@@ -12,7 +12,7 @@
     decksmith user [list | add <name>]        one database per person
     decksmith user passwd <name>             set or reset a web password
     decksmith user admin <name> [off]        the web usage page (admins only)
-    decksmith serve [host] [port]            read-only web view (default :8811)
+    decksmith serve [host] [port]            the web app (default :8811)
     decksmith annotations export [file]      back up the hand pass + paid runs
     decksmith corpus status                  live counts -- do not type these
                                              into prose, they rot
@@ -526,9 +526,10 @@ def _sideboard(args):
 def _tailnet_ip(wait: float = 0.0):
     """This host's Tailscale address, or None if Tailscale is not up.
 
-    Binding the tailnet interface rather than 0.0.0.0 is the point: reaching the
-    host IS the authentication, and listening on every interface would hand the
-    same unauthenticated pages to anything on the LAN.
+    Binding the tailnet interface rather than 0.0.0.0 is the point. Pages sit
+    behind a sign-in since 2026-09-15, but sign-up is open, so the interface
+    still decides who can make an account -- and passwords travel as plain HTTP,
+    which the tailnet encrypts and a LAN does not.
 
     `wait` matters at boot. Started by systemd, this races tailscaled -- and
     losing the race means silently binding loopback and looking like a dead
@@ -572,7 +573,7 @@ def _annotations(args):
 
 
 def _serve(args):
-    """Run the read-only web view, on the tailnet interface by default."""
+    """Run the web app, on the tailnet interface by default."""
     try:
         import uvicorn
     except ImportError:

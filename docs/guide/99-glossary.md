@@ -1,0 +1,58 @@
+---
+title: Glossary
+summary: The words Whetstone uses, in plain terms.
+---
+
+The words you'll meet around Whetstone, in alphabetical order.
+
+- **above / below** — the word under a stat when your number is outside the range most comparable decks sit in. It's a position, not a grade.
+- **annotated** — tagged with roles. "62/63 annotated" means 62 of your 63 non-land cards have roles Whetstone can count.
+- **anthem** — a role: cards that pump your whole team, like Glorious Anthem.
+- **archetype** — a named strategy in a constructed format, like Boros Energy or Eldrazi. Modern and Standard decks are compared with tournament decks of the same archetype.
+- **avg cost** — the average mana value of your non-land cards.
+- **band** — the range most comparable decks fall in for one number or role. For Commander it's the middle 60% of decks. Outside the band means unusual, not wrong.
+- **bracket** — WotC's 1 to 5 scale of Commander power. Whetstone reads it from the hard rules a list can show, and says 1-2 when it can't tell those two apart.
+- **bracket ceiling** — the highest bracket you want upgrade picks to reach. Picks above it are hidden.
+- **brief** — the settled description Build works from: format, commander, budget, bracket, theme, and whether to prefer cards you own.
+- **card advantage** — a role: cards that draw or otherwise get you extra cards.
+- **castable on curve** — the chance you'll have the right colours of mana to cast a spell on the turn matching its mana value.
+- **check** — Whetstone measuring a deck and writing up its findings. It happens after every change, and whenever you press **Check deck again**.
+- **colour identity** — every colour in a card's cost and rules text. In Commander, every card must fit inside your commander's.
+- **combo tags** — Commander Spellbook's rating of a combo: Ruthless, Spicy, Powerful, Oddball, Core or Exhibition. Ruthless, Spicy and Powerful are the ones that push a deck up the brackets.
+- **commander zone** — where your commander lives. On the card sheet it's the **Commander** group at the top.
+- **corpus** — every card Whetstone knows, with its text, prices and role tags.
+- **Explain this** — the button on a finding that asks the AI about it on the Ask tab.
+- **field** — the recent tournament decks for a format. **field 22** under a stat means the middle tournament deck runs 22.
+- **finding** — one thing a check has to say about your deck, with the cards or numbers behind it.
+- **fix this** — the label on a finding where something is actually broken. On a deck tile it's counted as **to fix**.
+- **Game Changer** — a card on WotC's list of cards that raise a Commander deck's power. Brackets 1 and 2 allow none, bracket 3 allows up to three.
+- **impact** — how much an upgrade pick helps, scored up to 10. A combo that wins the game scores 10.
+- **llm-built** — the tag on a deck tile when the deck was made with Build.
+- **maindeck** — the cards you start the game with. In Modern and Standard, everything on the strip is measured on the maindeck.
+- **mana sources** — lands plus ramp.
+- **maybeboard** — cards you're considering. They're kept with the deck but never counted.
+- **MDFC land counting** — a modal double-faced card with a land on one side, like Agadeem's Awakening, counts as a land and also appears on your curve. A card that only transforms into a land, like Journey to Eternity, doesn't count as a land.
+- **middle deck** — the deck right in the middle of a group, with as many decks above it as below. The small number under each stat is the middle deck's.
+- **note** — the label on a finding that's just information, like your commander or bracket.
+- **owned** — a card in your collection. It shows instead of a price, and costs nothing in an upgrade budget.
+- **picked** — a scanned card you chose from the scanner's "Not sure" list.
+- **player decks** — hundreds of Commander decks built by real players and shared online. Commander curve, tutors, salt and role bands are compared with them.
+- **precon** — a preconstructed Commander deck from WotC. Whetstone compares Commander mana with 190 of them.
+- **protection** — a role: cards that keep your creatures or commander safe, like Lightning Greaves or Heroic Intervention.
+- **ramp** — on the strip, non-land cards that add mana or fetch a land. As a role band, every card tagged ramp, including Treasure makers and cost reducers.
+- **recursion** — a role: cards that get things back from your graveyard.
+- **removal mass** — a role: board wipes and anything that removes many things at once.
+- **removal spot** — a role: removal that hits one target.
+- **role** — a job a card does in a deck, like ramp, removal or card advantage.
+- **salt** — how much Commander players dislike facing a card, from EDHREC's saltiness scores. Whetstone adds up the salt of your non-land cards.
+- **share** — the percentage of decks in the field that belong to an archetype, or that run a card.
+- **sideboard** — the up-to-15 cards a Modern or Standard deck brings in between games. Whetstone describes it but doesn't judge it.
+- **swap** — one card out, one card in, in a single step, so the deck is checked once at full size.
+- **tutor** — a card that searches your library for a card.
+- **typical** — the word under a stat when your number sits inside the range most comparable decks sit in.
+- **Unknown archetype** — a tournament deck that matched no named archetype, grouped with others of its colours and marked with a ?.
+- **unknown / another way** — on a role band's how-much line, "another way" counts cards that do the job without a number to add up (a fetchland ramps without adding mana), and "unknown" counts cards that couldn't be measured.
+- **Update from list** — changing a deck by editing or pasting its whole list, with a preview of every change before anything is applied.
+- **upgrade** — a card the Upgrades tab suggests adding: a land that fixes your colours, or a card that completes a combo.
+- **winning records** — the share of an archetype's tournament decks that finished with more wins than losses. It counts decks, not games.
+- **worth a look** — the label on a finding that's unusual but not broken.

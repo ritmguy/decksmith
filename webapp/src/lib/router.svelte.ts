@@ -22,11 +22,16 @@
 export const route = $state({
   path: location.pathname,
   params: new URLSearchParams(location.search),
+  /** `#slug` on `/guide` -- the one page whose address points INSIDE it. A
+      section link from the help drawer is `navigate('/guide#deck-page')`, and
+      the page has to hear the hash change when it is already mounted. */
+  hash: location.hash,
 })
 
 function sync() {
   route.path = location.pathname
   route.params = new URLSearchParams(location.search)
+  route.hash = location.hash
 }
 
 export function navigate(to: string) {
@@ -44,6 +49,14 @@ export function setParams(patch: Record<string, string | null>, push = false) {
   }
   const url = location.pathname + (p.size ? '?' + p : '')
   push ? history.pushState({}, '', url) : history.replaceState({}, '', url)
+  sync()
+}
+
+/** Point the address at a place on the current page without a history entry:
+    jumping between guide sections is reading, not travelling, and Back should
+    leave the guide rather than unwind every section visited. */
+export function setHash(hash: string) {
+  history.replaceState(history.state, '', location.pathname + location.search + hash)
   sync()
 }
 

@@ -110,6 +110,40 @@ def test_spellbook_ingest_is_idempotent_and_skips_unknown_cards(tmp_path):
         "a re-ingest must not double the corpus"
 
 
+def test_a_missing_bulk_file_changes_nothing(tmp_path):
+    """The 2026-09-13 cron run: no file, tables emptied first, 0 combos live.
+    A refresh that cannot read its input must leave the old combos alone."""
+    from decksmith import db
+    conn = sqlite3.connect(tmp_path / "c.sqlite")
+    conn.executescript((pathlib.Path(__file__).resolve().parent.parent
+                        / "sql" / "schema.sql").read_text())
+    db.apply_migrations(conn)
+    conn.execute("INSERT INTO combo (id, status) VALUES ('keep-me', 'OK')")
+    conn.commit()
+    for missing in (tmp_path / "nope.json", tmp_path):
+        with pytest.raises(FileNotFoundError):
+            spellbook.ingest(conn, missing)
+    assert conn.execute("SELECT COUNT(*) FROM combo").fetchone()[0] == 1
+
+
+def test_the_bulk_file_follows_decksmith_raw(monkeypatch, tmp_path):
+    """Built from the source tree, it pointed at `/app/data/raw` inside the
+    image while every other bulk file honoured DECKSMITH_RAW (`/data/raw`).
+    On the host the two paths coincide, so comparing them there passed against
+    the broken code -- verified. Set the variable and re-import instead."""
+    import importlib
+    from decksmith import scryfall
+    monkeypatch.setenv("DECKSMITH_RAW", str(tmp_path))
+    try:
+        importlib.reload(scryfall)
+        importlib.reload(spellbook)
+        assert spellbook.BULK == tmp_path / "cs_variants.json"
+    finally:
+        monkeypatch.delenv("DECKSMITH_RAW")
+        importlib.reload(scryfall)
+        importlib.reload(spellbook)
+
+
 # ------------------------------------------------------- annotation_agreement
 
 def _agreement_db():

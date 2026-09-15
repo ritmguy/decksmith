@@ -20,7 +20,7 @@
 -->
 <script lang="ts">
   import { get, post, ApiError } from '../lib/api'
-  import { route } from '../lib/router.svelte'
+  import { link, route } from '../lib/router.svelte'
   import type { Me } from '../lib/types'
 
   $effect(() => { document.title = 'sign in · Whetstone' })
@@ -127,6 +127,9 @@
   <h1 class="title plain">Sign in or join</h1>
   <p class="meta">Whetstone measures your decks against what the format really
     plays. Your decks are private to your account.</p>
+  <!-- For the person a friend just sent here, deciding whether to join: the
+       guide needs no account, so they can read what this is first. -->
+  <p class="meta authguide"><a href="/guide" use:link>How Whetstone works</a></p>
 </header>
 
 {#if already}

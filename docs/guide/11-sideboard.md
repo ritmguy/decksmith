@@ -1,0 +1,68 @@
+---
+title: Sideboard
+summary: The Modern and Standard tournament field — who you'll face, what's rising, and what sideboards want.
+pages: /sideboard
+---
+
+The **Sideboard** page is for Modern and Standard players. It reads thousands of recent tournament decks and shows you the field: what's popular, what's winning, what's rising, and what people bring in after game one.
+
+Switch formats with **modern** and **standard** under the title. The page is the same for every member.
+
+## Where the decks come from
+
+Public decklists from online tournament events, added every morning. Keep two things in mind:
+
+- They lean toward decks that did well, because the lists that get published are mostly strong finishes.
+- There's no Arena data and nothing for best-of-one, so Arena-only formats aren't here.
+
+## The numbers at the top
+
+- **sideboard slots** — every sideboard card across the field, counting copies.
+- **annotated** — how many of those slots have roles tagged.
+- **archetypes** — how many are listed below.
+- **matches** — recorded matches between known archetypes, and how many different pairings they cover.
+
+## The field
+
+"Who you'll sit across from." Each archetype with its **share** of all decks, how many decks that is, and **winning records**: the share of that archetype's decks that finished with more wins than losses. That counts decks, not games.
+
+- Decks that matched no archetype are grouped by colour as Unknown, marked with a ?. Colour is all they have in common.
+- The shares add up to less than 100%, because only the top archetypes are listed.
+
+## How it is moving
+
+The biggest archetypes' share month by month, with how many decks each month holds.
+
+- **change** is the share in the last full month minus the share in the first month shown.
+- The current month is greyed and marked "to date", because it's still filling.
+- On a phone only the last two months fit. A wider screen shows the rest.
+
+## What the field plays
+
+The most-played non-land maindeck cards:
+
+- **copies** — the average number of copies in decks that run it.
+- **share** — how many decks run it.
+- **winners** — the same share, among decks with a strictly winning record. A 3-3 finish doesn't count.
+
+## What sideboards want
+
+The roles sideboard cards fill across the field: counterspells, removal, graveyard hate and so on. It's weighted by copies, so four Leylines count four times. A card with several roles counts under each, so the column doesn't add up to 100%.
+
+## Cards you could run
+
+The sideboard cards the field plays most for each role, filtered to your colours.
+
+- Tick the colour boxes, **W U B R G**, to match your deck.
+- Tap a role's name to see what counts as that role.
+- **Show all** reveals the roles past the first eight.
+
+It's a shortlist to start from, not a finished sideboard, and it hasn't seen your deck. Pick what answers the decks you expect to face and covers your own weak spots.
+
+## No matchup win rates
+
+You'll see "No matchup win rates." Archetype-against-archetype results need roughly a hundred matches per pairing to mean anything, and the biggest pairing is well short of that. Rather than show a number that could easily be wrong, the page shows none.
+
+## Your own sideboard
+
+On a Modern or Standard deck page, the sideboard line under the strip describes your 15 cards but doesn't judge them. See [Reading your deck page](#reading-a-deck).
