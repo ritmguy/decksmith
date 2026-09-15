@@ -1,6 +1,6 @@
 <script lang="ts">
   import { get } from '../lib/api'
-  import { link, withUser } from '../lib/router.svelte'
+  import { link } from '../lib/router.svelte'
   import { nice } from '../lib/util'
   import State from '../components/State.svelte'
   import type { RoleScore } from '../lib/types'
@@ -111,7 +111,7 @@
       <span class="n">agreement with the hand pass</span></div>
     <div class="upblock">
       {#each sorted as r (r.role)}
-        <a class="rolerow" href={withUser(`/corpus/${r.role}`)} use:link>
+        <a class="rolerow" href="/corpus/{r.role}" use:link>
           <!-- `nice()`, because Command Zone humanises this same taxonomy one
                click away and the two pages were calling one role two names
                (5a finding 11). The KEY still travels in the href. -->

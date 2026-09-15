@@ -19,12 +19,51 @@
 //     and `Finding.svelte` switches on that at runtime.
 
 /** `_base()` -- rides on exactly 4 of ~24 API routes (deck bundle, /meta,
- *  /decks, /command-zone). A page cannot assume these exist elsewhere. */
+ *  /decks, /command-zone). A page cannot assume these exist elsewhere.
+ *
+ *  `user` is the SIGNED-IN person, who is also the owner of every deck the
+ *  payload carries (plan multi-user D2/D10). `users` -- the list of everyone,
+ *  which fed the nav's row of name pills -- left on 2026-09-15: decks are
+ *  private, so who else has an account is not this page's business. `admin`
+ *  only decides whether the nav offers the usage page; the server re-checks
+ *  on the route itself (D17). */
 export type Base = {
   user: string
-  users: string[]
+  admin: boolean
   llm: boolean
   scan: boolean
+}
+
+// ---------------------------------------------------------------- accounts
+//
+// `/api/auth/*` and `/api/admin/usage` carry no `_base()`.
+
+/** What `/api/auth/signup`, `/login`, `/password` and `/me` answer on success.
+ *  The session itself is an HttpOnly cookie and never appears in a payload. */
+export type Me = {
+  user: string
+  admin: boolean
+}
+
+/** One member's row on the admin page. Every member is a row, including one
+ *  who has never made a call -- zero is a measurement. TOKENS, never dollars:
+ *  there is no price table in the repo (D16), and a dollar column computed
+ *  from a remembered price would be a confident wrong number. */
+export type UsageMember = {
+  user: string
+  calls: number
+  input_tokens: number
+  output_tokens: number
+  cache_read: number
+  cache_write: number
+  /** ISO-8601 UTC, or null for a member who has never called. */
+  last_at: string | null
+  /** Calls per SSE route. A route nobody has used may be absent, not 0. */
+  routes: { ask?: number; brief?: number; build?: number }
+}
+
+export type UsagePayload = {
+  members: UsageMember[]
 }
 
 export type Deck = {

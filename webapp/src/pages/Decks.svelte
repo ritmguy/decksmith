@@ -1,6 +1,6 @@
 <script lang="ts">
   import { get } from '../lib/api'
-  import { link, withUser } from '../lib/router.svelte'
+  import { link } from '../lib/router.svelte'
   import { COLOR, ago, plural, titleCase } from '../lib/util'
   import Pips from '../components/Pips.svelte'
   import State from '../components/State.svelte'
@@ -67,7 +67,7 @@
       </div>
     <div class="tiles">
       {#each g.decks as d (d.id)}
-        <a class="tile" href={withUser(`/deck/${d.id}`)} use:link
+        <a class="tile" href="/deck/{d.id}" use:link
            style="--accent:{COLOR[d.identity[0]] ?? 'var(--ink-3)'};--accent-2:{COLOR[d.identity[d.identity.length - 1]] ?? 'var(--rule-2)'}">
           <span class="artcrop">
             {#if d.art}
@@ -121,14 +121,14 @@
          sits directly beneath the final format's tiles and reads as "import a
          Modern deck" rather than "import anything". -->
     <div class="tiles addrow">
-      <a class="tile newdeck" href={withUser('/import')} use:link>
+      <a class="tile newdeck" href="/import" use:link>
         <span class="inner"><span class="plus">+</span>Import a deck<br>
           <span class="note">paste any decklist</span></span>
       </a>
     </div>
   {:else}
     <State kind="empty" text="No decks here yet."
-           action={{ label: 'Import your first deck', href: withUser('/import') }}>
+           action={{ label: 'Import your first deck', href: '/import' }}>
       <p class="note">Copy a decklist from Moxfield, Archidekt, Arena or ManaBox and paste it in.</p>
     </State>
   {/if}

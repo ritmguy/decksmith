@@ -67,6 +67,19 @@ CREATE TABLE IF NOT EXISTS deck_run (
     deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
     created_at  TEXT NOT NULL
 );
+-- One row per model call; kept identical to db._USER_TABLES.
+CREATE TABLE IF NOT EXISTS llm_usage (
+    id            INTEGER PRIMARY KEY,
+    at            TEXT NOT NULL,
+    route         TEXT NOT NULL,
+    provider      TEXT,
+    model         TEXT,
+    input_tokens  INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read    INTEGER NOT NULL DEFAULT 0,
+    cache_write   INTEGER NOT NULL DEFAULT 0,
+    ok            INTEGER NOT NULL DEFAULT 1
+);
 CREATE TABLE user_meta (
                      key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX idx_coll_batch ON collection_item(import_batch);

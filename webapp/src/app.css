@@ -73,8 +73,9 @@ a{color:inherit}
    text instead of at the foot of a box twice the text's height. */
 @media(max-width:40rem){
   /* One row that scrolls sideways, not two rows: the wrap cost every page
-     ~100px of a 844px viewport before any content. The user pill stays put
-     at the right edge (sticky) so switching user never needs a scroll. */
+     ~100px of a 844px viewport before any content. The person -- name pill
+     and Sign out -- stays put at the right edge (sticky), so neither ever
+     needs a scroll; Admin is a page link and scrolls with the others. */
   .bar{gap:0 1rem;padding:.2rem 0 0;flex-wrap:nowrap;overflow-x:auto;
     scrollbar-width:none;-webkit-overflow-scrolling:touch}
   .bar::-webkit-scrollbar{display:none}
@@ -83,13 +84,28 @@ a{color:inherit}
   .navlink[aria-current=page]::after{content:"";position:absolute;left:0;right:0;
     bottom:.65rem;height:1px;background:var(--ink-3)}
   .mark{flex:none}
-  .who{flex:none;position:sticky;right:0;margin-left:.5rem;background:var(--ground);
-    box-shadow:-18px 0 14px -2px var(--ground)}
+  .bar .me{flex:none;position:sticky;right:0;margin-left:.5rem;gap:.8rem;
+    background:var(--ground);box-shadow:-18px 0 14px -2px var(--ground)}
+  /* The sign-in page's bar holds the wordmark alone, and the 44px the links
+     normally lend the row went with them: the mark sat on the rule. */
+  .bar.bare{min-height:44px}
 }
-.who{font:500 13px/1 "Alegreya Sans",sans-serif;color:var(--ink-2);
+/* The signed-in person (plan multi-user D2). This row was every user's name,
+   a switcher; since accounts it is one name, so it wears --ink rather than
+   the --ink-2 an unselected name in a row needed, and it opens the account
+   page. The 100px pill is reserved for exactly this: a thing standing in for
+   a person. */
+.bar .me{display:inline-flex;align-items:center;gap:1rem}
+.who{font:500 13px/1 "Alegreya Sans",sans-serif;color:var(--ink);
   background:var(--panel-2);border:1px solid var(--rule);
-  border-radius:100px;padding:.34rem .7rem;text-decoration:none}
-.who[aria-current=true]{color:var(--ink);border-color:var(--rule-2)}
+  border-radius:100px;padding:.34rem .7rem;text-decoration:none;white-space:nowrap}
+.who:hover,.who[aria-current=page]{border-color:var(--ink-3)}
+.who:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+/* Sign out is an ACT, not a page, so it is a <button> -- dressed as a nav
+   link, because a bordered button in the nav would out-shout the links. */
+button.navlink{background:none;border:0;border-bottom:1px solid transparent;
+  margin:0;cursor:pointer;white-space:nowrap}
+button.navlink:disabled{opacity:.45;cursor:default}
 
 /* ------------------------------------------------------------------ head */
 /* One header on every page: a breadcrumb saying where you are, the NAME of the
@@ -1472,3 +1488,67 @@ table.trend .subhead td.partial{color:var(--ink-3);opacity:.72}
 .d-cut .dmark{color:var(--error)}
 .d-add .dmark{color:var(--info)}
 .d-chg .dmark{color:var(--warn)}
+
+/* ------------------------------------------------------------- accounts */
+/* Sign in and join side by side, equal weight (plan multi-user D3: sign-up is
+   open, and a newcomer sent a deck link should not have to hunt for how to
+   join). `min(100%,19rem)` so the two panels stack on a phone instead of
+   forcing a 19rem column wider than a 390px screen's content box. */
+.authgrid{display:grid;gap:var(--s3);max-width:52rem;align-items:start;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))}
+.authpanel{border:1px solid var(--rule);border-radius:var(--radius);
+  background:var(--panel);padding:var(--s3)}
+.authpanel h2{font:600 18px/1.25 "Alegreya Sans",sans-serif;margin:0 0 .3rem}
+.authlede{font:400 14px/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
+  margin:0 0 var(--s2)}
+.authform{display:grid;gap:var(--s2)}
+.authform label{display:grid;gap:.35rem;
+  font:500 13px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+/* 16px, not the import form's 15: iOS zooms the page on focusing any input
+   set smaller than 16px, and a sign-in form is the first thing a phone sees. */
+.authform input{font:400 16px/1.4 "Alegreya Sans",sans-serif;color:var(--ink);
+  background:var(--panel);border:1px solid var(--rule-2);
+  border-radius:var(--radius);padding:.55rem .65rem;width:100%}
+.authpanel .authform input{background:var(--ground)}
+.authform input:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+.authform input:disabled{opacity:.6}
+.authform .hint{font:400 12px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+.authform .actions{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
+.acctform{max-width:24rem}
+/* What a form says back: the rail carries the kind, as `.sevline` does, and
+   the sentence stays in --ink so it reads at full contrast either way. */
+.formmsg{margin:0;padding:.1rem 0 .1rem .7rem;border-left:3px solid var(--rule-2);
+  font:400 14px/1.45 "Alegreya Sans",sans-serif;color:var(--ink)}
+.formmsg.err{border-left-color:var(--error)}
+.formmsg.ok{border-left-color:var(--info)}
+/* Mono sets large beside Alegreya at the same px: the countdown's "28s" read
+   a size up from the sentence around it. */
+.formmsg .waited{font-size:13px}
+.authalready{margin:0 0 var(--s3);max-width:52rem}
+.authforgot{margin:var(--s2) 0 0}
+.acctnote{font:400 14px/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
+  margin:0 0 var(--s2);max-width:52ch}
+@media(max-width:44rem){.authform .btn,.acctnote+.btn{min-height:44px}}
+
+/* ------------------------------------------------------------ LLM usage */
+/* A ledger: names in the reading face, every count in mono and right-aligned
+   so the digits line up by place. Zero is dimmed, not blanked -- a member who
+   has never called is a measurement (D16), and a blank cell would read as
+   "not counted". */
+.usagewrap{margin:0}
+table.usage td.num{font-variant-numeric:tabular-nums}
+table.usage th.num,table.usage td.num{padding-left:1rem}
+table.usage .grouphead th{border-bottom:0;padding-bottom:.15rem}
+table.usage th.grp span{display:block;text-align:center;margin-left:1rem;
+  border-bottom:1px solid var(--rule-2);padding-bottom:.2rem}
+table.usage td.member{color:var(--ink);font-weight:500}
+table.usage td.strong{font-weight:600}
+table.usage td.zero{color:var(--ink-3)}
+table.usage tfoot td{border-top:1px solid var(--rule-2);border-bottom:0;
+  color:var(--ink-2)}
+.usagenote{margin:var(--s2) 0 0;max-width:60ch}
+/* Ten columns do not fit a phone and the scroll wrapper gives no cue that the
+   token half exists, so the page says it -- the Sideboard trend table's lesson
+   (its off-screen months had "no cue"), answered in words not by hiding. */
+.usagescroll{display:none;margin:0 0 var(--s1)}
+@media(max-width:44rem){.usagescroll{display:block}}

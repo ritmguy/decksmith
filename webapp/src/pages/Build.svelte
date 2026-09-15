@@ -25,7 +25,7 @@
 -->
 <script lang="ts">
   import { get, post, formats, type Format } from '../lib/api'
-  import { link, withUser } from '../lib/router.svelte'
+  import { link } from '../lib/router.svelte'
   import { severityLine } from '../lib/util'
   import { readSse } from '../lib/stream'
   import BuildDeck from '../components/BuildDeck.svelte'
@@ -127,7 +127,7 @@
     since = Date.now(); now = Date.now()
     const tick = setInterval(() => (now = Date.now()), 1000)
     try {
-      await readSse(withUser('/api/build/brief'),
+      await readSse('/api/build/brief',
                     { messages: messages.slice(0, -1).map(m => ({ role: m.role, content: m.content })) },
                     d => {
         if (d.thinking) reply.thinking = (reply.thinking ?? '') + d.thinking
@@ -199,7 +199,7 @@
       <ul>{#each result.unresolved as n}<li>{n}</li>{/each}</ul>
     {/if}
     <p style="margin:.8rem 0 0">
-      <a class="btn primary" href={withUser(`/deck/${result.deck_id}`)} use:link
+      <a class="btn primary" href="/deck/{result.deck_id}" use:link
         >Open {result.name}</a>
       <button class="btn" onclick={() => { result = null; spec = null; running = null; messages = [] }}
         >Build another</button></p>

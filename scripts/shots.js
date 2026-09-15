@@ -4,7 +4,9 @@
 //   node /out/scripts/shots.js            15 surfaces x desk-light / desk-dark / phone -> /out/shots/
 //   node /out/scripts/shots.js --states   loading + API-failure on 5 pages           -> /out/shots/states/
 //
-// Env: BASE (default http://localhost:8811), OUT (default /out/shots), ROLE (default anthem).
+// Env: BASE (default http://localhost:8811), OUT (default /out/shots), ROLE (default anthem),
+//      SESSION -- REQUIRED since the pages went behind a login (2026-09-15). Without it
+//      every shot is the sign-in page: SESSION=$(.venv/bin/python scripts/session_cookie.py chris)
 // Deck 196 is the 100-card Commander deck, 194 the Modern 60+15 -- the only non-Commander deck.
 // Tabs on the deck page are local $state, not routes: click `button.tab` by its text.
 const puppeteer = require('puppeteer');
@@ -14,6 +16,14 @@ const BASE = process.env.BASE || 'http://localhost:8811';
 const OUT = process.env.OUT || '/out/shots';
 const ROLE = process.env.ROLE || 'anthem';
 const STATES = process.argv.includes('--states');
+const SESSION = process.env.SESSION || '';
+
+async function signedInPage(browser) {
+  const p = await browser.newPage();
+  if (SESSION) await p.setCookie({ name: 'ws_session', value: SESSION, url: BASE });
+  else console.warn('  (no SESSION: every page will be the sign-in page)');
+  return p;
+}
 
 const SURFACES = [
   ['decks', '/'],
@@ -55,7 +65,7 @@ async function sweep(browser) {
   fs.mkdirSync(OUT, { recursive: true });
   for (const [name, path, tab] of SURFACES) {
     for (const [mode, cfg] of Object.entries(VIEWPORTS)) {
-      const p = await browser.newPage();
+      const p = await signedInPage(browser);
       await p.setViewport(cfg.vp);
       await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: cfg.scheme }]);
       await p.goto(BASE + path, { waitUntil: 'networkidle0', timeout: 60000 });
@@ -78,7 +88,7 @@ async function states(browser) {
                  ['sideboard', '/sideboard'], ['corpus', '/corpus']];
   for (const [name, path] of pages) {
     for (const kind of ['loading', 'apifail']) {
-      const p = await browser.newPage();
+      const p = await signedInPage(browser);
       await p.setViewport(VIEWPORTS['desk.light'].vp);
       await p.setRequestInterception(true);
       p.on('request', r => {

@@ -10,6 +10,8 @@
     decksmith meta [ingest YYYY MM [format] | staples [main|side] | archetypes
                     | classify | verify | status]
     decksmith user [list | add <name>]        one database per person
+    decksmith user passwd <name>             set or reset a web password
+    decksmith user admin <name> [off]        the web usage page (admins only)
     decksmith serve [host] [port]            read-only web view (default :8811)
     decksmith annotations export [file]      back up the hand pass + paid runs
     decksmith corpus status                  live counts -- do not type these
@@ -593,8 +595,24 @@ def _serve(args):
     return 0
 
 
+def _read_password(prompt: str = "password: ") -> str:
+    """Asked twice at a terminal; one line from stdin otherwise, so a script can
+    pipe it (`printf '%s\\n' "$PW" | decksmith user passwd pod`)."""
+    import getpass
+    if not sys.stdin.isatty():
+        return sys.stdin.readline().rstrip("\n")
+    first = getpass.getpass(prompt)
+    if getpass.getpass("again: ") != first:
+        raise SystemExit("the two passwords did not match -- nothing changed")
+    return first
+
+
 def _user(args):
-    """Users are files. Adding one is a file; deleting one is `rm`."""
+    """Users are files. Adding one is a file; deleting one is `rm`.
+
+    Passwords and the admin flag live in that file's `user_meta` (see auth.py),
+    so the file is still the whole account."""
+    from . import auth
     what = args[0] if args else "list"
     if what == "list":
         current = db.users()
@@ -603,17 +621,46 @@ def _user(args):
             return 0
         for name in current:
             p = db.user_path(name)
-            n = db.connect(name).execute("SELECT COUNT(*) FROM deck").fetchone()[0]
-            print(f"  {name:<16} {n:>3} decks   {p.stat().st_size/1024:>8.0f} KB   {p}")
+            conn = db.connect(name)
+            n = conn.execute("SELECT COUNT(*) FROM deck").fetchone()[0]
+            flags = ", ".join(f for f, on in (("admin", auth.is_admin(conn)),
+                                              ("NO PASSWORD", not auth.has_password(conn)))
+                              if on)
+            print(f"  {name:<16} {n:>3} decks   {p.stat().st_size/1024:>8.0f} KB   "
+                  f"{p}{f'   [{flags}]' if flags else ''}")
         return 0
     if what == "add":
         if len(args) < 2:
             print("usage: decksmith user add <name>"); return 1
-        path = db.create_user(args[1])
-        print(f"created {args[1]} -> {path}")
-        print(f"  import a collection: DECKSMITH_USER={args[1]} decksmith import <manabox.csv>")
+        name = auth.normalise(args[1])
+        path = db.create_user(name)
+        print(f"created {name} -> {path}")
+        try:
+            auth.set_password(db.connect(name), _read_password())
+            print("  password set")
+        except (auth.AuthError, SystemExit) as e:
+            print(f"  no password set ({e}) -- this account cannot sign in until:\n"
+                  f"  decksmith user passwd {name}")
+        print(f"  import a collection: decksmith --user {name} import <manabox.csv>")
         return 0
-    print("usage: decksmith user [list | add <name>]")
+    if what == "passwd":
+        if len(args) < 2:
+            print("usage: decksmith user passwd <name>"); return 1
+        conn = db.connect(args[1])            # refuses an unknown name
+        try:
+            auth.set_password(conn, _read_password(f"new password for {args[1]}: "))
+        except auth.AuthError as e:
+            print(f"not changed: {e}"); return 1
+        print(f"password set for {args[1]} -- every other device is signed out")
+        return 0
+    if what == "admin":
+        if len(args) < 2:
+            print("usage: decksmith user admin <name> [off]"); return 1
+        on = not (len(args) > 2 and args[2] == "off")
+        auth.set_admin(db.connect(args[1]), on)
+        print(f"{args[1]} is {'now' if on else 'no longer'} an admin")
+        return 0
+    print("usage: decksmith user [list | add <name> | passwd <name> | admin <name> [off]]")
     return 1
 
 

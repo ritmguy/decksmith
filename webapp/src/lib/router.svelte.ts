@@ -1,5 +1,24 @@
-// A hand-rolled router: six routes do not need a dependency, and keeping the
-// history plumbing in 30 lines means the ?user= convention stays explicit.
+// A hand-rolled router: a dozen routes do not need a dependency, and the
+// history plumbing fits in 40 lines.
+//
+// Identity is NOT in the address. It used to be: `?user=<name>` rode on every
+// link, and the server read it as "whose decks". Since the 2026-09-15 accounts
+// (plan multi-user D10) the owner of every read and write is whoever the
+// session cookie says, and the browser never sees that token -- so nothing
+// here carries a user, and nothing may start to.
+//
+// A bookmark from before then still says `?user=chris`. It is dropped from the
+// address once, here, before the first render: ignored is not enough, because
+// `setParams` copies whatever is in `location.search` forward and would carry a
+// dead parameter onto every Sideboard filter change.
+{
+  const p = new URLSearchParams(location.search)
+  if (p.has('user')) {
+    p.delete('user')
+    history.replaceState(history.state, '', location.pathname + (p.size ? '?' + p : '') + location.hash)
+  }
+}
+
 export const route = $state({
   path: location.pathname,
   params: new URLSearchParams(location.search),
@@ -39,11 +58,4 @@ export function link(node: HTMLAnchorElement) {
     e.preventDefault()
     navigate(href)
   })
-}
-
-/** The ?user= convention: carried on every internal link, exactly as before. */
-export function withUser(path: string): string {
-  const user = route.params.get('user')
-  if (!user) return path
-  return path + (path.includes('?') ? '&' : '?') + 'user=' + encodeURIComponent(user)
 }

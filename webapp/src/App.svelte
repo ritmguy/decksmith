@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { route, withUser } from './lib/router.svelte'
+  import { route } from './lib/router.svelte'
   import Nav from './components/Nav.svelte'
   import State from './components/State.svelte'
   import Decks from './pages/Decks.svelte'
@@ -9,14 +9,25 @@
   import CommandZone from './pages/CommandZone.svelte'
   import Corpus from './pages/Corpus.svelte'
   import CorpusRole from './pages/CorpusRole.svelte'
+  import Login from './pages/Login.svelte'
+  import Account from './pages/Account.svelte'
+  import Admin from './pages/Admin.svelte'
 
   const deckMatch = $derived(route.path.match(/^\/deck\/(\d+)$/))
   const roleMatch = $derived(route.path.match(/^\/corpus\/([^/]+)$/))
 </script>
 
 <div class="wrap">
-  <Nav />
-  {#if route.path === '/'}
+  <!-- Sign-in is reached by a full page load and left by one (plan D20), so
+       this is a plain branch on the path rather than anything stateful. -->
+  <Nav bare={route.path === '/login'} />
+  {#if route.path === '/login'}
+    <Login />
+  {:else if route.path === '/account'}
+    <Account />
+  {:else if route.path === '/admin'}
+    <Admin />
+  {:else if route.path === '/'}
     <Decks />
   {:else if deckMatch}
     {#key deckMatch[1]}<Deck id={Number(deckMatch[1])} />{/key}
@@ -38,7 +49,7 @@
     <!-- A 404 is "no data here", not a failure of the engine, so it takes the
          empty state and carries the one action that always works (C7). -->
     <State kind="empty" text="There's nothing at this address."
-           action={{ label: 'Your decks', href: withUser('/') }}>
+           action={{ label: 'Your decks', href: '/' }}>
       <p class="note"><span class="badpath">{route.path}</span></p>
     </State>
   {/if}

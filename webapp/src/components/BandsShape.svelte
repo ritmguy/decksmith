@@ -1,6 +1,6 @@
 <script lang="ts">
   import { nice } from '../lib/util'
-  import { link, withUser } from '../lib/router.svelte'
+  import { link } from '../lib/router.svelte'
   import type { BandRow, BandsPayload, Magnitude } from '../lib/types'
   // The band meter: a value against the p20-p80 of 190 precons, drawn so being
   // out of band reads as distance rather than a number to compare.
@@ -67,7 +67,7 @@
            page names a role the corpus can define, and until now nothing in
            the app pointed at /corpus/<role> -- the reference pages were a
            cul-de-sac (5a finding 23). -->
-      <a class="lbl" href={withUser(`/corpus/${b.label}`)} use:link>{nice(b.label)}</a>
+      <a class="lbl" href="/corpus/{b.label}" use:link>{nice(b.label)}</a>
       <span class="track">
         <span class="range" style="left:{g.left}%;width:{g.width}%"></span>
         {#if !bare}

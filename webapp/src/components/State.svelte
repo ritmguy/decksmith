@@ -15,7 +15,7 @@
                failed renders it as the retry ("Try again");
                empty renders it as the thing that would create data ("Import a
                deck"); loading and clean ignore it.
-               Pass `href` already through withUser(); it is rendered as an
+               `href` is a plain internal path; it is rendered as an
                <a> with use:link. With no href it is a <button>.
     children optional snippet rendered under the line -- the explanation
              paragraph or `.note` the existing sites carry as a second <p>.

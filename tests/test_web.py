@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from decksmith import db  # noqa: E402
+from decksmith import auth, db  # noqa: E402
 
 assert "decksmith-test-" in str(db.CORPUS_PATH), (
     f"refusing to run against {db.CORPUS_PATH} -- conftest did not isolate the DB")
@@ -18,7 +18,18 @@ assert "decksmith-test-" in str(db.CORPUS_PATH), (
 from fastapi.testclient import TestClient  # noqa: E402
 from web.app import app  # noqa: E402
 
-client = TestClient(app)
+def _client_for(name: str) -> TestClient:
+    """A browser signed in as `name`. The cookie is minted directly: the login
+    route has its own tests, and every other test here is about what a
+    signed-in member can reach, not about how they signed in."""
+    c = TestClient(app)
+    c.cookies.set("ws_session", auth.issue(name, auth.epoch(db.connect(name))))
+    return c
+
+
+# The one member conftest copied in, signed in -- the pre-accounts suite's
+# single implicit user, now an explicit session.
+client = _client_for(db.resolve_user())
 
 
 def _a_deck() -> int:
@@ -124,13 +135,14 @@ def test_export_serves_text_a_paste_box_can_read():
 
 def test_export_obeys_the_same_tenancy_rule_as_every_other_read(monkeypatch, tmp_path):
     """An export is a read of somebody's deck, so it refuses exactly the way
-    the bundle does: an unknown `?user=` is a 400, and a real user who does
-    not own that deck gets a 404 -- never someone else's decklist."""
-    assert client.get(f"/api/deck/{_a_deck()}/export?user=nobody-here").status_code == 400
+    the bundle does: no session is a 401, and another member asking for this
+    deck's id gets a 404 -- never someone else's decklist. Deck ids are per
+    file, so the id is meaningless outside its owner's."""
     did = _a_deck()
+    assert TestClient(app).get(f"/api/deck/{did}/export").status_code == 401
     monkeypatch.setattr(db, "USERS_DIR", tmp_path)
     db.create_user("nobody")
-    assert client.get(f"/api/deck/{did}/export?user=nobody").status_code == 404
+    assert _client_for("nobody").get(f"/api/deck/{did}/export").status_code == 404
 
 
 def test_a_created_deck_reports_what_the_audit_found():
@@ -234,7 +246,7 @@ def test_command_zone_survives_a_user_with_no_commander_decks(monkeypatch, tmp_p
     """The yardstick IS the page; an empty pod still gets it, not a 500."""
     monkeypatch.setattr(db, "USERS_DIR", tmp_path)
     db.create_user("nobody")
-    r = client.get("/api/command-zone?user=nobody")
+    r = _client_for("nobody").get("/api/command-zone")
     assert r.status_code == 200
     assert r.json()["decks"] == [] and r.json()["bands"]
 
@@ -283,10 +295,113 @@ def test_the_corpus_cannot_be_written_through_a_request(monkeypatch):
     assert seen["readonly"] is True
 
 
-def test_one_users_url_cannot_reach_anothers_deck():
-    """Tenancy is structural: an unknown user is refused, not defaulted."""
-    assert client.get("/api/decks?user=nobody-here").status_code == 400
-    assert client.get(f"/api/deck/{_a_deck()}?user=nobody-here").status_code == 400
+def test_every_api_route_refuses_a_request_with_no_session():
+    """D13, enumerated from the app rather than listed by hand, so a route
+    added next month is covered without anyone remembering this test."""
+    import re
+    anon = TestClient(app)
+    checked = 0
+    for r in app.routes:
+        path = getattr(r, "path", "")
+        if not path.startswith("/api/") or path.startswith("/api/auth/"):
+            continue
+        url = re.sub(r"\{[^}]+\}", "1", path)
+        for method in sorted(r.methods - {"HEAD", "OPTIONS"}):
+            got = anon.request(method, url, json={})
+            assert got.status_code == 401, f"{method} {path} -> {got.status_code}"
+            checked += 1
+    assert checked >= 28
+
+
+def test_a_route_that_forgets_the_session_is_still_behind_the_login():
+    """Every route today ALSO takes `Depends(_me)`, so the test above passes
+    even with the gate removed -- verified. This is the one that proves the
+    gate itself: a route with no dependency at all, added the way a future
+    one would be."""
+    app.add_api_route("/api/_probe_unguarded", lambda: {"leaked": True})
+    # Ahead of the SPA's `/{full_path:path}` catch-all, which would match first.
+    app.router.routes.insert(0, app.router.routes.pop())
+    try:
+        assert TestClient(app).get("/api/_probe_unguarded").status_code == 401
+        assert client.get("/api/_probe_unguarded").json() == {"leaked": True}
+    finally:
+        app.router.routes[:] = [r for r in app.router.routes
+                                if getattr(r, "path", "") != "/api/_probe_unguarded"]
+
+
+def test_another_members_session_cannot_reach_this_deck(monkeypatch, tmp_path):
+    """Tenancy is structural: the session names the file, and nothing in the
+    request can name a different one."""
+    did = _a_deck()
+    monkeypatch.setattr(db, "USERS_DIR", tmp_path)
+    db.create_user("stranger")
+    other = _client_for("stranger")
+    assert other.get(f"/api/deck/{did}").status_code == 404
+    assert other.delete(f"/api/deck/{did}").status_code == 404
+    assert other.get("/api/decks").json()["decks"] == []
+
+
+def test_a_stale_user_parameter_is_ignored_not_obeyed(monkeypatch, tmp_path):
+    """`?user=` was how the web chose whose decks to show. An old bookmark
+    still carries it; it must neither break the page nor switch owner (D10)."""
+    me = db.resolve_user()
+    mine = client.get("/api/decks").json()["decks"]
+    monkeypatch.setattr(db, "USERS_DIR", tmp_path)
+    db.create_user("stranger")
+    r = _client_for("stranger").get(f"/api/decks?user={me}")
+    assert r.status_code == 200 and r.json()["decks"] == [] and r.json()["user"] == "stranger"
+    assert mine, "the fixture member has decks, so the empty list above is real"
+
+
+def test_a_user_name_cannot_walk_out_of_the_users_directory(monkeypatch, tmp_path):
+    """`?user=../corpus` used to open the SHARED corpus as `main`, writable, and
+    migrate it. The victim here sits exactly where the corpus sits in
+    production, one directory above `users/`, and has the corpus's `deck`
+    table. Before the fix this GET added 2 columns, `deck_run` and 3 triggers
+    to it, then 500'd.
+
+    Sessions made `?user=` meaningless, so the name now arrives inside a
+    SIGNED cookie -- and this mints a genuine one for `../victim`, the worst
+    case of a leaked key. `db.user_path` still refuses it before any file is
+    opened: the check is defence in depth, not the only lock."""
+    users = tmp_path / "users"
+    monkeypatch.setattr(db, "USERS_DIR", users)
+    db.create_user("pod")
+    victim = sqlite3.connect(tmp_path / "victim.sqlite")
+    victim.executescript("CREATE TABLE deck(id INTEGER PRIMARY KEY, name TEXT, "
+                         "created_at TEXT); CREATE TABLE deck_card(deck_id INT);")
+    victim.commit()
+
+    def schema():
+        return sorted(tuple(r) for r in victim.execute(
+            "SELECT type, name, sql FROM sqlite_master"))
+
+    before = schema()
+    for bad in ("../victim", "Pod", "a/b", ".hidden"):
+        forged = TestClient(app)
+        forged.cookies.set("ws_session", auth.issue(bad, 0))
+        assert forged.get("/api/decks").status_code == 401, bad
+        assert forged.post("/api/import", json={
+            "name": "x", "format": "commander", "decklist": "1 Sol Ring"}
+        ).status_code == 401, bad
+        assert client.get(f"/api/decks?user={bad}").status_code != 500, bad
+    assert schema() == before
+    assert _client_for("pod").get("/api/decks").status_code == 200
+
+
+def test_the_app_still_starts_once_a_second_user_exists(monkeypatch, tmp_path):
+    """The startup warmer and the health probe called `connect()` with no user,
+    which refuses to guess between two -- by raising SystemExit, which the
+    warmer's `except Exception` does not catch. Reproduced 2026-09-15: uvicorn
+    exited at startup, so `decksmith user add` would have crash-looped the
+    container on the next deploy. `with TestClient` runs the real lifespan."""
+    monkeypatch.setattr(db, "USERS_DIR", tmp_path)
+    db.create_user("alice")
+    db.create_user("bob")
+    with TestClient(app) as started:
+        r = started.get("/healthz")
+        assert r.status_code == 200
+        assert r.json()["cards"] > 30_000
 
 
 def test_a_truncated_answer_is_said_not_swallowed(monkeypatch):
@@ -369,10 +484,11 @@ def test_ask_streams_sse_and_hides_without_a_key(monkeypatch):
                        json={"question": "hi"}).status_code == 503
 
     monkeypatch.setattr(webapp.advisor, "available", lambda: True)
+    monkeypatch.setattr(webapp.advisor, "default_provider", lambda: object())
     # The route consumes `ask_events` now: typed chunks, so reasoning can be
     # shown without becoming part of the answer.
     monkeypatch.setattr(webapp.advisor, "ask_events",
-                        lambda conn, did, q, h: iter([
+                        lambda conn, did, q, h, provider=None: iter([
                             {"type": "thinking", "text": "weighing ramp"},
                             {"type": "text", "text": "an "},
                             {"type": "text", "text": "answer"}]))
@@ -421,10 +537,8 @@ def test_build_streams_stages_and_validates_the_brief(monkeypatch):
     assert client.post("/api/build", json={}).status_code == 400
     assert client.post("/api/build",
                        json={"commander": "x", "format": "pinochle"}).status_code == 400
-    assert client.post("/api/build?user=nobody-here",
-                       json={"commander": "x"}).status_code == 400
-
-    monkeypatch.setattr(webapp.advisor, "build_deck", lambda conn, spec: iter([
+    monkeypatch.setattr(webapp.advisor, "default_provider", lambda: object())
+    monkeypatch.setattr(webapp.advisor, "build_deck", lambda conn, spec, provider=None: iter([
         {"stage": "drafting"}, {"stage": "landing"},
         {"stage": "done", "deck_id": 1, "name": "Test", "cards": 100,
          "unresolved": [], "commander": "Someone"}]))
@@ -562,12 +676,164 @@ def test_duplicate_auto_names_fall_back_to_the_full_commander_name(monkeypatch, 
     indistinguishable. The full name is more use than "Aurelia (2)"."""
     monkeypatch.setattr(db, "USERS_DIR", tmp_path)
     db.create_user("pod")
+    pod = _client_for("pod")
     body = {"name": "", "format": "commander",
             "decklist": "Commander\n1 Aurelia, Exemplar of Justice\nDeck\n1 Sol Ring"}
-    names = [client.post("/api/import?user=pod", json=body).json()["name"]
+    names = [pod.post("/api/import", json=body).json()["name"]
              for _ in range(3)]
     assert names == ["Aurelia", "Aurelia, Exemplar of Justice",
                      "Aurelia, Exemplar of Justice (2)"]
+
+
+# ----------------------------------------------------------------- accounts
+
+@pytest.fixture
+def pod(monkeypatch, tmp_path):
+    """An empty pod: no copied users, a clean throttle."""
+    monkeypatch.setattr(db, "USERS_DIR", tmp_path)
+    auth._FAILS.clear()
+    yield tmp_path
+    auth._FAILS.clear()
+
+
+def test_sign_up_sign_out_sign_in(pod):
+    b = TestClient(app)
+    r = b.post("/api/auth/signup", json={"name": "Sam", "password": "longenough"})
+    assert r.status_code == 200 and r.json() == {"user": "sam", "admin": False}
+    cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=lax" in cookie
+    assert "secure" not in cookie, "plain HTTP: a Secure cookie is never sent back (D9)"
+    assert b.get("/api/auth/me").json() == {"user": "sam", "admin": False}
+    meta = b.get("/api/meta").json()
+    assert meta["user"] == "sam" and "users" not in meta, "decks are private (D2)"
+    assert b.get("/api/decks").json()["decks"] == []
+
+    assert b.post("/api/auth/logout").status_code == 200
+    assert b.get("/api/decks").status_code == 401
+    assert b.get("/api/auth/me").status_code == 401
+
+    r = b.post("/api/auth/login", json={"name": "SAM", "password": "longenough"})
+    assert r.status_code == 200 and b.get("/api/decks").status_code == 200
+
+
+def test_sign_up_refusals_have_their_own_statuses(pod):
+    b = TestClient(app)
+    assert b.post("/api/auth/signup", json={"name": "sam", "password": "longenough"}).status_code == 200
+    assert b.post("/api/auth/signup", json={"name": "Sam", "password": "longenough"}).status_code == 409
+    assert b.post("/api/auth/signup", json={"name": "../x", "password": "longenough"}).status_code == 400
+    assert b.post("/api/auth/signup", json={"name": "ok", "password": "short"}).status_code == 400
+    assert b.post("/api/auth/signup", json={}).status_code == 400
+
+
+def test_login_failures_are_one_message_then_a_429(pod):
+    auth.signup("sam", "longenough")
+    b = TestClient(app)
+    stranger = b.post("/api/auth/login", json={"name": "nobody", "password": "longenough"})
+    wrong = b.post("/api/auth/login", json={"name": "sam", "password": "wrongwrong"})
+    assert stranger.status_code == wrong.status_code == 401
+    assert stranger.json() == wrong.json() == {"detail": auth.DENIED}
+    for _ in range(auth.FREE_TRIES - 1):
+        b.post("/api/auth/login", json={"name": "sam", "password": "wrongwrong"})
+    r = b.post("/api/auth/login", json={"name": "sam", "password": "longenough"})
+    assert r.status_code == 429
+    assert r.json()["retry_after"] > 0 and r.headers["retry-after"] == str(r.json()["retry_after"])
+
+
+def test_changing_a_password_keeps_this_device_and_drops_the_others(pod):
+    auth.signup("sam", "longenough")
+    here, there = TestClient(app), TestClient(app)
+    for b in (here, there):
+        b.post("/api/auth/login", json={"name": "sam", "password": "longenough"})
+    bad = here.post("/api/auth/password", json={"current": "nope-nope", "new": "brandnewpass"})
+    assert bad.status_code == 401 and "current" in bad.json()["detail"]
+    assert here.post("/api/auth/password",
+                     json={"current": "longenough", "new": "short"}).status_code == 400
+    ok = here.post("/api/auth/password", json={"current": "longenough", "new": "brandnewpass"})
+    assert ok.status_code == 200
+    assert here.get("/api/decks").status_code == 200
+    assert there.get("/api/decks").status_code == 401
+    assert TestClient(app).post("/api/auth/password", json={}).status_code == 401
+
+
+def test_only_an_admin_reads_usage_and_it_names_every_member(pod):
+    auth.signup("chris", "longenough")
+    auth.signup("sam", "longenough")
+    auth.set_admin(db.connect("chris"))
+    sam, chris = TestClient(app), TestClient(app)
+    sam.post("/api/auth/login", json={"name": "sam", "password": "longenough"})
+    chris.post("/api/auth/login", json={"name": "chris", "password": "longenough"})
+    assert sam.get("/api/admin/usage").status_code == 403
+    assert sam.get("/api/meta").json()["admin"] is False
+    assert chris.get("/api/meta").json()["admin"] is True
+    members = chris.get("/api/admin/usage").json()["members"]
+    assert [m["user"] for m in members] == ["chris", "sam"]
+    assert set(members[0]) >= {"user", "calls", "input_tokens", "output_tokens",
+                               "cache_read", "cache_write", "last_at", "routes"}
+
+
+def test_account_payloads_match_the_typescript_contract(pod):
+    """Same seam as the deck bundle, for the three types the accounts build
+    added. The admin page reads `routes` and the token columns by name, so a
+    rename in `usage.summary()` would type-check and render an empty table."""
+    auth.signup("chris", "longenough")
+    auth.set_admin(db.connect("chris"))
+    b = TestClient(app)
+    login = b.post("/api/auth/login", json={"name": "chris", "password": "longenough"}).json()
+    for block, got in (("Me", set(login)), ("Me", set(b.get("/api/auth/me").json()))):
+        assert not _declared(block) - got, f"{block}: {_declared(block) - got}"
+    body = b.get("/api/admin/usage").json()
+    assert not _declared("UsagePayload") - set(body)
+    assert not _declared("UsageMember") - set(body["members"][0])
+
+
+def test_a_cross_site_write_is_refused(pod):
+    auth.signup("sam", "longenough")
+    b = TestClient(app)
+    evil = {"origin": "http://evil.example"}
+    assert b.post("/api/auth/login", headers=evil,
+                  json={"name": "sam", "password": "longenough"}).status_code == 403
+    same = {"origin": "http://testserver"}
+    assert b.post("/api/auth/login", headers=same,
+                  json={"name": "sam", "password": "longenough"}).status_code == 200
+    assert b.post("/api/import", headers=evil, json={}).status_code == 403
+    assert b.get("/api/decks", headers=evil).status_code == 200, "reads carry no risk"
+
+
+def test_health_names_nobody():
+    assert "users" not in TestClient(app).get("/healthz").json()
+
+
+def test_an_answer_is_logged_against_the_member_who_asked(monkeypatch):
+    """D16: the row lands in the asker's own file, from the streaming thread,
+    and a failed call is still logged -- its tokens were still spent."""
+    from web import app as webapp
+
+    class Metered:
+        def __init__(self, fail=False):
+            self.usage, self.fail = [], fail
+
+        def stream_events(self, system, messages, max_tokens):
+            self.usage.append({"provider": "fake", "model": "m", "input_tokens": 70,
+                               "output_tokens": 7, "cache_read": 700, "cache_write": 0})
+            yield {"type": "text", "text": "an answer"}
+            if self.fail:
+                raise RuntimeError("provider fell over")
+
+        def stream(self, system, messages, max_tokens):   # pragma: no cover
+            yield "an answer"
+
+    conn = db.connect()
+    conn.execute("DELETE FROM llm_usage"); conn.commit()
+    monkeypatch.setattr(webapp.advisor, "available", lambda: True)
+    for fail in (False, True):
+        monkeypatch.setattr(webapp.advisor, "default_provider", lambda f=fail: Metered(f))
+        r = client.post(f"/api/deck/{_a_deck()}/ask", json={"question": "what now?"})
+        assert r.status_code == 200
+    rows = conn.execute("SELECT route, provider, input_tokens, output_tokens, "
+                        "cache_read, ok FROM llm_usage ORDER BY id").fetchall()
+    assert [tuple(r) for r in rows] == [("ask", "fake", 70, 7, 700, 1),
+                                        ("ask", "fake", 70, 7, 700, 0)]
+    conn.execute("DELETE FROM llm_usage"); conn.commit()
 
 
 # ------------------------------------------------------------------ scanner
@@ -611,7 +877,7 @@ def test_scan_lands_a_new_deck_through_the_import_path(monkeypatch, tmp_path):
     like a typo and the existing unresolved reporting covers it."""
     monkeypatch.setattr(db, "USERS_DIR", tmp_path)
     db.create_user("scan")
-    b = client.post("/api/scan/land?user=scan", json={
+    b = _client_for("scan").post("/api/scan/land", json={
         "names": ["Aurelia, Exemplar of Justice", "Sol Ring", "Mountain",
                   "Nnot A Card"],
         "commander": "Aurelia, Exemplar of Justice"}).json()
@@ -659,10 +925,13 @@ def test_scan_lands_nothing_is_a_400_not_an_empty_deck():
     assert r.status_code == 400
 
 
-def test_one_users_url_cannot_land_a_scan_in_anothers_deck():
-    r = client.post("/api/scan/land?user=nobody-at-all",
-                    json={"names": ["Sol Ring"], "deck_id": _a_deck()})
-    assert r.status_code in (400, 404)
+def test_another_member_cannot_land_a_scan_in_this_deck(monkeypatch, tmp_path):
+    did = _a_deck()
+    monkeypatch.setattr(db, "USERS_DIR", tmp_path)
+    db.create_user("stranger")
+    r = _client_for("stranger").post("/api/scan/land",
+                                     json={"names": ["Sol Ring"], "deck_id": did})
+    assert r.status_code == 404
 
 
 def test_deck_bundle_matches_the_typescript_contract():

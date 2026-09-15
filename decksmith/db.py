@@ -27,6 +27,7 @@ baselines still find 190, which fails loudly for any site left unqualified.
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -75,7 +76,21 @@ def resolve_user(name: str | None = None) -> str:
         f"  decksmith --user <name> ...   or   DECKSMITH_USER=<name>")
 
 
+# A user name becomes a PATH, so it is checked at the one place it becomes one.
+# Unchecked, `?user=../corpus` resolved to `users/../corpus.sqlite` -- the
+# shared corpus -- and `connect()` opened it as `main`, WRITABLE, and ran
+# `_migrate_user` over it: reproduced 2026-09-15 against a corpus-shaped file,
+# a plain GET added 2 columns, the `deck_run` table and 3 triggers before it
+# failed. The read-only ATTACH never applied, because the corpus was not the
+# attached database; it was `main`. `?user=../backup/decksmith-pre-tenancy`
+# opened the whole pre-split monolith the same way.
+USER_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+
+
 def user_path(name: str) -> Path:
+    if not USER_NAME.fullmatch(name or ""):
+        raise SystemExit(f"not a user name: {name!r} "
+                         "(lowercase letters, digits, - and _; at most 32)")
     return USERS_DIR / f"{name}.sqlite"
 
 
@@ -195,7 +210,22 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     run_id      TEXT PRIMARY KEY,
     deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
     created_at  TEXT NOT NULL
-)""",)
+)""",
+# One row per MODEL CALL, in the member's own file (plans/multi-user.md D16).
+# Ask and the brief are one call each; a build is one or two. Tokens rather
+# than dollars: prices change, the token counts are what was actually spent.
+"""CREATE TABLE IF NOT EXISTS llm_usage (
+    id            INTEGER PRIMARY KEY,
+    at            TEXT NOT NULL,
+    route         TEXT NOT NULL,
+    provider      TEXT,
+    model         TEXT,
+    input_tokens  INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read    INTEGER NOT NULL DEFAULT 0,
+    cache_write   INTEGER NOT NULL DEFAULT 0,
+    ok            INTEGER NOT NULL DEFAULT 1
+)""")
 
 
 # ------------------------------------------------------------ corpus migrations
@@ -285,6 +315,29 @@ def connect_corpus() -> sqlite3.Connection:
     """The corpus as `main`. For ingest, which builds it and has no user."""
     CORPUS_PATH.parent.mkdir(parents=True, exist_ok=True)
     return _tune(sqlite3.connect(CORPUS_PATH))
+
+
+def connect_shared() -> sqlite3.Connection:
+    """The corpus READ-ONLY, attached as `corpus`, over an EMPTY in-memory user.
+
+    For work that is identical for everyone -- warming the baselines, the
+    health probe. Both used to call `connect()` with no user, which is
+    `resolve_user(None)`, which refuses to guess once a second user file
+    exists. It refuses with `SystemExit`, and the warmer's `except Exception`
+    does not catch that: reproduced 2026-09-15 with two users, uvicorn printed
+    "Application startup failed. Exiting." Under `restart: unless-stopped`,
+    creating the second user would have put the app in a crash loop on the
+    next deploy.
+
+    Not `connect_corpus()`: that opens the corpus as `main` and writable, and
+    engine SQL names the precon population `corpus.deck`. This is the shape
+    `test_tenancy` proves the baselines against -- an empty user, the corpus
+    attached -- so every query reads exactly what it reads on a real request.
+    """
+    conn = _tune(sqlite3.connect(":memory:"))
+    conn.executescript(USER_SCHEMA_PATH.read_text())
+    conn.execute("ATTACH DATABASE ? AS corpus", (f"file:{CORPUS_PATH}?mode=ro",))
+    return conn
 
 
 def create_user(name: str) -> Path:

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { get } from '../lib/api'
-  import { link, withUser, route, setParams } from '../lib/router.svelte'
+  import { link, route, setParams } from '../lib/router.svelte'
   import { COLOR, arch, nice, plural, titleCase } from '../lib/util'
   import Shares from '../components/Shares.svelte'
   import State from '../components/State.svelte'
@@ -199,7 +199,7 @@
       <div class="upblock">
         <!-- The role name links to its own definition: this page and /corpus
              carry the same taxonomy and nothing joined them (5a finding 23). -->
-        <h3><a href={withUser(`/corpus/${g.role}`)} use:link>{nice(g.role)}</a>
+        <h3><a href="/corpus/{g.role}" use:link>{nice(g.role)}</a>
           <span style="color:var(--ink-3)">{(g.share * 100).toFixed(1)}% of the field</span></h3>
         <ul class="cards">
           {#each g.cards as c (c.name)}

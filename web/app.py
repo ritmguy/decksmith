@@ -9,10 +9,14 @@ with `corpus_readonly=True`, so a bug in a handler cannot write the shared card
 data. The user's own database is writable because audits persist findings;
 re-auditing, deck edits and imports are the only writes this app does.
 
-**Auth is the network.** This is served on a tailnet, so reaching it is the
-authentication and there is no login to build. `?user=` selects whose decks are
-shown; it is a convenience for switching, NOT a security boundary, and it must
-not become one without real sessions in front of it.
+**Accounts, not the network** (Chris, 2026-09-15; `plans/multi-user.md`). This
+used to say "reaching it is the authentication and there is no login to build",
+with `?user=` choosing whose decks to show. The app is reachable from the LAN
+as well as the tailnet, and the pod wanted private decks, so that stopped being
+true. Now a signed session cookie says who is asking, and the signed-in person
+IS the owner of every read and write: there is no parameter left that names
+anybody else. `_SessionGate` refuses every `/api/` request without one, so a
+route added later cannot forget to check. The engine side is `decksmith/auth.py`.
 
 **The UI is a Svelte SPA** built from `webapp/` into `web/dist` (see
 `build-npm.sh`); this module serves its static shell for every non-API path.
@@ -26,15 +30,18 @@ from contextlib import asynccontextmanager
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from http.cookies import SimpleCookie
+from urllib.parse import urlsplit
+
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from decksmith import (advisor, archetypes as AR, audit as A, upgrade as B,  # noqa: E402
-                       role_budget as BU, corpus as CO, db, edit as E,
-                       findings as F, formats as FM, metagame as MG,
-                       scanner as SC, sheet, sideboard as S)
+from decksmith import (advisor, archetypes as AR, audit as A, auth,  # noqa: E402
+                       upgrade as B, role_budget as BU, corpus as CO, db,
+                       edit as E, findings as F, formats as FM, metagame as MG,
+                       scanner as SC, sheet, sideboard as S, usage)
 
 
 def _warm_baselines() -> None:
@@ -64,7 +71,7 @@ def _warm_baselines() -> None:
     """
     t0 = time.perf_counter()
     try:
-        conn = db.connect(corpus_readonly=True)
+        conn = db.connect_shared()                    # needs no user: see connect_shared
     except Exception as e:                            # never fatal
         print(f"[warm] skipped: {e}", flush=True)
         return
@@ -90,6 +97,68 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="whetstone (decksmith)", lifespan=lifespan)
+
+COOKIE = "ws_session"
+_MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+class _SessionGate:
+    """Every `/api/` request needs a session, except `/api/auth/*` (D13).
+
+    A middleware rather than only a per-route dependency, so the rule is
+    structural: a route added next month is behind the login whether or not
+    its author remembered. Pure ASGI rather than `BaseHTTPMiddleware`, which
+    wraps the response and has history with streaming ones -- and three of
+    these routes are SSE.
+
+    It also refuses a cross-site write (D14). SameSite=Lax already keeps the
+    cookie off a cross-site POST; checking `Origin` against `Host` is the
+    second lock, and it covers `/api/auth/login` itself.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] != "http" or not path.startswith("/api/"):
+            return await self.app(scope, receive, send)
+        headers = {k.decode("latin-1"): v.decode("latin-1")
+                   for k, v in scope.get("headers", [])}
+        origin = headers.get("origin")
+        if (scope.get("method") in _MUTATING and origin
+                and urlsplit(origin).netloc != headers.get("host")):
+            return await JSONResponse({"detail": "cross-site request refused"},
+                                      status_code=403)(scope, receive, send)
+        if not path.startswith("/api/auth/"):
+            user = auth.current_user(_cookie(headers.get("cookie")))
+            if not user:
+                return await JSONResponse({"detail": "signed out"},
+                                          status_code=401)(scope, receive, send)
+            scope.setdefault("state", {})["user"] = user
+        return await self.app(scope, receive, send)
+
+
+def _cookie(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    jar = SimpleCookie()
+    try:
+        jar.load(raw)
+    except Exception:
+        return None
+    return jar[COOKIE].value if COOKIE in jar else None
+
+
+app.add_middleware(_SessionGate)
+
+
+def _me(request: Request) -> str:
+    """The signed-in person -- the owner of everything the route touches."""
+    user = getattr(request.state, "user", None)
+    if not user:                               # unreachable behind the gate
+        raise HTTPException(401, "signed out")
+    return user
 
 DIST = Path(__file__).parent / "dist"
 app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")),
@@ -117,29 +186,27 @@ def _j(x):
     return x
 
 
-def _conn(user: str | None):
+def _conn(user: str, readonly: bool = True):
+    # `db.connect` raises SystemExit for a user whose file is gone. Behind the
+    # session gate that means the file was removed mid-session; unhandled, it
+    # would reach the client as a 500, so every route connects through here.
     try:
-        return db.connect(user, corpus_readonly=True)
-    except SystemExit as e:                    # resolve_user refuses to guess
+        return db.connect(user, corpus_readonly=readonly)
+    except SystemExit as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 
 def _writable(user, deck_id):
-    # Same refusal as `_conn`: an unknown ?user= is a 400, not a traceback.
-    # `db.connect` raises SystemExit rather than guessing whose decks to show,
-    # and unhandled that reached the client as a 500 on every write route while
-    # every read route already answered cleanly.
-    try:
-        conn = db.connect(user)
-    except SystemExit as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    conn = _conn(user, readonly=False)
     if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
         raise HTTPException(404, f"no deck {deck_id} for this user")
     return conn
 
 
 def _base(user):
-    return {"user": user or db.resolve_user(user), "users": db.users(),
+    # `users` is gone (D2): decks are private, so the list of who else has an
+    # account is not this page's business either.
+    return {"user": user, "admin": auth.admin(user),
             # The UI renders LLM affordances only when this is true.
             "llm": advisor.available(),
             # The SERVER half of the camera gate (Decision B). It knows whether
@@ -331,14 +398,126 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
 
 # --------------------------------------------------------------------- api
 
+# -------------------------------------------------------------------- auth
+
+_AUTH_STATUS = {"invalid": 400, "taken": 409, "denied": 401, "throttled": 429}
+
+
+def _auth_error(e: auth.AuthError) -> JSONResponse:
+    body = {"detail": str(e)}
+    headers = {}
+    if e.retry_after:
+        body["retry_after"] = e.retry_after
+        headers["Retry-After"] = str(e.retry_after)
+    return JSONResponse(body, status_code=_AUTH_STATUS[e.kind], headers=headers)
+
+
+def _signed_in(name: str, session_epoch: int, admin: bool) -> JSONResponse:
+    """The session cookie (D9). HttpOnly: the page never needs to read it.
+    Lax, so a deck link pasted into the group chat opens signed in. NOT
+    Secure, because this is served over plain HTTP and a Secure cookie would
+    simply never be sent back."""
+    resp = JSONResponse({"user": name, "admin": admin})
+    resp.set_cookie(COOKIE, auth.issue(name, session_epoch),
+                    max_age=auth.SESSION_SECONDS, httponly=True,
+                    samesite="lax", path="/")
+    return resp
+
+
+# Sync `def` on purpose: scrypt is ~50ms of CPU, which belongs on the
+# threadpool, not on the event loop every other request is waiting on.
+@app.post("/api/auth/signup")
+def api_signup(body: dict = Body(...)):
+    try:
+        name, ep = auth.signup(body.get("name"), body.get("password"))
+    except auth.AuthError as e:
+        return _auth_error(e)
+    return _signed_in(name, ep, False)
+
+
+@app.post("/api/auth/login")
+def api_login(body: dict = Body(...)):
+    try:
+        name, ep, admin = auth.login(body.get("name"), body.get("password"))
+    except auth.AuthError as e:
+        return _auth_error(e)
+    return _signed_in(name, ep, admin)
+
+
+@app.post("/api/auth/logout")
+def api_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE, path="/")
+    return resp
+
+
+@app.get("/api/auth/me")
+def api_auth_me(request: Request):
+    user = auth.current_user(request.cookies.get(COOKIE))
+    if not user:
+        return JSONResponse({"detail": "signed out"}, status_code=401)
+    return {"user": user, "admin": auth.admin(user)}
+
+
+@app.post("/api/auth/password")
+def api_password(request: Request, body: dict = Body(...)):
+    """Change your own password. The new epoch signs out every OTHER device;
+    this one gets a fresh cookie. Rules live in `auth.change_password`."""
+    user = auth.current_user(request.cookies.get(COOKIE))
+    if not user:
+        return JSONResponse({"detail": "signed out"}, status_code=401)
+    try:
+        ep, admin = auth.change_password(user, body.get("current"), body.get("new"))
+    except auth.AuthError as e:
+        if e.kind == "denied":
+            return JSONResponse({"detail": "your current password is wrong"},
+                                status_code=401)
+        return _auth_error(e)
+    return _signed_in(user, ep, admin)
+
+
+@app.get("/api/admin/usage")
+def api_admin_usage(user: str = Depends(_me)):
+    """Every member's model usage, in tokens (D5, D16). The one route that
+    reads other people's files, and it reads `llm_usage` only."""
+    if not auth.admin(user):
+        raise HTTPException(403, "admins only")
+    return {"members": usage.summary()}
+
+
+def _provider():
+    try:
+        return advisor.default_provider()
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+
+
+def _record_usage(user: str, route: str, provider, ok: bool) -> None:
+    """Log what a streamed call spent (D16). Called from the SSE generator's
+    `finally`, so the connection is opened HERE, on the streaming thread
+    (guardrail 10). Never raises: a failed log line must not turn a delivered
+    answer into an error."""
+    rows = list(getattr(provider, "usage", None) or [])
+    if not rows:
+        return
+    try:
+        conn = db.connect(user)
+        try:
+            usage.record(conn, route, rows, ok=ok)
+        finally:
+            conn.close()
+    except Exception as e:
+        print(f"[usage] {user} {route}: not recorded: {e}", flush=True)
+
+
 @app.get("/api/meta")
-def meta(user: str | None = Query(None)):
+def meta(user: str = Depends(_me)):
     _conn(user)
     return _base(user)
 
 
 @app.get("/api/formats")
-def api_formats(user: str | None = Query(None)):
+def api_formats(user: str = Depends(_me)):
     """Every format the engine knows, and whether it can MEASURE a deck in it.
 
     Import offered two formats and BuildDeck three, 650px apart on one page,
@@ -366,19 +545,19 @@ def api_formats(user: str | None = Query(None)):
 
 
 @app.get("/api/decks")
-def api_decks(user: str | None = Query(None)):
+def api_decks(user: str = Depends(_me)):
     conn = _conn(user)
     return _j(_base(user) | {"decks": _decks(conn)})
 
 
 @app.get("/api/deck/{deck_id}")
-def api_deck(deck_id: int, user: str | None = Query(None),
+def api_deck(deck_id: int, user: str = Depends(_me),
              run: str | None = Query(None), against: str | None = Query(None)):
     return _deck_bundle(_conn(user), user, deck_id, run, against)
 
 
 @app.post("/api/deck/{deck_id}/audit")
-def api_audit(deck_id: int, user: str | None = Query(None)):
+def api_audit(deck_id: int, user: str = Depends(_me)):
     """The one write a read never triggers: re-run the audit, persist, and
     hand back the whole fresh bundle."""
     conn = _writable(user, deck_id)
@@ -387,7 +566,7 @@ def api_audit(deck_id: int, user: str | None = Query(None)):
 
 
 @app.post("/api/deck/{deck_id}/rename")
-def api_rename_deck(deck_id: int, user: str | None = Query(None),
+def api_rename_deck(deck_id: int, user: str = Depends(_me),
                     name: str = Query(...)):
     """Rename a deck.
 
@@ -406,7 +585,7 @@ def api_rename_deck(deck_id: int, user: str | None = Query(None),
 
 
 @app.post("/api/deck/{deck_id}/archetype")
-def api_set_archetype(deck_id: int, user: str | None = Query(None),
+def api_set_archetype(deck_id: int, user: str = Depends(_me),
                       archetype: str = Query("")):
     """Say which archetype a constructed deck is, or send "" to clear it.
 
@@ -433,7 +612,7 @@ def api_set_archetype(deck_id: int, user: str | None = Query(None),
 
 
 @app.delete("/api/deck/{deck_id}")
-def api_delete_deck(deck_id: int, user: str | None = Query(None)):
+def api_delete_deck(deck_id: int, user: str = Depends(_me)):
     """Remove a deck. The one destructive route, and it is deliberately not a
     POST: a DELETE cannot be reached by a stray form or a prefetch."""
     conn = _writable(user, deck_id)
@@ -444,7 +623,7 @@ def api_delete_deck(deck_id: int, user: str | None = Query(None)):
 
 
 @app.get("/api/deck/{deck_id}/export")
-def api_export_deck(deck_id: int, user: str | None = Query(None)):
+def api_export_deck(deck_id: int, user: str = Depends(_me)):
     """The deck as pasteable text -- `text/plain`, not JSON.
 
     Whetstone measures a deck; it is not where the deck lives. The list has to
@@ -474,7 +653,7 @@ def api_export_deck(deck_id: int, user: str | None = Query(None)):
 
 
 @app.get("/api/deck/{deck_id}/search")
-def api_search(deck_id: int, user: str | None = Query(None), q: str = Query("")):
+def api_search(deck_id: int, user: str = Depends(_me), q: str = Query("")):
     conn = _conn(user)
     return _j({"results": E.search(conn, q, deck_id=deck_id)})
 
@@ -502,7 +681,7 @@ def _mutate(user, deck_id, fn):
 def api_add_card(deck_id: int, oracle_id: str = Query(...),
                  zone: str = Query("main"),
                  qty: int = Query(1, ge=1, le=MAX_QTY),
-                 user: str | None = Query(None)):
+                 user: str = Depends(_me)):
     """Add `qty` copies to `zone`.
 
     Both parameters existed on `E.add_card` from the day it was written and
@@ -520,7 +699,7 @@ def api_add_card(deck_id: int, oracle_id: str = Query(...),
 def api_remove_card(deck_id: int, oracle_id: str = Query(...),
                     zone: str = Query("main"),
                     qty: int = Query(1, ge=1, le=MAX_QTY),
-                    user: str | None = Query(None)):
+                    user: str = Depends(_me)):
     # The list shows every zone, so the client says which one it is removing
     # from -- defaulting to `main` once made the commander unremovable.
     return _mutate(user, deck_id,
@@ -531,7 +710,7 @@ def api_remove_card(deck_id: int, oracle_id: str = Query(...),
 def api_swap_card(deck_id: int, out: str = Query(...), into: str = Query(...),
                   zone: str = Query("main"),
                   qty: int = Query(1, ge=1, le=MAX_QTY),
-                  user: str | None = Query(None)):
+                  user: str = Depends(_me)):
     """Cut one card for another in a single mutation.
 
     One route because `_mutate` re-audits per call: as two, the audit in the
@@ -546,7 +725,7 @@ def api_swap_card(deck_id: int, out: str = Query(...), into: str = Query(...),
 
 @app.post("/api/deck/{deck_id}/paste/preview")
 async def api_paste_preview(deck_id: int, request: Request,
-                            user: str | None = Query(None)):
+                            user: str = Depends(_me)):
     """What a pasted list would change about this deck. Writes nothing.
 
     A separate route from the apply, and not a flag on it, because the whole
@@ -566,7 +745,7 @@ async def api_paste_preview(deck_id: int, request: Request,
 
 @app.post("/api/deck/{deck_id}/paste")
 async def api_paste(deck_id: int, request: Request,
-                    user: str | None = Query(None)):
+                    user: str = Depends(_me)):
     """Make this deck BE the pasted list, and say what that did.
 
     `import_text` only ever CREATES, so re-pasting an edited list made a SECOND
@@ -587,7 +766,7 @@ async def api_paste(deck_id: int, request: Request,
 
 
 @app.get("/api/deck/{deck_id}/upgrade")
-def api_upgrade(deck_id: int, user: str | None = Query(None),
+def api_upgrade(deck_id: int, user: str = Depends(_me),
                 budget: float | None = Query(None), bracket: int | None = Query(None)):
     conn = _conn(user)
     if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
@@ -598,7 +777,7 @@ def api_upgrade(deck_id: int, user: str | None = Query(None),
 
 
 @app.get("/api/card/{oracle_id}")
-def api_card(oracle_id: str, user: str | None = Query(None)):
+def api_card(oracle_id: str, user: str = Depends(_me)):
     """One card's art and text, fetched when a deck row is first opened.
 
     Deferring this is not cosmetic: 89 card scans is ~7 MB, and only the row
@@ -619,7 +798,7 @@ def api_card(oracle_id: str, user: str | None = Query(None)):
 
 
 @app.post("/api/import")
-async def api_import(request: Request, user: str | None = Query(None)):
+async def api_import(request: Request, user: str = Depends(_me)):
     """Create a deck from a pasted list, audit it, and report -- including the
     lines that resolved to nothing, because a typo swallowed silently would
     surface later as a deck mysteriously one card short."""
@@ -636,7 +815,7 @@ def _import_deck(user, name: str, fmt: str, text: str):
     exact path -- so a misread card fails identically to a typo and the
     unresolved-lines reporting already covers it, with nothing new to write.
     """
-    conn = db.connect(user)
+    conn = _conn(user, readonly=False)
     try:
         result = E.import_text(conn, name or "New deck", fmt, text)
     except E.EditError as e:
@@ -675,7 +854,7 @@ def _import_deck(user, name: str, fmt: str, text: str):
 # ------------------------------------------------------------------ scanner
 
 @app.post("/api/scan/resolve")
-async def api_scan_resolve(request: Request, user: str | None = Query(None)):
+async def api_scan_resolve(request: Request, user: str = Depends(_me)):
     """One OCR'd title -> the cards it might be, and whether to trust the best.
 
     The hot path: the phone calls this several times a second while a card is
@@ -699,7 +878,7 @@ async def api_scan_resolve(request: Request, user: str | None = Query(None)):
 
 
 @app.post("/api/scan/land")
-async def api_scan_land(request: Request, user: str | None = Query(None)):
+async def api_scan_land(request: Request, user: str = Depends(_me)):
     """Put a finished scan somewhere: a new deck, or the deck already open.
 
     Two entry points, one scanner (D2). The scanner component does not know
@@ -744,7 +923,7 @@ async def api_scan_land(request: Request, user: str | None = Query(None)):
 
 
 @app.post("/api/deck/{deck_id}/ask")
-async def api_ask(deck_id: int, request: Request, user: str | None = Query(None)):
+async def api_ask(deck_id: int, request: Request, user: str = Depends(_me)):
     """Stream advice about one deck as SSE.
 
     All database reads happen in advisor.ask() before streaming starts --
@@ -757,13 +936,15 @@ async def api_ask(deck_id: int, request: Request, user: str | None = Query(None)
     conn = _conn(user)                         # read-only; advice never writes
     if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
         raise HTTPException(404, f"no deck {deck_id} for this user")
+    provider = _provider()
     try:
         stream = advisor.ask_events(conn, deck_id, body.get("question"),
-                                    body.get("history"))
+                                    body.get("history"), provider=provider)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
     def sse():
+        ok = False
         try:
             for ev in stream:
                 # A truncated answer is SAID. It arrives after the text, as an
@@ -779,15 +960,18 @@ async def api_ask(deck_id: int, request: Request, user: str | None = Query(None)
                 # renders, and thinking there would print as the answer.
                 key = "thinking" if ev["type"] == "thinking" else "delta"
                 yield f"data: {json.dumps({key: ev['text']})}\n\n"
+            ok = True
             yield 'data: {"done": true}\n\n'
         except Exception as e:                 # surfaced in the drawer, not a 500
             yield f"data: {json.dumps({'error': str(e)})}\n\n"
+        finally:
+            _record_usage(user, "ask", provider, ok)
     return StreamingResponse(sse(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/build/brief")
-async def api_build_brief(request: Request, user: str | None = Query(None)):
+async def api_build_brief(request: Request, user: str = Depends(_me)):
     """Talk about a deck before building one. SSE, and it can emit a `spec`.
 
     The builder was six fields in one shot and then 43-70 seconds of building
@@ -807,12 +991,15 @@ async def api_build_brief(request: Request, user: str | None = Query(None)):
         raise HTTPException(503, "no LLM provider is configured")
     body = await request.json()
     conn = _conn(user)                        # read-only: a brief writes nothing
+    provider = _provider()
     try:
-        stream = advisor.brief_events(conn, body.get("messages") or [])
+        stream = advisor.brief_events(conn, body.get("messages") or [],
+                                      provider=provider)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
     def sse():
+        ok = False
         try:
             for ev in stream:
                 if ev["type"] == "spec":
@@ -822,15 +1009,18 @@ async def api_build_brief(request: Request, user: str | None = Query(None)):
                 else:
                     key = "thinking" if ev["type"] == "thinking" else "delta"
                     yield f"data: {json.dumps({key: ev['text']})}\n\n"
+            ok = True
             yield 'data: {"done": true}\n\n'
         except Exception as e:
             yield f"data: {json.dumps({'error': str(e)})}\n\n"
+        finally:
+            _record_usage(user, "brief", provider, ok)
     return StreamingResponse(sse(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/build")
-async def api_build(request: Request, user: str | None = Query(None)):
+async def api_build(request: Request, user: str = Depends(_me)):
     """Have the model draft a deck; the engine verifies and lands it.
 
     The connection is opened INSIDE the generator on purpose. `ask` can hoist
@@ -858,24 +1048,30 @@ async def api_build(request: Request, user: str | None = Query(None)):
         raise HTTPException(400, "name a commander or a theme to build around")
     if spec["format"] not in FM.FORMATS:
         raise HTTPException(400, f"unknown format {spec['format']!r}")
-    _conn(user)                                # a stranger's ?user= is a 400 here
+    _conn(user)                                # a vanished user file is a 400 here
+    provider = _provider()
 
     def sse():
         conn = db.connect(user)                # writable: the landing writes
+        ok = False
         try:
-            for event in advisor.build_deck(conn, spec):
+            for event in advisor.build_deck(conn, spec, provider=provider):
                 yield f"data: {json.dumps(_j(event))}\n\n"
+            ok = True
             yield 'data: {"done": true}\n\n'
         except Exception as e:                 # surfaced in the page, not a 500
             yield f"data: {json.dumps({'error': str(e)})}\n\n"
         finally:
             conn.close()
+            # Its own connection, not `conn`: a build that failed mid-landing
+            # may hold uncommitted writes, and logging must not commit them.
+            _record_usage(user, "build", provider, ok)
     return StreamingResponse(sse(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/build/openers")
-def api_build_openers(user: str | None = Query(None)):
+def api_build_openers(user: str = Depends(_me)):
     """Real openers for the builder's empty state, from the real field.
 
     The empty state claimed "the engine knows what the format is actually
@@ -903,7 +1099,7 @@ def api_build_openers(user: str | None = Query(None)):
 
 
 @app.get("/api/sideboard")
-def api_sideboard(user: str | None = Query(None), format: str = Query("modern"),
+def api_sideboard(user: str = Depends(_me), format: str = Query("modern"),
                   colors: str = Query("WUBRG")):
     # `format` shadows the builtin inside this function only, which is the
     # price of naming the QUERY PARAM the same thing the JSON bodies already
@@ -967,7 +1163,7 @@ def api_sideboard(user: str | None = Query(None), format: str = Query("modern"),
 
 
 @app.get("/api/command-zone")
-def api_command_zone(user: str | None = Query(None)):
+def api_command_zone(user: str = Depends(_me)):
     """The Commander yardstick, made inspectable -- and the pod's decks on it.
 
     Explicitly NOT a metagame page. There is no Commander tournament field to
@@ -1013,13 +1209,13 @@ def api_command_zone(user: str | None = Query(None)):
 
 
 @app.get("/api/corpus")
-def api_corpus(user: str | None = Query(None)):
+def api_corpus(user: str = Depends(_me)):
     conn = _conn(user)
     return _j(CO.role_summary(conn) | {"freshness": CO.freshness(conn)})
 
 
 @app.get("/api/corpus/{role}")
-def api_corpus_role(role: str, user: str | None = Query(None),
+def api_corpus_role(role: str, user: str = Depends(_me),
                     q: str = Query(""), view: str = Query("all"),
                     offset: int = Query(0)):
     conn = _conn(user)
@@ -1053,10 +1249,11 @@ def favicon():
 
 @app.get("/healthz")
 def healthz():
-    conn = db.connect(corpus_readonly=True)
+    conn = db.connect_shared()
+    # No `users` (D2): this route is unauthenticated, and who has an account
+    # is not something to hand anyone who can reach the port.
     return {"ok": True,
-            "cards": conn.execute("SELECT COUNT(*) FROM card").fetchone()[0],
-            "users": db.users()}
+            "cards": conn.execute("SELECT COUNT(*) FROM card").fetchone()[0]}
 
 
 @app.get("/{full_path:path}", include_in_schema=False)

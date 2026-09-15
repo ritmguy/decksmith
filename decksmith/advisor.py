@@ -90,10 +90,37 @@ class Provider(Protocol):
     test doubles, and any future provider whose API has no notion of thinking
     -- keeps working through `events()` below, which wraps it. `stream` stays
     exactly what it was so no existing caller changed.
+
+    **`usage` is an optional ATTRIBUTE, not an event** (2026-09-15,
+    `plans/multi-user.md` D15): a list that gains one `usage_row()`-shaped dict
+    per finished model call. It cannot be an event: every consumer of
+    `events()` treats a type it does not know as answer text, so a usage event
+    would print into the Ask answer and be appended to a build's decklist --
+    the trap `thinking` had to be kept off `delta` for. No method or signature
+    changed, so guardrail 2 is not widened.
     """
 
     def stream(self, system: list[dict], messages: list[dict],
                max_tokens: int) -> Iterator[str]: ...
+
+
+def usage_row(provider: str, model: str, input_tokens: int = 0,
+              output_tokens: int = 0, cache_read: int = 0,
+              cache_write: int = 0) -> dict:
+    """What one model call spent. `input_tokens` EXCLUDES cache reads, which is
+    Anthropic's own accounting; the OpenAI dialect counts cached tokens inside
+    `prompt_tokens`, so that provider subtracts them to keep one meaning."""
+    return {"provider": provider, "model": model,
+            "input_tokens": int(input_tokens or 0), "output_tokens": int(output_tokens or 0),
+            "cache_read": int(cache_read or 0), "cache_write": int(cache_write or 0)}
+
+
+def _anthropic_usage(model: str, message) -> dict:
+    u = getattr(message, "usage", None)
+    return usage_row("anthropic", model,
+                     getattr(u, "input_tokens", 0), getattr(u, "output_tokens", 0),
+                     getattr(u, "cache_read_input_tokens", 0),
+                     getattr(u, "cache_creation_input_tokens", 0))
 
 
 def events(provider: Provider, system: list[dict], messages: list[dict],
@@ -181,6 +208,7 @@ class AnthropicProvider:
                       or os.environ.get("DECKSMITH_MODEL", "claude-opus-5"))
         # Chat wants latency more than depth; raise per-deploy if it reads thin.
         self.effort = effort or os.environ.get("DECKSMITH_CHAT_EFFORT", "medium")
+        self.usage: list[dict] = []
 
     def stream(self, system: list[dict], messages: list[dict],
                max_tokens: int = MAX_ANSWER_TOKENS) -> Iterator[str]:
@@ -192,6 +220,7 @@ class AnthropicProvider:
                 system=system, messages=messages,
                 output_config={"effort": self.effort}) as s:
             yield from s.text_stream
+            self.usage.append(_anthropic_usage(self.model, s.get_final_message()))
 
     def stream_events(self, system: list[dict], messages: list[dict],
                       max_tokens: int = MAX_ANSWER_TOKENS) -> Iterator[dict]:
@@ -217,12 +246,14 @@ class AnthropicProvider:
                     yield {"type": "text", "text": delta.text}
                 elif kind == "thinking_delta":
                     yield {"type": "thinking", "text": delta.thinking}
+            final = s.get_final_message()
+            self.usage.append(_anthropic_usage(self.model, final))
             # A cut-off answer that LOOKS finished is the worst of the three
             # outcomes: the stream ends cleanly, the drawer stops, and the
             # reader takes a half-sentence for the whole opinion. The engine
             # refuses to report noise; this is the same rule applied to the
             # part of the page a model writes.
-            if getattr(s.get_final_message(), "stop_reason", "") == "max_tokens":
+            if getattr(final, "stop_reason", "") == "max_tokens":
                 yield {"type": "truncated", "text": ""}
 
 
@@ -251,6 +282,21 @@ class OpenAICompatProvider:
         if not self.model:
             raise ValueError(
                 f"{name} needs a model: set DECKSMITH_MODEL_{name.upper()}")
+        self.usage: list[dict] = []
+
+    def _usage_of(self, chunk) -> dict | None:
+        """The `usage` a chunk carries, if any. Asked for with
+        `stream_options.include_usage`; it arrives on a final chunk whose
+        `choices` is EMPTY -- which the delta parse below skips as a keepalive,
+        so it has to be read before that. Some servers repeat a cumulative
+        usage on every chunk, so the caller keeps only the last one."""
+        u = chunk.get("usage") if isinstance(chunk, dict) else None
+        if not isinstance(u, dict):
+            return None
+        cached = int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+        return usage_row(self.name, self.model,
+                         max(int(u.get("prompt_tokens") or 0) - cached, 0),
+                         u.get("completion_tokens"), cached, 0)
 
     def payload(self, system: list[dict], messages: list[dict],
                 max_tokens: int) -> dict:
@@ -258,8 +304,13 @@ class OpenAICompatProvider:
         joined = "\n\n".join(b.get("text", "") for b in system if b.get("text"))
         out = [{"role": "system", "content": joined}] if joined else []
         out += [{"role": m["role"], "content": m["content"]} for m in messages]
+        # `include_usage` is the one field here beyond the minimum: without it
+        # a streamed call reports no token counts at all (D15). UNVERIFIED
+        # against a live non-OpenAI server as of 2026-09-15 -- a local server
+        # that rejects unknown fields will fail here, loudly, on the first call.
         return {"model": self.model, "max_tokens": max_tokens,
-                "messages": out, "stream": True}
+                "messages": out, "stream": True,
+                "stream_options": {"include_usage": True}}
 
     def stream(self, system: list[dict], messages: list[dict],
                max_tokens: int = MAX_ANSWER_TOKENS) -> Iterator[str]:
@@ -273,18 +324,28 @@ class OpenAICompatProvider:
             if r.status_code >= 400:
                 r.read()
                 raise RuntimeError(f"{self.name}: {r.status_code} {r.text[:200]}")
-            for line in r.iter_lines():
-                if not line.startswith("data:"):
-                    continue
-                body = line[5:].strip()
-                if body == "[DONE]":
-                    return
-                try:
-                    delta = json.loads(body)["choices"][0]["delta"]
-                except (json.JSONDecodeError, KeyError, IndexError):
-                    continue          # keepalives and non-content frames
-                if delta.get("content"):
-                    yield delta["content"]
+            last: list[dict] = []
+            try:
+                for line in r.iter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    body = line[5:].strip()
+                    if body == "[DONE]":
+                        return
+                    try:
+                        chunk = json.loads(body)
+                    except json.JSONDecodeError:
+                        continue
+                    if (u := self._usage_of(chunk)):
+                        last[:] = [u]
+                    try:
+                        delta = chunk["choices"][0]["delta"]
+                    except (KeyError, IndexError, TypeError):
+                        continue          # keepalives and non-content frames
+                    if delta.get("content"):
+                        yield delta["content"]
+            finally:
+                self.usage.extend(last)
 
     def stream_events(self, system: list[dict], messages: list[dict],
                       max_tokens: int = MAX_ANSWER_TOKENS) -> Iterator[dict]:
@@ -306,20 +367,30 @@ class OpenAICompatProvider:
             if r.status_code >= 400:
                 r.read()
                 raise RuntimeError(f"{self.name}: {r.status_code} {r.text[:200]}")
-            for line in r.iter_lines():
-                if not line.startswith("data:"):
-                    continue
-                body = line[5:].strip()
-                if body == "[DONE]":
-                    return
-                try:
-                    delta = json.loads(body)["choices"][0]["delta"]
-                except (json.JSONDecodeError, KeyError, IndexError):
-                    continue          # keepalives and non-content frames
-                if delta.get("reasoning"):
-                    yield {"type": "thinking", "text": delta["reasoning"]}
-                if delta.get("content"):
-                    yield {"type": "text", "text": delta["content"]}
+            last: list[dict] = []
+            try:
+                for line in r.iter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    body = line[5:].strip()
+                    if body == "[DONE]":
+                        return
+                    try:
+                        chunk = json.loads(body)
+                    except json.JSONDecodeError:
+                        continue
+                    if (u := self._usage_of(chunk)):
+                        last[:] = [u]
+                    try:
+                        delta = chunk["choices"][0]["delta"]
+                    except (KeyError, IndexError, TypeError):
+                        continue          # keepalives and non-content frames
+                    if delta.get("reasoning"):
+                        yield {"type": "thinking", "text": delta["reasoning"]}
+                    if delta.get("content"):
+                        yield {"type": "text", "text": delta["content"]}
+            finally:
+                self.usage.extend(last)
 
 
 class FallbackProvider:
@@ -333,6 +404,13 @@ class FallbackProvider:
 
     def __init__(self, providers: list[Provider]):
         self.providers = providers
+        # Every call any provider in the chain FINISHED, including one that
+        # then counted as a failure -- a reasoning model that spent its whole
+        # budget and produced no content still spent it.
+        self.usage: list[dict] = []
+
+    def _collect(self, provider: Provider, before: int) -> None:
+        self.usage.extend(getattr(provider, "usage", [])[before:])
 
     def stream_events(self, system: list[dict], messages: list[dict],
                       max_tokens: int = MAX_ANSWER_TOKENS) -> Iterator[dict]:
@@ -353,6 +431,7 @@ class FallbackProvider:
         for provider in self.providers:
             started = False
             name = getattr(provider, "name", type(provider).__name__)
+            before = len(getattr(provider, "usage", []))
             try:
                 for ev in events(provider, system, messages, max_tokens):
                     started = started or ev.get("type") == "text"
@@ -362,6 +441,8 @@ class FallbackProvider:
                     raise
                 fails.append(f"{name}: {e}")
                 continue
+            finally:
+                self._collect(provider, before)
             if started:
                 return
             fails.append(f"{name}: produced no content")
@@ -375,6 +456,7 @@ class FallbackProvider:
         for provider in self.providers:
             started = False
             name = getattr(provider, "name", type(provider).__name__)
+            before = len(getattr(provider, "usage", []))
             try:
                 for chunk in provider.stream(system, messages, max_tokens):
                     started = True
@@ -384,6 +466,8 @@ class FallbackProvider:
                     raise
                 fails.append(f"{name}: {e}")
                 continue
+            finally:
+                self._collect(provider, before)
             if started:
                 return
             # A provider that ends cleanly having yielded NOTHING used to

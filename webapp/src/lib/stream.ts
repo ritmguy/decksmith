@@ -11,7 +11,12 @@
  * `on` is called per event with the parsed object. It throws whatever the
  * server sent as `error`, so every caller's try/catch keeps working the way
  * AskDeck's already did.
+ *
+ * A 401 here is a session that expired mid-page, and it goes to sign-in the
+ * same way `api.ts` sends one -- one rule for "signed out", in one place.
  */
+import { signedOut, never } from './api'
+
 export type SseEvent = {
   delta?: string
   thinking?: string
@@ -37,6 +42,7 @@ export async function readSse(
   // A non-200 carries FastAPI's `detail`, which is the sentence worth showing
   // — "no LLM provider is configured" beats "Service Unavailable".
   if (!r.ok || !r.body) {
+    if (signedOut(url, r.status)) return never()
     throw new Error((await r.json().catch(() => null))?.detail ?? r.statusText)
   }
   const reader = r.body.getReader()

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { route } from '../lib/router.svelte'
   import { askbus, focus } from '../lib/askbus.svelte'
   import Prose from './Prose.svelte'
   import { readSse } from '../lib/stream'
@@ -50,9 +49,7 @@
     askSince = Date.now(); now = Date.now()
     const tick = setInterval(() => (now = Date.now()), 1000)
     try {
-      const user = route.params.get('user')
-      const url = `/api/deck/${deckId}/ask${user ? `?user=${encodeURIComponent(user)}` : ''}`
-      await readSse(url, { question: text, history }, d => {
+      await readSse(`/api/deck/${deckId}/ask`, { question: text, history }, d => {
         // Reasoning, kept apart from the answer. Svelte 5: after
         // `arr.push(obj)` the reactive object is the one taken BACK OUT, so
         // this writes to `reply`, not to a detached literal.

@@ -19,7 +19,6 @@
                already know is wrong is the thing this exists to end.
 -->
 <script lang="ts">
-  import { route } from '../lib/router.svelte'
   import { readSse } from '../lib/stream'
   import type { LandingResult } from '../lib/types'
 
@@ -91,9 +90,7 @@
     // outlives its request keeps a dead clock ticking on the page.
     const tick = setInterval(() => (now = Date.now()), 1000)
     try {
-      const user = route.params.get('user')
-      await readSse(`/api/build${user ? `?user=${encodeURIComponent(user)}` : ''}`,
-                    spec, d => {
+      await readSse('/api/build', spec, d => {
         if (d.thinking) thinking += d.thinking
         if (d.delta) draft += d.delta
         // A revision restarts the list from scratch, so the panel must too

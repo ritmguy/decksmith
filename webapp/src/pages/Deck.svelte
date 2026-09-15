@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { get, post, del } from '../lib/api'
-  import { link, withUser, route, setParams, navigate } from '../lib/router.svelte'
+  import { ApiError, get, post, del } from '../lib/api'
+  import { link, route, setParams, navigate } from '../lib/router.svelte'
   import { COLOR, ago, nice, severityLine, titleCase } from '../lib/util'
   import Pips from '../components/Pips.svelte'
   import DeckCards from '../components/DeckCards.svelte'
@@ -18,6 +18,11 @@
   let tab = $state('cards')
   let stamp = $state(0)
   let error = $state('')
+  // A 404 on LOAD is "not yours", not "the engine is down". Decks are private
+  // since 2026-09-15 and ids are per member, so a deck link one member sends
+  // another opens as a 404 -- which rendered "Couldn't reach the engine" with
+  // a [ Try again ] that could never work (caught by screenshot, 2026-09-15).
+  let missing = $state(false)
 
   // A named function, not an inline `.then` in the effect, so the failed
   // state's [ Try again ] has something to call. Before this, loading and a
@@ -25,12 +30,14 @@
   const run = $derived(route.params.get('run'))
   async function load() {
     error = ''
+    missing = false
     try {
       const b = await get(`/api/deck/${id}${run ? `?run=${run}` : ''}`)
       bundle = b
       document.title = `${b.deck.name} · Whetstone`
     } catch (e: any) {
-      error = String(e.message ?? e)
+      if (e instanceof ApiError && e.status === 404) missing = true
+      else error = String(e.message ?? e)
     }
   }
   $effect(() => { void id; void run; load() })
@@ -50,7 +57,7 @@
   async function remove() {
     try {
       await del(`/api/deck/${id}`)
-      navigate(withUser('/'))
+      navigate('/')
     } catch (e: any) {
       error = String(e.message ?? e)
     }
@@ -168,7 +175,13 @@
       + `${pass.roles.map((r: string) => nice(r)).join(', ')}.`)
 </script>
 
-{#if error}
+{#if missing}
+  <State kind="empty" text="There's no deck {id} in your account."
+         action={{ label: 'Your decks', href: '/' }}>
+    <p class="note">Decks are private. A deck link opens only for the member
+      who owns it — ask them to export the list and paste it into yours.</p>
+  </State>
+{:else if error}
   <State kind="failed" text="Couldn't reach the engine."
          action={{ label: 'Try again', onclick: load }}>
     <p class="note">{error}</p>
@@ -184,7 +197,7 @@
         </span>
         <span class="wash"></span>
         <div class="btext">
-          <p class="eyebrow"><a href={withUser('/')} use:link>{bundle.user}</a>
+          <p class="eyebrow"><a href="/" use:link>{bundle.user}</a>
             <span class="sep">/</span><span>{bundle.deck.format}</span></p>
           {#if renaming}
             <input class="title titleedit" bind:this={nameEl} bind:value={nameDraft}
@@ -199,7 +212,7 @@
       </header>
     {:else}
       <header class="pagehead">
-        <p class="eyebrow"><a href={withUser('/')} use:link>{bundle.user}</a>
+        <p class="eyebrow"><a href="/" use:link>{bundle.user}</a>
           <span class="sep">/</span><span>{bundle.deck.format}</span></p>
         {#if renaming}
           <input class="title titleedit" bind:this={nameEl} bind:value={nameDraft}
@@ -360,7 +373,7 @@
           {:else}
             <span class="tlabel">Viewing an older check
               ({ago(runShown?.created_at ?? '')})</span>
-            <a href={withUser(`/deck/${id}`)} use:link
+            <a href="/deck/{id}" use:link
                onclick={() => setParams({ run: null })}>back to the latest</a>
           {/if}
           {#if bundle.runs.length > 1}

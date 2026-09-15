@@ -1,6 +1,6 @@
 <script lang="ts">
   import { get } from '../lib/api'
-  import { link, withUser, route, setParams } from '../lib/router.svelte'
+  import { link, route, setParams } from '../lib/router.svelte'
   import { nice } from '../lib/util'
   import Mana from '../components/Mana.svelte'
   import State from '../components/State.svelte'
@@ -65,7 +65,7 @@
 
 {#if data}
   <header class="pagehead">
-    <p class="eyebrow"><a href={withUser('/corpus')} use:link>corpus</a></p>
+    <p class="eyebrow"><a href="/corpus" use:link>corpus</a></p>
     <h1 class="title plain">{nice(role)}</h1>
   </header>
 
@@ -142,7 +142,7 @@
             <!-- The other roles a card carries are the shortest path to the
                  next definition, and were plain text: the reference pages had
                  no links between them at all (5a finding 23). -->
-            {#if c.roles?.length}<p class="note roles">{#each c.roles as rk, i (rk)}{#if i}<span aria-hidden="true">&nbsp;·&nbsp;</span>{/if}<a href={withUser(`/corpus/${rk}`)} use:link>{nice(rk)}</a>{/each}</p>{/if}
+            {#if c.roles?.length}<p class="note roles">{#each c.roles as rk, i (rk)}{#if i}<span aria-hidden="true">&nbsp;·&nbsp;</span>{/if}<a href="/corpus/{rk}" use:link>{nice(rk)}</a>{/each}</p>{/if}
             <p class="oracle">{c.oracle_text || '(no rules text)'}</p>
           </div>
         {/each}
@@ -162,7 +162,7 @@
            bottom of it (5a finding 23). -->
       <div class="runs backto">
         <button type="button" onclick={toTop}>↑ top</button>
-        <a href={withUser('/corpus')} use:link>← corpus</a>
+        <a href="/corpus" use:link>← corpus</a>
       </div>
     {:else}
       <State kind="empty" text="Nothing matches."

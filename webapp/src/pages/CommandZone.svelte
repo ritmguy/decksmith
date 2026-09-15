@@ -1,6 +1,6 @@
 <script lang="ts">
   import { get } from '../lib/api'
-  import { link, withUser } from '../lib/router.svelte'
+  import { link } from '../lib/router.svelte'
   import { plural, titleCase } from '../lib/util'
   import BandsShape from '../components/BandsShape.svelte'
   import State from '../components/State.svelte'
@@ -94,7 +94,7 @@
     {#if data.decks.length}
       {#each data.decks as d (d.id)}
         <div class="upblock">
-          <h3><a href={withUser(`/deck/${d.id}`)} use:link>{titleCase(d.name)}</a>
+          <h3><a href="/deck/{d.id}" use:link>{titleCase(d.name)}</a>
             <span style="color:var(--ink-3)">{d.stats.lands} lands ·
               avg {d.stats.avg_mv.toFixed(2)} ·
               {d.coverage}/{d.nonland} annotated</span></h3>
@@ -108,7 +108,7 @@
       {/each}
     {:else}
       <State kind="empty" text="No Commander decks yet."
-             action={{ label: 'Import a deck', href: withUser('/import') }}>
+             action={{ label: 'Import a deck', href: '/import' }}>
         <p class="note">Constructed decks are measured against the tournament
           field instead — that reading lives on the metagame page.</p>
       </State>
