@@ -40,11 +40,11 @@ Press **done** when you're happy. You can also keep chatting below, and the brie
 Press **Build it**. It takes a minute or two and costs a few tens of cents. The page shows what's happening:
 
 1. **Drafting a list…** with a timer. Most of the wait is here, while the AI thinks. Cards appear as it writes them, with a count so far.
-2. **Checking every card against the corpus…** Whetstone checks that every card is real, the colours fit the commander, there are no extra copies, the deck is the right size, and the price is within budget.
+2. **Checking every card against the corpus…** Whetstone checks that every card is real, legal in the format, within the copy limit, that the colours fit the commander, that the deck is the right size, and that the price is within budget.
 3. **Found problems — sending them back for one revision…** This only happens if the check failed. The problems are listed, and the AI gets one more try.
 4. **Landing the deck and auditing it…** The deck is saved and checked like any other.
 
-Then you'll see the deck's name, "is in", and the card count. Press **Open** and the deck's name to see it, or **Build another** to start again.
+Then you'll see the deck's name, "is in", and the card count. Press **Open** and the deck's name to see it, or **Build another** to start again. (A deck you pasted or scanned instead offers **Add another deck**, which reopens the paste box.)
 
 ## Stopping
 
@@ -52,10 +52,9 @@ Press **Stop** at any point before the deck lands. As the page says, "Nothing is
 
 ## What to expect
 
-- Whetstone catches invented cards, wrong colours, extra copies, the wrong size and a blown budget.
-- It doesn't check the ban list yet. Glance over the list for banned cards.
-- After the one revision, anything still wrong shows up in the deck's [Findings](#findings). The findings are the quality report.
-- Built decks carry the tag **llm-built** on the Decks page.
-- Pioneer, Legacy, Vintage and Pauper decks can be built and checked, but not compared: "the deck will be built and checked, but not compared."
+- Whetstone catches invented cards, banned cards, extra copies, wrong colours, the wrong size and a blown budget.
+- After the one revision, anything still wrong shows up in the deck's [Findings](#findings). The findings are the quality report, and the line when the deck lands says how many there are.
+- Built decks are tagged **made with Build** on the Decks page.
+- Pioneer, Legacy, Vintage and Pauper decks can be built and checked, but not compared: "the deck will be built and checked, but not compared." The AI still gets a shortlist of real cards in those formats to build from.
 
 > Unhappy with the result? Edit it like any deck, ask about it on its Ask tab, or build another with a sharper brief.

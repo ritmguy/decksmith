@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ApiError, get, post, del } from '../lib/api'
+  import { ApiError, get, post, del, formats } from '../lib/api'
   import { link, route, setParams, navigate } from '../lib/router.svelte'
   import { COLOR, ago, nice, severityLine, titleCase } from '../lib/util'
   import Pips from '../components/Pips.svelte'
@@ -11,6 +11,7 @@
   import StatCell from '../components/StatCell.svelte'
   import ExportModal from '../components/ExportModal.svelte'
   import PasteModal from '../components/PasteModal.svelte'
+  import HelpDrawer from '../components/HelpDrawer.svelte'
   import { askbus, scopeOf } from '../lib/askbus.svelte'
   import type { DeckBundle, Finding, Run } from '../lib/types'
 
@@ -68,6 +69,31 @@
   // so there is nothing here to keep fresh and no second copy of the dialect.
   let exporting = $state(false)
   let pasting = $state(false)
+
+  // The help, from the tab row (S6). The nav's `?` scrolls away with the nav,
+  // and this page is the long one: 100 cards is four phone screens, and the
+  // reader who wants to know what "worth a look" means is at the Findings tab,
+  // not at the top. The tab row is sticky, so the `?` in it never leaves. The
+  // SAME drawer the nav opens -- one help, two doors.
+  let helping = $state(false)
+  let helpBtn = $state<HTMLButtonElement | null>(null)
+  function closeHelp() {
+    helping = false
+    helpBtn?.focus({ preventScroll: true })
+  }
+
+  // Whether this deck's format has a commander -- read from the server's
+  // format table, not guessed from the deck (S11). A Modern deck has no
+  // bracket and nothing judges its salt, so its upgrades get no bracket
+  // ceiling. `null` until the table arrives: the select waits rather than
+  // flashing onto a Modern page and off again.
+  let hasCommander = $state<boolean | null>(null)
+  $effect(() => {
+    const key = bundle?.deck.format
+    if (!key) return
+    formats().then(fs => (hasCommander = fs.find(f => f.key === key)?.has_commander ?? null))
+             .catch(() => (hasCommander = null))
+  })
 
   // Renaming is reversible, so it takes no confirm step -- unlike deleting,
   // which is two clicks because a deck is somebody's evening. Enter commits,
@@ -226,7 +252,9 @@
     <p class="meta" style="margin:0 0 var(--s3)">
       <Pips identity={bundle.identity} />
       {#if bundle.cmdr}<span>{bundle.cmdr.name}</span><span class="dot">·</span>{/if}
-      {#if bundle.deck.detected_bracket}<span>bracket {bundle.deck.detected_bracket}</span><span class="dot">·</span>{/if}
+      <!-- The server's label (S9): a deck detected at 1 reads "1-2", the same
+           words the upgrade warning and the advisor use. -->
+      {#if bundle.bracket?.label}<span>bracket {bundle.bracket.label}</span><span class="dot">·</span>{/if}
       <!-- The split, not arithmetic the player has to do (D11). `stats.size`
            is the maindeck now, so "75 cards" beside "avg cost 1.83" was two
            numbers counting different things. -->
@@ -289,7 +317,8 @@
       <p class="sbstats"><span class="sblabel">sideboard</span>
         <span class="seg"><span class="dot">·</span> {bundle.sideboard.size} cards</span>
         <span class="seg"><span class="dot">·</span> avg cost {bundle.sideboard.avg_mv.toFixed(2)}</span>
-        <span class="seg"><span class="dot">·</span> salt {bundle.sideboard.salt.toFixed(1)}</span>
+        <!-- No salt (S11). A sideboard only exists in a format with no
+             commander, and nothing judges salt there. -->
       </p>
     {/if}
 
@@ -330,8 +359,14 @@
         <button class="btn" onclick={() => (pasting = true)}>Update from list</button>
         <button class="btn danger" onclick={() => (confirming = true)}
           >Delete deck</button>
+        <button class="helpbtn" type="button" bind:this={helpBtn}
+                aria-label="Help" aria-haspopup="dialog" aria-expanded={helping}
+                aria-controls={helping ? 'help-drawer' : undefined}
+                onclick={() => (helping = true)}><span class="q" aria-hidden="true">?</span></button>
       </span>
     </nav>
+
+    {#if helping}<HelpDrawer onClose={closeHelp} />{/if}
 
     {#if exporting}
       <ExportModal deckId={id} cards={nCards} onClose={() => (exporting = false)} />
@@ -420,8 +455,9 @@
       <!-- The deck's own bracket travels with the picks (D2/C8): the selector
            keeps its `any` default so a player still DISCOVERS the upgrades
            that would raise it, and the consequence is made impossible to
-           miss instead. -->
-      <Upgrade deckId={id} {stamp} detected={bundle.deck.detected_bracket ?? null} />
+           miss instead. A format with no commander gets no ceiling (S11). -->
+      <Upgrade deckId={id} {stamp} bracket={bundle.bracket ?? null}
+               ceiling={hasCommander === true} />
     {:else}
       <AskDeck deckId={id} scope={scopeOf(id, bundle.deck.created_at)} />
     {/if}

@@ -23,16 +23,16 @@ Whetstone audits Commander, Modern and Standard decks against measured reality �
 ## ✨ What it does
 
 - 🃏 **Any decklist pastes in** — Moxfield sections, Arena `(SET) 123` suffixes, MTGO `SB:`, Archidekt markers, or a plain `1 Sol Ring` per line. Typos are reported **by name**, never swallowed, and a nameless deck names itself after its commander.
-- 📷 **Scan cards with a phone** — point the camera at a card and it reads the *name*: OCR runs in the browser and only a string reaches the server, matched against the closed set of playable card names. It refuses rather than guesses — measured 2026-09-05 on 150 real cards, 115 accepted, none wrong. Needs HTTPS and the assets `seed-scan-assets.sh` fetches.
+- 📷 **Scan cards with a phone** — point the camera at a card and it reads the *name*: OCR runs in the browser and only a string reaches the server, matched against the closed set of playable card names. It refuses rather than guesses — measured on 150 real cards, 111 accepted, none wrong -- and the query is capped at 40 characters before matching, which took a garbage 280-character read from 13.0s to 0.8s (2026-09-15). Needs HTTPS and the assets `seed-scan-assets.sh` fetches.
 - 🖼️ **The commander leads** — portrait tiles on the deck list, an art-band banner on every deck page, names set in engraved lapidary capitals. Your pod says "my Aurelia deck"; the app agrees.
 - ✏️ **Edit in place** — a `− n +` stepper on every row that knows its zone, so the commander can change and the sideboard can grow; a first-class swap (`⇄`: one request, one audit); add by name; rename; delete. **Update from list** diffs a pasted list against the deck and shows every change before applying it, because there is no undo. **Export** shows the list in the dialect every deck site reads.
 - 🩺 **A three-layer audit** — *what we noticed*, *how it measures up*, *suggested fixes*. Every finding renders as one of exactly four shapes, and the deck re-audits the moment a card changes — the findings badge moves while you edit — and every check is kept, so the page says what appeared and what was fixed since the one before.
 - ⚖️ **Every format judged by its own population** — a Commander deck's mana against WotC's precons, and its curve, salt, tutors and role bands against player-built decks, because precons are built to a price and deliberately light on tutors and salt; Modern and Standard against the ingested tournament field, per archetype. Every number on the strip carries a verdict and names its population. A Modern deck's 22 lands are measured against Modern, not called "24 short" of a Commander baseline; a format with no population says so rather than borrowing one; and brackets, salt and commander findings do not fire where they mean nothing.
-- 📏 **Band meters, not vibes** — each role's count drawn against the band its population sets — the middle 60% of player-built Commander decks, or p10–p90 of a constructed deck's archetype — so "too few" reads as *distance*. Where it can be measured the row also says how much (`ramp` · `9 mana from 6 · 7 unknown`), and an unmeasured card is unknown, not zero. Castability is Karsten colored-source math over sources that count *copies* and *fetchlands*.
+- 📏 **Band meters, not vibes** — each role's count drawn against the band its population sets — the middle 60% of player-built Commander decks, or p10–p90 of a constructed deck's archetype — so "too few" reads as *distance*. Where it can be measured the row also says how much (`ramp` · `9 mana from 6 · 7 another way, 2 unknown`), and an unmeasured card is unknown, not zero. Castability is Karsten colored-source math over sources that count *copies* and *fetchlands*.
 - 💰 **Upgrades that know your collection** — an exact knapsack over budget *and* deck slots, bracket-ceilinged, where cards you already own cost nothing. A collection arrives as a ManaBox export, loaded from the CLI; there is no upload in the web yet.
 - 🧭 **The field** — a real tournament metagame, months deep in Modern and Standard (`decksmith corpus status` prints what is ingested right now): who you'll sit across from, what sideboards want, and what you could run in your colours. The **Command Zone** lays the Commander yardstick itself out, precon against player, statistic by statistic.
 - 💬 **Ask the deck anything** — a chat tab grounded in *this* deck's own audit. It answers with the engine's numbers and says so when the data cannot answer; a card named in the question is looked up in the corpus — legality, price, roles, rules text — rather than recalled. Every finding carries an **Explain this** button that hands the question straight to it.
-- 🏗️ **Build a deck by talking** — one line is usually enough ("jeskai control - spicy"). The model settles a brief while the engine answers from the real field; the brief lands as values you can edit in place, and the list the model then drafts is **verified by the engine**: every card resolved against the corpus, colour identity, copy limits, format size and price all checked *before anything is written*. Hallucinated cards fail exactly like typos. One revision, then it lands audited and named — the findings are the quality report.
+- 🏗️ **Build a deck by talking** — one line is usually enough ("jeskai control - spicy"). The model settles a brief while the engine answers from the real field; the brief lands as values you can edit in place, and the list the model then drafts is **verified by the engine**: every card resolved against the corpus, **format legality**, copy limits, colour identity, format size and price all checked *before anything is written*. Hallucinated cards fail exactly like typos. One revision, then it lands audited and named — the findings are the quality report.
 - 🔐 **Accounts for a pod** — a name and a password; your decks are yours alone, and sign-up is open on `/login`. Every `/api/` route sits behind a signed session, enforced by a middleware rather than remembered per route. Model usage is logged per member, in tokens, and admins get a usage page.
 - ❓ **Help where you are** — a `?` in the nav explains the page you are on in plain words, with live examples, and opens the full guide.
 - 🔬 **Corpus QA in the open** — the annotation run in use scores itself against a 5,843-card hand baseline (micro-F1 **0.908**), with disputed and missed cards browsable per role, and the Corpus page says when each source last refreshed.
@@ -152,6 +152,7 @@ decksmith --user <name> commander <deck_id> "<card name>"
 decksmith annotate estimate                 # LLM cost before you spend
 decksmith annotate decks                    # needs ANTHROPIC_API_KEY
 decksmith annotations export [file]         # back up what ingest cannot rebuild
+                                            # default: data/db/backup/annotations-latest.json.gz
 decksmith magnitude                         # where magic.db and the annotations disagree
 ```
 
@@ -251,13 +252,20 @@ cannot rebuild the following, and deleting `corpus.sqlite` on the strength of
   conversationally and is reproducible by nothing; the corpus runs were paid for.
   Back it up before deleting anything:
 
-      decksmith annotations export [file]     # every version -> data/annotations.json.gz
+      decksmith annotations export [file]     # every version -> data/db/backup/
       decksmith annotations import <file>     # idempotent restore
 
-  The default path is relative to where you run it: inside a container pass
-  `/data/annotations.json.gz`, or the export is written into the container and
-  gone. The committed `data/annotations.json.gz` is a dated snapshot, not a
-  backup — check the versions it holds before restoring from it.
+  The default is now the ABSOLUTE `data/db/backup/annotations-latest.json.gz`
+  (`cli.ANNOTATIONS_BACKUP`), which is inside the bind mount: the old default
+  was relative to the working directory, so an export run inside a container
+  was written into the container's filesystem and vanished with it, and running
+  it from the repo root overwrote the git-tracked snapshot. `cron` runs this
+  export every **Sunday 06:30 ET**; the export writes a `.part` file and
+  renames it, and refuses outright when `card_predicate` is empty, so a broken
+  run cannot replace the last good copy. Copying it OFF this box is a host job
+  and is not in this repo — keep dated copies, because the weekly run
+  overwrites this one. The committed `data/annotations.json.gz` is a dated
+  snapshot, not a backup — check the versions it holds before restoring.
 - **`card.salt` and commander eligibility**, from MTGJSON AtomicCards, loaded
   once. No ingester for them is in the repo.
 - **`card_magnitude`**, which `ingest` rebuilds only from `data/db/magic.db` — a
@@ -496,8 +504,8 @@ definition):
 | metric | median |
 |---|---|
 | lands | 38 |
-| non-land ramp | 7 |
-| effective mana sources | 46 |
+| non-land ramp | 7 by the old text rule; **13** as the annotated role (2026-09-15) |
+| mana sources (lands + ramp) | 46 by the old text rule; **51** as the annotated role |
 | avg mana value (**excluding lands**) | 3.69 |
 | non-land tutors | 0 |
 | Game Changers | 0 (but 20/190 run 1-2) |
@@ -524,8 +532,21 @@ Metric definitions bite, and each must match on both sides of a compare:
   the other boolean (closed 2026-09-11). The curve uses `casts_as_spell()`,
   which is *not* the negation: an MDFC is a land slot AND a spell you pay for.
 
+**Ramp is one count, and it is the annotated role** (2026-09-15). It was two:
+the strip (and `sources`, and every precon/player/field band behind them) read
+`audit.RAMP_SQL` -- any nonland card whose text says "add {" or that carries
+`tutor_land` -- while the role band under Findings read the `ramp` role the
+annotation pass assigns. On deck 191 they printed opposite verdicts on one
+screen (text 5, role 7). The text rule misses Arcane Signet, Fellwar Stone and
+Commander's Sphere ("Add one mana of any color" has no brace) and counts Path
+to Exile and Assassin's Trophy, which fetch a basic FOR THE OPPONENT. The role
+wins, via `audit.ramp_sql()`, with a per-card fallback to the text rule for a
+card with NO annotation at the active version, so a newly released set does not
+read as zero ramp until the next paid run. Every band recomputed with it: the
+precon ramp band moved 5-10 -> 10-16 and sources 43-48 -> 48-54.
+
 This is why the definitions live in one place — `cards.land_sql`/`nonland_sql`
-and `audit.RAMP_SQL` — and every path that computes a stat interpolates them:
+and `audit.ramp_sql` — and every path that computes a stat interpolates them:
 `audit.deck_stats()` for one deck, `_deck_source_baselines()` /
 `_field_baselines()` as grouped scans over whole populations. Ad-hoc per-query
 SQL is how the mismatch happened, and `type_line LIKE '%Land%'` at ~20 sites is
@@ -555,9 +576,17 @@ placed confidently: a colour fallback like `Azorius Unknown` is a similarity
 bucket, and pooling it would rebuild the format-wide band this section rejects.
 Containing 97.7% of its own population is far looser than the precons' 64-88%,
 and deliberately so: against near-identical lists, a band has to be loose before
-falling outside it means anything. The format's stat strip uses the same rule,
-format-wide, padding count stats only — padding an average by a card would be
-adding a card to an average.
+falling outside it means anything. The format's stat strip uses the same rule and the same
+conditioning: **a constructed deck's stat bands come from its own archetype**
+once that archetype has `MIN_FIELD_N` (30) confidently classified decks, and
+fall back to format-wide otherwise, with the strip's population word saying
+which ("archetype 23" against "field 22"). Count stats are padded, averages are
+not — padding an average by a card would be adding a card to an average.
+
+The format-wide band was not merely loose, it was wrong in one direction:
+**4,862 of 14,572 Modern decks and 2,324 of 6,225 Standard decks read
+"mana sources low" against it** (2026-09-15). Conditioned on archetype, 186 and
+50 do. A band that calls a third of the field short is measuring the band.
 
 Two units change with the format, and both were Commander-singleton
 assumptions. Roles are counted in **copies**, not distinct cards -- `4x Fatal
@@ -588,6 +617,45 @@ Commander legality, and each assumption was invisible until a Modern deck existe
 `formats.get` raises now, and `formats.slots()` is the one answer to deck room
 (2026-09-04: 79 format literals across 16 modules, 23 of them silent default
 arguments). When you touch shared engine code, ask what it does to a 60-card deck.
+
+**`maybe` is not part of a deck, and three modules counted it** until
+2026-09-15. `formats.SIZE_ZONES` is `("main", "commander")`, but
+`role_budget.coverage/role_counts/role_magnitude`, `combos.deck_identity`,
+`audit.combos_present`, `coherence.plan_alignment` and the `COLOR_IDENTITY`
+query all read every row of `deck_card`. Reproduced on a scratch deck: three
+off-colour cards parked in `maybe` produced a false `COLOR_IDENTITY` error,
+widened the identity pips BG -> BGUW, offered 12 off-identity combo picks and
+jumped the detected bracket from 1 to 3. It stayed hidden because nothing put
+cards in `maybe` -- until the Archidekt `[Maybeboard]` fix started doing exactly
+that.
+
+## Legality and copy limits are checked, on every deck
+
+They were checked nowhere, while three separate places said otherwise: the
+builder's `BUILD_PREAMBLE`, the constructed shape block, and the SPA's help
+text. The only related code was a copy count inside `advisor.verify_draft` that
+never read the `legality` table and flagged `Relentless Rats x30` as over the
+limit.
+
+`decksmith/legality.py` is the one implementation, used by `audit` (as
+`ILLEGAL_CARD` / `COPY_LIMIT`, both `error`, both `card_list`) and by
+`verify_draft`, so a pasted list and a drafted one are refused for the same
+reasons. `banned`/`not_legal` are illegal; `restricted` is legal at one copy.
+Copies sum across `SIZE_ZONES` **plus `side`** where the format has one -- a
+playset spans main and sideboard. Both exemptions are read off the CARD, not a
+name list: basic lands (`Basic` AND `Land` on the front of the type line -- the
+corpus has `Omnipresent Impostor`, a `Basic Creature`, and a bare "Basic" match
+would let a deck run thirty), and the 13 cards whose oracle text sets their own
+limit ("any number of", Seven Dwarves' seven, Nazgûl's nine, Once More with
+Feeling's one).
+
+A format with **no** legality rows for any of the deck's cards emits nothing:
+an empty table is a gap in the corpus, and flagging sixty cards illegal is a
+confident wrong answer. Measured 2026-09-15: no deck in the live user file
+holds a non-legal card, while the tournament field holds plenty -- 3,041
+Standard and 744 Modern decks run something banned since they were played
+(Stormchaser's Talent in 1,207, Phlage in 470). A list copied off the field
+today is illegal today, which is the case this check exists for.
 
 ## Why the LLM annotation pass is not optional
 
@@ -707,11 +775,19 @@ two-card line.
 **Colour identity is mandatory when suggesting combos.** Unfiltered, the
 one-card-away query offered Worldgorger Dragon to a WB deck. Filtering to the
 deck's identity cut results 35 -> 14 and 20 -> 7, and everything left is legal.
-**So is format legality** — see the Commander-singleton section.
+**So is format legality** — see *Legality and copy limits are checked*, below.
 
-**Brackets 1 and 2 cannot be told apart from a decklist.** They impose identical
-hard constraints; WotC separates them by declared intent. A clean list therefore
-reports "1-2", never 1 -- reporting 1 would overclaim.
+**Brackets 1 and 2 cannot be told apart from a decklist** -- not because their
+rules are identical (that claim stood here until 2026-09-15 and the rule table
+never agreed with it: `extra_turns` is `forbidden` at 1 and `discouraged` at 2,
+and a `discouraged` rule does not raise detection). It is that everything else
+separating them is declared intent. A clean list therefore reports "1-2", never
+1 -- reporting 1 would overclaim. **One label, server-side**
+(`audit.bracket_label`): detected 1 renders "1-2", anything else renders its
+number, and comparisons use `effective = max(detected, 2)` so a pick at bracket
+2 is not a "raise" over a deck reading 1-2. The deck header, the upgrade
+warning, the ceiling select and the advisor all read that one label; four
+spellings of the same number was the bug.
 
 **Brackets 4 and 5 cannot be told apart either**, for the same reason: their
 rules are identical and the detector never returns 5. Checked 2026-09-02 against
@@ -720,6 +796,27 @@ one, reading slightly low. All 9 declared-5 decks detect as 4, though they
 separate trivially on measured stats (median 16 Game Changers, 9 tutors, 5
 combos). That signal is deliberately not wired in, because it would move the
 ceiling the combo and upgrade planners read.
+
+## Detection follows the effect too, not just the power tag
+
+The ceiling read a combo's EFFECT while detection counted its TAG, so one deck
+got two answers from one engine: deck 193 (Aggravated Assault + Neheb, tagged
+`Spicy`, mana value 0 -- a cheap two-card infinite) **detected as bracket 3
+while the upgrade page held that exact combo back as bracket 4.** Since
+2026-09-15 detected = `max(rule table, highest bracket_floor among the combos
+the deck has fully assembled)`, which is the same `combos.bracket_floor` the
+ceiling uses. 193 now reads 4.
+
+Only a floor **above 2** lifts detection: `bracket_floor` never returns less
+than 2, so a harmless three-card line would otherwise push every clean list off
+"1-2".
+
+`combos.is_infinite` was audited against all 1,093 distinct
+`combo_produces.feature` strings at the same time. The outcome markers
+("win the game", "loses the game") matched 11 of them and classed **282 of
+3,547 two-card combos as infinite**, which they are not: a one-shot kill is not
+a loop. `INFINITE_MARKERS` is now `("infinite", "any number of times")`, so
+Thassa's Oracle + Demonic Consultation floors at 3 rather than 4.
 
 ## Bracket ceilings follow the effect, not the power tag
 
@@ -833,8 +930,12 @@ also use `Assault/Battery` with no spaces.
 exact names let `Island` resolve to a reversible art-series card literally named
 `Island // Island` (type line `Card // Card`) instead of the basic land -- decided
 by whichever row the table happened to yield first. Exact names now claim their
-key first in `metagame._name_index()`; aliases only fill gaps; `Card // Card`
-rows never alias.
+key first; aliases only fill gaps; `Card // Card` rows never alias. **An alias
+key claimed by more than one card is dropped entirely** (2026-09-15): `Fire` is
+the front face of both `Fire // Ice` and `Start // Fire`, and nine keys are
+ambiguous like that. A paste of `1 Fire` now comes back as an unresolved line,
+which is the honest answer -- the old index handed it to whichever card sorted
+first.
 
 **MTGO renames what it cannot license.** Universes Beyond cards ship on MTGO in
 digital-only sets under in-universe names: `om1`'s `Detect Intrusion` is
@@ -842,6 +943,17 @@ Scryfall's `Spider-Sense`. A third pass indexes English `printed_name`, which
 recovered 34 cards and 4,360 maindeck slots. English only, because 2,358 of the
 corpus's 2,626 printed names are foreign printings, and indexing them would
 invent matches.
+
+**Two playable cards can share an exact name.** 15 do, and four of those are a
+real card shadowed by a Mystery Booster playtest card that is `not_legal`
+everywhere: `Pick Your Poison`, `Red Herring`, `Fast // Furious`,
+`Unquenchable Fury`. This was invisible until legality became a finding (S2),
+at which point **332 tournament decks holding the playtest `Pick Your Poison`
+would have read ILLEGAL_CARD**. The tie-break is the card with the most `legal`
+rows in the `legality` table, lowest `oracle_id` to break a tie, so it is
+deterministic; `metagame.reresolve()` repointed 333 rows / 616 slots on
+2026-09-15, and now heals rows sitting on the WRONG playable card as well as
+NULL ones.
 
 **Non-playable rows carry real names, and they resolve.** A token prints under
 its creature's name; admitting tokens pointed 2,881 maindeck slots across 761
@@ -857,15 +969,32 @@ Names are stored raw in `meta_deck_card.card_name` because the index improves an
 the data does not. `metagame.reresolve()` runs after every ingest, and the third
 pass turned 4,360 dead slots into cards without re-fetching a tournament.
 
+**There is one resolver, `decksmith/names.py`** (2026-09-15). Paste import,
+ManaBox, the scanner and the metagame index each had their own, and each was a
+different subset of the passes above -- the paste path was the weakest, so a
+name a tournament deck resolved fine failed when a player pasted it. Measured
+over 36,468 corpus strings, the shared resolver resolves **919 names the old
+paste path could not** (back faces, `A/B`, MTGO printed names, `Nazgul` for
+`Nazgûl`), resolves 12 to a different card (the shared exact names above), and
+refuses 4 it used to guess at. Its cache is keyed on `db.corpus_epoch`.
+
 ## A cache keyed on a row count cannot see a row change
 
 Every corpus-derived cache was keyed on a `COUNT(*)`. `metagame.reresolve()`
 rewrites `oracle_id` in place and `archetypes.classify_all()` fills `archetype`,
 and neither moves a count, so baselines went stale until the process restarted.
-`db.corpus_epoch()` keys them on `PRAGMA data_version`, which moves when another
-connection commits and was ~1,600x cheaper than the counts it replaced (9ms per
-1,000 calls against 1,443ms per 100 counts, 2026-09-11).
+`db.corpus_epoch()` keys them on `PRAGMA data_version` plus a `stat` of the
+corpus file and its WAL, and was ~1,600x cheaper than the counts it replaced
+(9ms per 1,000 calls against 1,443ms per 100 counts, 2026-09-11).
 
-Two details are load-bearing. It is per-schema, so it must read
-`corpus.data_version` when the corpus is attached. And it does not move for
-commits on the same connection, which `db.touch_corpus()` covers.
+Three details are load-bearing. It is per-schema, so it must read
+`corpus.data_version` when the corpus is attached. It does not move for commits
+on the same connection, which `db.touch_corpus()` covers. And **`data_version`
+alone could not see the nightly ingest at all**: it moves only for commits
+another connection makes *while this one is open*, and `web/app.py` opens a
+connection per request, so every request read the same starting value forever.
+Reproduced 2026-09-15 -- three commits from another process, and a connection
+opened after each read `1` every time, while one held open across them went
+1 -> 2. Every corpus cache in the running web process was therefore pinned to
+whatever the corpus held at container start, and a deploy is what "fixed" it
+each night. The `stat` is what moves, because a commit writes the WAL.

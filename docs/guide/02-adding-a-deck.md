@@ -17,12 +17,12 @@ Either way, a box opens called **Add a deck you have**.
 
 Copy the list from wherever it lives and paste it into **Decklist**. Whetstone reads the usual export styles:
 
-- Moxfield and Archidekt exports, including their section headings.
-- Arena lists. Set codes and collector numbers after a card name are ignored.
-- MTGO lists, where sideboard lines start with SB:.
+- Moxfield and Archidekt exports, including their section headings. Archidekt's category tags, like "Sol Ring [Ramp]" or "[Maybeboard{noDeck}]", are read and then dropped.
+- Arena lists. Set codes and collector numbers after a card name are ignored, including the ★ on a special printing. A **Companion** section goes to the sideboard.
+- MTGO lists, where sideboard lines start with SB:, or where the sideboard is simply the last block after a blank line.
 - ManaBox lists, or just one card per line, like 1 Sol Ring.
 
-The headings it understands are **Commander**, **Deck** (or Main, Mainboard), **Sideboard** and **Maybeboard**. Maybeboard cards stay with the deck but never count toward anything.
+The headings it understands are **Commander**, **Deck** (or Main, Mainboard), **Sideboard** and **Maybeboard**. Maybeboard cards stay with the deck but never count toward anything — not the size, not the colours, not a single band.
 
 ### Commander decks: mark your commander
 
@@ -56,7 +56,8 @@ Press **Import deck**. Whetstone reads the list, checks every card, and measures
 A typo doesn't stop the import. Whetstone brings in every card it recognised and names the rest: "2 lines were not recognised as a card and left out:".
 
 - Capitals don't matter. Spelling does: "Sol Rnig" won't match.
-- For split and double-faced cards, use the front name, or the full name with // between the halves. The back face on its own won't match.
+- For split and double-faced cards, the front name, the back name and the full name with // between the halves all match. A / with no spaces works too, the way Arena writes it.
+- Accents and curly apostrophes don't have to be exact: "Nazgul" finds Nazgûl. Names printed in another language don't match — use the English name.
 - Tokens, emblems and art cards aren't playable cards, so they're never added.
 - Add the missing cards on the deck page with **Add a card**, or fix the lines with **Update from list**.
 
@@ -64,6 +65,5 @@ A typo doesn't stop the import. Whetstone brings in every card it recognised and
 
 ## Quirks worth knowing
 
-- An MTGO list that separates the sideboard with only a blank line puts those cards in the main deck. Add a Sideboard heading above them before you import.
-- An Arena Companion section is skipped. Put your companion under Sideboard instead.
+- A handful of card names belong to two different cards — "Fire" is the front of both Fire // Ice and Start // Fire. Rather than guess, Whetstone leaves the line out and lists it as unrecognised. Paste the full name, like "Fire // Ice", and it comes straight in.
 - Pasting the same list twice makes two decks. To change a deck you already have, use **Update from list** on its page.

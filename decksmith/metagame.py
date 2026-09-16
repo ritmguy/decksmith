@@ -18,7 +18,12 @@ import urllib.request
 from datetime import datetime, timezone
 
 from .cards import land_sql, nonland_sql
-from . import db
+from . import db, names
+# `_NOT_PLAYABLE` and the name index moved to `names.py` on 2026-09-15, when
+# the paste import and ManaBox import were found running their own, weaker
+# resolvers (`plans/sweep-fixes.md` S14). Re-exported because magnitude and
+# the tests import them from here.
+from .names import _NOT_PLAYABLE, _NP_Q  # noqa: F401
 
 LAND = land_sql("c")
 NONLAND = nonland_sql("c")
@@ -32,147 +37,71 @@ HEADERS = {"User-Agent": "decksmith/0.1 (personal deck analysis tool)",
            "Accept": "application/vnd.github+json"}
 DELAY = 0.05
 
-# Layouts that are not playable cards and must never claim a card's name.
-# A token prints under its creature's name, so the corpus holds two rows called
-# "Tarmogoyf" -- the card and a Lhurgoyf token from `tm3c`. 87 token names
-# collide with a real card this way.
-#
-# `front_card` joined them 2026-09-06, found the same way and costing the same
-# kind of damage: the 291 Jumpstart theme dividers ("Airbending", "Artifacts",
-# "Pym Particles") are type_line `Card`, priceless, and 21 of their names
-# collide with a real card. **22 tournament decks had 65 maindeck slots
-# resolved to a divider**, all of them the Marvel sorcery `Pym Particles`
-# shadowed by its own Jumpstart front card. Two orders of magnitude smaller
-# than the token find (2,881 slots / 761 decks) and exactly the same bug.
-#
-# **`art_series`, `planar`, `scheme` and `vanguard` joined 2026-09-12**, found
-# from the other end: the deck editor's ADD box offered `Sol Ring // Sol Ring`,
-# type_line `Card // Card`, with a button next to it. `magnitude._SKIP_LAYOUTS`
-# had already worked out that art_series duplicates 2,243 real names and planar
-# collides on 2 -- and fixed it LOCALLY, so the knowledge sat in one module
-# while `_name_index`, the scanner and the editor all stayed exposed. This is
-# that fix promoted to where it belongs.
-#
-# Verified safe before widening: 2,657 names leave the index and **not one has
-# a mana cost**. Every type_line is `Card // Card` (2,243), `Vanguard` (107),
-# `Scheme`/`Ongoing Scheme` (102), `Phenomenon` (21) or `Plane — X`. No real
-# deck card is lost, which is the only question that mattered.
-_NOT_PLAYABLE = ("token", "double_faced_token", "emblem", "front_card",
-                 "art_series", "planar", "scheme", "vanguard")
-_NP_Q = ",".join("?" * len(_NOT_PLAYABLE))
-
 
 def _name_index(conn: sqlite3.Connection) -> dict[str, str]:
-    """Every name a decklist might use, mapped to oracle_id.
+    """Every name a decklist might use, mapped to oracle_id -- `names.index`.
 
-    MTGO publishes the FRONT FACE of a modal double-faced card
-    ("Agadeem's Awakening"), while Scryfall stores the joined name
-    ("Agadeem's Awakening // Agadeem, the Undercrypt"). Indexing only the
-    joined form leaves every MDFC and split card unresolved -- which was
-    3,718 of them in a single month of Modern.
-
-    Built in three passes on purpose. A single pass let a front-face ALIAS
-    shadow a real card: "Island" resolved to a reversible art card literally
-    named "Island // Island" (type line "Card // Card") instead of the basic
-    land, because whichever row the table yielded first won. Exact names must
-    always beat aliases.
-
-    Pass 3 is `printing.printed_name`, which is what MTGO calls a card when it
-    cannot use the name Scryfall stores. MTGO has no Universes Beyond licence,
-    so those cards ship in digital-only sets under in-universe names: `om1`
-    ("Through the Omenpaths") prints Marvel's Spider-Man cards, and its
-    `Detect Intrusion` is the card Scryfall names `Spider-Sense`. Tournament
-    decklists come FROM MTGO, so they use those names -- 34 distinct cards and
-    4,360 maindeck slots that resolved to nothing, one of them in 753 decks.
-
-    TOKENS ARE EXCLUDED, and for the same reason the art-card guard exists in
-    pass 2: a token carries its creature's name, so `card` holds two rows named
-    "Tarmogoyf" and pass 1's `setdefault` over an unordered SELECT let whichever
-    one the table yielded first win. That silently pointed 2,881 maindeck slots
-    across 761 decks at token oracle_ids -- "Pawpatch Recruit" in 588 decks
-    alone -- and a token carries the wrong type_line, mana_value, legality and
-    price, so every join downstream read a lie. Filtering at the source also
-    keeps pass 2 from splitting the 80 double-faced token names
-    ("Merfolk // Treasure") into aliases that shadow real cards.
-
-    ENGLISH ONLY, and that is not a detail: 2,358 of the 2,626 printed names in
-    the corpus are Spanish, Japanese, French or Italian printings of ordinary
-    cards. Indexing those would map foreign names onto English decklists and
-    invent matches -- fixing one resolution bug by building a worse one.
+    The history that shaped it, kept because each line is a bug that shipped:
+    MTGO publishes the FRONT FACE of a modal double-faced card, and indexing
+    only the joined form left 3,718 cards unresolved in one month of Modern.
+    A single pass let "Island" resolve to a reversible art card named "Island //
+    Island". MTGO has no Universes Beyond licence, so `printed_name` (English
+    only -- 2,358 of 2,626 printed names are foreign) turned 4,360 dead
+    maindeck slots into real cards. Admitting tokens pointed 2,881 slots across
+    761 decks at token oracle_ids. And an exact name held by a playtest card
+    put Pick Your Poison's 616 slots on a card legal nowhere. `names.py` holds
+    the rules; this name stays because the ingest and its tests call it.
     """
-    rows = list(conn.execute(
-        f"SELECT name, oracle_id, type_line FROM card "
-        f"WHERE layout NOT IN ({_NP_Q})", _NOT_PLAYABLE))
-    idx: dict[str, str] = {}
-    for name, oid, _ in rows:                      # pass 1: exact names only
-        idx.setdefault(name.lower(), oid)
-    for name, oid, tl in rows:                     # pass 2: front/back aliases
-        low = name.lower()
-        if " // " not in low:
-            continue
-        # Reversible/art-series printings ("Card // Card") are not playable
-        # cards and must never claim a real card's name.
-        if (tl or "").lower().startswith("card //"):
-            continue
-        front, back = low.split(" // ", 1)
-        idx.setdefault(front, oid)
-        idx.setdefault(back, oid)
-        idx.setdefault(f"{front}/{back}", oid)     # some feeds use "Assault/Battery"
-    # pass 3: MTGO's own names. `setdefault` for the same reason as pass 2 --
-    # 29 of these are Secret Lair typographic stylings ("ANGER") that collapse
-    # onto a real card once lowercased, which is harmless because a printing
-    # carries its card's oracle_id, but exact names still go first on purpose.
-    for pname, oid in conn.execute(
-            """SELECT DISTINCT p.printed_name, p.oracle_id FROM printing p
-               WHERE p.printed_name IS NOT NULL AND p.lang = 'en'"""):
-        low = pname.lower()
-        idx.setdefault(low, oid)
-        # A double-faced card's printed name is joined the same way its real
-        # name is, and MTGO writes the front face alone -- so the alias needs
-        # the same splitting pass 2 gives real names, or every DFC in `om1`
-        # stays unresolved for the same reason every MDFC once did.
-        if " // " in low:
-            front, back = low.split(" // ", 1)
-            idx.setdefault(front, oid)
-            idx.setdefault(back, oid)
-            idx.setdefault(f"{front}/{back}", oid)
-    return idx
+    return names.index(conn)
 
 
 def reresolve(conn: sqlite3.Connection) -> dict:
-    """Fill in oracle_ids for rows whose name did not resolve when ingested.
+    """Repoint every row whose raw name the index now reads differently.
 
     Names are kept raw on purpose (`meta_deck_card.card_name`), so a row that
-    failed to resolve stays fixable forever. That matters because the index
+    resolved badly stays fixable forever. That matters because the index
     gets BETTER over time and the data does not change: when `printed_name`
     arrived it turned 4,360 dead slots into real cards without re-fetching a
     single tournament.
 
-    Idempotent, and safe to run after every ingest -- which is where it is
-    called from, so the corpus heals itself rather than waiting for someone to
-    notice a number drifting.
+    Three kinds of broken row heal here. One that never resolved. One that
+    resolved to a NON-PLAYABLE entity -- the index used to admit tokens, and a
+    row pointing at a token is wrong in exactly the way a NULL is wrong. And,
+    since 2026-09-15, one that resolved to the WRONG playable card: an exact
+    name two cards share went to whichever the table yielded first, and
+    `Pick Your Poison` sat on its Mystery Booster playtest twin -- legal
+    nowhere -- in 616 slots across 332 decks (measured read-only before the
+    fix; it was the only such name). The first two kinds were all this used to
+    look for, so that one would never have healed.
+
+    A row is only ever repointed to a CARD. When the index has no answer for a
+    name that is already resolved, the row is left alone rather than NULLed:
+    an index that stopped knowing a name is a question for the index, not a
+    reason to damage data that was fine yesterday.
+
+    Idempotent, and safe to run after every ingest.
     """
     idx = _name_index(conn)
-    # Two kinds of broken row heal here: one that never resolved, and one that
-    # resolved to a NON-PLAYABLE entity. The second only exists because the
-    # index used to admit tokens, but it is worth keeping as a permanent
-    # condition -- a row pointing at a token is wrong in exactly the way a NULL
-    # is wrong, and it is invisible unless something looks for it.
-    rows = conn.execute(
-        f"""SELECT DISTINCT m.card_name FROM meta_deck_card m
-            LEFT JOIN card c ON c.oracle_id = m.oracle_id
-            WHERE m.oracle_id IS NULL OR c.layout IN ({_NP_Q})""",
-        _NOT_PLAYABLE).fetchall()
-    fixed, still = [], []
-    for (name,) in rows:
-        oid = _resolve(idx, name)
-        (fixed if oid else still).append((name, oid))
-    if fixed:
+    pairs = conn.execute(
+        f"""SELECT m.card_name, m.oracle_id,
+                   c.layout IS NOT NULL AND c.layout IN ({_NP_Q})
+            FROM meta_deck_card m LEFT JOIN card c ON c.oracle_id = m.oracle_id
+            GROUP BY m.card_name, m.oracle_id""", _NOT_PLAYABLE).fetchall()
+    fixed, repointed, still = [], [], []
+    for name, oid, not_playable in pairs:
+        new = _resolve(idx, name)
+        if new is None:
+            if oid is None or not_playable:
+                still.append(name)
+            continue
+        if new == oid:
+            continue
+        (fixed if oid is None or not_playable else repointed).append(
+            (new, name, oid))
+    if fixed or repointed:
         conn.executemany(
-            f"""UPDATE meta_deck_card SET oracle_id=? WHERE card_name=?
-                AND (oracle_id IS NULL OR oracle_id IN
-                     (SELECT oracle_id FROM card WHERE layout IN ({_NP_Q})))""",
-            [(oid, name, *_NOT_PLAYABLE) for name, oid in fixed])
+            "UPDATE meta_deck_card SET oracle_id=? WHERE card_name=? AND oracle_id IS ?",
+            fixed + repointed)
         conn.commit()
         db.touch_corpus()   # rewrites oracle_id in place; no COUNT(*) moves
     slots = conn.execute(
@@ -182,21 +111,19 @@ def reresolve(conn: sqlite3.Connection) -> dict:
         f"""SELECT COALESCE(SUM(m.count), 0) FROM meta_deck_card m
             JOIN card c ON c.oracle_id = m.oracle_id
             WHERE c.layout IN ({_NP_Q})""", _NOT_PLAYABLE).fetchone()[0]
-    return {"names_fixed": len(fixed), "names_left": len(still),
+    still = sorted(set(still))
+    return {"names_fixed": len({n for _, n, _ in fixed}),
+            "names_repointed": len({n for _, n, _ in repointed}),
+            "names_left": len(still),
             "slots_left": slots, "slots_not_playable": bad,
-            "left": [n for n, _ in still]}
+            "repointed": sorted({n for _, n, _ in repointed}),
+            "left": still}
 
 
 def _resolve(idx: dict[str, str], name: str) -> str | None:
-    n = (name or "").strip().lower()
-    if n in idx:
-        return idx[n]
-    for sep in (" // ", "/"):
-        if sep in n:
-            head = n.split(sep, 1)[0].strip()
-            if head in idx:
-                return idx[head]
-    return None
+    """One raw decklist name -> oracle_id. `names.resolve_in`, kept by name
+    because the ingest loop and the tests call it."""
+    return names.resolve_in(idx, name)
 
 
 def _get(url: str, raw: bool = False):

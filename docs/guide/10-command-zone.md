@@ -41,9 +41,11 @@ Each of your Commander decks gets a row for every role.
 - Compare your decks with each other. Which one has no protection? Which one never draws cards?
 - Tap a deck's name to open it.
 
-## Why this ramp and the strip's ramp differ
+## One ramp, everywhere
 
-The stat strip's **ramp** counts non-land cards that add mana or fetch a land. The role band's **ramp** counts every card tagged as ramp, including Treasure makers and cost reducers. So the band's numbers run higher.
+The **ramp** on the strip, the **ramp** in the role band, and the ramp inside **mana sources** are all the same count: cards tagged with the ramp role, including Treasure makers and cost reducers. They used to be two different counts that could disagree on the same screen — one deck read "ramp typical" on the strip and "below the band" underneath.
+
+A card too new to have been tagged yet falls back to a reading of its rules text, so a deck full of a brand-new set never reads as zero ramp.
 
 ## Only Commander here
 

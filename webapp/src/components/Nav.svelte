@@ -20,11 +20,22 @@
   bare bar with a way back to signing in. `/api/meta` would have bounced the
   reader to the sign-in page they had just come from.
 
-  `?` sits with the person, inside the sticky `.me` cluster, so on a 390px
-  phone it stays in reach while the page links scroll under it. It opens
-  `HelpDrawer` over the page rather than going anywhere.
+  `?` sits with the person, inside the `.me` cluster, so on a 390px phone it
+  stays in reach while the page links scroll. It opens `HelpDrawer` over the
+  page rather than going anywhere.
+
+  **The phone (≤40rem, sweep S4).** Only `?` and the name pill stay pinned
+  right. Admin and Sign out used to be pinned there too, and on a 390px phone
+  the four of them left the page links about 130px to scroll in -- so four
+  destinations sat off-screen with nothing saying they were there. Both now
+  live on the Account page at every width (the pill is the way there), and
+  the desktop nav keeps them. The links scroll in their own strip, which fades
+  at an edge where more links continue and carries a `›` on the right, and
+  the current page's link is scrolled into view on every navigation: arriving
+  at Corpus used to leave its underline off the right edge.
 -->
 <script lang="ts">
+  import { tick } from 'svelte'
   import { get, post } from '../lib/api'
   import { link, route } from '../lib/router.svelte'
   import type { Me } from '../lib/types'
@@ -59,6 +70,54 @@
   const here = (p: string) =>
     p === '/' ? route.path === '/' : route.path.startsWith(p)
 
+  // The phone strip. `more` / `less`: links continue past the right / left
+  // edge. Measured, never assumed -- at 1100px nothing scrolls and neither
+  // cue may show.
+  let strip = $state<HTMLElement | null>(null)
+  let more = $state(false)
+  let less = $state(false)
+  function measure() {
+    const s = strip
+    if (!s) return
+    // 2px of slack: a subpixel scrollWidth would otherwise leave a `›`
+    // pointing at nothing.
+    more = s.scrollLeft + s.clientWidth < s.scrollWidth - 2
+    less = s.scrollLeft > 2
+  }
+  $effect(() => {
+    const s = strip
+    if (!s) return
+    const ro = new ResizeObserver(measure)
+    ro.observe(s)
+    measure()
+    return () => ro.disconnect()
+  })
+  // On every navigation, bring the current link fully into view -- only the
+  // strip scrolls, never the page (`scrollIntoView` would move the window
+  // too). Waits a tick so `aria-current` has moved first.
+  $effect(() => {
+    void route.path
+    void meta
+    const s = strip
+    if (!s) return
+    tick().then(() => {
+      const a = s.querySelector<HTMLElement>('[aria-current=page]')
+      if (a) {
+        const sr = s.getBoundingClientRect(), ar = a.getBoundingClientRect()
+        // Room for the fade and the `›` on the side the link sits against.
+        const pad = 40
+        if (ar.right > sr.right - pad) s.scrollLeft += ar.right - sr.right + pad
+        else if (ar.left < sr.left + pad) s.scrollLeft -= sr.left + pad - ar.left
+      }
+      measure()
+    })
+  })
+  // The `›` is a pointer, not a page: it nudges the strip on by most of its
+  // width, for a reader who does not think to swipe a nav bar.
+  function onward() {
+    strip?.scrollBy({ left: strip.clientWidth * 0.7, behavior: 'smooth' })
+  }
+
   let leaving = $state(false)
   // A full page load (D20), and unconditionally: if the POST failed the
   // cookie may still be set, and the sign-in page says so ("You're signed in
@@ -85,25 +144,37 @@
       <a class="navlink" href="/login?next=%2Fguide">Sign in</a>
     {/if}
   {:else}
-    <a class="mark" href="/" use:link>Whetstone</a>
-    <a class="navlink" href="/" use:link aria-current={here('/') ? 'page' : undefined}>Decks</a>
-    <a class="navlink" href="/build" use:link aria-current={here('/build') || here('/import') ? 'page' : undefined}>Build</a>
-    <a class="navlink" href="/command-zone" use:link aria-current={here('/command-zone') ? 'page' : undefined}>Command Zone</a>
-    <a class="navlink" href="/sideboard" use:link aria-current={here('/sideboard') ? 'page' : undefined}>Sideboard</a>
-    <a class="navlink" href="/corpus" use:link aria-current={here('/corpus') ? 'page' : undefined}>Corpus</a>
+    <!-- `display: contents` on a wide screen, so the bar lays out exactly as
+         it did; a scrolling strip of its own on a phone. -->
+    <span class="navstrip" class:more class:less>
+      <span class="navlinks" bind:this={strip} onscroll={measure}>
+        <a class="mark" href="/" use:link>Whetstone</a>
+        <a class="navlink" href="/" use:link aria-current={here('/') ? 'page' : undefined}>Decks</a>
+        <a class="navlink" href="/build" use:link aria-current={here('/build') || here('/import') ? 'page' : undefined}>Build</a>
+        <a class="navlink" href="/command-zone" use:link aria-current={here('/command-zone') ? 'page' : undefined}>Command Zone</a>
+        <a class="navlink" href="/sideboard" use:link aria-current={here('/sideboard') ? 'page' : undefined}>Sideboard</a>
+        <a class="navlink" href="/corpus" use:link aria-current={here('/corpus') ? 'page' : undefined}>Corpus</a>
+      </span>
+      {#if more}
+        <!-- Out of the tab order and hidden from a screen reader: every link
+             it points at is already in both, it only scrolls. -->
+        <button class="navmore" type="button" tabindex="-1" aria-hidden="true"
+                onclick={onward}>›</button>
+      {/if}
+    </span>
     <span class="sp"></span>
     {#if meta}
-      {#if meta.admin}
-        <a class="navlink" href="/admin" use:link aria-current={here('/admin') ? 'page' : undefined}>Admin</a>
-      {/if}
       <span class="me">
+        {#if meta.admin}
+          <a class="navlink deskonly" href="/admin" use:link aria-current={here('/admin') ? 'page' : undefined}>Admin</a>
+        {/if}
         <button class="helpbtn" type="button" bind:this={helpBtn}
                 aria-label="Help" aria-haspopup="dialog" aria-expanded={helping}
                 aria-controls={helping ? 'help-drawer' : undefined}
                 onclick={() => (helping = true)}><span class="q" aria-hidden="true">?</span></button>
         <a class="who" href="/account" use:link title="Your account"
            aria-current={here('/account') ? 'page' : undefined}>{meta.user}</a>
-        <button class="navlink signout" type="button" onclick={signOut}
+        <button class="navlink signout deskonly" type="button" onclick={signOut}
                 disabled={leaving}>Sign out</button>
       </span>
     {/if}

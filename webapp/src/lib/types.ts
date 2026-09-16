@@ -175,13 +175,28 @@ export type Archetype = {
   pass: { archetype: string; n: number; roles: string[] } | null
 }
 
-/** `null` in Commander, which has no sideboard. */
+/** `null` in Commander, which has no sideboard. `salt` may still ride on the
+ *  payload but is never drawn: every format with a sideboard is a format with
+ *  no commander, and nothing judges salt there (S11). */
 export type Sideboard = {
   size: number
   lands: number
   avg_mv: number
-  salt: number
+  salt?: number
   curve: Curve
+}
+
+/** One bracket, spelled one way (plan sweep-fixes S9). `label` is what every
+ *  surface PRINTS -- detected 1 reads "1-2", because brackets 1 and 2 differ
+ *  only in whether extra turns are forbidden or discouraged, and the rules
+ *  table cannot tell a casual 1 from a precon-strength 2. `effective` is what
+ *  every COMPARISON uses: max(detected, 2), so a bracket-2 pick is not "a
+ *  raise" over a deck that reads 1-2. All three null for a format with no
+ *  commander (S11), and for a Commander deck that has never been checked. */
+export type Bracket = {
+  detected: number | null
+  label: string | null
+  effective: number | null
 }
 
 export type Changes = {
@@ -193,6 +208,9 @@ export type Changes = {
 /** What `/api/deck/{id}` returns. `Deck.svelte` reads ~20 fields of it. */
 export type DeckBundle = Base & {
   deck: Deck
+  /** Read this, not `deck.detected_bracket`, which stays only for
+   *  compatibility (S9). */
+  bracket: Bracket
   archetype: Archetype | null
   sideboard: Sideboard | null
   identity: string[]
@@ -334,6 +352,11 @@ export type RoleScore = {
   definition: string
 }
 
+/** One source's refresh record. `last`, `rows` and `detail` come from the
+ *  last run that SUCCEEDED; `status` is the LATEST attempt, which can be
+ *  "failed" while the data shown is still the older good run. `failure` /
+ *  `failed_at` are set only when that latest attempt failed. `failure` is the
+ *  engine's reason, for the log -- the page does not print it. */
 export type Freshness = {
   source: string
   detail: string
@@ -342,6 +365,17 @@ export type Freshness = {
   status: string
   age_days: number | null
   limit_days: number
+  stale: boolean
+  failure: string | null
+  failed_at: string | null
+}
+
+/** Whether the scheduled refreshes are running at all (S17). `stale` is the
+ *  server's call -- no successful scheduled job in 36h -- and the page only
+ *  prints it. A stopped `cron` service is otherwise silent: every number
+ *  keeps rendering, just older than it looks (it was down 2026-09-04..12). */
+export type CronHealth = {
+  last_ok_at: string | null
   stale: boolean
 }
 
@@ -353,6 +387,7 @@ export type CorpusPayload = {
   micro_f1: number | null
   exact: number | null
   freshness: Freshness[]
+  cron: CronHealth
 }
 
 // -------------------------------------------------------- finding payloads
@@ -366,6 +401,11 @@ export type CorpusPayload = {
  *  band with no needle and `value` is not read. */
 export type BandRow = {
   label: string
+  /** The role key this band measures, or null for a band that is not a role
+   *  ("mana sources", "<Format> size"). The label links to `/corpus/<role>`
+   *  only when this is set: it used to link every label, and "mana sources"
+   *  opened a page that could only fail (E9). */
+  role: string | null
   value: number
   low: number | null
   high: number | null
@@ -426,8 +466,10 @@ export type LandingResult = {
   commander: string | null
   /** `/api/import` only. */
   distinct?: number
-  /** `/api/import` only. The audit that ran on landing, so the result can say
-   *  what it found rather than just "100 cards" and a link. */
+  /** The audit that ran on landing, so the result can say what it found
+   *  rather than just "100 cards" and a link. Both routes carry it: `/api/import`
+   *  always did, and the build stream's `done` event does since sweep-fixes
+   *  S20 -- before that a built deck landed with no audit line at all (C5). */
   findings?: { errors: number; warns: number; total: number }
   /** The build stream only. */
   stage?: string

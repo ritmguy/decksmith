@@ -26,8 +26,18 @@ def test_three_card_lines_are_not_the_two_card_rule():
 
 def test_infinite_detection():
     assert combos.is_infinite("Infinite creature ETB")
-    assert combos.is_infinite("Each opponent loses the game")
     assert combos.is_infinite("Near-infinite damage")
+    assert combos.is_infinite("Each opponent sacrifices nearly infinite creatures")
+    assert combos.is_infinite("Phase out any number of creatures any number of times")
+
+
+def test_an_outcome_is_not_a_loop():
+    """S3. "loses the game" names what happens, not that it repeats. Peer into
+    the Abyss + Underworld Dreams kills once, and counting it as an infinite
+    moved 282 two-card combos into the bracket-3/4 rule (audited 2026-09-15)."""
+    assert not combos.is_infinite("Each opponent loses the game")
+    assert not combos.is_infinite("Win the game at the beginning of your next upkeep")
+    assert not combos.is_infinite("Destroy any number of creatures")
     assert not combos.is_infinite("Draw two cards; gain 3 life")
     assert not combos.is_infinite(None)
 

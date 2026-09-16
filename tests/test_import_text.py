@@ -41,6 +41,70 @@ def test_parse_strips_export_noise():
     assert len(got) == 4
 
 
+def test_archidekt_category_tags_carry_the_zone():
+    """S12. Archidekt writes the zone INSIDE the category tag, and the noise
+    pass strips every tag -- so its commander, sideboard and maybeboard all
+    landed in `main`. Reproduced 2026-09-15: three off-colour maybeboard cards
+    became a COLOR_IDENTITY error and a bracket jump on a deck holding none."""
+    got = E.parse_decklist(
+        "1x Aurelia, Exemplar of Justice (mh2) 191 [Commander{top}]\n"
+        "1x Sol Ring (c21) 125 *F* [Ramp] ^Have,#37d67a^\n"
+        "1x Rhystic Study [Maybeboard{noDeck}{noPrice}]\n"
+        "1x Rest in Peace [Removal,Sideboard{noDeck}]\n"
+        "1x Treasure Token [Tokens{noDeck}]\n")
+    assert got == [(1, "Aurelia, Exemplar of Justice", "commander"),
+                   (1, "Sol Ring", "main"),
+                   (1, "Rhystic Study", "maybe"),
+                   (1, "Rest in Peace", "side"),
+                   (1, "Treasure Token", "maybe")]
+
+
+def test_arena_companion_goes_to_the_sideboard():
+    got = E.parse_decklist("Companion\n1 Lurrus of the Dream-Den\n\n"
+                           "Deck\n4 Lightning Bolt\n")
+    assert got == [(1, "Lurrus of the Dream-Den", "side"),
+                   (4, "Lightning Bolt", "main")]
+
+
+def test_a_star_collector_number_is_a_printing_suffix():
+    """`(SLD) 123★` did not match the suffix pattern, so the name kept it and
+    failed to resolve."""
+    assert E.parse_decklist("1 Sol Ring (SLD) 1512★\n1 Brainstorm (STA) 13★ *F*\n") == [
+        (1, "Sol Ring", "main"), (1, "Brainstorm", "main")]
+
+
+_MTGO = "4 Lightning Bolt\n4 Monastery Swiftspear\n52 Mountain\n\n3 Rest in Peace\n2 Pyroclasm\n"
+
+
+def test_mtgo_blank_line_sideboard_needs_the_format():
+    """MTGO's .txt export has no headers: maindeck, blank line, sideboard.
+    Without a format nothing is inferred -- `verify_draft` parses that way."""
+    assert E.parse_decklist(_MTGO, "modern")[-2:] == [
+        (3, "Rest in Peace", "side"), (2, "Pyroclasm", "side")]
+    assert all(z == "main" for _, _, z in E.parse_decklist(_MTGO))
+
+
+def test_mtgo_inference_refuses_what_is_not_a_sideboard():
+    """A blank line is also how people group a list by type."""
+    three_blocks = "20 Mountain\n\n4 Lightning Bolt\n\n4 Monastery Swiftspear\n"
+    assert all(z == "main" for _, _, z in E.parse_decklist(three_blocks, "modern"))
+    too_big = "36 Lightning Bolt\n\n24 Mountain\n"
+    assert all(z == "main" for _, _, z in E.parse_decklist(too_big, "modern"))
+    headed = "Deck\n56 Mountain\n\n4 Lightning Bolt\n"
+    assert all(z == "main" for _, _, z in E.parse_decklist(headed, "modern"))
+    marked = "56 Mountain\nSB: 1 Pyroclasm\n\n4 Lightning Bolt\n"
+    assert [z for _, _, z in E.parse_decklist(marked, "modern")] == ["main", "side", "main"]
+
+
+def test_a_commander_list_ending_in_one_card_names_its_commander():
+    text = "1 Sol Ring\n98 Mountain\n\n1 Aurelia, Exemplar of Justice\n"
+    assert E.parse_decklist(text, "commander")[-1] == (
+        1, "Aurelia, Exemplar of Justice", "commander")
+    # Commander has no sideboard: a bigger trailing block stays in the deck.
+    two = "1 Sol Ring\n97 Mountain\n\n1 Aurelia, Exemplar of Justice\n1 Arcane Signet\n"
+    assert all(z == "main" for _, _, z in E.parse_decklist(two, "commander"))
+
+
 def test_parse_skips_arena_about_block():
     got = E.parse_decklist("About\nName Boros Burn\n\nDeck\n4 Lightning Bolt\n")
     assert got == [(4, "Lightning Bolt", "main")]
@@ -75,15 +139,21 @@ def test_import_reports_the_typo_instead_of_failing():
     conn.execute("DELETE FROM deck WHERE id=?", (r["deck_id"],)); conn.commit()
 
 
-def test_import_resolves_a_split_card_by_its_front_face():
+def test_import_resolves_a_split_card_by_either_face():
+    """Faces resolve -- both of them, which the paste import's own resolver
+    never did. `Fire` is NOT one: `Fire // Ice` and `Start // Fire` both claim
+    it, so it comes back unresolved rather than as whichever card came first.
+    It used to be Fire // Ice here and Start // Fire in the tournament index."""
     conn = db.connect()
-    r = E.import_text(conn, "Faces", "commander", "1 Fire\n")
-    if r["cards"]:            # corpus has Fire // Ice
-        name = conn.execute(
+    r = E.import_text(conn, "Faces", "commander", "1 Ice\n1 Wear/Tear\n1 Fire\n")
+    try:
+        got = {n for (n,) in conn.execute(
             "SELECT c.name FROM deck_card dc JOIN card c USING(oracle_id)"
-            " WHERE dc.deck_id=?", (r["deck_id"],)).fetchone()[0]
-        assert name.startswith("Fire")
-    conn.execute("DELETE FROM deck WHERE id=?", (r["deck_id"],)); conn.commit()
+            " WHERE dc.deck_id=?", (r["deck_id"],))}
+        assert got == {"Fire // Ice", "Wear // Tear"}
+        assert r["unresolved"] == ["Fire"]
+    finally:
+        conn.execute("DELETE FROM deck WHERE id=?", (r["deck_id"],)); conn.commit()
 
 
 def test_import_refuses_an_empty_paste():
@@ -202,3 +272,33 @@ def test_export_round_trips_through_the_parser():
 
 def test_export_of_nothing_is_empty_not_a_stray_newline():
     assert E.format_decklist([]) == ""
+
+
+def test_an_archidekt_import_keeps_maybe_out_of_the_deck():
+    """End to end through the database: the zones the tags name are the zones
+    the rows land in."""
+    conn = db.connect()
+    r = E.import_text(conn, "Archidekt paste", "commander",
+                      "1x Aurelia, Exemplar of Justice [Commander{top}]\n"
+                      "1x Sol Ring [Ramp]\n"
+                      "1x Rhystic Study [Maybeboard{noDeck}{noPrice}]\n")
+    try:
+        zones = dict(conn.execute(
+            "SELECT c.name, dc.zone FROM deck_card dc JOIN card c USING(oracle_id)"
+            " WHERE dc.deck_id=?", (r["deck_id"],)))
+        assert zones == {"Aurelia, Exemplar of Justice": "commander",
+                         "Sol Ring": "main", "Rhystic Study": "maybe"}
+        assert r["commander"] == "Aurelia, Exemplar of Justice"
+    finally:
+        E.delete_deck(conn, r["deck_id"])
+
+
+def test_paste_to_update_reads_an_mtgo_list_with_the_decks_format():
+    conn = db.connect()
+    did = E.create_deck(conn, "mtgo update test", "modern")
+    try:
+        d = E.diff_text(conn, did, _MTGO)
+        side = {(x["name"], x["zone"]) for x in d["add"] if x["zone"] == "side"}
+        assert side == {("Rest in Peace", "side"), ("Pyroclasm", "side")}
+    finally:
+        E.delete_deck(conn, did)

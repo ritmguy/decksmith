@@ -88,10 +88,10 @@ image, not in git, not fetched by `ingest`.
   print(scanner.missing_assets())"` should print `[]`.
 - **Seed before `web` starts.** `/scan` is mounted only if the folder exists at
   startup, but `scan` is checked per request. Seeding a new folder into a running
-  app gives `scan: true` with 404s on `/scan/*` and "The OCR engine failed to
-  load", so run `docker compose restart web`. The script's closing hint
-  (`docker compose up -d web`) does not restart an unchanged container, and its
-  `curl .../api/meta` now gets `401 signed out` without a session cookie.
+  app gives `scan: true` with 404s on `/scan/*` and "The card reader didn't
+  load — check your connection and try again", so run `docker compose restart
+  web` — which is what the script's closing hint now says, with a cookie'd
+  `curl` (a bare `curl .../api/meta` gets `401 signed out`).
 - `/scan/*` is outside `/api/`, so it needs no login (public tesseract.js files).
 
 **Secure context.** Browsers expose the camera only on a secure origin, and
@@ -168,18 +168,26 @@ text (cut *Fracture* to 31%); and an unmeasured top-slice fallback.
   ramp), iPhone OCR speed (236ms per band on desktop), landscape streams (~670px
   of card height vs ~1190px portrait), and dark borders on dark playmats, which
   degrade with no warning. iOS Safari lacks `navigator.vibrate`, so no buzz there.
-- **Resolver speed.** The code comments say 20-38ms; that holds only for short
-  reads. Measured 2026-09-15 on the host over the 150 fixture strings: median
-  ~100ms, p90 ~370ms, worst ~3.7s on long garbage. About 23ms of every call is
-  the `COUNT(*)` cache check. Scanning waits for each read, so garbage stalls it.
+- **Resolver speed.** ~~The code comments say 20-38ms~~ corrected 2026-09-15:
+  median ~109ms over the 150 fixture strings, worst real read ~2.0s. Two fixes
+  that day: the vocabulary cache keys on `db.corpus_epoch` instead of a
+  `COUNT(*)` (18ms → 0.03ms per call), and the query is capped at 40 characters
+  before matching, which took a 280-character garbage read from **13.0s to
+  0.8s** and a 60-character one from 2.7s to 0.8s. The bench still reports 111
+  accepted, 111 correct, 0 wrong. Scanning waits for each read, so a long
+  garbage read used to stall it outright.
 - **Not built:** ranking candidates by how often they recur across frames (needs
   a phone to test), and exact printings from set code plus collector number
   (114,895 English printings carry one; no pair is ambiguous).
-- **Harness scripts predate sign-in.** `scan-bench.js` and `scan-shot.js` set no
-  `ws_session` cookie, so they hit the sign-in page and 401s. Mint one with
-  `scripts/session_cookie.py` as `scripts/shots.js` does. `scan-shot.js`'s Y4M
-  recipe pads to 1280x1920, but Chrome's fake camera then delivers a 1280x1080
-  center crop without the card's top edge; pad to `1280:1080`.
+- ~~Harness scripts predate sign-in~~ **fixed 2026-09-15.** `scan-bench.js` and
+  `scan-shot.js` take `SESSION` the way `scripts/shots.js` does (mint it with
+  `scripts/session_cookie.py`); the bench exits early without one, before its
+  150 image downloads. `scan-shot.js` also opens `/import?debug`: the diagnostic
+  line it reads (`.scanhud .why`, the raw scores, the per-candidate score on
+  each picker button) renders only under that flag now — a player gets the plain
+  dialog. Its Y4M recipe pads to 1280x1920, but Chrome's fake camera then
+  delivers a 1280x1080 center crop without the card's top edge; pad to
+  `1280:1080`.
 
 ## Code and tests
 

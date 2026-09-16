@@ -28,8 +28,10 @@ The sentence under the numbers puts the same thing in plain percentages.
 When each kind of data was last refreshed, with how fresh it ought to be, like **want ≤ 2d**.
 
 - **oracle** is card text, **printings** is prices and art, **precons** and **combos** are what they say, and the **archetypes** and **metagame** rows are the Modern and Standard fields.
-- A row that's older than it wants to be means prices or the field may be out of date. Tell whoever runs Whetstone.
-- "never recorded" doesn't mean the data is missing, only that its refresh hasn't been logged yet.
+- These update on their own every night, New York time. A row that's older than it wants to be means prices or the field may be out of date. Tell whoever runs Whetstone.
+- "never recorded" means it hasn't updated since tracking began — the data is still there.
+- "The last update didn't finish" under a row means the most recent attempt failed, so what you're looking at is the last good copy, from the date it names.
+- If the nightly updates stop altogether, a line at the top says so and asks you to let whoever runs Whetstone know. Nothing on the page is wrong when that happens — it's just standing still.
 
 ## Roles
 

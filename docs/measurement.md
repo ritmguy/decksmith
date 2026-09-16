@@ -39,15 +39,16 @@ combo planner counted every zone against a hardcoded 100 and found 25 in a full 
 
 | statistic | Commander and Brawl | constructed |
 |---|---|---|
-| lands, ramp, mana sources | 190 WotC precons (`corpus.deck`, source `mtgjson_precon`) | the format's field, format-wide |
-| avg cost, tutors, game changers, salt | 814 Archidekt player decks (source `archidekt`) | the same field |
+| lands, ramp, mana sources | 190 WotC precons (`corpus.deck`, source `mtgjson_precon`) | the deck's **archetype** at n ≥ 30, else format-wide |
+| avg cost, tutors, game changers | 814 Archidekt player decks (source `archidekt`) | the same |
+| salt | 814 Archidekt player decks | — : no salt cell outside Commander |
 | role bands | the 812 fully annotated player decks; then precons, then heuristics | the field, **per archetype** |
 | sideboard | — | none: described, never judged |
 
-**Why Commander is mixed** (`audit.PRECON_STATS`, `PLAYER_STATS`). Measured 2026-09-02,
-player decks sit within ~1.5 lands, 0 ramp and 2.5 sources of the precon medians, but run a
-cheaper curve (3.09 against 3.69), more salt (27.3 against 20.3) and a tutor where precons
-run none. Precons, a product line built to a price, are a good proxy for mana (which drives
+**Why Commander is mixed** (`audit.PRECON_STATS`, `PLAYER_STATS`). Re-measured 2026-09-15
+under the annotated ramp role, player decks sit within 2 lands, 2 ramp and 0 sources of the
+precon medians (precon 38/13/51, player 36/15/51), but run a cheaper curve (3.09 against
+3.69), more salt (27.3 against 20.3) and a tutor where precons run none. Precons, a product line built to a price, are a good proxy for mana (which drives
 `MANA_SOURCES_LOW`, the most-fired finding) and a poor one for the rest. The player sample
 is frozen (`data/raw/archidekt/`): a re-fetch would sample another week and move every band.
 Rejected (HANDOFF "Explicitly NOT recommended"): a player-deck ingest for mana (buys nothing);
@@ -98,10 +99,16 @@ configured, and cost a call per page load. The page prints the word plus ▲/▼
 population once as visible text. **No meter** (D1): too tall per cell on a phone, which has no
 hover for a `title` either. The **sideboard line** describes, never judges (D11).
 
-**Strip and findings use different yardsticks.** The strip compares with the band; findings
-compare with the median. `MANA_SOURCES_LOW` fires at 4+ sources short (error at 8+),
-`CURVE_VS_MANA` when avg cost is over median + 0.25 while sources are below median, and
-`SALT_HIGH` above 1.25× median in Commander only (salt measures a casual Commander table).
+**Strip and findings share ONE judgement: the band** (2026-09-15). They used to disagree by
+construction -- the strip compared with the band, findings with the median -- so a deck could
+read `typical` on the strip and "10 short" three inches below it. Measured before the fix:
+**2,991 of the 3,020 Modern field decks that got `MANA_SOURCES_LOW` read "typical" on the
+strip.** Now a stat finding fires only where that stat's strip cell says `below`/`above`:
+`MANA_SOURCES_LOW`, `SALT_HIGH` (Commander only -- salt measures a casual Commander table),
+and the stat half of `CURVE_VS_MANA`, which stays a joint check (heavy curve AND light mana)
+but needs at least one cell out of band and names both numbers. Severity keeps its old
+escalation: `error` where the previous median-based error threshold is ALSO crossed, `warn`
+otherwise.
 
 ## Role bands
 
@@ -224,12 +231,21 @@ Baselines are corpus-wide constants, slow cold (2026-09-12: Modern 2,549ms, Comm
 `archetype`, and `predicates.annotate_corpus()` and `magnitude.import_from()` delete then
 re-insert. Baselines moved, keys did not, and stale bands were served until restart.
 
-**`db.corpus_epoch(conn)`** is `(PRAGMA data_version, local counter)`, one key element beside
-the real parameters (source, format, archetype, annotation version). `data_version` changes
-when another connection commits (cron, the CLI) and is ~1,600× cheaper than a count (1,000
-calls in 9ms against 100 counts in 1,443ms, 2026-09-11). It is per schema, so the epoch reads
-`corpus` when attached, else `main`. Same-connection commits do not bump it, so the four
-mutators call `db.touch_corpus()`.
+**`db.corpus_epoch(conn)`** is `(PRAGMA data_version, local counter, corpus stat, WAL stat)`,
+one key element beside the real parameters (source, format, archetype, annotation version).
+`data_version` changes when another connection commits (cron, the CLI) and is ~1,600× cheaper
+than a count (1,000 calls in 9ms against 100 counts in 1,443ms, 2026-09-11). It is per schema,
+so the epoch reads `corpus` when attached, else `main`. Same-connection commits do not bump it,
+so the four mutators call `db.touch_corpus()`.
+
+**Why the file `stat` joined it, 2026-09-15.** `data_version` moves only for commits another
+connection makes *while this connection is open*, and `web/app.py` opens one per request — so
+a request-scoped connection read the same starting value forever and **the running app never
+saw the nightly ingest**; every deploy silently "fixed" it. Reproduced: three commits from a
+second process, and a connection opened after each read `1` every time, while one held open
+across them went 1 → 2. Size and mtime of `corpus.sqlite` and its `-wal` move on every commit,
+cost microseconds, and are stable across reads. The path comes off the connection
+(`PRAGMA database_list`), not `CORPUS_PATH`, so a test's temporary corpus keys separately.
 
 **Warming.** `_warm_baselines` (`web/app.py`) fills every format's baseline and the Commander
 role targets in the `lifespan` hook, over `db.connect_shared()` (corpus read-only, empty
@@ -246,15 +262,21 @@ deck view from 4.20s to 0.27s. Each format warms in its own `try`. A baseline al
 - **Saved findings go stale.** They are stored per audit run and redone only when something
   writes to the deck (edit, archetype, `POST /api/deck/{id}/audit`); the strip is live. On
   2026-09-12 deck 211 showed 4 findings against a fresh audit's 3 (`plans/INDEX.md` *Now*).
-- **Constructed stat bands are format-wide**, wide enough to contradict a median-based finding:
-  on 2026-09-15 Modern sources had median 23, band 17–42, so a 19-source deck reads `typical`
-  and still triggers `MANA_SOURCES_LOW`. Per-archetype stat bands are not built.
+- ~~Constructed stat bands are format-wide~~ **fixed 2026-09-15.** They are the deck's own
+  archetype's at `MIN_FIELD_N` (30) decks, format-wide below that, the same conditioning the
+  role bands use. Deck 194 moved from Modern's 17–42 sources band to Boros Energy's 25–30
+  (avg cost 1.42–4.07 → 1.73–2.16); `MANA_SOURCES_LOW` across the field fell from 4,862 of
+  14,572 Modern decks to 186, and 2,324 of 6,225 Standard to 50.
 - **A declared archetype with no band gets the wrong reason:** `audit.audit`'s
   `kind != "archetype"` branch catches `declared` before the fewer-than-`MIN_FIELD_N` one, so it
   says nothing matched. The picker cannot reach this (every offered name had a band,
   2026-09-15); the API accepts any confidently matched name, below the floor included.
-- **Commander role counts read every zone**, `maybe` included, while the strip reads main +
-  commander. Latent: no member deck had a `maybe` card on 2026-09-15.
+- ~~Commander role counts read every zone~~ **fixed 2026-09-15.** `formats.SIZE_ZONES` is
+  threaded through `role_budget`, `combos.deck_identity`, `audit.combos_present`,
+  `coherence.plan_alignment` and the `COLOR_IDENTITY` query. It stopped being latent the
+  moment Archidekt `[Maybeboard]` tags started landing cards in `maybe`: reproduced with three
+  off-colour cards there, it gave a false `COLOR_IDENTITY` error, identity pips BG → BGUW, 12
+  off-identity combo picks and a bracket jump 1 → 3.
 - **Sample bias does not shrink with n:** Archidekt users who saved a deck one week (only the
   finished ~half); a field leaning toward winners. **Bracket 5 is undetectable** (WotC defines
   it by intent), though declared-5 decks separate on stats (medians of 16 game changers and 9
@@ -271,10 +293,12 @@ deck view from 4.20s to 0.27s. Each format warms in its own `try`. A baseline al
 | `decksmith/role_budget.py` | `COVERAGE_GATE`, `effective_targets`, `field_targets`, `evaluate_field`, `MIN_N`, `MIN_FIELD_N` |
 | `decksmith/archetypes.py` | the DSL, `assign`, `classify_deck`, `declare`, `candidates`, `breakdown` |
 | `decksmith/metagame.py`, `decksmith/sideboard.py` | ingest, `reresolve`, `playrate`, `trend`; `profile`, `lift`, `role_demand`, `plan`, `matchup_power`, `MIN_DECKS`, `MIN_CARD_DECKS` |
+| `decksmith/legality.py` | `problems`, `copy_limit`, `deck_entries`; the `ILLEGAL_CARD`/`COPY_LIMIT` rules, shared with `advisor.verify_draft` |
+| `decksmith/names.py` | the one name → `oracle_id` resolver: `index`, `resolve`, `resolve_in`, `fold`, `_NOT_PLAYABLE` |
 | `decksmith/cards.py`, `decksmith/db.py` | land predicates; `corpus_epoch`, `touch_corpus`, `connect_shared` |
 | `web/app.py`, `webapp/src/pages/` | `_deck_bundle`, `/api/formats`, `/api/command-zone`, `/api/sideboard`, `_warm_baselines`; `Deck`, `CommandZone`, `Sideboard`, and `Corpus`/`CorpusRole` (the annotation precision and recall every role band inherits) |
 
-Tests: `test_stat_bands.py`, `test_field_bands.py`, `test_role_budget_bands.py`, `test_cards.py`,
+Tests: `test_legality.py`, `test_names.py`, `test_stat_bands.py`, `test_field_bands.py`, `test_role_budget_bands.py`, `test_cards.py`,
 `test_formats.py`, `test_corpus_epoch.py`, `test_tenancy.py`, `test_sideboard.py`, and the strip,
 clean-pass, sideboard-line, formats and Command Zone contracts in `test_web.py`. Decision
 records live in the local, untracked `plans/` directory.

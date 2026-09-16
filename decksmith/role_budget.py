@@ -281,22 +281,37 @@ def evaluate_field(conn: sqlite3.Connection, deck_id: int, fmt: str,
             "n": field_baselines(conn, fmt, archetype)["n"]}
 
 
+def _zones(zone: str) -> tuple[str, tuple[str, ...]]:
+    """SQL and args for "the part of the deck being measured".
+
+    `zone=""` used to mean EVERY zone, and the user schema has four: a card
+    parked in `maybe` was counted as a role the deck fills (S13). Reproduced
+    2026-09-15 with three off-colour cards in `maybe`: a false COLOR_IDENTITY
+    error, identity pips BG -> BGUW, 12 off-identity combo picks and a bracket
+    1 -> 3 jump. Blank now means `formats.SIZE_ZONES` -- main and commander,
+    the deck -- and a named zone still means exactly that zone.
+    """
+    if zone:
+        return " AND dc.zone=?", (zone,)
+    marks = ",".join("?" * len(formats.SIZE_ZONES))
+    return f" AND dc.zone IN ({marks})", formats.SIZE_ZONES
+
+
 def coverage(conn: sqlite3.Connection, deck_id: int, src: str = "",
              zone: str = "", copies: bool = False) -> tuple[int, int]:
     """(annotated, total) nonland cards -- how much of the deck we can judge.
 
     `src` selects the database: "" for the user's decks, "corpus." for precons.
-    `zone` restricts to one zone; "" means every zone, which is right for
-    Commander (there is no sideboard) and wrong for constructed, where the
-    maindeck is the thing being budgeted.
+    `zone` restricts to one zone; "" means the deck (`formats.SIZE_ZONES`),
+    which is right for Commander (main + commander) and wrong for constructed,
+    where the maindeck alone is the thing being budgeted.
 
     `copies` must MATCH the unit the role counts were taken in. The finding
     prints coverage as the note above the band rows -- "12/12 annotated" beside
     a `removal_spot 15` read off 4-ofs is not a small inconsistency, it is two
     different units in one panel, and the reader has no way to tell.
     """
-    z = " AND dc.zone=?" if zone else ""
-    za = (zone,) if zone else ()
+    z, za = _zones(zone)
     tot_expr = "SUM(dc.quantity)" if copies else "COUNT(*)"
     seen_expr = ("SUM(dc.quantity)" if copies else "COUNT(DISTINCT dc.oracle_id)")
     total = conn.execute(f"""SELECT COALESCE({tot_expr}, 0) FROM {src}deck_card dc
@@ -337,8 +352,7 @@ def role_counts(conn: sqlite3.Connection, deck_id: int, src: str = "",
     outside `main`/`commander`. The docstring above names the trigger exactly,
     which is why this is worth fixing before it fires rather than after.
     """
-    z = " AND dc.zone=?" if zone else ""
-    za = (zone,) if zone else ()
+    z, za = _zones(zone)
     agg = "SUM(dc.quantity)" if copies else "COUNT(DISTINCT dc.oracle_id)"
     return dict(conn.execute(f"""SELECT p.predicate, {agg}
         FROM {src}deck_card dc JOIN card c ON c.oracle_id=dc.oracle_id
@@ -445,10 +459,11 @@ def evaluate(conn: sqlite3.Connection, deck_id: int) -> dict:
     counts = role_counts(conn, deck_id)
     # Any annotated card contributes; a card annotated with no roles is a real
     # "this card fills no role" signal, not missing data.
-    annotated_any = conn.execute("""SELECT COUNT(DISTINCT dc.oracle_id) FROM deck_card dc
-        WHERE dc.deck_id=? AND EXISTS(SELECT 1 FROM card_predicate p
+    z, za = _zones("")
+    annotated_any = conn.execute(f"""SELECT COUNT(DISTINCT dc.oracle_id) FROM deck_card dc
+        WHERE dc.deck_id=?{z} AND EXISTS(SELECT 1 FROM card_predicate p
             WHERE p.oracle_id=dc.oracle_id AND p.version=?)""",
-        (deck_id, active_version(conn))).fetchone()[0]
+        (deck_id, *za, active_version(conn))).fetchone()[0]
     targets = effective_targets(conn)
     # How MUCH, beside how many. Only `ramp` and `card_advantage` of the seven
     # targets have a mechanical counterpart worth printing; the rest come back

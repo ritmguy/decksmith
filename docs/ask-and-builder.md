@@ -81,9 +81,12 @@ format-wide play rates.
 
 **3. Verify, in memory.** `verify_draft` reuses the paste parser, so an invented
 card fails exactly like a typo. It checks unresolved names, a missing commander,
-colour identity, copy limits (basics exempt), deck and sideboard size, and price
-against budget with 5% tolerance ($200 landed at $202.72 and passed). It does
-**not** check format legality (see Limits).
+colour identity, **format legality and copy limits** (`legality.problems`, the
+same module `audit` uses for `ILLEGAL_CARD`/`COPY_LIMIT`), deck and sideboard
+size, and price against budget with 5% tolerance ($200 landed at $202.72 and
+passed). The old hand-rolled copy count never read the `legality` table and
+flagged `Relentless Rats x30`; the shared rules exempt basics and the cards
+whose text sets their own limit.
 
 **4. One revision**, with the problems as a list; the second draft lands as-is,
 and anything still wrong is what the audit reports.
@@ -216,15 +219,24 @@ Deviating from any of these needs Chris's explicit OK.
 
 Read from the code on 2026-09-15; none reproduced.
 
-- **Draft verification skips format legality**, though `BUILD_PREAMBLE` says it
-  is enforced. Shortlists are legality-filtered; recalled cards are not.
-- **A built deck's result has no severity line**: the build's `done` event
-  carries no `findings` counts, which import and scan attach.
-- **A card named in a brief reads "NOT LEGAL"**: `_brief_setup` calls
-  `mentioned_cards` with no format, under a header saying it overrides memory.
-- **A themed build in Pioneer, Legacy, Vintage or Pauper gets no card list**:
-  `_field_shortlists` returns a non-empty "no archetype resembles" note, so the
-  role-shortlist fallback never runs.
+- ~~Draft verification skips format legality~~ **fixed 2026-09-15.**
+  `BUILD_PREAMBLE`'s claim is now true: `verify_draft` refuses banned,
+  not-legal and over-limit cards through `decksmith/legality.py`.
+- ~~A built deck's result has no severity line~~ **fixed 2026-09-15.** The
+  `done` event carries `findings: {errors, warns, total}` like import's, from
+  `findings.counts`, emitted in `advisor.build_deck`.
+- ~~A card named in a brief reads "NOT LEGAL"~~ **fixed 2026-09-15.** With no
+  format settled, `mentioned_cards` lists each card's status across every format
+  the app builds, grouped (`LEGAL in …; BANNED in …`), because the brief is
+  exactly where "is this still Standard-legal?" gets asked — dropping the clause
+  would hand that answer back to the model's memory. A card with no row reads
+  "legality not listed", not "NOT LEGAL".
+- ~~A themed build in Pioneer, Legacy, Vintage or Pauper gets no card list~~
+  **fixed 2026-09-15.** `_field_shortlists` returns "" when it has no play-rate
+  lists, so the role-shortlist fallback runs: those briefs now carry ~3k
+  characters of real candidates where they carried none. The `COMMANDER:` line
+  is gated on `has_commander` (constructed gets `BUILD AROUND:`), and so are the
+  `BRACKET:` line and salt in `deck_context`.
 - **A truncated primary with no text defeats the fallback**: `truncated` is
   yielded before the chain falls through, so Ask shows the length error and
   drops the fallback's answer, and a build raises "ran out of room".

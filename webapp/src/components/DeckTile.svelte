@@ -1,6 +1,6 @@
 <!--
-  DeckTile -- one deck on the Decks page: art, identity rule, name, commander,
-  pips, age, and the verdict word.
+  DeckTile -- one deck on the Decks page: art, identity rule, name, commander
+  (and "made with Build"), pips, age, card count, and the verdict words.
 
   Lifted out of `Decks.svelte` for the guide's `:::example tiles`, which has to
   render the real tile or it will be describing a tile the page stopped
@@ -43,18 +43,28 @@
   <span class="identity-rule"></span>
   <span class="tbody">
     <span class="tname">{titleCase(d.name)}</span>
-    <span class="tcmdr">{d.commander ?? ''}</span>
+    <!-- Provenance rides with the commander, in the reading face: it is a
+         sentence about the deck, not a measurement. It was a mono tag on the
+         first chip row, and "made with Build" (S19) is too long to share
+         that row with four pips and an age -- it wrapped under the pips on
+         every three-colour built deck. -->
+    <span class="tcmdr">{d.commander ?? ''}{#if d.source === 'llm'}<span class="tsrc"
+      >{d.commander ? ' · ' : ''}made with Build</span>{/if}</span>
     <span class="trow">
       <Pips identity={d.identity} />
       <!-- No format tag: the heading above the group already says it,
            and repeating it on every tile spent a slot on the one fact
            that is now constant within the group. `updated` took it. -->
       <span class="tag" title={d.updated_at ?? ''}>{ago(d.updated_at ?? '')}</span>
-      {#if d.source === 'llm'}<span class="tag">llm-built</span>{/if}
-      <!-- A deliberate break. Five items do not fit a 13.5rem column,
-           so without it the row wraps only on SOME tiles and the grid
-           goes ragged again -- which is the thing being fixed here.
-           Line one is what the deck is, line two is how it is doing. -->
+      <!-- The card count is what the deck IS, so it closes line one. It
+           used to close line two, and once a tile could show two verdict
+           words (S8) "3 to fix  3 worth a look  100 cards" no longer fit a
+           250px tile and the count dropped to a third line on some tiles
+           only. -->
+      <span class="sub">{d.cards} cards</span>
+      <!-- A deliberate break. Line one is what the deck is, line two is how
+           it is doing -- so a tile's second line holds its verdict words and
+           nothing else, and never wraps on some tiles and not others. -->
       <span class="brk"></span>
       {#if d.audited}
         <!-- D5: what to DO, not what the engine calls it. "3 problems"
@@ -62,11 +72,14 @@
              "nothing broken" is the sentence a player actually wants
              to read. `not checked yet` is unchanged -- it was already
              the only one of the four in the right voice. -->
-        {#if d.errors}<span class="sev err">{d.errors} to fix</span>
-        {:else if d.warns}<span class="sev wrn">{d.warns} worth a look</span>
-        {:else}<span class="sev ok">nothing broken</span>{/if}
+        <!-- BOTH counts when a deck has both (S8). It showed only the worse
+             one, so the tiles summed to fewer than the Decks header's
+             "… worth a look" and the page did not add up. Two bordered
+             words side by side need no dot between them. -->
+        {#if d.errors}<span class="sev err">{d.errors} to fix</span>{/if}
+        {#if d.warns}<span class="sev wrn">{d.warns} worth a look</span>{/if}
+        {#if !d.errors && !d.warns}<span class="sev ok">nothing broken</span>{/if}
       {:else}<span class="sev">not checked yet</span>{/if}
-      <span class="sub">{d.cards} cards</span>
     </span>
   </span>
 {/snippet}

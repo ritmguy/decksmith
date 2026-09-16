@@ -21,6 +21,13 @@ from .cards import land_sql, nonland_sql
 LAND = land_sql("c")
 NONLAND = nonland_sql("c")
 
+# The deck is `formats.SIZE_ZONES` (S13). Every density here divides by the
+# deck, and a `maybe` board of twenty enchantments would otherwise tell an
+# enchantress commander she is well supported by cards that are not in the
+# deck. A literal, because the zone names are code, not input.
+from .formats import SIZE_ZONES
+IN_DECK = "dc.zone IN (" + ",".join(f"'{z}'" for z in SIZE_ZONES) + ")"
+
 CARE_TYPES = ("enchantment", "artifact", "equipment", "creature", "land",
               "instant", "sorcery", "aura", "token", "counter")
 
@@ -58,19 +65,20 @@ def plan_alignment(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
         return []
     text = (cmd["oracle_text"] or "").lower()
     nonland = conn.execute(f"""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
-        WHERE dc.deck_id=? AND {NONLAND}""", (deck_id,)).fetchone()[0]
+        WHERE dc.deck_id=? AND {IN_DECK} AND {NONLAND}""", (deck_id,)).fetchone()[0]
     out = []
     for t in CARE_TYPES:
         if t not in text or t not in CARE_FLOOR:
             continue
         like = "%Aura%" if t == "aura" else f"%{t.capitalize()}%"
         if t == "counter":
-            n = conn.execute("""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
-                WHERE dc.deck_id=? AND lower(c.oracle_text) LIKE '%+1/+1 counter%'""",
+            n = conn.execute(f"""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
+                WHERE dc.deck_id=? AND {IN_DECK}
+                  AND lower(c.oracle_text) LIKE '%+1/+1 counter%'""",
                 (deck_id,)).fetchone()[0]
         else:
             n = conn.execute(f"""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
-                WHERE dc.deck_id=? AND c.type_line LIKE ? AND dc.zone!='commander'""",
+                WHERE dc.deck_id=? AND c.type_line LIKE ? AND dc.zone='main'""",
                 (deck_id, like)).fetchone()[0]
         out.append({"cares_about": t, "count": n, "of": nonland,
                     "density": n / nonland if nonland else 0,
@@ -93,7 +101,7 @@ def mentor_reach(conn: sqlite3.Connection, deck_id: int) -> dict | None:
         return None
     rows = conn.execute("""SELECT CAST(c.power AS INT) p, COUNT(*) FROM deck_card dc
         JOIN card c USING(oracle_id) WHERE dc.deck_id=? AND c.type_line LIKE '%Creature%'
-          AND dc.zone!='commander' AND c.power NOT LIKE '%*%' AND c.power IS NOT NULL
+          AND dc.zone='main' AND c.power NOT LIKE '%*%' AND c.power IS NOT NULL
         GROUP BY p""", (deck_id,)).fetchall()
     tot = sum(n for _, n in rows) or 1
     # self-pump: does the commander's own text give a creature +X/+0?
@@ -108,8 +116,9 @@ def mentor_reach(conn: sqlite3.Connection, deck_id: int) -> dict | None:
 def targeting_anti_synergy(conn: sqlite3.Connection, deck_id: int) -> dict | None:
     """Shroud sources vs. the deck's reliance on targeting its own permanents."""
     shroud, hexproof = [], []
-    for name, txt in conn.execute("""SELECT c.name, lower(c.oracle_text) FROM deck_card dc
-            JOIN card c USING(oracle_id) WHERE dc.deck_id=? AND c.oracle_text IS NOT NULL""",
+    for name, txt in conn.execute(f"""SELECT c.name, lower(c.oracle_text) FROM deck_card dc
+            JOIN card c USING(oracle_id)
+            WHERE dc.deck_id=? AND {IN_DECK} AND c.oracle_text IS NOT NULL""",
             (deck_id,)):
         if grants_shroud(txt):
             shroud.append(name)
@@ -117,10 +126,12 @@ def targeting_anti_synergy(conn: sqlite3.Connection, deck_id: int) -> dict | Non
             hexproof.append(name)
     if not shroud:
         return None
-    equipment = conn.execute("""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
-        WHERE dc.deck_id=? AND c.type_line LIKE '%Equipment%'""", (deck_id,)).fetchone()[0]
-    auras = conn.execute("""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
-        WHERE dc.deck_id=? AND c.type_line LIKE '%Aura%'""", (deck_id,)).fetchone()[0]
+    equipment = conn.execute(f"""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
+        WHERE dc.deck_id=? AND {IN_DECK} AND c.type_line LIKE '%Equipment%'""",
+        (deck_id,)).fetchone()[0]
+    auras = conn.execute(f"""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
+        WHERE dc.deck_id=? AND {IN_DECK} AND c.type_line LIKE '%Aura%'""",
+        (deck_id,)).fetchone()[0]
     cmd = commander(conn, deck_id)
     self_target_cmd = bool(cmd and "target creature you control" in (cmd["oracle_text"] or "").lower())
     if equipment + auras == 0 and not self_target_cmd:

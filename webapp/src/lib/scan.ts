@@ -443,7 +443,7 @@ export function ocrWorker(): Promise<any> {
       const s = document.createElement('script')
       s.src = '/scan/tesseract.min.js'
       s.onload = () => ok((window as any).Tesseract)
-      s.onerror = () => no(new Error('the OCR engine could not be loaded'))
+      s.onerror = () => no(new Error("the card reader didn't load"))
       document.head.appendChild(s)
     })
     const w = await T.createWorker('eng', 1, {

@@ -105,13 +105,18 @@
 
   // What the row's `⇄` opens, and what the dialog's pick then performs. One
   // request, so the audit never runs against a deck one card short.
+  //
+  // EVERY copy on the row (sweep D4). The route always took `qty` and the page
+  // never sent it, so swapping a 4-of Lightning Bolt left three Bolts and one
+  // of the new card -- a swap that did a quarter of what the row said. The
+  // `−` stepper is still the way to change how many.
   let swapping = $state<Card | null>(null)
   function swapFor(into: Card) {
     const out = swapping
     swapping = null
     if (!out) return
     edit(`cards/swap?out=${out.oracle_id}&into=${into.oracle_id}`
-         + `&zone=${out.zone ?? 'main'}`)
+         + `&zone=${out.zone ?? 'main'}&qty=${Math.max(1, out.quantity ?? 1)}`)
   }
 
   // The open card, and the GROUP it belongs to -- `CardModal` flips through

@@ -19,10 +19,10 @@ If there's nothing to suggest, you'll see "Nothing to add to this deck."
 
 ## The line at the top
 
-It reads like "your deck is full — each of these replaces a card · $7.63 to spend · impact 38 of 50".
+It reads like "your deck is full — for each card you add, take one out · $7.63 to spend · impact 38 of 50".
 
 - **5 of 5 slots filled** — your deck has room (say it's at 95 cards), and the picks fill the empty slots.
-- **your deck is full — each of these replaces a card** — there's no room, so every pick means a cut.
+- **your deck is full — for each card you add, take one out** — there's no room, so every pick means a cut.
 - **to spend** — the total price of the picks.
 - **impact** — each pick scores up to 10: a combo that wins the game scores 10, a land your colours badly need up to 8, other combos 6 or 7, smaller fixes less. The total is out of 10 per pick.
 - **you already own** — how many picks cost nothing because they're in your collection.
@@ -30,8 +30,11 @@ It reads like "your deck is full — each of these replaces a card · $7.63 to s
 ## The lists
 
 - **swaps** — the deck is full and Whetstone can see a clear cut, so each row names one: "cut Erode — castable on curve only 74% of the time".
-- **picks** — the cards to add. If your deck is full and no cut is named, what comes out is your call.
+- **what to add** — the same list when no cut could be named. A row then says "cut: your call — none of your spells is hard to cast", which is what a well-tuned list usually gets.
+- **picks** — the cards to add, when the deck has empty slots.
 - **next best** — good cards that didn't make the list because there were no slots, or no budget, left.
+
+A full deck shows the picks Whetstone could pair with a cut and the ones it couldn't in one list, so nothing is hidden from you.
 
 ## Budget
 
@@ -43,14 +46,14 @@ With a budget, Whetstone finds the set with the most impact that fits. It won't 
 
 Combo pieces can push a deck up the brackets fast. A combo row says "takes this deck to bracket 4" when it would.
 
-- If picks would lift the deck above the bracket it reads as, a warning says so, like "3 of these picks take the deck to bracket 4 — this deck reads as bracket 1. Set a ceiling to hide them."
-- Set **Bracket ceiling** to your pod's bracket and anything above it disappears.
+- If picks would lift the deck above the bracket it reads as, a warning says so, like "3 of these picks take the deck to bracket 4 — this deck reads as bracket 1-2. Set a ceiling to hide them."
+- Set **Bracket ceiling** to your pod's bracket — **1-2**, **3** or **4** — and anything above it disappears.
 - It starts on **any** on purpose, so you can see what's out there.
 - If the limits leave nothing, you'll see "Nothing to add within these limits." with **Clear the limits**.
 
 > Agree a bracket with your pod before you buy. The ceiling only hides picks; it doesn't change your deck. See [Brackets and salt](#brackets-and-salt).
 
-Modern and Standard decks show the bracket ceiling and bracket notes too. Brackets are a Commander idea, so you can ignore them there.
+Brackets are a Commander idea, so Modern and Standard decks have no bracket ceiling at all. Their picks are judged on impact and price alone.
 
 ## Cards you own
 

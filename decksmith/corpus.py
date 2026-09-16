@@ -66,18 +66,32 @@ def freshness(conn: sqlite3.Connection) -> list[dict]:
     # wrong, which is worse than either alone.
     LEGACY = {("scryfall", "oracle_cards"): "oracle",
               ("scryfall", "default_cards"): "printings"}
-    rows = {}
+    # `last` is the last run that SUCCEEDED; `status` is the latest attempt.
+    # They used to be the same row, so a failed run read as a fresh one: the
+    # 2026-09-13 combos refresh failed and emptied the table, and this page
+    # would have said "combos -- today". With the precon ingest now logging a
+    # refusal as `failed` (plans/sweep-fixes.md S15), that would have turned
+    # the guard into a false all-clear on exactly the source it protects.
+    rows: dict[str, dict] = {}
+    tried: dict[str, dict] = {}
     for src, bulk, cnt, fin, status in conn.execute(
             """SELECT source, bulk_type, row_count, finished_at, status
                FROM ingest_log ORDER BY finished_at"""):
         key = LEGACY.get((src, bulk), src)
-        rows[key] = {"source": key, "detail": bulk, "rows": cnt,
-                     "last": fin, "status": status}
+        tried[key] = {"status": status, "at": fin, "detail": bulk}
+        if status == "ok":
+            rows[key] = {"source": key, "detail": bulk, "rows": cnt,
+                         "last": fin}
     out = []
     for src in ("oracle", "printings", "precons", "combos",
-                *sorted(k for k in rows if k.startswith(("metagame:", "archetypes:")))):
+                *sorted(k for k in tried if k.startswith(("metagame:", "archetypes:")))):
         r = rows.get(src) or {"source": src, "detail": None, "rows": None,
-                              "last": None, "status": None}
+                              "last": None}
+        t = tried.get(src) or {}
+        r = r | {"status": t.get("status"),
+                 # Why the latest attempt failed, when it did; else None.
+                 "failure": t.get("detail") if t.get("status") == "failed" else None,
+                 "failed_at": t.get("at") if t.get("status") == "failed" else None}
         limit = FRESH_DAYS.get(src.split(":")[0], 14)
         age = None
         if r["last"]:
@@ -90,6 +104,66 @@ def freshness(conn: sqlite3.Connection) -> list[dict]:
                         # Never logged is not "fresh". It is the loudest state.
                         "stale": True if age is None else age > limit})
     return out
+
+
+# The sources the `cron` service refreshes -- every `ingest_log` source a line
+# of `crontab` writes. `magnitude` is absent on purpose: it logs too, but only
+# a person running `ingest magnitude` / `ingest all` ever writes it.
+# `test_freshness` holds this against the crontab so the two cannot drift.
+SCHEDULED = ("oracle", "printings", "precons", "combos")
+SCHEDULED_PREFIXES = ("metagame:", "archetypes:")
+
+# Daily jobs run between 04:15 and 05:45 New York time, so a live cron logs an
+# `ok` at most ~24h apart. 36h is one missed day plus slack for a slow run.
+CRON_STALE_HOURS = 36
+
+
+def cron_health(conn: sqlite3.Connection, now=None) -> dict:
+    """Has the `cron` service run anything lately? `{last_ok_at, stale}`.
+
+    **Why.** The cron container was DOWN from 2026-09-04 to 09-12 -- the deploy
+    command named `web` alone, which never recreates `cron` -- and 37 jobs were
+    missed with nothing on any page saying so. The per-source freshness rows
+    did go stale, one limit at a time, but "printings 3d ago" reads as a slow
+    source, not as a stopped machine. This is the one sentence that says the
+    machine stopped.
+
+    **What counts, honestly.** `ingest_log` cannot tell a scheduled run from a
+    person typing the same command: there is no column for it, and supercronic
+    invokes exactly what a shell would. So the proxy is the latest `ok` row
+    from any source the crontab schedules (`SCHEDULED`). A manual refresh of
+    one of those during an outage would hide the outage for up to 36 hours;
+    that is the price of not guessing, and it is a rare act on this box.
+    `failed` rows do not count: a cron whose every job fails for a day and a
+    half is not refreshing anything either.
+
+    Deliberately NOT part of `/healthz`: a cron outage must not make Docker
+    restart-loop `web`, which is healthy.
+
+    `now` is for tests replaying a moment in the log; callers omit it.
+    """
+    from datetime import datetime, timedelta, timezone
+    marks = ",".join("?" * len(SCHEDULED))
+    likes = " OR ".join("source LIKE ?" for _ in SCHEDULED_PREFIXES)
+    # Parsed and compared as datetimes, not as strings: the rows mix
+    # `+00:00` offsets with any naive stamp an older writer left.
+    last = None
+    for (fin,) in conn.execute(
+            f"""SELECT finished_at FROM ingest_log
+                WHERE status = 'ok' AND finished_at IS NOT NULL
+                  AND (source IN ({marks}) OR {likes})""",
+            (*SCHEDULED, *(p + "%" for p in SCHEDULED_PREFIXES))):
+        try:
+            at = datetime.fromisoformat(fin)
+        except ValueError:
+            continue
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        if last is None or at > last:
+            last = at
+    now = now or datetime.now(timezone.utc)
+    return {"last_ok_at": last.isoformat() if last else None,
+            "stale": last is None or now - last > timedelta(hours=CRON_STALE_HOURS)}
 
 
 def role_summary(conn: sqlite3.Connection, version: int | None = None) -> dict:

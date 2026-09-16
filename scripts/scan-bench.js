@@ -12,13 +12,17 @@
 // Images are downloaded HERE and passed in as data URLs on purpose: a
 // cross-origin <img> taints the canvas and `toDataURL()` then throws.
 //
+//   SESSION=$(.venv/bin/python scripts/session_cookie.py chris)
 //   docker run --rm --network host -v "$PWD":/out -v /some/cache:/cache \
 //     -w /usr/src/app -e NODE_PATH=/usr/src/app/node_modules \
-//     -e CACHE=/cache --entrypoint node \
+//     -e CACHE=/cache -e SESSION="$SESSION" --entrypoint node \
 //     zenika/alpine-chrome:with-puppeteer /out/scripts/scan-bench.js
 //
 // Env: BASE, CACHE (image cache dir, default /cache), PSM (comma-separated
-//      page-seg modes to compare, default the shipping one), LIMIT.
+//      page-seg modes to compare, default the shipping one), LIMIT,
+//      SESSION -- REQUIRED since the pages went behind a login (2026-09-15):
+//      unsigned, /import is the sign-in page and /api/scan/resolve answers
+//      401, so every card would score as refused rather than as a failure.
 const puppeteer = require('puppeteer');
 const fs = require('fs');
 const path = require('path');
@@ -38,6 +42,7 @@ const BANDS = (process.env.BANDS || '').split(',').filter(Boolean);
 // Default: measure exactly what the page does -- BAND, then BAND_RETRY when it
 // yields nothing. Set BANDS to sweep candidate bands independently instead.
 const SHIPPING = !BANDS.length;
+const SESSION = process.env.SESSION || '';
 const UA = 'decksmith/0.1 (personal deck analysis tool; contact via github)';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -53,6 +58,9 @@ function fetchImage(url) {
 }
 
 (async () => {
+  // Refused up front, before 150 image downloads: an unsigned bench does not
+  // fail, it quietly measures the sign-in page.
+  if (!SESSION) { console.error('  no SESSION: every page is the sign-in page -- see the header'); process.exit(1); }
   let rows = JSON.parse(fs.readFileSync('/out/tests/fixtures/scanner_bench.json'));
   if (LIMIT) rows = rows.slice(0, LIMIT);
   fs.mkdirSync(CACHE, { recursive: true });
@@ -71,6 +79,7 @@ function fetchImage(url) {
   const b = await puppeteer.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage',
     '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
   const p = await b.newPage();
+  await p.setCookie({ name: 'ws_session', value: SESSION, url: BASE });
   p.on('pageerror', e => console.log('  [pageerror]', String(e).slice(0, 160)));
   await p.setViewport({ width: 430, height: 932, deviceScaleFactor: 2 });
   await p.goto(`${BASE}/import`, { waitUntil: 'networkidle2' });

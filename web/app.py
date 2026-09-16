@@ -290,7 +290,10 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
     # Commander and from the ingested tournament field for constructed. A deck
     # is only ever shown against its own format's population.
     st = A.deck_stats(conn, deck_id, fmt=row["format"])
-    base = A.baselines(conn, row["format"])
+    # `stat_baselines`, not `baselines`: the strip and the stat findings read
+    # ONE baseline (S5), which for a constructed deck is its own archetype
+    # when that archetype has enough decks behind it.
+    base = A.stat_baselines(conn, deck_id, row["format"])
     trim = lambda v: f"{round(v, 1):g}"   # "lands 38.0" is noise as precision
     # The word under each number names the population it is drawn from. It was
     # the literal "precon" in the template, which went on saying "precon" while
@@ -302,7 +305,9 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
     # "precon" here already went stale once, for every Modern deck.
     def word_for(stat):
         if rules.population != A.formats.PRECON:
-            return "field"
+            # Which of the two field populations (S5); the caption under the
+            # strip names the archetype and its deck count.
+            return "archetype" if base.get("archetype") else "field"
         # Read off the per-stat label rather than assumed from PLAYER_STATS:
         # with no player sample ingested every statistic falls back to the
         # precons, and the word has to follow the number.
@@ -332,7 +337,12 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
              cell("sources", "mana sources", st["sources"], str, trim),
              cell("avg_mv", "avg cost", st["avg_mv"], two, two),
              cell("tutors", "tutors", st["tutors"], str, trim),
-             cell("salt", "salt", st["salt"], one, one),
+             # Salt is EDHREC's measure of a casual COMMANDER table (S11):
+             # nothing judges it in a format without one, and the audit has
+             # never emitted SALT_HIGH there, so the cell was a verdict with
+             # no finding behind it.
+             *([cell("salt", "salt", st["salt"], one, one)]
+               if rules.has_commander else []),
              # Combos have no population median and no band, so no verdict.
              {"key": "combos", "label": "combos", "value": str(st["combos"]),
               "base": None, "who": "", "low": None, "high": None,
@@ -347,8 +357,10 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
     sideboard = None
     if rules.sideboard and any(c["zone"] == "side" for c in cards):
         sb = A.deck_stats(conn, deck_id, fmt=row["format"], zones=("side",))
+        # No salt: a sideboard only exists in formats without a commander,
+        # and salt means nothing there (S11).
         sideboard = {"size": sb["size"], "lands": sb["lands"],
-                     "avg_mv": sb["avg_mv"], "salt": sb["salt"],
+                     "avg_mv": sb["avg_mv"],
                      "curve": sheet.curve(cards, zones=("side",))}
     # Which archetype's decks this one is measured against, and what else it
     # could be. Only for FIELD formats: a Commander deck is compared to the
@@ -376,8 +388,15 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
         arch["pass"] = ({"archetype": bud["archetype"], "n": bud["n"],
                          "roles": [r["role"] for r in bud["rows"]]}
                         if clean else None)
+    # One bracket, spelled one way (S9). `deck.detected_bracket` stays for
+    # compatibility; `label` is what every surface prints and `effective` is
+    # what every comparison uses. All three null for a format with no bracket.
+    detected = row["detected_bracket"] if rules.has_commander else None
+    bracket = {"detected": detected, "label": A.bracket_label(detected),
+               "effective": A.effective_bracket(detected)}
     return _j(_base(user) | {
         "deck": dict(row), "archetype": arch, "sideboard": sideboard,
+        "bracket": bracket,
         "identity": sorted(A.deck_identity(conn, deck_id),
                            key=lambda c: "WUBRG".index(c)),
         "stats": st, "strip": strip,
@@ -725,9 +744,18 @@ def api_swap_card(deck_id: int, out: str = Query(...), into: str = Query(...),
                                          zone=zone, quantity=qty))
 
 
+# ------------------------------------------------------------------------
+# Plain `def`, not `async def`, for the routes that read a JSON body and then
+# do synchronous SQLite or CPU work -- the two paste routes here, import, and
+# both scan routes (S18). An `async def` route runs ON the event loop, so
+# its work blocks every other request in the process: reproduced 2026-09-15,
+# one garbage scan resolve made a 5ms `GET /api/meta` take 2.57s for everyone.
+# FastAPI runs a plain `def` on its threadpool instead. Each opens its own
+# connection inside the call, so no connection crosses a thread.
+
 @app.post("/api/deck/{deck_id}/paste/preview")
-async def api_paste_preview(deck_id: int, request: Request,
-                            user: str = Depends(_me)):
+def api_paste_preview(deck_id: int, body: dict = Body(...),
+                      user: str = Depends(_me)):
     """What a pasted list would change about this deck. Writes nothing.
 
     A separate route from the apply, and not a flag on it, because the whole
@@ -738,7 +766,6 @@ async def api_paste_preview(deck_id: int, request: Request,
     conn = _conn(user)
     if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
         raise HTTPException(404, f"no deck {deck_id} for this user")
-    body = await request.json()
     try:
         return _j(E.diff_text(conn, deck_id, body.get("decklist") or ""))
     except E.EditError as e:
@@ -746,8 +773,8 @@ async def api_paste_preview(deck_id: int, request: Request,
 
 
 @app.post("/api/deck/{deck_id}/paste")
-async def api_paste(deck_id: int, request: Request,
-                    user: str = Depends(_me)):
+def api_paste(deck_id: int, body: dict = Body(...),
+              user: str = Depends(_me)):
     """Make this deck BE the pasted list, and say what that did.
 
     `import_text` only ever CREATES, so re-pasting an edited list made a SECOND
@@ -755,7 +782,6 @@ async def api_paste(deck_id: int, request: Request,
     cause. Shaped like `/api/scan/land`: the bundle under `deck`, the report
     beside it, because the client swaps whole state and reads the report once.
     """
-    body = await request.json()
     text = body.get("decklist") or ""
     applied: dict = {}
 
@@ -773,6 +799,17 @@ def api_upgrade(deck_id: int, user: str = Depends(_me),
     conn = _conn(user)
     if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
         raise HTTPException(404, f"no deck {deck_id} for this user")
+    # A ceiling is a Commander rule (S11). `?bracket=` on a Modern deck is
+    # ignored rather than refused: the page hides the select for it, and a
+    # stale query string should still get a plan, not an error.
+    fmt = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0]
+    if not FM.get(fmt).has_commander:
+        bracket = None
+    elif bracket is not None:
+        # "1-2" is sent as 2 (S9). A ceiling of 1 hid EVERY combo, because no
+        # combo's floor is below 2 (`combos.bracket_floor`); an old link or a
+        # hand-typed query still gets the ceiling it meant.
+        bracket = max(bracket, 2)
     plan = B.plan(conn, deck_id, budget=budget, max_bracket=bracket)
     return _j({"plan": plan, "blocks": F.upgrade_lists(plan),
                "budget": budget, "bracket": bracket})
@@ -800,11 +837,10 @@ def api_card(oracle_id: str, user: str = Depends(_me)):
 
 
 @app.post("/api/import")
-async def api_import(request: Request, user: str = Depends(_me)):
+def api_import(body: dict = Body(...), user: str = Depends(_me)):
     """Create a deck from a pasted list, audit it, and report -- including the
     lines that resolved to nothing, because a typo swallowed silently would
     surface later as a deck mysteriously one card short."""
-    body = await request.json()
     return _import_deck(user, (body.get("name") or "").strip(),
                         body.get("format") or "commander",
                         body.get("decklist") or "")
@@ -856,20 +892,20 @@ def _import_deck(user, name: str, fmt: str, text: str):
 # ------------------------------------------------------------------ scanner
 
 @app.post("/api/scan/resolve")
-async def api_scan_resolve(request: Request, user: str = Depends(_me)):
+def api_scan_resolve(body: dict = Body(...), user: str = Depends(_me)):
     """One OCR'd title -> the cards it might be, and whether to trust the best.
 
     The hot path: the phone calls this several times a second while a card is
     being lined up, and **nothing but a string crosses the wire** -- no image,
     so no image library on the server and no widening of `advisor.Provider`.
-    20-38ms against the full vocabulary.
+    Its cost is measured where it is spent, in `scanner.resolve_name`; a plain
+    `def` so that cost lands on the threadpool, not the event loop (S18).
 
     `accepted` is the server's answer, not the client's, and the client must
     not second-guess it. A focus gate in the browser once refused to OCR a
     perfectly legible card against a threshold invented from a measurement of
     something else; the engine decides, and the client does not pre-judge.
     """
-    body = await request.json()
     text = (body.get("text") or "").strip()
     conn = _conn(user)
     hits = SC.resolve_name(conn, text, top=SC.SCAN_PICK_MAX)
@@ -880,7 +916,7 @@ async def api_scan_resolve(request: Request, user: str = Depends(_me)):
 
 
 @app.post("/api/scan/land")
-async def api_scan_land(request: Request, user: str = Depends(_me)):
+def api_scan_land(body: dict = Body(...), user: str = Depends(_me)):
     """Put a finished scan somewhere: a new deck, or the deck already open.
 
     Two entry points, one scanner (D2). The scanner component does not know
@@ -894,7 +930,6 @@ async def api_scan_land(request: Request, user: str = Depends(_me)):
     `*CMDR*` marks the commander because it works regardless of which section
     vocabulary a dialect uses.
     """
-    body = await request.json()
     names = [n for n in (body.get("names") or []) if isinstance(n, str) and n.strip()]
     if not names:
         raise HTTPException(400, "nothing scanned")
@@ -1186,7 +1221,7 @@ def api_command_zone(user: str = Depends(_me)):
     # The bands with no needle: what a Commander deck runs, before any deck is
     # laid against it. `value` is absent rather than 0 -- a needle pinned at
     # zero would read as a measurement.
-    bands = [{"label": role, "low": lo, "high": hi, "source": src}
+    bands = [{"label": role, "role": role, "low": lo, "high": hi, "source": src}
              for role, (lo, hi, src) in targets.items()]
 
     decks = []
@@ -1213,7 +1248,10 @@ def api_command_zone(user: str = Depends(_me)):
 @app.get("/api/corpus")
 def api_corpus(user: str = Depends(_me)):
     conn = _conn(user)
-    return _j(CO.role_summary(conn) | {"freshness": CO.freshness(conn)})
+    # `cron` says whether the scheduler is running at all (S17) -- here and
+    # NOT in /healthz, where a cron outage would restart-loop `web`.
+    return _j(CO.role_summary(conn) | {"freshness": CO.freshness(conn),
+                                       "cron": CO.cron_health(conn)})
 
 
 @app.get("/api/corpus/{role}")

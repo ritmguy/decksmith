@@ -133,7 +133,7 @@
            what a call costs before they make it, and "Explain this" arrives
            here with a paid request already in flight. -->
       <p class="sendhint">Enter to send. Shift+Enter for a new line.
-        A question costs a few cents of API use.</p>
+        Each question costs a few cents to answer.</p>
       <button class="btn primary" type="submit" disabled={askbus.busy || !askbus.draft.trim()}>
         {askbus.busy ? 'Thinking…' : 'Ask'}</button>
     </div>

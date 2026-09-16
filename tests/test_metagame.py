@@ -284,11 +284,65 @@ def test_no_ingested_deck_card_points_at_a_non_playable_entity():
     assert bad == 0, f"{bad} slots resolve to a token/emblem"
 
 
+def test_reresolve_repoints_a_row_that_landed_on_the_wrong_playable_card():
+    """The third kind of broken row, and the one `reresolve` used to be blind
+    to: it looked only for NULL and non-playable ids. `Pick Your Poison` sat
+    on its Mystery Booster playtest twin -- a real, playable card that is
+    legal nowhere -- in 616 slots across 332 tournament decks, because an
+    exact name two cards share went to whichever the table yielded first."""
+    conn = db.connect()
+    playtest, real = conn.execute(
+        """SELECT oracle_id, (SELECT COUNT(*) FROM legality l
+                               WHERE l.oracle_id = card.oracle_id AND status='legal')
+           FROM card WHERE name='Pick Your Poison' ORDER BY 2""").fetchall()
+    if playtest[1] or not real[1]:
+        pytest.skip("this corpus has no playtest twin for Pick Your Poison")
+    deck_id = conn.execute("SELECT id FROM meta_deck LIMIT 1").fetchone()[0]
+    conn.execute("""INSERT OR REPLACE INTO meta_deck_card
+                    (deck_id, card_name, oracle_id, zone, count)
+                    VALUES (?,?,?,?,?)""",
+                 (deck_id, "Pick Your Poison", playtest[0], "reresolve-probe", 1))
+    conn.commit()
+    try:
+        r = metagame.reresolve(conn)
+        assert "Pick Your Poison" in r["repointed"]
+        assert conn.execute(
+            "SELECT oracle_id FROM meta_deck_card WHERE deck_id=? AND zone=?",
+            (deck_id, "reresolve-probe")).fetchone()[0] == real[0]
+    finally:
+        conn.execute("DELETE FROM meta_deck_card WHERE zone='reresolve-probe'")
+        conn.commit()
+
+
+def test_reresolve_never_unresolves_a_row_it_has_no_answer_for():
+    """`Fire` is claimed by `Fire // Ice` and `Start // Fire`, so the index
+    refuses it. A row already pointing at a card must be left alone: an index
+    that stopped knowing a name is a question for the index, not a reason to
+    damage data that was fine yesterday."""
+    conn = db.connect()
+    assert metagame._resolve(metagame._name_index(conn), "Fire") is None
+    oid = conn.execute("SELECT oracle_id FROM card WHERE name='Fire // Ice'").fetchone()[0]
+    deck_id = conn.execute("SELECT id FROM meta_deck LIMIT 1").fetchone()[0]
+    conn.execute("""INSERT OR REPLACE INTO meta_deck_card
+                    (deck_id, card_name, oracle_id, zone, count) VALUES (?,?,?,?,?)""",
+                 (deck_id, "Fire", oid, "reresolve-probe", 1))
+    conn.commit()
+    try:
+        metagame.reresolve(conn)
+        assert conn.execute(
+            "SELECT oracle_id FROM meta_deck_card WHERE deck_id=? AND zone=?",
+            (deck_id, "reresolve-probe")).fetchone()[0] == oid
+    finally:
+        conn.execute("DELETE FROM meta_deck_card WHERE zone='reresolve-probe'")
+        conn.commit()
+
+
 def test_reresolve_is_idempotent_and_leaves_nothing_it_can_fix():
     conn = db.connect()
     first = metagame.reresolve(conn)
     second = metagame.reresolve(conn)
     assert second["names_fixed"] == 0, "a second pass still found work to do"
+    assert second["names_repointed"] == 0
     assert second["slots_left"] == first["slots_left"]
 
 

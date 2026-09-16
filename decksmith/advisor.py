@@ -525,10 +525,32 @@ def _payload_text(kind: str, payload: dict, pad: str = "    ") -> list[str]:
             band = (f"band {r['low']}-{r['high']}" if r.get("high") is not None
                     else f"at least {r.get('low')}")
             out.append(f"{pad}{r['label']} {r['value']} — {band}"
-                       f" ({r.get('status', 'ok')})")
+                       f" ({r.get('status', 'ok')})" + _magnitude_text(r.get("magnitude")))
     elif kind == "prose":
         out += [pad + b for b in (payload.get("bullets") or [])]
     return out
+
+
+def _magnitude_text(m: dict | None) -> str:
+    """A band row's magnitude, in the words the band meter prints.
+
+    The deck page prints "N mana from M · E another way, U unknown" beside a
+    band since magnitude shipped; the advisor's copy of the same row dropped
+    it, so asked "is my ramp enough" the model had a card count and no idea
+    what those cards produce. The remainder is NEVER omitted, zeros included:
+    `magnitude.role_magnitude` warns that a caller printing `units` without
+    `elsewhere` and `unknown` is printing a floor as a total, and a model is
+    the reader least able to spot that.
+    """
+    if not m:
+        return ""
+    rest = (f"({m.get('elsewhere') or 0} another way, "
+            f"{m.get('unknown') or 0} unknown)")
+    units = m.get("units")
+    if units is None:
+        return f" · nothing measurable {rest}"
+    n = str(int(units)) if float(units).is_integer() else f"{units:.1f}"
+    return f" · {n} {m.get('unit') or 'units'} from {m.get('cards') or 0} cards {rest}"
 
 
 def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
@@ -548,11 +570,18 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
     cards = E.cards(conn, deck_id)
     identity = "".join(sorted(A.deck_identity(conn, deck_id),
                               key=lambda c: "WUBRG".index(c)))
+    from . import formats as FMT
+    has_commander = FMT.get(deck["format"]).has_commander
 
+    # The bracket in ONE spelling (S9). This printed the raw column, so a clean
+    # list read "detected bracket 1" to the model while the deck header and the
+    # upgrade warning said "1-2" -- and the model repeated the "1" back to a
+    # player looking at "1-2". Commander-only (S11): a deck audited as
+    # Commander and since switched keeps its old column until the next audit.
+    label = A.bracket_label(deck["detected_bracket"]) if has_commander else None
     out = [f"DECK: {deck['name']} — {deck['format']}, identity {identity or 'colourless'},"
            f" {st['size']} cards"
-           + (f", detected bracket {deck['detected_bracket']}"
-              if deck["detected_bracket"] else "")]
+           + (f", detected bracket {label}" if label else "")]
 
     # NAME the population. This said "precon baseline" for every format, so a
     # Modern deck's grounding document asserted its numbers came from 190
@@ -568,13 +597,17 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
                f"mana sources {st['sources']} vs {base['sources']:.1f} · "
                f"avg cost {st['avg_mv']:.2f} vs {base['avg_mv']:.2f} · "
                f"tutors {st['tutors']} vs {base['tutors']:.1f} · "
-               f"salt {st['salt']:.1f} vs {base['salt']:.1f} · "
-               f"combos {st['combos']}")
+               # Salt is a Commander judgement (the EDHREC salt score, S11):
+               # nothing measures it in a 60-card format, and a "salt 0.4 vs
+               # 0.3" line invited the model to comment on it anyway.
+               + (f"salt {st['salt']:.1f} vs {base['salt']:.1f} · "
+                  if has_commander else "")
+               + f"combos {st['combos']}")
 
     # Constructed role bands are read per archetype, so which archetype the
     # engine matched is part of the grounding, not trivia: the bands quoted in
     # the findings below are that archetype's and no other's.
-    from . import archetypes as AR, formats as FMT
+    from . import archetypes as AR
     if FMT.get(deck["format"]).population == FMT.FIELD:
         cls = AR.classify_deck(conn, deck_id, deck["format"])
         if cls["kind"] in ("archetype", "declared"):
@@ -719,6 +752,31 @@ _NAME_WINDOW = 6          # "The Legend of Roku // Avatar Roku" is the long tail
 _MAX_MENTIONS = 6         # a bounded block; a question naming 20 cards is a list
 
 
+def _legality_across(pairs: str | None, keys: list[str]) -> str:
+    """`commander:legal,modern:banned,...` -> one clause grouped by status.
+
+    Grouped rather than listed per format so eight formats cost one line:
+    "legal in commander, brawl, legacy, vintage; banned in modern; not legal in
+    standard, pioneer, pauper". Statuses keep the format table's order.
+    """
+    status: dict[str, str] = {}
+    for pair in (pairs or "").split(","):
+        if ":" in pair:
+            f, s = pair.split(":", 1)
+            status[f] = s
+    if not status:
+        return "legality not listed"
+    groups: dict[str, list[str]] = {}
+    for k in keys:
+        if k in status:
+            groups.setdefault(status[k], []).append(k)
+    words = {"legal": "LEGAL in", "restricted": "restricted in",
+             "banned": "BANNED in", "not_legal": "NOT LEGAL in"}
+    return "; ".join(f"{words.get(s, s + ' in')} {', '.join(fs)}"
+                     for s in ("legal", "restricted", "banned", "not_legal")
+                     if (fs := groups.get(s)))
+
+
 def mentioned_cards(conn: sqlite3.Connection, question: str, *,
                     fmt: str = "", deck_id: int | None = None) -> str:
     """Cards NAMED IN THE QUESTION, looked up in the corpus.
@@ -777,25 +835,56 @@ def mentioned_cards(conn: sqlite3.Connection, question: str, *,
         f"""SELECT oracle_id FROM deck_card
             WHERE deck_id=? AND oracle_id IN ({marks})""", [deck_id, *oids])}
 
-    out = ["CARDS NAMED IN THE QUESTION, looked up in the corpus. Legality is "
-           "the format's own list and the price is the cheapest printing, so "
-           "these are MEASUREMENTS: they override anything you remember about "
-           "these cards, and a rotating format is exactly where your memory is "
-           "worth least."]
+    # WITH NO FORMAT, EVERY FORMAT. The brief conversation has no deck and so
+    # no format, and this used to run the single-format query with `fmt=""`:
+    # no legality row matches the empty string, so every card named in a brief
+    # came back "NOT LEGAL in " -- Sol Ring, Lightning Bolt, basic lands --
+    # under a header telling the model these override its memory. A brief is
+    # where the format gets CHOSEN, and "is Strike It Rich still in Standard"
+    # is a brief-time question, so dropping legality would hand that answer
+    # back to the weights. Instead a lookup with no format reads the format
+    # table's own list for each format the app builds.
+    from . import formats as FM
+    keys = list(FM.FORMATS)
+    if fmt:
+        out = ["CARDS NAMED IN THE QUESTION, looked up in the corpus. Legality is "
+               "the format's own list and the price is the cheapest printing, so "
+               "these are MEASUREMENTS: they override anything you remember about "
+               "these cards, and a rotating format is exactly where your memory is "
+               "worth least."]
+        legal_sql = ("(SELECT l.status FROM legality l WHERE l.oracle_id=c.oracle_id"
+                     " AND l.format=?)")
+        args = [fmt, *oids]
+    else:
+        out = ["CARDS NAMED IN THE CONVERSATION, looked up in the corpus. No format "
+               "is settled yet, so legality is listed for every format this app "
+               "builds, each from that format's own list; the price is the "
+               "cheapest printing. These are MEASUREMENTS: they override anything "
+               "you remember about these cards, and a rotating format is exactly "
+               "where your memory is worth least."]
+        legal_sql = (f"(SELECT group_concat(l.format || ':' || l.status) FROM legality l"
+                     f" WHERE l.oracle_id=c.oracle_id"
+                     f" AND l.format IN ({','.join('?' * len(keys))}))")
+        args = [*keys, *oids]
     for r in conn.execute(
             f"""SELECT c.oracle_id, c.name, c.mana_cost, c.type_line, c.oracle_text,
-                       (SELECT l.status FROM legality l WHERE l.oracle_id=c.oracle_id
-                         AND l.format=?) AS legal,
+                       {legal_sql} AS legal,
                        (SELECT MIN(pr.price_usd) FROM corpus.printing pr
                          WHERE pr.oracle_id=c.oracle_id AND pr.price_usd>0) AS price
-                FROM card c WHERE c.oracle_id IN ({marks})""", [fmt, *oids]):
+                FROM card c WHERE c.oracle_id IN ({marks})""", args):
         bits = [r["name"]]
         if r["mana_cost"]:
             bits.append(r["mana_cost"])
         bits.append(r["type_line"] or "")
-        legal = (r["legal"] or "not listed")
-        bits.append(f"{'LEGAL' if legal == 'legal' else 'NOT LEGAL'} in {fmt}"
-                    + (f" ({legal})" if legal not in ("legal", "not_legal") else ""))
+        if fmt:
+            # A missing row is a gap in the corpus, not a ruling -- the same
+            # posture `legality.problems` takes -- so it is never "NOT LEGAL".
+            legal = r["legal"]
+            bits.append(f"legality in {fmt} not listed" if not legal else
+                        f"{'LEGAL' if legal == 'legal' else 'NOT LEGAL'} in {fmt}"
+                        + (f" ({legal})" if legal not in ("legal", "not_legal") else ""))
+        else:
+            bits.append(_legality_across(r["legal"], keys))
         if r["price"]:
             bits.append(f"${r['price']:.2f}")
         if deck_id is not None:
@@ -1358,12 +1447,22 @@ def _field_shortlists(conn: sqlite3.Connection, spec: dict, fmt: str) -> str:
             out.append(f"(only {main['decks']} decks of this archetype are held, "
                        "so treat the list as a sketch rather than a consensus)")
     else:
-        if theme:
-            out.append(f"\n(the field holds no archetype resembling {theme!r}, so "
-                       "these are the format as a whole -- build to the brief)")
         spells = M.playrate(conn, fmt, zone="main", limit=40)
         lands = M.playrate(conn, fmt, zone="main", limit=12, exclude_lands=False)
         side = M.playrate(conn, fmt, zone="side", limit=20)
+        # NO LISTS, NO NOTE. Pioneer, Legacy, Vintage and Pauper have no
+        # ingested field, so every list here is empty -- but a theme still
+        # appended "(the field holds no archetype resembling ...)", which made
+        # this function return something truthy, and `build_deck`'s
+        # `_field_shortlists(...) or _shortlists(...)` never fell through. A
+        # Pioneer build with a theme reached the model with one parenthetical
+        # about a field that does not exist and NO card list at all. Returning
+        # "" is what hands those formats to the role shortlists.
+        if not (spells or lands or side or out):
+            return ""
+        if theme:
+            out.append(f"\n(the field holds no archetype resembling {theme!r}, so "
+                       "these are the format as a whole -- build to the brief)")
         if spells:
             out.append(f"\nMOST-PLAYED SPELLS in the format ({spells[0]['pool']} "
                        "decks; share of decks, average copies):")
@@ -1395,22 +1494,40 @@ def spec_format(spec: dict) -> str:
 
 def _spec_text(spec: dict, identity: str, owned_marked: bool) -> str:
     """The brief, in the words the model has to satisfy."""
+    from . import audit as A
+    from . import formats as FM
     fmt = spec_format(spec)
+    has_commander = FM.get(fmt).has_commander
     lines = [f"FORMAT: {fmt}"]
-    if spec.get("commander"):
-        lines.append(f"COMMANDER: {spec['commander']}"
-                     + (f" (colour identity {identity})" if identity else ""))
-    else:
-        lines.append("COMMANDER: your choice -- pick one that fits the theme, "
-                     "and put it in the Commander section.")
+    # Both Commander-only lines are gated on the FORMAT. Ungated, a theme-only
+    # Modern brief told the model "COMMANDER: your choice -- pick one ... and
+    # put it in the Commander section" -- a section `_shape_rules` does not
+    # give a 60-card deck and the parser would read as a zone -- and a stray
+    # bracket rode along on a scale constructed formats do not have (S11).
+    if has_commander:
+        if spec.get("commander"):
+            lines.append(f"COMMANDER: {spec['commander']}"
+                         + (f" (colour identity {identity})" if identity else ""))
+        else:
+            lines.append("COMMANDER: your choice -- pick one that fits the theme, "
+                         "and put it in the Commander section.")
+    elif spec.get("commander"):
+        # A constructed brief can still name a card (the brief conversation
+        # fills `commander` from whatever legend was mentioned). It is a card
+        # to build around, not a zone.
+        lines.append(f"BUILD AROUND: {spec['commander']}")
     if spec.get("theme"):
         lines.append(f"THEME: {spec['theme']}")
     if spec.get("budget"):
         lines.append(f"BUDGET: ${float(spec['budget']):.0f} for the whole deck, "
                      "at market prices. Staying under it matters more than any "
                      "single card.")
-    if spec.get("bracket"):
-        lines.append(f"BRACKET: {spec['bracket']} on the 1-5 Commander scale "
+    if has_commander and spec.get("bracket"):
+        try:
+            label = A.bracket_label(int(spec["bracket"]))
+        except (TypeError, ValueError):
+            label = str(spec["bracket"])
+        lines.append(f"BRACKET: {label} on the 1-5 Commander scale "
                      "(1-2 casual/precon, 3 upgraded, 4 optimised, 5 cEDH).")
     if spec.get("prefer_owned"):
         # Only the Commander shortlists carry ownership marks; the metagame
@@ -1450,9 +1567,21 @@ def verify_draft(conn: sqlite3.Connection, spec: dict, text: str) -> dict:
     Everything here reuses machinery the engine already had -- the paste
     parser, name resolution, the format table, the printing prices -- because
     a second implementation is a second thing to disagree with the first.
+
+    **Legality and copy limits are `legality.problems`, the audit's own check.**
+    Until 2026-09-15 this function counted copies itself and read no legality
+    at all, while BUILD_PREAMBLE and `_SHAPE_CONSTRUCTED` told the model "format
+    legality ... enforced" and "the engine checks every one against the
+    format's legality list". Neither was true: a Modern draft with four Phlage
+    (banned) landed unchallenged, and the home-made count flagged a Commander
+    draft's `30 Relentless Rats` as over the singleton limit -- the card's own
+    text says a deck may hold any number. Both claims are true now because the
+    one check that makes them true is the same one every stored deck is
+    audited with.
     """
     from . import edit as E
     from . import formats as FM
+    from . import legality as LG
     import json as _json
 
     fmt = FM.get(spec_format(spec))
@@ -1467,30 +1596,21 @@ def verify_draft(conn: sqlite3.Connection, spec: dict, text: str) -> dict:
     oids = {oid for _, oid, _, _ in resolved}
 
     off: list[str] = []
-    over: list[str] = []
-    if oids:
+    if oids and commander:
         marks = ",".join("?" * len(oids))
-        info = {r["oracle_id"]: r for r in conn.execute(
-            f"""SELECT oracle_id, name, color_identity, type_line
-                FROM card WHERE oracle_id IN ({marks})""", list(oids))}
-        if commander:
-            for r in info.values():
-                extra = set(_json.loads(r["color_identity"])) - identity
-                if extra:
-                    off.append(f"{r['name']} ({''.join(sorted(extra))})")
-        # Copy limits. Basic lands are exempt in every format, which is why
-        # the rule is read off the type line rather than a name list.
-        counts: dict[str, int] = {}
-        for qty, oid, zone, _ in resolved:
-            if zone in FM.SIZE_ZONES:
-                counts[oid] = counts.get(oid, 0) + qty
-        for oid, n in counts.items():
-            r = info.get(oid)
-            if not r or n <= fmt.max_copies:
-                continue
-            if "basic" in (r["type_line"] or "").lower():
-                continue
-            over.append(f"{r['name']} x{n}")
+        for r in conn.execute(
+                f"""SELECT name, color_identity FROM card
+                    WHERE oracle_id IN ({marks})""", list(oids)):
+            extra = set(_json.loads(r["color_identity"])) - identity
+            if extra:
+                off.append(f"{r['name']} ({''.join(sorted(extra))})")
+    legal = LG.problems(conn, spec_format(spec), [
+        {"oracle_id": oid, "name": name, "quantity": qty, "zone": zone}
+        for qty, oid, zone, name in resolved])
+    illegal = [f"{p['name']} ({p['detail']})" for p in legal
+               if p["code"] == LG.ILLEGAL_CARD]
+    over = [f"{p['name']} ({p['detail']})" for p in legal
+            if p["code"] == LG.COPY_LIMIT]
 
     price = 0.0
     if oids:
@@ -1518,10 +1638,15 @@ def verify_draft(conn: sqlite3.Connection, spec: dict, text: str) -> dict:
             f"{len(off)} card(s) are outside the commander's colour identity "
             f"({''.join(sorted(identity, key=lambda c: 'WUBRG'.index(c))) or 'colourless'}) "
             f"and must be replaced: {', '.join(off[:12])}")
+    if illegal:
+        problems.append(
+            f"{len(illegal)} card(s) are not legal in {fmt.name} and must be "
+            f"replaced: {', '.join(illegal[:12])}"
+            + (f" (+{len(illegal) - 12} more)" if len(illegal) > 12 else ""))
     if over:
         problems.append(
-            f"Over the {fmt.max_copies}-copy limit: {', '.join(over[:12])}."
-            + (" Commander is singleton." if fmt.singleton else ""))
+            f"Over the copy limit: {', '.join(over[:12])}."
+            + (f" {fmt.name} is singleton." if fmt.singleton else ""))
     size_problem = FM.size_error(fmt, size)
     if size_problem:
         problems.append(size_problem + " -- add or cut to hit it exactly."
@@ -1537,7 +1662,7 @@ def verify_draft(conn: sqlite3.Connection, spec: dict, text: str) -> dict:
                         "cards for cheaper ones that do the same job.")
     return {"problems": problems, "unresolved": unresolved,
             "commander": commander, "size": size, "side": side_size,
-            "price": price, "resolved": len(resolved)}
+            "price": price, "resolved": len(resolved), "legality": legal}
 
 
 def build_deck(conn: sqlite3.Connection, spec: dict,
@@ -1583,10 +1708,11 @@ def build_deck(conn: sqlite3.Connection, spec: dict,
             brief += "\n" + _shortlists(conn, identity, fmt, spec.get("budget"),
                                         bool(spec.get("prefer_owned")))
     else:
-        # Only Modern has an ingested metagame today. Every other constructed
-        # format still has a real legality list and the role annotations, so
-        # it falls back to those rather than to nothing -- a thinner anchor,
-        # not an absent one.
+        # Modern and Standard have an ingested metagame. Every other
+        # constructed format still has a real legality list and the role
+        # annotations, so it falls back to those rather than to nothing -- a
+        # thinner anchor, not an absent one. (The fall-through only works
+        # because `_field_shortlists` returns "" when it has no lists; see it.)
         brief += "\n" + (_field_shortlists(conn, spec, fmt)
                          or _shortlists(conn, "", fmt, spec.get("budget"),
                                         bool(spec.get("prefer_owned"))))
@@ -1697,9 +1823,15 @@ def build_deck(conn: sqlite3.Connection, spec: dict,
 
     print(f"[build] done in {_time.perf_counter() - t0:.1f}s "
           f"({' -> '.join(f'{n} {t:.0f}s' for n, t in marks)})", flush=True)
+    # `findings` rides on `done` exactly as `/api/import` returns it. The
+    # import route grew the counts so a new deck says what the landing audit
+    # found; the build ran the same audit two lines up and ended on "100 cards"
+    # and a link, which is why a built deck's result showed no audit line.
+    from . import findings as F
     yield {"stage": "done", "deck_id": result["deck_id"],
            "elapsed_ms": round((_time.perf_counter() - t0) * 1000),
            "name": conn.execute("SELECT name FROM deck WHERE id=?",
                                 (result["deck_id"],)).fetchone()[0],
            "cards": result["cards"], "unresolved": result["unresolved"],
-           "commander": result["commander"]}
+           "commander": result["commander"],
+           "findings": F.counts(conn, result["deck_id"])}

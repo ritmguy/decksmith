@@ -23,7 +23,8 @@ import json
 import sqlite3
 import statistics as st
 
-from . import archetypes, coherence, combos, formats, mana, manafix, role_budget
+from . import (archetypes, coherence, combos, formats, legality, mana, manafix,
+               role_budget)
 # Combo vocabulary has ONE owner. `audit` carried its own copies of all four of
 # these -- the tag table, the strong-tag tuple, the cheap-combo mana value as a
 # bare `5`, and a byte-for-byte `deck_identity`. `deck_identity` is re-exported
@@ -42,6 +43,40 @@ NONLAND = nonland_sql("c")
 RAMP_SQL = """(c.oracle_text LIKE '%add {%' OR c.oracle_text LIKE '%Add {%'
     OR EXISTS(SELECT 1 FROM card_predicate p WHERE p.oracle_id=c.oracle_id
               AND p.predicate='tutor_land'))"""
+
+
+def ramp_sql(conn: sqlite3.Connection) -> str:
+    """ONE count of ramp (S7): the annotated `ramp` role at the active version.
+
+    There were two, and they gave deck 191 opposite verdicts on one screen.
+    The strip's `ramp` cell -- and `sources`, which is lands + ramp, and every
+    precon/player/field band behind them -- counted `RAMP_SQL` above: any
+    nonland card whose text says "add {" or that carries `tutor_land`. The role
+    band under Findings counted the `ramp` role the annotation pass assigns.
+    Measured 2026-09-15 at annotation v18, the text rule misses Arcane Signet,
+    Fellwar Stone and Commander's Sphere ("Add one mana of any color" has no
+    brace) and counts Path to Exile, Assassin's Trophy and Erode (they fetch a
+    basic -- for the OPPONENT). Deck 191: text 5, role 7. The role is what the
+    role bands, the advisor and the Corpus page already call ramp, and Chris
+    settled it 2026-09-15: the role is the count.
+
+    FALLBACK, and it is per card: a nonland card with NO annotation at the
+    active version at all -- a card printed after the last annotation run --
+    is judged by the old text rule, so a new set does not read as zero ramp
+    until the next paid run. A card that IS annotated and simply lacks the
+    role is not ramp, whatever its text says.
+
+    The version is interpolated as an integer, not bound: this fragment is
+    spliced into grouped queries whose parameters are positional, and
+    `active_version` is an int read from the table, never input.
+    """
+    from .annotate import active_version
+    ver = int(active_version(conn))
+    return f"""(EXISTS(SELECT 1 FROM card_predicate rp WHERE rp.oracle_id=c.oracle_id
+                  AND rp.version={ver} AND rp.predicate='ramp')
+        OR (NOT EXISTS(SELECT 1 FROM card_predicate ra WHERE ra.oracle_id=c.oracle_id
+                       AND ra.version={ver})
+            AND {RAMP_SQL}))"""
 
 
 def deck_stats(conn: sqlite3.Connection, deck_id: int, src: str = "",
@@ -67,13 +102,14 @@ def deck_stats(conn: sqlite3.Connection, deck_id: int, src: str = "",
     """
     marks = ",".join("?" * len(zones))
     args = (deck_id, *zones)
+    ramp = ramp_sql(conn)
     one = lambda sql: conn.execute(sql, args).fetchone()[0] or 0
     base = (f"FROM {src}deck_card dc JOIN card c USING(oracle_id) "
             f"WHERE dc.deck_id=? AND dc.zone IN ({marks})")
     s = {
         "size":   one(f"SELECT SUM(dc.quantity) {base}"),
         "lands":  one(f"SELECT SUM(dc.quantity) {base} AND {LAND}"),
-        "ramp":   one(f"SELECT SUM(dc.quantity) {base} AND {NONLAND} AND {RAMP_SQL}"),
+        "ramp":   one(f"SELECT SUM(dc.quantity) {base} AND {NONLAND} AND {ramp}"),
         "gc":     one(f"SELECT SUM(dc.quantity) {base} AND c.is_game_changer=1"),
         # Lands excluded: basics carry nonzero edhrecSaltiness (Island 0.92),
         # so total-salt-with-lands mostly measures land count, not oppression.
@@ -248,6 +284,15 @@ def _commander_baselines(conn: sqlite3.Connection) -> dict:
     # than reporting zeros, and say so in the label.
     if not ply["n"]:
         return pre
+    # No PRECONS, the mirror case, and it was a 500 on every Commander page
+    # (A1): `pre["bands"]` is empty, so the merge below raised
+    # `KeyError: 'lands'`. The monthly precon refresh deleted all 190 before
+    # fetching their replacements, so one failed fetch reached exactly this
+    # state. The players are a worse population for mana, not no population --
+    # the same degrade `role_budget.effective_targets` already makes -- and
+    # every label names them, so the page says whose decks it is reading.
+    if not pre["n"]:
+        return ply
     out = dict(pre)
     for k in PLAYER_STATS:
         out[k] = ply[k]
@@ -267,9 +312,13 @@ def _deck_source_baselines(conn: sqlite3.Connection, source: str,
                            label) -> dict:
     """Medians over every `corpus.deck` of one source. Joins on source rather
     than binding every deck id, for the reason `_field_baselines` learned."""
-    key = ("deck_source", source, db.corpus_epoch(conn))
+    # The annotation version is in the key because ramp is now a role count
+    # (S7): a new annotation version moves every ramp and sources band.
+    from .annotate import active_version
+    key = ("deck_source", source, active_version(conn), db.corpus_epoch(conn))
     if key in _BASELINE_CACHE:
         return _BASELINE_CACHE[key]
+    ramp = ramp_sql(conn)
     # `corpus.deck`, not `deck`: these are reference populations living in the
     # shared corpus, while bare `deck` resolves to the USER's decks. Unqualified
     # this returns 0 rows and every band silently vanishes.
@@ -279,7 +328,7 @@ def _deck_source_baselines(conn: sqlite3.Connection, source: str,
         SELECT dc.deck_id,
                COALESCE(SUM(CASE WHEN {LAND}
                                  THEN dc.quantity END), 0),
-               COALESCE(SUM(CASE WHEN {NONLAND} AND {RAMP_SQL}
+               COALESCE(SUM(CASE WHEN {NONLAND} AND {ramp}
                                  THEN dc.quantity END), 0),
                COALESCE(SUM(CASE WHEN c.is_game_changer=1
                                  THEN dc.quantity END), 0),
@@ -327,19 +376,18 @@ def _deck_source_baselines(conn: sqlite3.Connection, source: str,
     return out
 
 
-def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
-    """Medians across the ingested tournament field for a constructed format.
+def _field_rows(conn: sqlite3.Connection, fmt: str) -> list[dict]:
+    """One stats row per complete maindeck in a constructed field, with the
+    archetype the matcher gave it. Cached: both the format-wide baseline and
+    every per-archetype baseline are cuts of this one scan.
 
     The maindeck only, and only lists that look complete: a truncated import
     would drag every median down, and `size >= 55` costs two decks out of
     13,277 while removing that whole class of error. Sideboards are excluded
     because the deck being audited is compared on its maindeck.
-
-    A format with no ingested events returns n=0, which audit() reads as "do
-    not compare" -- far better than comparing against zero and reporting every
-    deck as infinitely over baseline.
     """
-    key = (fmt, db.corpus_epoch(conn))
+    from .annotate import active_version
+    key = ("field_rows", fmt, active_version(conn), db.corpus_epoch(conn))
     if key in _BASELINE_CACHE:
         return _BASELINE_CACHE[key]
 
@@ -351,15 +399,16 @@ def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
     if conn.execute("""SELECT COUNT(*) FROM meta_deck d JOIN meta_event e
                        ON e.id = d.event_id WHERE e.format = ?""",
                     (fmt,)).fetchone()[0] < MIN_POPULATION:
-        return _empty_baseline()
+        return []
 
+    ramp = ramp_sql(conn)
     scope = """FROM meta_deck_card m
                JOIN meta_deck d ON d.id = m.deck_id
                JOIN meta_event e ON e.id = d.event_id"""
     agg = conn.execute(f"""
         SELECT m.deck_id,
           COALESCE(SUM(CASE WHEN {LAND} THEN m.count END), 0),
-          COALESCE(SUM(CASE WHEN {NONLAND} AND {RAMP_SQL}
+          COALESCE(SUM(CASE WHEN {NONLAND} AND {ramp}
                             THEN m.count END), 0),
           COALESCE(SUM(CASE WHEN c.is_game_changer = 1 THEN m.count END), 0),
           COALESCE(SUM(CASE WHEN c.salt IS NOT NULL
@@ -367,7 +416,8 @@ def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
                             THEN c.salt * m.count END), 0),
           COALESCE(AVG(CASE WHEN {NONLAND}
                             THEN c.mana_value END), 0),
-          COALESCE(SUM(m.count), 0)
+          COALESCE(SUM(m.count), 0),
+          d.archetype, d.archetype_kind
         {scope} JOIN card c ON c.oracle_id = m.oracle_id
         WHERE e.format = ? AND m.zone = 'main'
         GROUP BY m.deck_id""", (fmt,)).fetchall()
@@ -379,25 +429,133 @@ def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
         GROUP BY m.deck_id""", (fmt,)))
 
     rows = [{"lands": a[1], "ramp": a[2], "sources": a[1] + a[2],
-             "avg_mv": a[5], "tutors": tut.get(a[0], 0), "gc": a[3], "salt": a[4]}
+             "avg_mv": a[5], "tutors": tut.get(a[0], 0), "gc": a[3], "salt": a[4],
+             "archetype": a[7], "kind": a[8]}
             for a in agg if a[6] >= 55]
-    if len(rows) < MIN_POPULATION:
-        return _empty_baseline()
+    _BASELINE_CACHE[key] = rows
+    return rows
 
-    who = f"{len(rows):,} {formats.get(fmt).name} tournament decks"
-    out = {k: st.median(r[k] for r in rows) for k in STAT_KEYS} | {
+
+def _rows_baseline(rows: list[dict], fmt: str, who: str) -> dict:
+    """Medians and the field's band rule over a set of field rows."""
+    return {k: st.median(r[k] for r in rows) for k in STAT_KEYS} | {
         "n": len(rows), "format": fmt, "label": who,
-        # Every statistic comes from the one field, and saying so per stat is
-        # what lets `_population()` and the deck page stop falling back to the
-        # mixed-label path: `/api/deck/194` shipped `labels: {}` for months.
+        # Every statistic comes from the one population, and saying so per
+        # stat is what lets `_population()` and the deck page stop falling back
+        # to the mixed-label path: `/api/deck/194` shipped `labels: {}` for
+        # months.
         "labels": {k: who for k in STAT_KEYS},
         # The field's rule: p10-p90 padded by a card, the same as its role
-        # bands (D14). FORMAT-wide, matching the median it sits beside; a
-        # per-archetype stat band is a later refinement.
+        # bands (D14).
         "bands": _stat_bands(rows, role_budget.FIELD_BAND_LO,
                              role_budget.FIELD_BAND_HI, role_budget.FIELD_BAND_PAD)}
+
+
+def _field_baselines(conn: sqlite3.Connection, fmt: str) -> dict:
+    """Medians across the ingested tournament field for a constructed format.
+
+    FORMAT-wide. A deck is judged against its own archetype where one is big
+    enough -- see `archetype_baselines` and `stat_baselines` -- and this is the
+    fallback and the format's headline population.
+
+    A format with no ingested events returns n=0, which audit() reads as "do
+    not compare" -- far better than comparing against zero and reporting every
+    deck as infinitely over baseline.
+    """
+    # Cached like every other baseline: `_field_rows` is the scan, but taking
+    # seven medians and fourteen percentiles over 14,572 rows is 70ms, and the
+    # deck bundle asks for this three times per request.
+    from .annotate import active_version
+    key = ("field", fmt, active_version(conn), db.corpus_epoch(conn))
+    if key in _BASELINE_CACHE:
+        return _BASELINE_CACHE[key]
+    rows = _field_rows(conn, fmt)
+    if len(rows) < MIN_POPULATION:
+        return _empty_baseline()
+    out = _rows_baseline(rows, fmt,
+                         f"{len(rows):,} {formats.get(fmt).name} tournament decks")
     _BASELINE_CACHE[key] = out
     return out
+
+
+def archetype_baselines(conn: sqlite3.Connection, fmt: str,
+                        archetype: str | None) -> dict | None:
+    """The stat baseline for one archetype, or None below `MIN_FIELD_N`.
+
+    S5 (Chris, 2026-09-15). A format-wide stat band spans every archetype at
+    once, the same obstacle `role_budget` measured for roles: Modern `sources`
+    read 17-42 across the field (deck 194's strip, 2026-09-15) because Eldrazi
+    ramps and Temur Aggro does not, so a band that wide says "typical" about
+    nearly anything. Measured the
+    same day: 2,991 of the 3,020 Modern field decks that MANA_SOURCES_LOW would
+    have fired on sat inside that format-wide band -- the finding and the strip
+    disagreed on 99% of them. Conditioning on the archetype is the fix the role
+    bands already made ("a constructed role band is meaningless until it is
+    conditioned on archetype").
+
+    Only decks the matcher placed CONFIDENTLY, for the reason
+    `role_budget.field_baselines` gives: a colour fallback is a similarity
+    bucket, and pooling it rebuilds the format-wide band.
+    """
+    if not archetype:
+        return None
+    from .annotate import active_version
+    key = ("archetype", fmt, archetype, active_version(conn), db.corpus_epoch(conn))
+    if key in _BASELINE_CACHE:
+        return _BASELINE_CACHE[key]
+    rows = [r for r in _field_rows(conn, fmt)
+            if r["archetype"] == archetype and r["kind"] == "archetype"]
+    if len(rows) < role_budget.MIN_FIELD_N:
+        _BASELINE_CACHE[key] = None
+        return None
+    b = _rows_baseline(rows, fmt,
+                       f"{len(rows):,} {formats.get(fmt).name} {archetype} decks")
+    b["archetype"] = archetype
+    _BASELINE_CACHE[key] = b
+    return b
+
+
+def stat_baselines(conn: sqlite3.Connection, deck_id: int, fmt: str,
+                   base: dict | None = None) -> dict:
+    """The ONE baseline a deck's stat strip and its stat findings both read.
+
+    Commander: `baselines()`. Constructed: the deck's own archetype when it has
+    one the matcher is sure of (or a person declared) with at least
+    `MIN_FIELD_N` decks behind it, the whole field otherwise. `base`, when
+    passed, is a format baseline the caller already holds.
+    """
+    b = base if (base or {}).get("format") == fmt else baselines(conn, fmt)
+    if formats.get(fmt).population != formats.FIELD or not b["n"]:
+        return b
+    cls = archetypes.classify_deck(conn, deck_id, fmt)
+    if cls["kind"] not in ("archetype", "declared"):
+        return b
+    return archetype_baselines(conn, fmt, cls["archetype"]) or b
+
+
+def bracket_label(detected: int | None) -> str | None:
+    """The ONE spelling of a detected bracket, for every surface that prints it.
+
+    Detection can return 1, and bracket 1 cannot be told from bracket 2 by
+    anything in a list that the rule table measures -- so a clean list reads
+    "1-2". Before 2026-09-15 the deck header printed "bracket 1", the upgrade
+    warning printed "1-2" and the advisor printed whatever the column held:
+    three surfaces, two answers, one deck. None stays None (a constructed deck
+    has no bracket at all).
+    """
+    if detected is None:
+        return None
+    return "1-2" if detected == 1 else str(detected)
+
+
+def effective_bracket(detected: int | None) -> int | None:
+    """What comparisons use: "1-2" compares as 2.
+
+    A combo's bracket floor is never below 2 (`combos.bracket_floor`), so a
+    deck detected at 1 and a pick with floor 2 were reported as "raising" the
+    deck's bracket when the pick changes nothing a pod would agree on.
+    """
+    return None if detected is None else max(detected, 2)
 
 
 def bracket_limits(conn: sqlite3.Connection) -> dict[int, dict]:
@@ -408,30 +566,107 @@ def bracket_limits(conn: sqlite3.Connection) -> dict[int, dict]:
     return out
 
 
-def detect_bracket(conn: sqlite3.Connection, s: dict) -> tuple[int, list[str]]:
-    """Lowest bracket whose rules the list does not violate."""
+# How each bracket rule reads to a player. The rule keys are `bracket_rule`
+# data; these are only their names in a sentence.
+_RULE_NAME = {"mass_land_denial": "Mass land destruction",
+              "extra_turns": "Extra turns",
+              "two_card_combo": "A strong two-card combo"}
+
+
+def _breaks(limits: dict, b: int, observed: dict) -> list[tuple[str, int]]:
+    """(rule, observed count) for every hard rule the list breaks at bracket b.
+    `discouraged` rules never count: they are advice, not a line."""
+    out = []
+    for rule, (kind, val) in limits[b].items():
+        got = observed.get(rule)
+        if got is None:
+            continue
+        if (kind == "max_count" and got > val) or (kind == "forbidden" and got > 0):
+            out.append((rule, got))
+    return out
+
+
+def _break_reason(limits: dict, b: int, rule: str, got: int) -> str:
+    """One broken rule as a sentence a player can check against the list.
+
+    This printed `game_changers=4 exceeds max 3` -- the rule table's own key
+    and operator -- on the deck page (E4). The bracket named is the one the
+    rule rules OUT, so the reader learns both the fact and its consequence.
+    """
+    if rule == "game_changers":
+        allowed = limits[b][rule][1] or 0
+        return (f"{got} Game Changer{'' if got == 1 else 's'} — bracket {b} "
+                f"allows {allowed if allowed else 'none'}")
+    first_ok = min((x for x in limits
+                    if limits[x].get(rule, ("allowed", None))[0] != "forbidden"),
+                   default=b + 1)
+    if rule == "two_card_combo" and got > 1:
+        return f"{got} strong two-card combos — not allowed below bracket {first_ok}"
+    return f"{_RULE_NAME.get(rule, rule)} — not allowed below bracket {first_ok}"
+
+
+def _combo_reason(k: dict, floor: int) -> str:
+    what = ("a cheap two-card infinite combo" if floor >= 4 else
+            "a two-card infinite combo" if combos.is_infinite(k.get("produces"))
+            else "a strong two-card combo")
+    return f"{k.get('pieces')} — {what}, not allowed below bracket {floor}"
+
+
+# Detected 1 means nothing in the list rules bracket 1 out. It is printed as
+# "1-2" because what separates 1 from 2 beyond that is intent. NOT, as this
+# used to say, "mechanically identical": extra turns are forbidden at bracket 1
+# and only discouraged at 2 (`bracket_rule`), which is why a deck with one
+# Time Warp detects as 2.
+_ONE_TWO = ("No Game Changers, extra turns, mass land destruction or two-card "
+            "combos, so nothing here rules out bracket 1 — whether it plays as "
+            "1 or 2 is about intent, which a list can't show")
+
+
+def detect_bracket(conn: sqlite3.Connection, s: dict,
+                   present: list[dict] | None = None) -> tuple[int, list[str]]:
+    """Lowest bracket the list can claim: the rule table AND its combos' effect.
+
+    Two halves, because they answer two different questions and only the first
+    existed. The rule table (`bracket_rule`) counts TAGS: Game Changers, mass
+    land denial, extra turns, and "two-card combo" read as a Spellbook power
+    tag of Ruthless/Spicy/Powerful. The upgrade ceiling, meanwhile, judged a
+    combo by its EFFECT through `combos.bracket_floor` -- so the same deck got
+    two answers. Deck 193 (Aggravated Assault + Neheb, tagged Spicy, mana value
+    0: a cheap two-card infinite) detected as bracket 3 while the upgrade page
+    held that exact combo back as bracket 4 (S3, Chris 2026-09-15: detection
+    follows the effect). Detected = max(rule table, highest floor among the
+    combos fully assembled in the deck).
+
+    `present` is `combos_present(...)` when the caller already has it; `s`
+    alone is enough for the rule table.
+    """
     limits = bracket_limits(conn)
     observed = {"game_changers": s["gc"], "mass_land_denial": s["mass_land_denial"],
                 "extra_turns": s["extra_turn"],
                 "two_card_combo": s.get("combo_2card_strong", 0)}
+    ruled = max(limits) if limits else 4
     for b in sorted(limits):
-        broke = []
-        for rule, (kind, val) in limits[b].items():
-            got = observed.get(rule)
-            if got is None:
-                continue
-            if kind == "max_count" and got > val:
-                broke.append(f"{rule}={got} exceeds max {val}")
-            elif kind == "forbidden" and got > 0:
-                broke.append(f"{rule}={got} not allowed")
-        if not broke:
-            # Brackets 1 and 2 impose the SAME hard constraints; WotC separates
-            # them by stated intent, not by anything measurable in a list.
-            # Reporting 1 would overclaim, so a clean list floors at "1-2".
-            return b, ["brackets 1 and 2 are mechanically identical; "
-                       "the difference is declared intent"] if b == 1 else []
-        last = broke
-    return 4, last
+        if not _breaks(limits, b, observed):
+            ruled = b
+            break
+    ruled = min(ruled, 4)
+
+    # Only a floor ABOVE 2 says anything: `bracket_floor` never returns less
+    # than 2, because the scale it answers for has no "safe below 2", so a
+    # harmless three-card line would otherwise lift every clean 1-2 list to 2.
+    floors = [(f, k) for k in (present or [])
+              if (f := combos.bracket_floor(k.get("tag"), k.get("n") or 0,
+                                            k.get("mv"), k.get("produces"))) > 2]
+    detected = max([ruled] + [f for f, _ in floors])
+
+    if detected == 1:
+        return 1, [_ONE_TWO]
+    combo_why = [_combo_reason(k, f) for f, k in floors if f == detected]
+    rule_why = [_break_reason(limits, detected - 1, rule, got)
+                for rule, got in _breaks(limits, detected - 1, observed)
+                if not (combo_why and rule == "two_card_combo")] \
+        if (detected - 1) in limits else []
+    return detected, rule_why + combo_why[:3]
 
 
 def combos_present(conn: sqlite3.Connection, deck_id: int, src: str = "",
@@ -441,6 +676,10 @@ def combos_present(conn: sqlite3.Connection, deck_id: int, src: str = "",
     The format was hardcoded to commander, so a Modern deck was scored on
     combos that are only legal in Commander. `combo_legality` carries every
     format, so the fix is to ask it the right question."""
+    # Assembled means IN THE DECK (S13): main + commander. A piece in `maybe`
+    # completed a combo here and raised the detected bracket; a piece in a
+    # Modern sideboard is not in the game-one deck either.
+    marks = ",".join("?" * len(formats.SIZE_ZONES))
     rows = conn.execute(f"""
       SELECT k.id, k.bracket_tag, k.card_count, k.mana_value_needed,
              (SELECT group_concat(c2.name,' + ') FROM combo_card cc2
@@ -448,10 +687,11 @@ def combos_present(conn: sqlite3.Connection, deck_id: int, src: str = "",
              (SELECT group_concat(feature,'; ') FROM combo_produces WHERE combo_id=k.id)
       FROM combo k JOIN combo_card cc ON cc.combo_id=k.id
       JOIN {src}deck_card dc ON dc.oracle_id=cc.oracle_id AND dc.deck_id=?
+                            AND dc.zone IN ({marks})
       WHERE k.template_count=0
         AND EXISTS(SELECT 1 FROM combo_legality WHERE combo_id=k.id AND format=?)
       GROUP BY k.id HAVING COUNT(DISTINCT cc.oracle_id)=k.card_count
-      ORDER BY k.popularity DESC""", (deck_id, fmt)).fetchall()
+      ORDER BY k.popularity DESC""", (deck_id, *formats.SIZE_ZONES, fmt)).fetchall()
     return [dict(zip(("id", "tag", "n", "mv", "pieces", "produces"), r)) for r in rows]
 
 
@@ -484,6 +724,13 @@ def _role_claim(off: list[dict]) -> str:
         f"{r['role'].replace('_', ' ')} {r['count']} "
         f"({'below' if r['status'] == 'low' else 'above'} the "
         f"{r['low']}-{r['high']} band)" for r in off)
+
+
+# E4: "No LLM role annotations for this deck; run `decksmith annotate decks`"
+# was the sentence on the deck page -- an engine term and a shell command, to
+# Magic players. The command survives in the evidence as `fix`.
+_NOT_SORTED = ("None of this deck's cards have been sorted into roles yet, so "
+               "its roles can't be compared.")
 
 
 def _plural(n: int, word: str) -> str:
@@ -521,11 +768,11 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     # Brackets are a Commander construct end to end: the rules table, the
     # ceilings, the whole 1-5 scale. A Modern deck has no bracket.
     if cmdr_format:
-        bracket, why = detect_bracket(conn, s)
-        label = "1-2" if bracket == 1 else str(bracket)
-        add("diagnosis", "BRACKET_DETECTED",
-            f"Plays as bracket {label} by hard rules"
-            + (f" — {'; '.join(why)}" if why else ""),
+        bracket, why = detect_bracket(conn, s, combos_present(conn, deck_id, fmt=fmt))
+        label = bracket_label(bracket)
+        # The reasons are bullets, and only bullets. They were ALSO joined onto
+        # the claim, so every renderer printed the 1-2 sentence twice (E4).
+        add("diagnosis", "BRACKET_DETECTED", f"Plays as bracket {label}",
             "info", bracket=bracket, label=label, reasons=why)
 
         cmd = conn.execute("""SELECT c.name FROM deck_card dc JOIN card c USING(oracle_id)
@@ -533,8 +780,9 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
         if cmd:
             add("diagnosis", "COMMANDER", f"Commander: {cmd[0]}", "info", name=cmd[0])
         else:
-            cands = conn.execute("""SELECT c.name FROM deck_card dc JOIN card c USING(oracle_id)
-                WHERE dc.deck_id=? AND c.can_command=1""", (deck_id,)).fetchall()
+            cands = conn.execute(f"""SELECT c.name FROM deck_card dc JOIN card c USING(oracle_id)
+                WHERE dc.deck_id=? AND c.can_command=1 AND {coherence.IN_DECK}""",
+                (deck_id,)).fetchall()
             if len(cands) > 1:
                 # "2 cards could legally be the commander" is useful advice in
                 # Commander and nonsense in Modern, where Ragavan is just a
@@ -549,41 +797,98 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
         add("measurement", "DECK_SIZE", problem, "error",
             have=s["size"], want=rules.deck_size, format=rules.name)
 
+    # Legality and copy limits, on every deck however it arrived (S2). The
+    # builder's prompt and the help text both promised this check for months
+    # while nothing ran it; `legality.py` is the one implementation, shared
+    # with `advisor.verify_draft` so a draft and a pasted list are refused for
+    # the same reasons.
+    probs = legality.problems(conn, fmt, legality.deck_entries(conn, deck_id))
+    illegal = [p for p in probs if p["code"] == legality.ILLEGAL_CARD]
+    over = [p for p in probs if p["code"] == legality.COPY_LIMIT]
+    if illegal:
+        add("measurement", legality.ILLEGAL_CARD,
+            f"{illegal[0]['name']} is {illegal[0]['detail']}" if len(illegal) == 1
+            else f"{len(illegal)} cards aren't allowed in {rules.name}",
+            "error", format=rules.name,
+            cards=[{k: p[k] for k in ("name", "oracle_id", "detail")} for p in illegal])
+    if over:
+        add("measurement", legality.COPY_LIMIT,
+            f"{over[0]['name']}: {over[0]['detail']}" if len(over) == 1
+            else f"{len(over)} cards are over {rules.name}'s copy limit",
+            "error", format=rules.name,
+            cards=[{k: p[k] for k in ("name", "oracle_id", "detail")} for p in over])
+
     # Every comparison below needs a population. Without one, say so once
     # rather than measuring against zero.
     if not measured:
+        # Player words (E4). The command to fix it rode in the claim, on the
+        # deck page, to a pod that does not run commands; it stays in the
+        # evidence for the CLI and the docs. "Salt" only where salt is judged
+        # (S11), and "tournament results" only where the population IS one.
+        what = "mana, curve or salt" if cmdr_format else "mana or curve"
+        pop = ("tournament results are" if rules.population == formats.FIELD
+               else "reference decks are")
         add("measurement", "NO_BASELINE",
-            f"No reference population for {rules.name} yet, so this deck is not "
-            f"compared on mana, curve or salt — ingest a metagame for it "
-            f"(`decksmith meta ingest YYYY MM {fmt}`)", "info", format=rules.name)
+            f"No {rules.name} {pop} loaded yet, so this deck isn't compared on "
+            f"{what}.", "info", format=rules.name,
+            fix=f"decksmith meta ingest YYYY MM {fmt}")
 
-    deficit = b["sources"] - s["sources"]
-    if measured and deficit >= 4:
+    # ONE judgement (S5): a stat finding fires only when the strip cell for
+    # that stat says `below`/`above`. They used to be two different rules --
+    # the strip read a band, the finding read "4 short of the MEDIAN" -- and on
+    # 2,991 of 3,020 Modern field decks the finding fired beside a strip cell
+    # reading "typical". `sb` is the very baseline the strip reads
+    # (`stat_baselines`: the deck's own archetype where it is big enough).
+    # Severity keeps its old escalation: an error where the old median
+    # threshold is ALSO crossed.
+    sb = stat_baselines(conn, deck_id, fmt, b) if measured else b
+    bands = sb.get("bands") or {}
+
+    def verdict(stat):
+        lo, hi = bands.get(stat, (None, None))
+        return stat_verdict(s[stat], lo, hi)
+
+    def band_text(stat, fmt_num=lambda v: f"{v:g}"):
+        lo, hi = bands[stat]
+        return f"the {fmt_num(lo)}-{fmt_num(hi)} band for {_population(sb, stat)}"
+
+    deficit = sb["sources"] - s["sources"]
+    if measured and verdict("sources") == "below":
+        lo, hi = bands["sources"]
         add("measurement", "MANA_SOURCES_LOW",
-            f"{s['sources']} effective mana sources ({s['lands']} lands + {s['ramp']} ramp)"
-            f" vs {_population(b, 'sources')} median {b['sources']:.0f}"
-            f" — {deficit:.0f} short",
+            f"{s['sources']} mana sources ({s['lands']} lands + {s['ramp']} ramp)"
+            f" — below {band_text('sources')}",
             "error" if deficit >= 8 else "warn",
-            have=s["sources"], baseline=b["sources"], lands=s["lands"],
-            ramp=s["ramp"], population=b["label"])
+            have=s["sources"], baseline=sb["sources"], low=lo, high=hi,
+            lands=s["lands"], ramp=s["ramp"],
+            population=_population(sb, "sources"))
 
-    if measured and s["avg_mv"] > b["avg_mv"] + 0.25 and deficit > 0:
+    # A JOINT check and it stays one: a heavy curve is fine on a deep mana
+    # base, and a light mana base is fine under a low curve. It now also needs
+    # the strip to agree that at least one half is out of band, and it names
+    # both numbers, so the reader can find both cells it is talking about.
+    if (measured and s["avg_mv"] > sb["avg_mv"] + 0.25 and deficit > 0
+            and (verdict("avg_mv") == "above" or verdict("sources") == "below")):
         add("measurement", "CURVE_VS_MANA",
-            f"Average mana value {s['avg_mv']:.2f} is above the "
-            f"{_population(b, 'avg_mv')} median {b['avg_mv']:.2f} while mana "
-            f"sources are below it — the worst pairing for consistency",
-            "error", avg_mv=s["avg_mv"], baseline=b["avg_mv"],
-            population=_population(b, "avg_mv"))
+            f"Average cost {s['avg_mv']:.2f} is above the median of "
+            f"{sb['avg_mv']:.2f} while {s['sources']} mana sources is below the "
+            f"median of {sb['sources']:g}, for {_population(sb, 'avg_mv')} — "
+            f"the worst pairing for consistency",
+            "error", avg_mv=s["avg_mv"], baseline=sb["avg_mv"],
+            sources=s["sources"], sources_baseline=sb["sources"],
+            population=_population(sb, "avg_mv"))
 
     # Salt is an EDHREC measure of how a card reads at a CASUAL COMMANDER
     # table. Scoring a tournament Modern deck on it says only that tournament
     # Modern is unfriendly, which is not news and not a defect.
-    if cmdr_format and measured and s["salt"] > b["salt"] * 1.25:
+    if cmdr_format and measured and verdict("salt") == "above":
         add("measurement", "SALT_HIGH",
-            f"Total salt {s['salt']:.1f} vs {_population(b, 'salt')} median "
-            f"{b['salt']:.1f} — reads as more oppressive than its bracket suggests",
-            "warn", salt=s["salt"], baseline=b["salt"],
-            population=_population(b, "salt"))
+            f"Total salt {s['salt']:.1f} — above "
+            f"{band_text('salt', lambda v: f'{v:.1f}')}, so it reads as more "
+            f"oppressive than its bracket suggests",
+            "warn", salt=s["salt"], baseline=sb["salt"],
+            low=bands["salt"][0], high=bands["salt"][1],
+            population=_population(sb, "salt"))
 
     present = combos_present(conn, deck_id, fmt=fmt)
     if present:
@@ -711,9 +1016,8 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
                 "info", format=rules.name, archetype=cls["archetype"],
                 kind=cls["kind"], askable=True)
         else:
-            add("measurement", "ROLE_BUDGET_UNAVAILABLE",
-                "No LLM role annotations for this deck; run `decksmith annotate decks`",
-                "info")
+            add("measurement", "ROLE_BUDGET_UNAVAILABLE", _NOT_SORTED, "info",
+                fix="decksmith annotate decks")
     elif (bud := role_budget.evaluate(conn, deck_id))["usable"]:
         off = [r for r in bud["rows"] if r["status"] != "ok"]
         if off:
@@ -727,9 +1031,8 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
                 f"Against {src}: " + _role_claim(off),
                 "warn", coverage=bud["coverage"], nonland=bud["nonland"], rows=off)
     else:
-        add("measurement", "ROLE_BUDGET_UNAVAILABLE",
-            "No LLM role annotations for this deck; run `decksmith annotate decks`",
-            "info")
+        add("measurement", "ROLE_BUDGET_UNAVAILABLE", _NOT_SORTED, "info",
+            fix="decksmith annotate decks")
 
     # ---- mana: can the deck cast its own cards? ----
     cast = mana.castability(conn, deck_id)
@@ -782,8 +1085,11 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     # 194 did and stayed silent, a burn deck did not and was told its mana base
     # was illegal.
     if cmdr_format:
-        ids = conn.execute("""SELECT c.color_identity, c.can_command, c.name
-            FROM deck_card dc JOIN card c USING(oracle_id) WHERE dc.deck_id=?""",
+        # The deck's zones only (S13). Three off-colour cards in `maybe` made
+        # this an ERROR on a legal deck, reproduced 2026-09-15.
+        ids = conn.execute(f"""SELECT c.color_identity, c.can_command, c.name
+            FROM deck_card dc JOIN card c USING(oracle_id)
+            WHERE dc.deck_id=? AND {coherence.IN_DECK}""",
             (deck_id,)).fetchall()
         need = set()
         for ci, _, _ in ids:

@@ -18,7 +18,7 @@
     { id: -1, code: 'DECK_SIZE', layer: 'measurement', severity: 'error',
       claim: '95 cards; Commander requires exactly 100 (-5)', kind: 'bands',
       payload: { kind: 'bands', note: null,
-                 rows: [{ label: 'Commander size', value: 95, low: 100, high: 100,
+                 rows: [{ label: 'Commander size', role: null, value: 95, low: 100, high: 100,
                           status: 'low' }] } },
     { id: -2, code: 'ANTI_SYNERGY_SHROUD', layer: 'diagnosis', severity: 'warn',
       claim: 'Lightning Greaves grants shroud, which blocks your own targeting too',

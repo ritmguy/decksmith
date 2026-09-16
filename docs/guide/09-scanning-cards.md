@@ -22,7 +22,7 @@ The first time, your phone asks whether Whetstone can use the camera. Allow it.
 3. It buzzes when a card is added, and the card appears in the list below. iPhones don't buzz, so watch the list.
 4. Move on to the next card.
 
-- The first card takes a few seconds while the reader warms up.
+- The first card takes a few seconds while the reader warms up: "Card found — getting the card reader ready…". If it says "The card reader didn't load — check your connection and try again", your phone couldn't fetch the reader; try again on a better connection.
 - For a second copy of the same card, pause for a couple of seconds before holding it up, or it counts as the same card.
 - The list shows the newest card first, under a count like "12 scanned".
 - **Pause** stops reading while you sort your pile. **Undo last** removes the last card added.

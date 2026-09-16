@@ -13,7 +13,7 @@ If a deck page has no Ask tab, the AI isn't switched on for your Whetstone.
 - Type in **Ask about this deck…** and press Enter or **Ask**. Shift+Enter starts a new line.
 - Or tap a starter: **What's this deck's game plan?**, **What should I cut?** or **Why is my mana struggling?**
 - The AI thinks before it writes, so you may see "thinking…" and a timer for a little while before the answer appears.
-- Each question costs a few cents of real money. Ask freely, but keep it to real questions.
+- Each question costs a few cents to answer, in real money. Ask freely, but keep it to real questions.
 
 ## What it knows
 
@@ -22,7 +22,7 @@ If a deck page has no Ask tab, the AI isn't switched on for your Whetstone.
 - Your upgrade picks, including which suggested cards you own.
 - Every card in the deck and the roles each one plays.
 - What decks like yours play, and strong cards in your colours for each role.
-- Any card you name in your question: its rules text, price, roles and whether it's legal.
+- Any card you name in your question: its rules text, price, roles, and where it's legal, banned or restricted — read from the card list, not recalled.
 
 ## Good questions
 

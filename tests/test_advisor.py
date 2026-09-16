@@ -836,3 +836,193 @@ def test_one_place_decides_a_specs_format():
     assert advisor.spec_format({"format": ""}) == "commander"
     assert advisor.spec_format({"format": "MODERN"}) == "modern"
     assert advisor.spec_format({"format": "Standard"}) == "standard"
+
+
+# ------------------------------------------------- sweep fixes (2026-09-15)
+
+def _legal_modern_filler(conn, n_names: int, exclude: tuple[str, ...] = ()) -> list[str]:
+    """Nonland spells legal in Modern, singly named, alphabetical."""
+    marks = ",".join("?" * len(exclude)) or "''"
+    return [r[0] for r in conn.execute(
+        f"""SELECT c.name FROM card c JOIN legality l USING(oracle_id)
+            WHERE l.format='modern' AND l.status='legal'
+              AND c.type_line NOT LIKE '%Land%' AND c.name NOT LIKE '%//%'
+              AND c.oracle_text NOT LIKE '%A deck can have%'
+              AND c.name NOT IN ({marks})
+            ORDER BY c.name LIMIT ?""", (*exclude, n_names))]
+
+
+def test_verify_refuses_a_banned_card():
+    """C1. The build preamble promised "format legality ... enforced" and the
+    verifier never read the `legality` table: four Phlage in a Modern draft
+    (banned) raised no problem at all and would have landed."""
+    conn = db.connect()
+    filler = _legal_modern_filler(conn, 14, exclude=("Lightning Bolt",))
+    side = _legal_modern_filler(conn, 30)[-4:]
+    text = "\n".join(["Deck", "4 Phlage, Titan of Fire's Fury"]
+                     + [f"4 {n}" for n in filler]
+                     + ["Sideboard"] + [f"4 {n}" for n in side[:3]] + [f"3 {side[3]}"])
+    out = advisor.verify_draft(conn, {"format": "modern"}, text)
+    assert out["size"] == 60 and out["side"] == 15, out
+    bad = [p for p in out["problems"] if "not legal in Modern" in p]
+    assert bad and "Phlage, Titan of Fire's Fury (banned in Modern)" in bad[0], out["problems"]
+    assert [p["code"] for p in out["legality"]] == ["ILLEGAL_CARD"]
+
+
+def test_verify_counts_a_playset_across_main_and_sideboard():
+    """C1. Copies were summed over main + commander only, so four Lightning
+    Bolt in the main and one more in the sideboard -- five in the 75 -- passed."""
+    conn = db.connect()
+    filler = _legal_modern_filler(conn, 14, exclude=("Lightning Bolt",))
+    side = _legal_modern_filler(conn, 30)[-4:]
+    text = "\n".join(["Deck", "4 Lightning Bolt"] + [f"4 {n}" for n in filler]
+                     + ["Sideboard", "1 Lightning Bolt"]
+                     + [f"4 {n}" for n in side[:3]] + [f"2 {side[3]}"])
+    out = advisor.verify_draft(conn, {"format": "modern"}, text)
+    over = [p for p in out["problems"] if "copy limit" in p]
+    assert over and "Lightning Bolt (5 copies — Modern allows 4)" in over[0], out["problems"]
+
+
+def test_verify_lets_a_card_that_says_any_number_through():
+    """C1. `30 Relentless Rats` was flagged as over the singleton limit; the
+    card's own text says a deck may hold any number. A real duplicate is
+    still refused, and the sentence still says the format is singleton."""
+    conn = db.connect()
+    text = ("Commander\n1 Killian, Decisive Mentor\n"
+            "Deck\n30 Relentless Rats\n2 Sol Ring\n")
+    out = advisor.verify_draft(conn, {"format": "commander"}, text)
+    over = [p for p in out["problems"] if "copy limit" in p]
+    assert over, out["problems"]
+    assert "Relentless Rats" not in over[0]
+    assert "Sol Ring (2 copies — Commander allows 1)" in over[0]
+    assert "Commander is singleton" in over[0]
+
+
+def test_the_build_done_event_carries_the_audit_counts():
+    """C5. `/api/import` returns `findings: {errors, warns, total}` so a new
+    deck says what its landing audit found; the build ran the same audit and
+    ended on a card count and a link."""
+    from decksmith import findings as F
+    conn = db.connect()
+    good, _, cmdr = _fixture_deck(conn)
+    events = list(advisor.build_deck(
+        conn, {"commander": cmdr, "format": "commander"},
+        provider=ScriptedProvider(good)))
+    done = events[-1]
+    try:
+        assert done["findings"] == F.counts(conn, done["deck_id"])
+        assert set(done["findings"]) == {"errors", "warns", "total"}
+        json.dumps(done)                      # it rides an SSE line as-is
+    finally:
+        _cleanup(conn, done["deck_id"])
+
+
+class _Captured(Exception):
+    pass
+
+
+class _CaptureBrief:
+    """Records the brief and stops the build before anything is drafted."""
+
+    def __init__(self):
+        self.messages = None
+
+    def stream(self, system, messages, max_tokens):
+        self.messages = messages
+        raise _Captured()
+        yield  # pragma: no cover -- generator
+
+
+def _brief_for(conn, spec) -> str:
+    cap = _CaptureBrief()
+    with pytest.raises(Exception):
+        list(advisor.build_deck(conn, spec, provider=cap))
+    assert cap.messages, "the provider was never called"
+    return cap.messages[0]["content"]
+
+
+def test_a_format_with_no_field_still_gets_a_card_list():
+    """C3. Pioneer has no ingested field, but a theme made `_field_shortlists`
+    return one parenthetical about a field that does not exist -- truthy, so
+    `or _shortlists(...)` never fell through and the model got NO cards."""
+    conn = db.connect()
+    brief = _brief_for(conn, {"format": "pioneer", "theme": "mono red burn"})
+    assert "CANDIDATES THE CORPUS KNOWS" in brief, brief
+    assert "the field holds no archetype" not in brief
+
+
+def test_a_constructed_brief_has_no_commander_or_bracket_line():
+    """C3 / S11. A theme-only Modern brief said "COMMANDER: your choice --
+    pick one ... and put it in the Commander section"."""
+    conn = db.connect()
+    brief = _brief_for(conn, {"format": "modern", "theme": "energy aggro",
+                              "bracket": 3})
+    assert "COMMANDER:" not in brief and "BRACKET:" not in brief, brief
+    cmdr = _brief_for(conn, {"format": "commander", "theme": "tokens",
+                             "bracket": 1})
+    assert "COMMANDER: your choice" in cmdr
+    assert "BRACKET: 1-2 on the 1-5 Commander scale" in cmdr
+
+
+def test_a_brief_names_no_false_legality():
+    """C2. The brief conversation has no format, and the lookup ran with
+    `fmt=""`: no legality row matches the empty string, so Sol Ring came back
+    "NOT LEGAL in " under a header saying these override the model's memory."""
+    conn = db.connect()
+    got = advisor.mentioned_cards(conn, "a deck around sol ring and lightning bolt")
+    assert "Sol Ring" in got and "Lightning Bolt" in got, got
+    assert "NOT LEGAL in  " not in got and "NOT LEGAL in —" not in got
+    sol = next(l for l in got.splitlines() if l.startswith("- Sol Ring"))
+    assert "LEGAL in commander" in sol and "NOT LEGAL in" in sol and "modern" in sol
+    assert "No format is settled yet" in got
+    # and the brief path is the one that passes no format
+    fake = FakeProvider()
+    list(advisor.brief_events(conn, [{"role": "user",
+                                      "content": "build me something with sol ring"}],
+                              provider=fake))
+    assert "LEGAL in commander" in fake.system[-1]["text"]
+
+
+def test_band_rows_carry_their_magnitude_to_the_model():
+    """C7. The band meter prints "N {unit} from M · E another way, U unknown";
+    the advisor's copy of the row dropped it. The remainder is never omitted,
+    because units without it are a floor printed as a total."""
+    rows = {"rows": [
+        {"label": "ramp", "value": 13, "low": 10, "high": 14, "status": "ok",
+         "magnitude": {"units": 19, "unit": "mana", "cards": 11,
+                       "elsewhere": 2, "unknown": 0}},
+        {"label": "anthem", "value": 2, "low": 1, "high": 3, "status": "ok",
+         "magnitude": {"units": None, "unit": "stat points", "cards": 0,
+                       "elsewhere": 0, "unknown": 2}},
+        {"label": "mana sources", "role": None, "value": 40, "low": 46,
+         "high": None, "status": "low"}]}
+    assert advisor._payload_text("bands", rows) == [
+        "    ramp 13 — band 10-14 (ok) · 19 mana from 11 cards (2 another way, 0 unknown)",
+        "    anthem 2 — band 1-3 (ok) · nothing measurable (0 another way, 2 unknown)",
+        "    mana sources 40 — at least 46 (low)"]
+
+
+def test_the_context_spells_the_bracket_the_way_the_page_does():
+    """S9. A clean list is detected as 1, which the page prints "1-2"; the
+    grounding document printed the raw column, and the model said "1"."""
+    conn = db.connect()
+    row = conn.execute("""SELECT id FROM deck WHERE format='commander'
+                          AND detected_bracket=1 LIMIT 1""").fetchone()
+    if not row:
+        pytest.skip("no bracket-1 Commander deck in the fixture database")
+    ctx = advisor.deck_context(conn, row[0])
+    head = ctx.splitlines()[0]
+    assert "detected bracket 1-2" in head and "bracket 1," not in head
+
+
+def test_a_constructed_context_has_no_salt_or_bracket():
+    """S11. Salt and brackets are Commander judgements; a Modern deck's
+    grounding document compared its salt to the field's anyway."""
+    conn = db.connect()
+    row = conn.execute("""SELECT d.id FROM deck d WHERE d.format IN
+                          ('modern','standard') LIMIT 1""").fetchone()
+    if not row:
+        pytest.skip("no constructed deck in the fixture database")
+    ctx = advisor.deck_context(conn, row[0])
+    stats = next(l for l in ctx.splitlines() if l.startswith("STATS"))
+    assert "salt" not in stats and "bracket" not in ctx.splitlines()[0]

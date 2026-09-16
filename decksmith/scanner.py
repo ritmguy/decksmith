@@ -29,8 +29,8 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-from . import db
-from .metagame import _NOT_PLAYABLE, _NP_Q
+from . import db, names
+from .names import _NOT_PLAYABLE, _NP_Q
 
 # Swept on 150 bench cards, 30 per frame era. Anywhere in 0.20-0.40 gave zero
 # wrong answers on the original 8-card sample; the 150-card bench put the worst
@@ -53,6 +53,19 @@ PARTIAL_PENALTY = 0.50
 # to top 3**, so three is the entire benefit and a longer list is just more to
 # read.
 SCAN_PICK_MAX = 3
+
+# The longest a query gets before matching. The partial-match slide below
+# grows with the query's length, and the query is whatever a phone's OCR made
+# of the frame. Measured 2026-09-15, old vs capped on the same machine: a
+# 280-character garbage read **13.0s -> 0.8s**, a 60-character one 2.7s ->
+# 0.8s, the bench's worst real read (79 characters) 5.1s -> 2.0s, the bench
+# median 125 -> 109ms. The route ran on the event loop, so one long read froze
+# every other request for everyone (a 5ms `GET /api/meta` took 2.57s).
+#
+# Forty loses nothing real: 5 of the 37k playable names normalise longer, and
+# all five are Un-cards legal nowhere. Five of the 150 bench reads are longer,
+# and the bench still accepts 111 with 0 wrong after the cap.
+SCAN_MAX_QUERY = 40
 
 
 def normalise(s: str) -> str:
@@ -104,10 +117,11 @@ class Vocabulary:
                 self.index.setdefault(b, []).append(i)
 
 
-# Keyed on the card count. Names only ever change when `card` rows do -- an
-# ingest -- and neither `reresolve()` nor `classify_all()` touches that table,
-# so this proxy does not have the staleness the deck-population caches do.
-_VOCAB: tuple[int, Vocabulary] | None = None
+# Keyed on `names.corpus_stamp`. It was keyed on `COUNT(*) FROM card`, which
+# is right about WHEN names change but cost ~18ms on every call -- measured
+# 2026-09-15, the whole price of a cached lookup, paid on each of the several
+# attempts a second the phone makes.
+_VOCAB: tuple[tuple, Vocabulary] | None = None
 
 
 def vocabulary(conn: sqlite3.Connection) -> Vocabulary:
@@ -121,26 +135,26 @@ def vocabulary(conn: sqlite3.Connection) -> Vocabulary:
     token -- "Treasure", "Clue", "Goblin" -- which a scan must never return.
     """
     global _VOCAB
-    n = conn.execute(
-        f"SELECT COUNT(*) FROM card WHERE layout NOT IN ({_NP_Q})",
-        _NOT_PLAYABLE).fetchone()[0]
-    if _VOCAB and _VOCAB[0] == n:
+    stamp = names.corpus_stamp(conn)
+    if _VOCAB and _VOCAB[0] == stamp:
         return _VOCAB[1]
     keys: list[tuple[str, str, str]] = []
-    # MIN(oracle_id) so a name with several oracle_ids -- the six Unstable
-    # variants of "Sly Spy" -- resolves to the same one every time. At the name
-    # level they are the same card; a scan that flickered between them would
-    # look like a bug.
+    # A name several cards share -- the six Unstable variants of "Sly Spy" --
+    # must resolve to the same one every time, and to the SAME one a pasted
+    # list gets. This was `MIN(oracle_id)`, which put `Pick Your Poison` on
+    # its Mystery Booster playtest twin, legal nowhere; `names.index` breaks
+    # the tie on legality (S14a).
+    idx = names.index(conn)
     rows = conn.execute(
-        f"""SELECT name, MIN(oracle_id) FROM card
-            WHERE layout NOT IN ({_NP_Q}) GROUP BY name""",
-        _NOT_PLAYABLE).fetchall()
-    for name, oid in rows:
+        f"""SELECT DISTINCT name FROM card
+            WHERE layout NOT IN ({_NP_Q})""", _NOT_PLAYABLE).fetchall()
+    for (name,) in rows:
+        oid = idx[names._key(name)]
         keys.append((normalise(name), name, oid))
         if " // " in name:
             keys.append((normalise(name.split(" // ")[0]), name, oid))
     v = Vocabulary(keys)
-    _VOCAB = (n, v)
+    _VOCAB = (stamp, v)
     return v
 
 
@@ -178,7 +192,7 @@ def resolve_name(conn: sqlite3.Connection, text: str,
     the caller must refuse.
     """
     vocab = vocabulary(conn)
-    full = normalise(text)
+    full = normalise(text)[:SCAN_MAX_QUERY].strip()
     best: dict[str, tuple[float, int, str, str]] = {}
     for v in _variants(full):
         # The penalty is charged against what OCR ACTUALLY SAW, not against a
@@ -212,7 +226,9 @@ def _score_one(vocab: Vocabulary, q: str, top: int,
     # Bigram Jaccard prefilter, then true edit distance on a short list. Not an
     # optimisation but the design: 40,536 Levenshtein calls per scan does not
     # fit in a frame budget, and the phone gets several attempts a second.
-    # Measured 20-38ms per resolve at full vocabulary.
+    # The "20-38ms per resolve" once written here was not true of the shipped
+    # code: re-measured 2026-09-15 over the 150 bench reads, the median was
+    # ~100ms and the worst 5s before the cap, 2s after. See `SCAN_MAX_QUERY`.
     cand = []
     for i, c in hits.most_common(400):
         k = vocab.keys[i][0]

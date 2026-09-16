@@ -361,8 +361,10 @@ def role_magnitude(conn: sqlite3.Connection, deck_id: int, roles: tuple[str, ...
     from .annotate import active_version
     from .cards import nonland_sql
     ver = active_version(conn) if version is None else version
-    z = " AND dc.zone=?" if zone else ""
-    za = (zone,) if zone else ()
+    # Blank is the DECK, not every zone -- the same `_zones` rule as
+    # `role_counts`, or `maybe` cards would be counted here and not there (S13).
+    from .role_budget import _zones
+    z, za = _zones(zone)
     mult = "dc.quantity" if copies else "1"
     agg = "SUM(dc.quantity)" if copies else "COUNT(DISTINCT dc.oracle_id)"
     def tally(expr: str) -> str:

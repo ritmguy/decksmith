@@ -88,7 +88,7 @@
            but on a commander it is the point. -->
       <p class="swout">
         <span class="swlabel">out</span>
-        <span class="cname">{card.name}</span>
+        <span class="cname">{card.quantity > 1 ? `${card.quantity} × ` : ''}{card.name}</span>
         {#if card.zone && card.zone !== 'main'}<span class="swzone">{card.zone}</span>{/if}
       </p>
 
@@ -120,8 +120,9 @@
           <p class="note">No card called “{q}” — check the spelling?</p>
         {/if}
       {:else}
-        <p class="note swhint">The deck stays the same size: one out, one in,
-          measured once.</p>
+        <p class="note swhint">{card.quantity > 1
+          ? `The deck stays the same size: all ${card.quantity} out, ${card.quantity} of the new card in, measured once.`
+          : 'The deck stays the same size: one out, one in, measured once.'}</p>
       {/if}
     </div>
 

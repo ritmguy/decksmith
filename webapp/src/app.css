@@ -62,6 +62,10 @@ a{color:inherit}
 .mark{font:600 14px/1 "IBM Plex Mono",monospace;letter-spacing:.14em;
   text-transform:uppercase;text-decoration:none}
 .bar .sp{flex:1}
+/* The link strip is invisible to layout on a wide screen -- the bar lays out
+   exactly as it did before the phone got a strip of its own (below). */
+.navstrip,.navlinks{display:contents}
+.navmore{display:none}
 .navlink{font:500 14px/1 "Alegreya Sans",sans-serif;color:var(--ink-2);
   text-decoration:none;padding:.3rem 0;border-bottom:1px solid transparent}
 .navlink:hover{color:var(--ink);border-bottom-color:var(--rule-2)}
@@ -72,20 +76,44 @@ a{color:inherit}
    targets; the current-page underline moves to ::after so it stays under the
    text instead of at the foot of a box twice the text's height. */
 @media(max-width:40rem){
-  /* One row that scrolls sideways, not two rows: the wrap cost every page
-     ~100px of a 844px viewport before any content. The person -- name pill
-     and Sign out -- stays put at the right edge (sticky), so neither ever
-     needs a scroll; Admin is a page link and scrolls with the others. */
-  .bar{gap:0 1rem;padding:.2rem 0 0;flex-wrap:nowrap;overflow-x:auto;
-    scrollbar-width:none;-webkit-overflow-scrolling:touch}
-  .bar::-webkit-scrollbar{display:none}
+  /* One row, not two: the wrap cost every page ~100px of a 844px viewport
+     before any content. The PAGE LINKS scroll sideways in a strip of their
+     own; the person -- `?` and the name pill, nothing else (sweep S4) --
+     sits outside it and never moves. Admin and Sign out were pinned there
+     too, and four pinned things left the links ~130px of a 390px phone, so
+     four destinations sat off-screen with nothing saying so. Both now live on
+     the Account page, which the pill opens. */
+  .bar{gap:0 .5rem;padding:.2rem 0 0;flex-wrap:nowrap}
+  .bar .sp,.bar .deskonly{display:none}
+  .navstrip{display:block;position:relative;flex:1 1 auto;min-width:0}
+  .navlinks{display:flex;align-items:center;gap:0 1rem;overflow-x:auto;
+    scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+  .navlinks::-webkit-scrollbar{display:none}
+  /* Where links continue, the strip fades at that edge: a cut-off word with
+     nothing past it reads as the end of the nav. A mask, so the fade is the
+     links themselves thinning out over whatever ground is behind them in
+     either theme -- not a painted overlay that has to match it. */
+  .navstrip.more .navlinks{
+    -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 3rem),transparent);
+    mask-image:linear-gradient(to right,#000 calc(100% - 3rem),transparent)}
+  .navstrip.less .navlinks{
+    -webkit-mask-image:linear-gradient(to right,transparent,#000 1.5rem);
+    mask-image:linear-gradient(to right,transparent,#000 1.5rem)}
+  .navstrip.more.less .navlinks{
+    -webkit-mask-image:linear-gradient(to right,transparent,#000 1.5rem,#000 calc(100% - 3rem),transparent);
+    mask-image:linear-gradient(to right,transparent,#000 1.5rem,#000 calc(100% - 3rem),transparent)}
+  /* ...and the right edge, the side a reader's thumb does not think to try,
+     also says `›`. It sits over the faded tail, outside the mask. */
+  .navmore{display:flex;align-items:center;justify-content:flex-end;
+    position:absolute;top:0;right:0;bottom:0;width:1.6rem;padding:0;margin:0;
+    border:0;background:none;cursor:pointer;color:var(--ink-2);
+    font:500 20px/1 "IBM Plex Mono",monospace}
   .navlink{position:relative;display:inline-flex;align-items:center;
     min-height:44px;padding:.95rem 0;border-bottom:0;white-space:nowrap;flex:none}
   .navlink[aria-current=page]::after{content:"";position:absolute;left:0;right:0;
     bottom:.65rem;height:1px;background:var(--ink-3)}
   .mark{flex:none}
-  .bar .me{flex:none;position:sticky;right:0;margin-left:.5rem;gap:.8rem;
-    background:var(--ground);box-shadow:-18px 0 14px -2px var(--ground)}
+  .bar .me{flex:none;gap:.8rem}
   /* The sign-in page's bar holds the wordmark alone, and the 44px the links
      normally lend the row went with them: the mark sat on the rule. */
   .bar.bare{min-height:44px}
@@ -200,6 +228,11 @@ button.navlink:disabled{opacity:.45;cursor:default}
 .tile .trow .brk{flex-basis:100%;height:0;margin:0}
 .tile .sub{font:400 13px/1 "IBM Plex Mono",monospace;color:var(--ink-3);
   margin-left:auto}
+/* The age is a NUMBER on this line, not a chip: the tile's one chip family is
+   the verdict, and the bordered tag spent 13px of a 223px line on a border a
+   five-colour deck could not afford -- its card count wrapped to a line of its
+   own while a two-colour deck's did not. */
+.tile .trow .tag{border:0;background:none;padding:0}
 .tile.newdeck{border-style:dashed;border-color:var(--rule-2);background:none;
   display:flex;align-items:center;justify-content:center;min-height:11rem}
 .tile.newdeck .inner{text-align:center;color:var(--ink-2);padding:1rem}
@@ -1211,6 +1244,12 @@ table.trend td.delta{color:var(--ink-2)}
 /* A role label is now a link to its own definition -- the reference pages
    were a cul-de-sac nothing pointed into (5a finding 23). A dotted underline,
    not the link blue: it is a footnote to a chart, not a call to action. */
+/* The stopped-cron sentence on the Corpus page (S17) wears the same rail: it
+   is a consequence to act on, not a measurement. */
+.cronwarn{margin:0 0 var(--s2)}
+/* A source whose latest attempt failed: one line under its row, in the warn
+   ink, no rail -- it qualifies the row above rather than standing apart. */
+.freshfail{margin:-.15rem 0 .45rem;font-size:14px;color:var(--warn)}
 a.lbl{text-decoration:none;border-bottom:1px dotted var(--rule-2)}
 a.lbl:hover{color:var(--ink);border-bottom-color:var(--ink-3)}
 a.lbl:focus-visible{outline:2px solid var(--info);outline-offset:2px}
@@ -1528,7 +1567,10 @@ table.trend .subhead td.partial{color:var(--ink-3);opacity:.72}
 .authforgot{margin:var(--s2) 0 0}
 .acctnote{font:400 14px/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
   margin:0 0 var(--s2);max-width:52ch}
-@media(max-width:44rem){.authform .btn,.acctnote+.btn{min-height:44px}}
+@media(max-width:44rem){.authform .btn,.acctnote+.btn{min-height:44px}
+  /* An <a class="btn"> is inline-block, so the 44px went under its text:
+     "Members and usage" sat high in its box beside "Sign out" centred in its. */
+  a.btn{display:inline-flex;align-items:center}}
 
 /* ------------------------------------------------------------ LLM usage */
 /* A ledger: names in the reading face, every count in mono and right-aligned

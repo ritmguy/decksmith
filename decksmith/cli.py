@@ -1,6 +1,8 @@
 """decksmith command line.
 
-    decksmith ingest [oracle|printings|precons|combos|all]
+    decksmith ingest [oracle|printings|precons|combos|all] [--force]
+                                             --force: replace the precons even
+                                             when the fetch came back thin
     decksmith import <manabox.csv>
     decksmith commander <deck_id> "<card name>"
     decksmith decks
@@ -14,6 +16,8 @@
     decksmith user admin <name> [off]        the web usage page (admins only)
     decksmith serve [host] [port]            the web app (default :8811)
     decksmith annotations export [file]      back up the hand pass + paid runs
+                                             (default data/db/backup/
+                                             annotations-latest.json.gz)
     decksmith corpus status                  live counts -- do not type these
                                              into prose, they rot
     decksmith magnitude [import]             how-much quantities from magic.db;
@@ -43,6 +47,8 @@ MAGIC_DB = db.DB_DIR / "magic.db"
 
 def _ingest(args):
     from . import mtgjson, scryfall, spellbook
+    force = "--force" in args
+    args = [a for a in args if a != "--force"]
     what = args[0] if args else "all"
     # Ingest writes the shared corpus and belongs to no user, so it opens the
     # corpus as `main` -- bare table names here mean corpus tables.
@@ -64,13 +70,30 @@ def _ingest(args):
     # from the script, and precons, combos and archetypes had no recorded
     # cadence at all. "When did this last refresh?" was unanswerable from the
     # data for three of the four sources.
+    #
+    # A `failed` row carries its REASON in `bulk_type` (the column `freshness()`
+    # already reports as `detail`) -- `ingest_log` has no reason column, and a
+    # bare "failed" sends whoever reads it to the cron container's logs, which
+    # do not survive a recreate. The source's own bulk name stays as a prefix.
+    refused = []
+
     def run(label, fn, bulk_type=None, updated=None):
         started = scryfall._now()
         print(f"[{label}]")
         try:
             n = fn()
+        except mtgjson.Refused as e:
+            # A refusal is the guard WORKING: nothing was changed, so it is
+            # logged and reported without a traceback, and `ingest all` goes
+            # on to the next source. The exit code still says it failed.
+            scryfall.log(conn, label, _reason(bulk_type, e), updated, None,
+                         started, "failed")
+            print(f"  REFUSED: {e}", file=sys.stderr)
+            refused.append(label)
+            return None
         except Exception as e:
-            scryfall.log(conn, label, bulk_type, updated, None, started, "failed")
+            scryfall.log(conn, label, _reason(bulk_type, e), updated, None,
+                         started, "failed")
             raise
         scryfall.log(conn, label, bulk_type, updated() if callable(updated) else updated,
                      n if isinstance(n, int) else None, started)
@@ -83,11 +106,11 @@ def _ingest(args):
         p, u = scryfall.download("default_cards")
         run("printings", lambda: scryfall.ingest_printings(conn, p), "default_cards", u)
     if what in ("precons", "all"):
-        def _precons():
-            conn.execute("DELETE FROM deck WHERE source='mtgjson_precon'")
-            conn.commit()             # corpus conn
-            return mtgjson.ingest_precons(conn).get("decks")
-        run("precons", _precons, "mtgjson_precon")
+        # No DELETE here any more: `ingest_precons` fetches everything first and
+        # replaces the population in one transaction, or refuses (see its
+        # docstring -- this line used to empty the corpus BEFORE the fetch).
+        run("precons", lambda: mtgjson.ingest_precons(conn, force=force).get("decks"),
+            "mtgjson_precon")
     if what in ("combos", "all"):
         run("combos", lambda: spellbook.ingest(conn).get("combos"), "spellbook")
     if what in ("magnitude", "all"):
@@ -98,7 +121,13 @@ def _ingest(args):
         from . import magnitude
         run("magnitude", lambda: magnitude.import_from(conn, MAGIC_DB).get("cards"),
             "magic.db")
-    return 0
+    return 1 if refused else 0
+
+
+def _reason(bulk_type, e: BaseException) -> str:
+    """`bulk_type` for a failed `ingest_log` row: the bulk name, then why."""
+    why = f"{type(e).__name__}: {e}"
+    return (f"{bulk_type} -- {why}" if bulk_type else why)[:500]
 
 
 def _magnitude(args):
@@ -265,6 +294,14 @@ def _upgrade(args):
             tag = "OWNED" if sw["cost"] == 0 else f"${sw['cost']:.2f}"
             print(f"   + {sw['add'][:30]:<30} {tag:>8}  [{sw['impact']}] {sw['kind']}")
             print(f"     - {sw['cut'][:30]:<30} {sw['cut_reason']}")
+        # A full deck's picks do not all pair with a cut: `swaps` only covers
+        # the ones where a spell was hard enough to cast to name as the cut.
+        # Printing `swaps` alone dropped the rest off the page entirely (E3,
+        # the CLI half -- the web view had the same hole).
+        for x in p.get("unpaired_picks") or []:
+            tag = "OWNED" if x["owned"] else f"${x['cost']:.2f}"
+            print(f"   + {x['add'][:30]:<30} {tag:>8}  [{x['impact']}] {x['kind']}")
+            print(f"     - cut: your call — none of your spells is hard to cast")
     else:
         for x in p["picks"]:
             tag = "OWNED" if x["owned"] else f"${x['cost']:.2f}"
@@ -312,6 +349,12 @@ def _meta(args):
         r = metagame.reresolve(conn)
         print(f"  resolved {r['names_fixed']} previously-unmatched names; "
               f"{r['names_left']} still unknown ({r['slots_left']} slots)")
+        # Repointed rows are the half the old line could not report: a row that
+        # resolved to the WRONG playable card looks resolved. 333 rows across
+        # 332 decks sat on the Mystery Booster `Pick Your Poison` (2026-09-15).
+        if r.get("names_repointed"):
+            print(f"  repointed {r['names_repointed']} onto the right card: "
+                  + ", ".join(r["repointed"][:10]))
         for n in r["left"][:20]:
             print(f"    {n}")
         return 0
@@ -552,14 +595,40 @@ def _tailnet_ip(wait: float = 0.0):
         time.sleep(2)
 
 
+# Where `annotations export` writes when not told. ABSOLUTE, under the data
+# directory, for two reasons that both bit: the old default was the relative
+# `data/annotations.json.gz`, which inside a container resolves against the
+# working directory -- the image's filesystem, discarded on the next build --
+# and on the host it is the GIT-TRACKED copy (ends at v15), so a routine backup
+# would have rewritten a committed file. Measured 2026-09-15: the active
+# annotations were v18 and existed in no backup at all until a by-hand export
+# (149,035 rows, 21 versions). The weekly crontab line writes exactly here.
+ANNOTATIONS_BACKUP = db.DB_DIR / "backup" / "annotations-latest.json.gz"
+
+
 def _annotations(args):
     """Back up or restore the one thing in the corpus that ingest cannot rebuild."""
     from . import annotate
     what = args[0] if args else ""
     if what == "export":
-        path = args[1] if len(args) > 1 else "data/annotations.json.gz"
-        r = annotate.export_annotations(db.connect_corpus(), path)
-        print(f"wrote {r['rows']:,} rows (versions {r['versions']}) -> {r['path']}")
+        path = Path(args[1]) if len(args) > 1 else ANNOTATIONS_BACKUP
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Written to a sibling and renamed: the scheduled export OVERWRITES the
+        # one "latest" copy, and a run killed halfway (a deploy recreating
+        # `cron`) must not leave a truncated file where the good one was.
+        # The `.gz` stays last so `export_annotations` still compresses.
+        tmp = path.with_name(f".{path.name}.part"
+                             + (".gz" if path.name.endswith(".gz") else ""))
+        r = annotate.export_annotations(db.connect_corpus(), tmp)
+        if not r["rows"]:
+            # An empty table is the moment a backup matters most. Exporting it
+            # would replace the last good copy with nothing.
+            tmp.unlink(missing_ok=True)
+            print(f"REFUSED: card_predicate is empty -- {path} left as it was",
+                  file=sys.stderr)
+            return 1
+        os.replace(tmp, path)
+        print(f"wrote {r['rows']:,} rows (versions {r['versions']}) -> {path}")
         return 0
     if what == "import":
         if len(args) < 2:

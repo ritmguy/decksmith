@@ -131,19 +131,47 @@ def touch_corpus() -> None:
     _LOCAL_EPOCH += 1
 
 
-def corpus_epoch(conn: sqlite3.Connection) -> tuple[int, int]:
+def corpus_epoch(conn: sqlite3.Connection) -> tuple:
     """A cache key component that changes whenever corpus content changes.
 
     Replaces the `COUNT(*)` proxies. Use it as ONE element of a key whose other
     elements are the genuine parameters (source, format, archetype, version) --
     it answers "is what I cached still valid", not "what did I cache".
+
+    **`data_version` alone is not enough, and the deployment shape is exactly
+    where it fails.** It changes only for commits another connection makes
+    WHILE THIS ONE IS OPEN, and `web/app.py` opens a fresh connection per
+    request -- which therefore reads the same starting value forever.
+    Reproduced 2026-09-15 (W2, confirmed by the lead): three commits from
+    another process, and a connection opened after each read `1` every time,
+    while a connection held open across them went 1 -> 2. So the running web
+    app never saw the nightly ingest: every cache keyed on this -- the audit
+    baselines, the role budget, the play rates, the sideboard -- served
+    pre-ingest numbers until the container was restarted, and a deploy is what
+    "fixed" it each time.
+    A `stat` of the corpus file and its WAL costs microseconds, moves on every
+    commit (a commit writes the WAL), and is stable across reads, which is the
+    whole contract this key has to meet.
     """
     # `corpus` when the user's file is `main` and the corpus is ATTACHed
     # (`connect`), `main` when the corpus IS the database (`connect_corpus`).
     # Reading the wrong schema's counter would miss every corpus write.
-    names = {r[1] for r in conn.execute("PRAGMA database_list")}
+    rows = list(conn.execute("PRAGMA database_list"))
+    names = {r[1] for r in rows}
     schema = "corpus" if "corpus" in names else "main"
-    return (conn.execute(f"PRAGMA {schema}.data_version").fetchone()[0], _LOCAL_EPOCH)
+    # The path off the connection, not CORPUS_PATH: tests attach a temporary
+    # corpus, and keying on a file this connection is not reading would make
+    # the cache miss every real change and hit on someone else's.
+    path = next((r[2] for r in rows if r[1] == schema), None)
+    stamp = []
+    for suffix in ("", "-wal"):
+        try:
+            st = os.stat(f"{path}{suffix}") if path else None
+            stamp.append((st.st_size, st.st_mtime_ns) if st else None)
+        except OSError:
+            stamp.append(None)
+    return (conn.execute(f"PRAGMA {schema}.data_version").fetchone()[0],
+            _LOCAL_EPOCH, *stamp)
 
 
 def _tune(conn: sqlite3.Connection) -> sqlite3.Connection:

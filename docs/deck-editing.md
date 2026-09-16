@@ -23,7 +23,9 @@ create a deck through `edit.import_text`. A ManaBox CSV is CLI only.
 | `4 Lightning Bolt`, `4x …`, `4 x …`, `4X …`, tab-separated | 4 copies |
 | `Lightning Bolt` | 1 copy |
 | `1 Sol Ring (C21) 125`, `1 Sol Ring (PLST) C21-125` | printing suffix stripped |
-| `… *F*`, `… [Ramp]`, `… # note` | foil marker, category tag, comment stripped |
+| `… *F*`, `… [Ramp]`, `… # note` | foil marker, category tag, comment stripped (the tag is read for a zone first) |
+| `… [Maybeboard{noDeck}]`, `… [Sideboard]`, `… [Commander]` | Archidekt category tags → zone `maybe` · `side` · `commander` |
+| `1 Sol Ring (C21) 125★` | `★` collector numbers (Arena special printings) |
 | lines starting `#` or `//`, blank lines | skipped |
 | `SB: 2 Rest in Peace` | zone `side` (MTGO) |
 | `1 Kodama of the East Tree *CMDR*` (any case) | zone `commander`, in any section |
@@ -35,9 +37,12 @@ Lines before any header go to `main`; repeats in a zone are summed. `main` and
 counts toward nothing. Sections, stripping and `About` are tested in
 `tests/test_import_text.py`; other rows checked via `parse_decklist` 2026-09-15.
 
-**Unresolved lines are reported, not fatal.** `resolve_entries` tries the
-exact name (any case), then an `A // B` card's front face (`Fire` finds
-`Fire // Ice`). Anything else is left out and named in `unresolved`, "because
+**Unresolved lines are reported, not fatal.** `resolve_entries` calls
+`names.resolve_in` -- exact names first, then faces of joined names, then
+English `printed_name`, then folded spellings. A key claimed by more than one
+card resolves to NOTHING rather than to a coin flip: `Fire` is the front of both
+`Fire // Ice` and `Start // Fire`, so `1 Fire` is now an unresolved line (9 keys
+are ambiguous like that). Anything unresolved is left out and named, "because
 a 99-card deck with one typo should arrive as 99 cards and one named
 complaint". No card lines at all is a 400. The response (`deck_id`, `name`,
 `cards`, `unresolved`, `commander`, finding counts) comes after the audit ran.
@@ -182,18 +187,25 @@ ID`, then name; `deck` binders also build an unaudited `commander` deck, all in 
 
 ## Limits and known gaps
 
-- **One copy per press.** The UI never sends `qty`; a 4-of cut is 5 presses
-  and 4 full audits. Bulk changes belong in Update from list.
-- **No legality or copy-limit finding.** Only `DECK_SIZE`, plus
-  `COLOR_IDENTITY`/`COMMANDER_AMBIGUOUS` for Commander. A fifth Bolt, a second
-  Sol Ring or a banned card goes unflagged; only the builder's draft check
-  reads `max_copies` (the Commander-singleton family in `HANDOFF.md`).
-  `COLOR_IDENTITY` also reads `maybe`. Format cannot change after import.
-- **Narrow resolver.** The paste resolver is not `metagame._name_index`: no
-  back face (`Ice`), no `Fire/Ice`, no MTGO `printed_name` (`Detect
-  Intrusion`). Those lines come back unresolved.
-- **Dialect gaps.** MTGO's blank-line-only sideboard lands in `main`; Arena's
-  `Companion` after `About` is dropped silently; `[Commander]` sets no zone.
+- **One copy per press on the stepper.** `−`/`+` move one copy, by design.
+  **Swap** now moves the whole row (`qty`), so a 4-of swap is one request and
+  one audit; bulk edits still belong in Update from list.
+- ~~No legality or copy-limit finding~~ **fixed 2026-09-15.** `audit` emits
+  `ILLEGAL_CARD` and `COPY_LIMIT` (both `error`, both `card_list`) from
+  `decksmith/legality.py`, on every deck however it arrived, and
+  `advisor.verify_draft` refuses the same problems from the same module.
+  `COLOR_IDENTITY` no longer reads `maybe`. Format still cannot change after
+  import.
+- ~~Narrow resolver~~ **fixed 2026-09-15.** Paste, ManaBox, the scanner and the
+  metagame index all resolve through `decksmith/names.py`: back faces, `A/B`,
+  English MTGO `printed_name` and folded spellings (`Nazgul`). 919 more names
+  resolve than the old paste path managed, over 36,468 corpus strings.
+- ~~Dialect gaps~~ **fixed 2026-09-15.** An MTGO list whose sideboard is only a
+  trailing block after a blank line is read as a sideboard when NO section
+  header appeared anywhere (for a Commander import, a single trailing card is
+  the commander); Arena's `Companion` maps to `side`; Archidekt's category tags
+  map to zones **before** the tag is stripped, and `★` is allowed in a
+  collector number.
 - **Naming.** A typed name is not de-duplicated or capped at 120 (rename
   caps it). A taken `About` name on a commander deck becomes the commander's
   full name. The builder numbers the short name instead.
@@ -213,7 +225,8 @@ ID`, then name; `deck` binders also build an unaudited `commander` deck, all in 
 | add/remove/swap, paste, search, repair, triggers | `edit.py`, `db.py` | `tests/test_edit.py`, `test_user_schema.py` |
 | routes, `_mutate`, `_deck_bundle`, auto-name | `web/app.py` | `tests/test_web.py` |
 | runs, diffs, counts | `decksmith/findings.py`, `audit.persist` | `tests/test_findings.py` |
-| `_NOT_PLAYABLE`, `_name_index` | `decksmith/metagame.py` | `test_metagame.py`, `test_edit.py` |
+| `_NOT_PLAYABLE`, the name index, `resolve_in`, `fold` | `decksmith/names.py` (re-exported from `metagame`) | `test_names.py`, `test_metagame.py`, `test_edit.py` |
+| `ILLEGAL_CARD`, `COPY_LIMIT`, `copy_limit` | `decksmith/legality.py` | `test_legality.py` |
 | ManaBox, CLI `commander` | `manabox.py`, `cli.py`, `scripts/set_commander.py` | none |
 | UI | `pages/Deck.svelte`; `components/` `DeckCards`, `CardRow`, `SwapModal`, `PasteModal`, `ExportModal`, `ImportModal` | screenshots |
 

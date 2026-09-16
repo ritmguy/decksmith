@@ -22,11 +22,24 @@ Only the `cron` compose service refreshes anything on its own (supercronic, uid
 | `meta ingest modern` / `standard` | daily 05:10 / 05:25 | MTGODecklistCache, current month |
 | `meta classify modern` / `standard` | daily 05:40 / 05:45 | MTGOFormatData, re-fetched every run |
 | `ingest combos` | Sun 06:00 | Commander Spellbook local file (see B: broken until 2026-09-15). |
+| `annotations export` | Sun 06:30 | `card_predicate` → `data/db/backup/annotations-latest.json.gz` (G) |
 | `ingest precons` | 1st of month 07:00 | MTGJSON |
 
 Nothing else is scheduled. `magic.db` has no upstream (D), the Archidekt sample
 is frozen on purpose (E), and AtomicCards, the Scryfall catalogs and the
 scanner assets were one-off fetches (A, F).
+
+**A stopped `cron` is now visible.** `corpus.cron_health()` returns
+`{last_ok_at, stale}` in `/api/corpus`, stale meaning no `ok` row from a
+scheduled source in 36 hours, and the Corpus page says so in one plain
+sentence. `ingest_log` cannot tell a scheduled run from a by-hand one, so the
+proxy is the latest `ok` row from a source this crontab schedules
+(`corpus.SCHEDULED`, held against this file by a test; `magnitude` is excluded
+because only a person runs it). Measured against the real log: the 2026-09-04
+outage was a 7d 22.5h gap between scheduled `ok` rows against a normal maximum
+of 22.5h, so 36h separates them cleanly. The known gap: running a scheduled
+source by hand during an outage hides it for up to 36h. Deliberately NOT in
+`/healthz` — a cron outage must not restart-loop `web`.
 
 ## A. Card metadata — Scryfall is authoritative
 
@@ -131,7 +144,7 @@ Closed twice. `plans/INDEX.md` says not to re-open it without a new source.
   disallows nothing, and its `<deck-list>` custom element parses without JS,
   with a WotC-curated archetype name in `subtitle`. Arena Championship 12 (May
   2026) parsed to 109 Historic decks, all 60/15, and every card name resolved
-  through `metagame._name_index()`. **Not ingested: no code reads it.**
+  through the shared resolver (then `metagame._name_index()`, now `names.index()`). **Not ingested: no code reads it.**
   Limits: Bo3 only, and **no Bo1 list exists anywhere**. The weekly Historic
   ranked lists were discontinued after 2021, so Historic is event snapshots,
   not a feed. magic.gg publishes no W/L.
@@ -176,7 +189,7 @@ and `data/db/backup/` holds no copy (checked 2026-09-15).
 
 | Source | Status | Notes |
 |---|---|---|
-| `mtgjson.com/api/v5/DeckList.json` + `decks/<fileName>.json` | 200 | **Ingested**, monthly, and by `ingest all`. Every `type == "Commander Deck"` precon, as `deck.source='mtgjson_precon'`, `target_bracket=2`. Cards join by `scryfallOracleId`, with no name matching. One request per deck, 0.12s apart. `ingest_log` has no `precons` row yet; the first scheduled run is 2026-10-01. |
+| `mtgjson.com/api/v5/DeckList.json` + `decks/<fileName>.json` | 200 | **Ingested**, monthly, and by `ingest all`. Since 2026-09-15 the index and all 190 decks are fetched into memory BEFORE anything is deleted, and the run REFUSES (deleting nothing, logging `failed`) if fewer than 90% of the current count come back — 171 against the live 190 — or fewer than 30 on an empty corpus; `--force` overrides. The delete and inserts are one transaction. Before that, a dead network left the corpus with 0 precons and exited 0, and every Commander page 500s with no precons to compare against. Every `type == "Commander Deck"` precon, as `deck.source='mtgjson_precon'`, `target_bracket=2`. Cards join by `scryfallOracleId`, with no name matching. One request per deck, 0.12s apart. `ingest_log` has no `precons` row yet; the first scheduled run is 2026-10-01. |
 | Archidekt `www.archidekt.com/api/decks/v3/` (search), `/api/decks/<id>/` | worked 2026-09-02 | **Ingested once, frozen.** `scripts/research/archidekt_index.py` and `archidekt_fetch.py` cached 1,500 deck payloads plus `_index.json` in `data/raw/archidekt/`. `scripts/ingest_archidekt.py` reads only that cache, as `deck.source='archidekt'`. It is not refreshed, on purpose: a re-fetch samples a different week and moves every band. Unofficial, undocumented API. |
 | Moxfield | **403** | **Not used.** No public API: access is a user-agent whitelist requested from support, behind Cloudflare. Archidekt reaches the same population without asking. |
 | EDHTop16, cEDH Decklist Database | not probed here | **Not used.** Both are bracket 5, so never the default Commander population. EDHTop16's REST API returns Moxfield URLs, not cards. |
@@ -199,6 +212,24 @@ with their reasons in `HANDOFF.md` → *Explicitly NOT recommended*.
 | Scryfall image CDN (the `image_normal` URLs) | the **browser** | The one external request the page makes: commander art on deck tiles (`web/app.py:267`) and the card scan in the card modal, loaded lazily. Offline, text and audits still work and the images do not. |
 | LLM providers: Anthropic, plus the OpenAI-compatible chain in `advisor.OPENAI_COMPAT` (OpenAI, Groq, OpenRouter, DeepInfra, Together, Fireworks, Baseten, Hugging Face, Cerebras, or any `OPENAI_BASE_URL`) | the server only | Not a data source: the engine measures, the model explains. Keys and chain order are in `.env.example` Part 2. Annotation is Anthropic Batches only. |
 | Doppler API | `entrypoint.sh`, at container start, when `DOPPLER_TOKEN` is set | Secrets only. See `docs/doppler.md`. |
+
+## G. The annotation backup — the one thing no ingest can rebuild
+
+`card_predicate` is a hand pass plus paid batch runs: every other table in the
+corpus can be refetched, and this one cannot. Measured 2026-09-15, the active
+version (v18) existed in **no backup at all** — the git-tracked
+`data/annotations.json.gz` ends at v15 — so the cron line above now writes
+`data/db/backup/annotations-latest.json.gz` every Sunday at 06:30 ET, inside the
+bind mount.
+
+- The CLI default is the same absolute path (`cli.ANNOTATIONS_BACKUP`). The old
+  default was relative to the working directory, which inside a container wrote
+  the export into the container's own filesystem.
+- It writes a `.part` file and renames it, and **refuses an empty
+  `card_predicate`**, so a broken run cannot replace the last good copy.
+- It is one "latest" file on the **same disk as the corpus**. Getting a copy off
+  this box is a host job, outside this repo, and it wants DATED copies: a
+  slowly-corrupted table would otherwise overwrite the good copy within a week.
 
 ## Legal
 Card data/text usable under WotC Fan Content Policy; card **images** are restricted.

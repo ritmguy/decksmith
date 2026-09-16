@@ -52,6 +52,14 @@
   // old-frame failures become one tap.
   const PICK_MAX = 0.60
 
+  // The reader's working -- where it found the title line, how sharp it was,
+  // the raw OCR string and the match scores -- only with `?debug` in the
+  // address (S19). It is what caught the sleeve, the foil ramp and the sliced
+  // serifs, so it stays one word away for whoever tunes this; but a pod
+  // member holding a card up saw `line 12–31% · sharp 804 · 0.41 · "Sol
+  // Rinq"` under every read, which is the engine talking to itself.
+  const debug = new URLSearchParams(location.search).has('debug')
+
   let dialog = $state<HTMLDialogElement | null>(null)
   let video = $state<HTMLVideoElement | null>(null)
   let overlay = $state<HTMLCanvasElement | null>(null)
@@ -284,8 +292,9 @@
     lock = 'near'; draw(quad)
 
     if (ocrState !== 'ready') {
-      hud = ocrState === 'failed' ? 'The OCR engine failed to load'
-                                  : 'Card found — loading the OCR engine…'
+      hud = ocrState === 'failed'
+        ? "The card reader didn't load — check your connection and try again"
+        : 'Card found — getting the card reader ready…'
       return
     }
     if (now - lastOcr < OCR_EVERY) return
@@ -391,7 +400,7 @@
 
       <p class="scanhud" class:ok={lock === 'ok'} aria-live="polite">
         <span class="what">{hud}</span>
-        <span class="why">{detail}</span>
+        {#if debug}<span class="why">{detail}</span>{/if}
       </p>
 
       {#if picks}
@@ -402,7 +411,7 @@
           {#each picks as h (h.name)}
             <button class="btn pickone" type="button" onclick={() => pick(h)}>
               <span class="pickname">{h.name}</span>
-              <span class="pickscore">{h.score}</span>
+              {#if debug}<span class="pickscore">{h.score}</span>{/if}
             </button>
           {/each}
           <button class="btn pickone skip" type="button" onclick={() => pick(null)}>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { get } from '../lib/api'
+  import { ApiError, get } from '../lib/api'
   import { link, route, setParams } from '../lib/router.svelte'
   import { nice } from '../lib/util'
   import Mana from '../components/Mana.svelte'
@@ -8,6 +8,12 @@
   let { role }: { role: string } = $props()
   let data = $state<any | null>(null)
   let failed = $state(false)
+  // A 404 is "no role by that name", not "the engine is down". The server
+  // answers an unknown role with 404, and the page used to put that behind
+  // "Couldn't reach the engine" with a [ Try again ] that could never work --
+  // reached by any band label that was not a role (sweep E9), and by any
+  // hand-typed or stale address.
+  let missing = $state(false)
   let tries = $state(0)
 
   const view = $derived(route.params.get('view') ?? 'all')
@@ -37,8 +43,14 @@
                          // the role page's search input mid-keystroke and took
                          // the caret with it. The catch nulls it instead, so a
                          // failure still reaches the failed state.
+    missing = false
     get(`/api/corpus/${encodeURIComponent(role)}?${p}`)
-      .then(d => (data = d)).catch(() => { data = null; failed = true })
+      .then(d => (data = d))
+      .catch(e => {
+        data = null
+        if (e instanceof ApiError && e.status === 404) missing = true
+        else failed = true
+      })
   })
   const retry = () => tries++
 
@@ -170,6 +182,12 @@
                        onclick: () => setParams({ q: null, view: null, offset: null }) }} />
     {/if}
   </section>
+{:else if missing}
+  <State kind="empty" text="There's no role called “{nice(role)}”."
+         action={{ label: 'Every role', href: '/corpus' }}>
+    <p class="note">Roles are the jobs a card can do in a deck — ramp, removal,
+      card draw. The corpus page lists every one.</p>
+  </State>
 {:else if failed}
   <State kind="failed" text="Couldn't reach the engine."
          action={{ label: 'Try again', onclick: retry }} />

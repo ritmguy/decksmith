@@ -26,6 +26,8 @@ Press **⇄** on a row to open **Swap**.
 
 The deck stays the same size, and it's checked once, with the new card in place.
 
+A swap moves **every copy** on that row: swapping a 4-of takes all four out and puts four of the new card in, in one step. The box says so before you press. To move only some copies, use **− 1 +** instead.
+
 ### Changing your commander
 
 Press **⇄** on your commander's row and swap in the new one. It goes straight into the command zone. Whetstone won't stop you picking a card that can't be a commander, but Findings will tell you if the deck's colours no longer fit.

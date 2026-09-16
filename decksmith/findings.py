@@ -57,6 +57,10 @@ KINDS = {
     "SALT_HIGH": PROSE,
     # Emitted when a format has no reference population to compare against.
     "NO_BASELINE": PROSE,
+    # `legality.problems`, on every deck (S2). A list of cards, each with the
+    # reason it is not allowed, so they draw as cards rather than a sentence.
+    "ILLEGAL_CARD": CARD_LIST,
+    "COPY_LIMIT": CARD_LIST,
 }
 
 SEVERITY_ORDER = {"error": 0, "warn": 1, "info": 2}
@@ -97,6 +101,9 @@ def _card_list(code: str, ev: dict) -> dict:
     elif code == "COMMANDER_AMBIGUOUS":
         items = [_card(n) for n in ev.get("candidates", [])]
         note = "more than one card can command this deck"
+    elif code in ("ILLEGAL_CARD", "COPY_LIMIT"):
+        items = [_card(c.get("name"), detail=c.get("detail"))
+                 for c in ev.get("cards", [])]
     elif code == "ANTI_SYNERGY_SHROUD":
         items = [_card(n) for n in ev.get("shroud_sources", [])]
         alts = ev.get("hexproof_alternatives") or []
@@ -131,7 +138,7 @@ def band_rows(rows: list[dict]) -> list[dict]:
     meter -- and two callers now need the translation: the ROLE_BUDGET finding
     and the Command Zone page. One definition, so they cannot drift apart.
     """
-    return [{"label": r["role"], "value": r["count"],
+    return [{"label": r["role"], "role": r["role"], "value": r["count"],
              "low": r["low"], "high": r["high"],
              "status": r.get("status", "ok"),
              # Absent, not null, when the role has no mechanical counterpart or
@@ -148,13 +155,16 @@ def _bands(code: str, ev: dict) -> dict:
         if ev.get("nonland"):
             note = f"{ev.get('coverage')}/{ev['nonland']} annotated · {note}"
     elif code == "MANA_SOURCES_LOW":
+        # The band the strip reads (S5). A finding stored before 2026-09-15
+        # carries only the median, which is what drew as the low edge then.
         base = ev.get("baseline") or 0
-        rows = [{"label": "mana sources", "value": ev.get("have", 0),
-                 "low": round(base), "high": None, "status": "low"}]
+        low = ev["low"] if ev.get("low") is not None else round(base)
+        rows = [{"label": "mana sources", "role": None, "value": ev.get("have", 0),
+                 "low": low, "high": ev.get("high"), "status": "low"}]
         note = f"{ev.get('lands',0)} lands + {ev.get('ramp',0)} ramp"
     elif code == "DECK_SIZE":
         want = ev.get("want")
-        rows = [{"label": f"{ev.get('format','deck')} size",
+        rows = [{"label": f"{ev.get('format','deck')} size", "role": None,
                  "value": ev.get("have"), "low": want, "high": want,
                  "status": "low" if (ev.get("have") or 0) < (want or 0) else "high"}]
     return {"kind": BANDS, "rows": rows, "note": note}
@@ -275,6 +285,12 @@ def counts(conn, deck_id: int, run: str | None = None) -> dict:
             "total": len(rows)}
 
 
+# An unpaired pick on a full deck. `manafix.cut_candidates` names only spells
+# that are hard to cast, so "no cut" means the deck's spells all cast -- which
+# is worth saying rather than leaving the row looking like a plain addition.
+_YOUR_CALL = "cut: your call — none of your spells is hard to cast"
+
+
 def upgrade_lists(plan: dict) -> list[dict]:
     """An upgrade plan as the same `card_list` shape a finding uses.
 
@@ -285,25 +301,44 @@ def upgrade_lists(plan: dict) -> list[dict]:
     """
     def card(x, cut=None, cut_why=None):
         why = (x.get("why") or "").strip()
-        if cut:
+        if cut is _YOUR_CALL:
+            why = _YOUR_CALL + (f" · {why}" if why else "")
+        elif cut:
             why = f"cut {cut}" + (f" — {cut_why}" if cut_why else "") + (f" · {why}" if why else "")
         # The bracket floor rode in the payload unshown, and the plan dropped
         # it here. Deck 196 reads as bracket 1 and at default settings every
         # pick was a combo completion, three of them bracket 4 -- a pod that
         # agrees a bracket before the game needs this in the sentence, not in
         # a key the page never read (D2).
-        if x.get("bracket"):
+        # Only when it RAISES the deck (S9). The deck's bracket compares as
+        # `effective` ("1-2" is 2), and every combo floor is at least 2, so a
+        # bracket-1-2 deck was warned that floor-2 picks took it "to bracket
+        # 2" -- a move no pod would call a move.
+        mine = plan.get("deck_bracket")
+        if x.get("bracket") and (mine is None or x["bracket"] > mine):
             floor = f"takes this deck to bracket {x['bracket']}"
             why = f"{why} · {floor}" if why else floor
         return _card(x.get("add"), x.get("cost", x.get("price")), x.get("owned"),
                      x.get("kind"), why or None)
 
     out = []
-    if plan.get("swaps"):
-        out.append({"title": "swaps", "kind": CARD_LIST, "note":
-                    "the deck is full, so each addition names what it replaces",
-                    "cards": [card(s, s.get("cut"), s.get("cut_reason"))
-                              for s in plan["swaps"]]})
+    if plan.get("swaps") or plan.get("unpaired_picks"):
+        # ONE block for a full deck (S10): the paired swaps, then the picks no
+        # cut could be found for. They used to be two different fates -- the
+        # swaps drawn, the unpaired picks dropped from the page entirely.
+        cards = [card(s, s.get("cut"), s.get("cut_reason"))
+                 for s in plan.get("swaps") or []]
+        cards += [card(x, _YOUR_CALL) for x in plan.get("unpaired_picks") or []]
+        # No note: the Upgrades panel prints "Your deck is full — for each
+        # card you add, take one out." as its summary directly above this
+        # block (S10, W4), and the note repeated the sentence verbatim under
+        # it. Every row still carries its own cut.
+        # "swaps" is a lie when nothing paired: deck 196 draws five rows that
+        # all read "cut: your call" under a heading promising swaps (seen on
+        # the deployed build, 2026-09-15). The heading follows the rows.
+        title = "swaps" if plan.get("swaps") else "what to add"
+        out.append({"title": title, "kind": CARD_LIST, "note": None,
+                    "cards": cards})
     elif plan.get("picks"):
         out.append({"title": "picks", "kind": CARD_LIST, "note": None,
                     "cards": [card(x) for x in plan["picks"]]})

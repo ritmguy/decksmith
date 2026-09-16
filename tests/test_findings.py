@@ -189,3 +189,20 @@ def test_upgrade_lists_put_the_bracket_floor_in_the_sentence():
     out = F.upgrade_lists({"picks": [pick], "swaps": [swap], "over_budget": []})
     assert out[0]["cards"][0]["detail"].endswith("takes this deck to bracket 4")
     assert out[0]["cards"][0]["detail"].startswith("cut Fog")
+
+
+def test_a_block_with_no_paired_cut_is_not_called_swaps():
+    """Deck 196 on the deployed build drew five rows, every one of them "cut:
+    your call", under a heading that promised swaps. A full deck whose spells
+    all cast cleanly yields no cut candidates, so this is the normal case for
+    a tuned list, not an edge one."""
+    pick = {"add": "Wall of Blood", "cost": 2.06, "owned": False, "kind": "combo"}
+    only_unpaired = F.upgrade_lists({"swaps": [], "unpaired_picks": [pick],
+                                     "over_budget": []})
+    assert only_unpaired[0]["title"] == "what to add"
+    swap = {"add": "X", "cut": "Y", "cut_reason": "castable 40%", "cost": 1.0,
+            "owned": False, "kind": "ramp"}
+    mixed = F.upgrade_lists({"swaps": [swap], "unpaired_picks": [pick],
+                             "over_budget": []})
+    assert mixed[0]["title"] == "swaps"
+    assert len(mixed[0]["cards"]) == 2

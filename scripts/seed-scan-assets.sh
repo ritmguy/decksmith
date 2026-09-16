@@ -46,5 +46,11 @@ echo
 echo "  $DEST:"
 ls -1 "$DEST" | sed 's/^/    /'
 echo
-echo "  Now: docker compose up -d web   ·   curl -s localhost:8811/api/meta"
+# `restart`, not `up -d`: the /scan mount is decided once, at app import, by
+# whether this directory exists -- and `up -d` leaves an unchanged container
+# running. /api/meta sits behind the sign-in since 2026-09-15, so the check
+# needs a session cookie or it only ever answers 401.
+echo "  Now:  docker compose restart web"
+echo "  Then: SESSION=\$(.venv/bin/python scripts/session_cookie.py <your name>)"
+echo "        curl -s -b \"ws_session=\$SESSION\" localhost:8811/api/meta"
 echo "  Expect \"scan\": true."

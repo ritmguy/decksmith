@@ -52,7 +52,14 @@ def _land_items(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
 
 def _combo_items(conn: sqlite3.Connection, deck_id: int,
                  max_bracket: int | None) -> list[dict]:
-    plan = combos.plan(conn, deck_id, max_bracket=max_bracket, limit=12)
+    from . import formats
+    # Brackets are Commander's (S11). `one_away` still computes a floor for a
+    # Modern combo, and the pick carried "takes this deck to bracket 4" onto a
+    # 60-card deck that has no bracket to take anywhere.
+    cmdr = formats.get(conn.execute("SELECT format FROM deck WHERE id=?",
+                                    (deck_id,)).fetchone()[0]).has_commander
+    plan = combos.plan(conn, deck_id, max_bracket=max_bracket if cmdr else None,
+                       limit=12, ceiling=cmdr)
     out = []
     for c in plan["picks"]:
         produces = (c["produces"] or "").lower()
@@ -67,7 +74,7 @@ def _combo_items(conn: sqlite3.Connection, deck_id: int,
             # Cutting at a fixed width lands mid-word ("Near-infinite dama").
             # Produced features are `;`-separated, so cut on that boundary.
             "why": f"completes {c['pieces']} → {_features(c['produces'], 2)}",
-            "bracket": c["bracket_floor"], "anchor": c["anchor"],
+            "bracket": c["bracket_floor"] if cmdr else None, "anchor": c["anchor"],
         })
     return out
 
@@ -186,19 +193,38 @@ def _with_swaps(conn: sqlite3.Connection, deck_id: int, plan: dict) -> dict:
     come from manafix, which already withholds combo pieces so the plan cannot
     propose cutting a card another recommendation depends on.
     """
+    # The deck's own bracket as comparisons read it (S9): "1-2" compares as 2.
+    # `findings.upgrade_lists` names a pick's floor only when it is ABOVE this;
+    # "takes this deck to bracket 2" on a bracket-3 deck takes it nowhere.
+    from . import audit, formats
+    row = conn.execute("SELECT format, detected_bracket FROM deck WHERE id=?",
+                       (deck_id,)).fetchone()
+    plan["deck_bracket"] = (audit.effective_bracket(row[1])
+                            if row and formats.get(row[0]).has_commander else None)
     if not plan["needs_cut"] or not plan["picks"]:
         plan["swaps"] = []
+        plan["unpaired_picks"] = []
+        plan["unpaired"] = 0
         return plan
     cuts = manafix.cut_candidates(conn, deck_id, len(plan["picks"]))
     # `why` and `bracket` travel with the swap. They were dropped here, so a
     # full deck's list lost both what the card does and the bracket it takes
     # the deck to -- exactly the two things `findings.upgrade_lists` prints.
+    # `owned` and `price` travel too (E3): a swap is a pick with a cut beside
+    # it, and the page drew the owned tag and the price for picks only.
     plan["swaps"] = [
         {"add": a["add"], "kind": a["kind"], "cost": a["cost"],
+         "price": a.get("price"), "owned": a.get("owned"),
          "impact": a["impact"], "why": a.get("why"),
          "bracket": a.get("bracket"), "cut": c["name"], "cut_reason":
              f"castable on curve only {c['p']:.0%} of the time"}
         for a, c in zip(plan["picks"], cuts)
     ]
-    plan["unpaired"] = max(0, len(plan["picks"]) - len(cuts))
+    # The picks with no cut to pair. `cut_candidates` only names spells that
+    # are HARD TO CAST, so a full deck whose spells all cast gets fewer cuts
+    # than picks -- and the page printed `swaps` alone, so those picks simply
+    # vanished (E3, reproduced 2026-09-15) behind an `unpaired` count nothing
+    # rendered. Same row shape as `picks`; the reader chooses the cut.
+    plan["unpaired_picks"] = plan["picks"][len(cuts):]
+    plan["unpaired"] = len(plan["unpaired_picks"])
     return plan

@@ -63,11 +63,17 @@
   {#each p.rows as b}
     {@const g = geom(b)}
     <div class="band" data-status={b.status}>
-      <!-- The role name is a link to its own definition. Every band on this
-           page names a role the corpus can define, and until now nothing in
-           the app pointed at /corpus/<role> -- the reference pages were a
-           cul-de-sac (5a finding 23). -->
-      <a class="lbl" href="/corpus/{b.label}" use:link>{nice(b.label)}</a>
+      <!-- A role's name links to its own definition -- until 5a nothing in
+           the app pointed at /corpus/<role>, and the reference pages were a
+           cul-de-sac (finding 23). Only a ROLE, though, and the server says
+           which rows are one: the link used to be built from the label, so
+           "mana sources" and "Commander size" opened a role page that could
+           only fail (sweep E9). -->
+      {#if b.role}
+        <a class="lbl" href="/corpus/{b.role}" use:link>{nice(b.label)}</a>
+      {:else}
+        <span class="lbl">{nice(b.label)}</span>
+      {/if}
       <span class="track">
         <span class="range" style="left:{g.left}%;width:{g.width}%"></span>
         {#if !bare}

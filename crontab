@@ -30,6 +30,14 @@
 # Combos come from Commander Spellbook and move slowly.
 0 6 * * 0    python -m decksmith ingest combos
 
+# The annotations are the one thing in the corpus no ingest can rebuild -- a
+# hand pass and paid batch runs. Measured 2026-09-15: the active version (v18)
+# was in no backup at all; the git-tracked gz ends at v15. Weekly, after the
+# Sunday writers, over one "latest" file on the data mount (the CLI writes it
+# atomically and refuses an empty table). This copy sits on the SAME disk as
+# the corpus -- getting it off the box is a host job, outside this repo.
+30 6 * * 0   python -m decksmith annotations export /data/db/backup/annotations-latest.json.gz
+
 # Precons change only when WotC ships a product, and the ingest is 190
 # sequential requests, so this is monthly rather than weekly.
 0 7 1 * *    python -m decksmith ingest precons

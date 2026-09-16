@@ -56,12 +56,19 @@ def test_epoch_is_stable_across_reads(tmp_path):
 def test_touch_corpus_covers_the_same_connection_case(tmp_path):
     """`data_version` does NOT bump for commits on the SAME connection
     (documented SQLite behaviour), which is a CLI that ingests then reads, or a
-    test that writes annotations then asks for a baseline."""
+    test that writes annotations then asks for a baseline.
+
+    The file stamp added on 2026-09-15 usually catches this case as well, but
+    it is not the guarantee: two commits inside one mtime tick that leave the
+    file the same size would look identical. `touch_corpus()` is the
+    guarantee, and it is what mutators call.
+    """
     corpus = _corpus(tmp_path)
     conn = sqlite3.connect(corpus)
     before = db.corpus_epoch(conn)
     conn.execute("UPDATE meta_deck_card SET oracle_id='x'"); conn.commit()
-    assert db.corpus_epoch(conn) == before, "SQLite really does not bump here"
+    assert conn.execute("PRAGMA main.data_version").fetchone()[0] == before[0], \
+        "SQLite really does not bump here"
     db.touch_corpus()
     assert db.corpus_epoch(conn) != before
 
@@ -162,3 +169,33 @@ def test_an_existing_unstamped_corpus_stamps_without_damage(tmp_path):
     assert r["failed"] == [], r["failed"]
     assert r["to"] == 10
     assert {c[1] for c in conn.execute("PRAGMA table_info(two)")} == {"a", "b", "c"}
+
+
+def test_epoch_sees_another_process_when_the_reader_is_opened_afterwards(tmp_path):
+    """The deployment shape: `web/app.py` opens a connection PER REQUEST, and
+    `PRAGMA data_version` only moves for commits made while a connection is
+    already open. Reproduced 2026-09-15 on plain sqlite: three commits from
+    another process, and a connection opened after each one read `1` every
+    time. Every corpus cache in the web process was therefore pinned to
+    whatever the corpus held when the container started -- the nightly ingest
+    was invisible until a deploy restarted it.
+    """
+    corpus = _corpus(tmp_path)
+    before = db.corpus_epoch(_attached(tmp_path, corpus))   # request 1
+
+    writer = sqlite3.connect(corpus)                        # cron, its own process
+    writer.execute("UPDATE meta_deck_card SET oracle_id='fixed'")
+    writer.commit(); writer.close()
+
+    assert db.corpus_epoch(_attached(tmp_path, corpus)) != before   # request 2
+
+
+def test_epoch_reads_the_corpus_this_connection_is_attached_to(tmp_path):
+    """Two corpora, two keys. Keying on the configured path instead of the
+    attached one would make a test's temporary corpus share a key with the real
+    one -- a cache that misses every real change and hits on someone else's."""
+    one = _corpus(tmp_path)
+    other_dir = tmp_path / "other"; other_dir.mkdir()
+    two = _corpus(other_dir)
+    assert db.corpus_epoch(_attached(tmp_path, one)) != \
+        db.corpus_epoch(_attached(other_dir, two))

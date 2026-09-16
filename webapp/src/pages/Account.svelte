@@ -10,9 +10,15 @@
   fresh cookie with the 200, and every other device is signed out on its next
   request. The success line says so, because "why am I signed out on my phone"
   is otherwise a mystery.
+
+  Sign out and, for an admin, the usage page live HERE at every width (sweep
+  S4). On a phone the nav keeps only `?` and the name pill pinned right -- the
+  pill is the way to this page -- because four things pinned there left the
+  page links about 130px to scroll in. The desktop nav still carries both.
 -->
 <script lang="ts">
   import { get, post, ApiError, signedOut } from '../lib/api'
+  import { link } from '../lib/router.svelte'
   import State from '../components/State.svelte'
   import type { Base, Me } from '../lib/types'
 
@@ -119,6 +125,15 @@
       </div>
     </form>
   </section>
+
+  {#if me.admin}
+    <section class="layer">
+      <div class="layerhead"><h2>Admin</h2><span class="line"></span></div>
+      <p class="acctnote">Who has an account, and how much of the model each
+        member has used.</p>
+      <a class="btn" href="/admin" use:link>Members and usage</a>
+    </section>
+  {/if}
 
   <section class="layer">
     <div class="layerhead"><h2>Sign out</h2><span class="line"></span></div>

@@ -10,8 +10,8 @@ Every deck page has the same shape: the name, a row of numbers, the tabs, and th
 
 - Commander decks show the commander's art behind the deck name. The small line above the name says whose deck it is and its format.
 - **rename** sits beside the name. See [Editing a deck](#editing-a-deck).
-- The line under the art shows the colours, the commander, the bracket Whetstone reads from the list, and the card count. See [Brackets and salt](#brackets-and-salt).
-- Modern and Standard decks show the split instead, like **60 maindeck · 15 sideboard**, and the archetype the deck was matched to.
+- The line under the art shows the colours, the commander, the bracket Whetstone reads from the list — **bracket 1-2** when it can't tell those two apart — and the card count. See [Brackets and salt](#brackets-and-salt).
+- Modern and Standard decks show the split instead, like **60 maindeck · 15 sideboard**, and the archetype the deck was matched to. They carry no bracket and no salt: both are Commander ideas.
 
 ## The stat strip
 
@@ -21,16 +21,16 @@ Each box is one number about your deck, a word saying where it sits, and the num
 
 - The big number is your deck.
 - **typical** means your number sits where most comparable decks sit. **▲ above** and **▼ below** mean it's outside that range. The word is the signal; the arrow only repeats it.
-- The small line underneath names who you're compared with and what the middle deck of that group runs. **precon 38** means the middle precon runs 38. **player 3.09** means the middle player-built deck. **field 22** means the middle tournament deck in your format.
+- The small line underneath names who you're compared with and what the middle deck of that group runs. **precon 38** means the middle precon runs 38. **player 3.09** means the middle player-built deck. **archetype 23** means the middle tournament deck of your archetype, and **field 22** the middle tournament deck of the whole format.
 
 What each box counts:
 
 - **lands** — your lands. A modal double-faced card with a land on one side counts as a land.
-- **ramp** — non-land cards that add mana or fetch a land.
+- **ramp** — non-land cards tagged with the **ramp** role: anything that gets you extra mana, including Treasure makers and cost reducers. It's the same count the role band under Findings uses.
 - **mana sources** — lands plus ramp.
 - **avg cost** — the average mana value of your non-land cards.
 - **tutors** — cards that search your library for a card.
-- **salt** — how much players dislike facing your cards, added up. See [Brackets and salt](#brackets-and-salt).
+- **salt** — how much players dislike facing your cards, added up. Commander and Brawl only. See [Brackets and salt](#brackets-and-salt).
 - **combos** — complete combos already in the list. There's nothing to compare it with, so it has no word.
 
 ### Who you're compared with
@@ -38,10 +38,10 @@ What each box counts:
 The sentence under the strip names it every time.
 
 - **Commander:** lands, ramp and mana sources are compared with WotC's 190 precons, which are a steady yardstick for mana. Avg cost, tutors and salt are compared with hundreds of player-built decks, because precons are built to a price, while real pods run cheaper curves, more tutors and more salt.
-- **Modern and Standard:** every box is compared with thousands of recent tournament decks in that format.
+- **Modern and Standard:** every box is compared with tournament decks of **your own archetype**, once at least 30 of them have been matched — "Measured against 426 Modern Boros Energy decks". A control deck and a burn deck want different amounts of mana, so the whole format's range is too wide to say anything. Without enough decks of your archetype, the comparison falls back to the whole format and the caption says so.
 - **Other formats:** there's nothing to compare with yet, so the boxes show your numbers and no words.
 
-> **above** and **below** aren't grades. Eleven ramp against a precon's seven might be exactly the ramp deck you meant to build. The word tells you where you stand, so you can decide.
+> **above** and **below** aren't grades. Sixteen ramp against a precon's thirteen might be exactly the ramp deck you meant to build. The word tells you where you stand, so you can decide.
 
 ## Modern and Standard decks
 

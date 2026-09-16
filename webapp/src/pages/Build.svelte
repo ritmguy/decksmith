@@ -58,6 +58,11 @@
   // afterwards must not change the deck being built underneath it.
   let running = $state<Record<string, any> | null>(null)
   let result = $state<any | null>(null)
+  // Which door the deck came in by, so the result offers the SAME door again
+  // (D7). A pasted deck's result said "Build another", which cleared the page
+  // back to the chat -- the one thing someone importing their pod's six decks
+  // did not want to do next.
+  let resultFrom = $state<'import' | 'build'>('build')
 
   let since = $state(0)
   let now = $state(0)
@@ -87,6 +92,7 @@
 
   function landed(r: LandingResult) {
     result = r
+    resultFrom = 'import'
     importing = false
     window.scrollTo({ top: 0 })
   }
@@ -201,8 +207,13 @@
     <p style="margin:.8rem 0 0">
       <a class="btn primary" href="/deck/{result.deck_id}" use:link
         >Open {result.name}</a>
-      <button class="btn" onclick={() => { result = null; spec = null; running = null; messages = [] }}
-        >Build another</button></p>
+      {#if resultFrom === 'import'}
+        <button class="btn" onclick={() => { result = null; importing = true }}
+          >Add another deck</button>
+      {:else}
+        <button class="btn" onclick={() => { result = null; spec = null; running = null; messages = [] }}
+          >Build another</button>
+      {/if}</p>
   </div>
 {:else}
   <div class="chat brief">
@@ -322,15 +333,15 @@
         <div class="actions">
           <button class="btn primary" onclick={() => (running = { ...spec })} disabled={busy}
             >Build it</button>
-          <span class="note">A minute or two, and a few tens of cents of API
-            use. Adjust it here, or say anything below to change it.</span>
+          <span class="note">Takes a minute or two, and costs a few tens of
+            cents. Adjust it here, or say anything below to change it.</span>
         </div>
       </div>
     {/if}
 
     {#if running}
       <BuildDeck spec={running}
-                 onresult={(r) => { result = r; window.scrollTo({ top: 0 }) }}
+                 onresult={(r) => { result = r; resultFrom = 'build'; window.scrollTo({ top: 0 }) }}
                  oncancel={() => (running = null)} />
     {:else}
       <form class="composer" onsubmit={e => { e.preventDefault(); send() }}>

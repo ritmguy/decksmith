@@ -2,12 +2,15 @@
   import { get } from '../lib/api'
   import CardListShape from './CardListShape.svelte'
   import State from './State.svelte'
+  import type { Bracket } from '../lib/types'
 
   // stamp changes whenever the deck changed; budget/bracket are this block's
-  // own. `detected` is the deck's own bracket, carried down so the picks can
-  // be checked against it (D2).
-  let { deckId, stamp, detected = null }:
-    { deckId: number; stamp: number; detected?: number | null } = $props()
+  // own. `bracket` is the deck's own, carried down so the picks can be checked
+  // against it (D2) -- the server's label and effective number, never the raw
+  // detection (S9). `ceiling` is false for a format with no commander, which
+  // has no bracket to cap (S11).
+  let { deckId, stamp, bracket: own = null, ceiling = true }:
+    { deckId: number; stamp: number; bracket?: Bracket | null; ceiling?: boolean } = $props()
   let budget = $state<string>('')
   let bracket = $state<string>('')
   let data = $state<any | null>(null)
@@ -31,6 +34,9 @@
     }
   }
   $effect(() => { void stamp; void budget; void bracket; load() })
+  // A ceiling left set on a Commander deck must not ride along silently onto a
+  // page that no longer shows the select.
+  $effect(() => { if (!ceiling && bracket) bracket = '' })
 
   const limited = $derived(!!budget || !!bracket)
   function clearLimits() { budget = ''; bracket = '' }
@@ -42,11 +48,16 @@
   // reached, highest first, so the count always matches the number named --
   // "3 of these picks take the deck to bracket 4" is a different sentence
   // from "5 of these picks are above bracket 1", and both are true.
+  //
+  // Against `effective`, not the detected number (S9): a deck detected at 1
+  // reads "1-2", and a pick with a bracket-2 floor does not raise it. Counting
+  // it did, and told a pod its 1-2 deck was being pushed to bracket 2.
+  const effective = $derived(own?.effective ?? null)
   const overs = $derived(
-    detected == null || !data ? []
+    effective == null || !data ? []
     : Object.entries(
         (data.plan.picks as any[])
-          .filter(p => typeof p.bracket === 'number' && p.bracket > detected)
+          .filter(p => typeof p.bracket === 'number' && p.bracket > effective)
           .reduce((m: Record<string, number>, p) => {
             m[p.bracket] = (m[p.bracket] ?? 0) + 1
             return m
@@ -57,7 +68,8 @@
     : overs.map((o, i) => i === 0
         ? `${o.n} of these picks take${o.n === 1 ? 's' : ''} the deck to bracket ${o.bracket}`
         : `${o.n} to bracket ${o.bracket}`).join(', ')
-      + ` — this deck reads as bracket ${detected}. Set a ceiling to hide them.`)
+      + ` — this deck reads as bracket ${own?.label}.`
+      + (ceiling ? ' Set a ceiling to hide them.' : ''))
 </script>
 
 {#if error}
@@ -72,16 +84,23 @@
     <label>Budget
       <input type="number" min="0" step="5" placeholder="any" bind:value={budget} />
     </label>
-    <label>Bracket ceiling
-      <!-- Bracket 1 IS a deck people play, and leaving it out meant deck 196
-           could not filter to what it already is. The default stays `any`
-           (D2): defaulting to the deck's own bracket would hide good upgrades
-           from a player who does not yet know the ceiling exists. -->
-      <select bind:value={bracket}>
-        <option value="">any</option>
-        {#each ['1', '2', '3', '4', '5'] as b}<option value={b}>{b}</option>{/each}
-      </select>
-    </label>
+    {#if ceiling}
+      <label>Bracket ceiling
+        <!-- `1-2 / 3 / 4` (S9). A combo's bracket floor is never below 2, so a
+             ceiling of 1 hid every combo and read as "nothing to add"; `1-2`
+             sends 2, which is what a 1-2 deck can actually hold. 5 went with
+             it: no floor reaches 5, so it was `any` under another name. The
+             default stays `any` (D2): defaulting to the deck's own bracket
+             would hide good upgrades from a player who does not yet know the
+             ceiling exists. -->
+        <select bind:value={bracket}>
+          <option value="">any</option>
+          <option value="2">1-2</option>
+          <option value="3">3</option>
+          <option value="4">4</option>
+        </select>
+      </label>
+    {/if}
     <!-- Its own line, not flung to the far right by `margin-left:auto`. At
          1100px the summary sat ~900px from the controls it describes, so
          "any budget" and "5 of 5 slots filled" never read as cause and
@@ -94,7 +113,7 @@
            along; a player who buys five cards on that reading ends up with a
            105-card deck. -->
       {#if data.plan.needs_cut}
-        your deck is full — each of these replaces a card ·
+        your deck is full — for each card you add, take one out ·
       {:else}
         <b>{data.plan.picks.length}</b> of {data.plan.slots} slots filled ·
       {/if}

@@ -131,8 +131,11 @@ def test_the_sideboard_stays_out_of_the_maindeck_budget(conn):
     if not n_side:
         pytest.skip("test deck has no sideboard")
     main = role_budget.role_counts(conn, did, copies=True, zone="main")
-    both = role_budget.role_counts(conn, did, copies=True)
-    assert sum(both.values()) > sum(main.values())
+    side = role_budget.role_counts(conn, did, copies=True, zone="side")
+    assert sum(side.values()) > 0, "the sideboard has roles to leave out"
+    # A blank zone is THE DECK (S13) -- main and commander, never side or
+    # maybe -- so for a constructed list it is exactly the maindeck.
+    assert role_budget.role_counts(conn, did, copies=True) == main
 
 
 def test_coverage_and_counts_use_the_same_unit(conn):

@@ -39,6 +39,14 @@
     return { p: tp + fp ? tp / (tp + fp) : 0, r: tp + fn ? tp / (tp + fn) : 0 }
   })
   const pc = (n: number) => Math.round(n * 100) + '%'
+
+  // A day, not "3d ago": stale already means more than 36 hours, and "since
+  // 3d ago" is not a sentence. The server's timestamp is UTC ISO.
+  const day = (iso: string) => {
+    const t = new Date(iso.includes('Z') || iso.includes('+') ? iso : iso + 'Z')
+    return isNaN(t.getTime()) ? 'a while'
+      : t.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+  }
 </script>
 
 {#if data}
@@ -79,6 +87,17 @@
     <section class="layer">
       <div class="layerhead"><h2>Sources</h2><span class="line"></span>
         <span class="n">when each last refreshed</span></div>
+      <!-- The server's call, printed (S17): no scheduled job has succeeded in
+           36 hours. A stopped `cron` service is otherwise silent -- it was
+           down 2026-09-04..12, 37 jobs missed, while every row below went on
+           rendering a number. One sentence, and it names who can fix it:
+           nobody in the pod can restart a container from this page. -->
+      {#if data.cron?.stale}
+        <p class="brwarn cronwarn" role="status"><span class="bang wrn" aria-hidden="true">!</span>
+          <span>{data.cron.last_ok_at
+            ? `Nothing has updated on its own since ${day(data.cron.last_ok_at)} — the nightly updates have stopped, so let whoever runs Whetstone know.`
+            : 'The nightly updates are not running, so nothing here updates on its own — let whoever runs Whetstone know.'}</span></p>
+      {/if}
       <div class="upblock">
         {#each data.freshness as f (f.source)}
           <div class="rolerow freshrow" class:stale={f.stale}>
@@ -98,11 +117,20 @@
             </span>
             <span class="flimit">{f.limit_days ? `want ≤ ${f.limit_days}d` : ''}</span>
           </div>
+          <!-- The latest attempt failed, and the row above is still the older
+               good run -- which otherwise reads as "fresh as of then" with no
+               hint that a newer one was tried. Plain words only: `failure` is
+               the engine's reason, and a traceback is not for the pod. -->
+          {#if f.status === 'failed'}
+            <p class="note freshfail">{f.last
+              ? `The last update didn't finish — the data shown is from ${f.age_days != null && f.age_days < 1 ? 'today' : f.age_days === 1 ? 'yesterday' : `${f.age_days} days ago`}.`
+              : "The last update didn't finish, and this source hasn't updated successfully yet."}</p>
+          {/if}
         {/each}
       </div>
-      <p class="note">Refreshed by the <code>cron</code> service in the
-        container (America/New_York). “never recorded” means the source has not
-        run since it began logging — not that it has no data.</p>
+      <p class="note">These update on their own every night (New York time).
+        “never recorded” means it hasn't updated since tracking began — the data
+        is still there.</p>
     </section>
   {/if}
 

@@ -32,6 +32,8 @@ There's no reset email. Ask whoever runs Whetstone to set a new password for you
 
 Tap your name in the rounded box at the top right. The page shows your name and whether you're a **Member** or an **Admin**.
 
+An admin also gets a **Members and usage** link here, to see who has an account and how much of the model each member has used.
+
 ### Changing your password
 
 1. Fill in **Current password**, **New password** and **New password again**.
@@ -42,7 +44,7 @@ This device stays signed in. Your phone, tablet or the shop laptop will ask you 
 
 ### Signing out
 
-**Sign out**, on the account page or at the top right, signs out this device only.
+**Sign out** signs out this device only. It's on your account page, and in the top-right menu on a wide screen. On a phone the account page is the place to find it.
 
 > Using a shared laptop at the shop? Sign out when you're done, so the next person doesn't land in your decks.
 

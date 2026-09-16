@@ -568,8 +568,10 @@ def test_strip_is_a_list_of_verdict_objects():
     keys = {"key", "label", "value", "base", "who", "low", "high", "verdict"}
     for fmt in ("commander", "modern"):
         b = client.get(f"/api/deck/{_deck_in(fmt)}").json()
+        # No salt cell without a commander (S11): nothing judges salt there.
         assert [c["key"] for c in b["strip"]] == [
-            "lands", "ramp", "sources", "avg_mv", "tutors", "salt", "combos"]
+            "lands", "ramp", "sources", "avg_mv", "tutors",
+            *(["salt"] if fmt == "commander" else []), "combos"]
         for c in b["strip"]:
             assert set(c) == keys, c
             assert isinstance(c["value"], str)
@@ -580,7 +582,8 @@ def test_strip_is_a_list_of_verdict_objects():
             assert all(c["verdict"] is None for c in b["strip"])
             continue
         for c in b["strip"][:-1]:
-            assert c["base"] is not None and c["who"] in ("precon", "player", "field")
+            assert c["base"] is not None and c["who"] in (
+                "precon", "player", "field", "archetype")
             assert c["low"] is not None and c["high"] is not None
             # The word is checkable against the band it came with.
             assert c["verdict"] == A.stat_verdict(
@@ -623,7 +626,7 @@ def test_sideboard_line_describes_and_does_not_judge():
     if not n_side:
         assert sb is None
     else:
-        assert set(sb) == {"size", "lands", "avg_mv", "salt", "curve"}
+        assert set(sb) == {"size", "lands", "avg_mv", "curve"}     # no salt (S11)
         assert sb["size"] == n_side
         assert len(sb["curve"]["buckets"]) == 8
         assert sum(sb["curve"]["buckets"]) == n_side - sb["lands"]
@@ -662,13 +665,23 @@ def test_command_zone_carries_the_footnote_numbers():
 
 
 def test_upgrade_picks_say_which_bracket_they_take_the_deck_to():
-    """C8/D2: the floor was in the payload and never in the sentence."""
+    """C8/D2: the floor was in the payload and never in the sentence.
+
+    S9: only when the floor RAISES the deck. The deck's bracket compares as
+    `effective` ("1-2" is 2); a floor at or below it takes the deck nowhere."""
     b = client.get(f"/api/deck/{_deck_in('commander')}/upgrade").json()
-    combos = [c for blk in b["blocks"] for c in blk["cards"] if c["tag"] == "combo"]
+    mine = b["plan"]["deck_bracket"]
+    rows = (b["plan"]["picks"] if not b["plan"]["swaps"]
+            and not b["plan"]["unpaired_picks"]
+            else b["plan"]["swaps"] + b["plan"]["unpaired_picks"])
+    shown = {c["name"]: c["detail"] or "" for blk in b["blocks"] for c in blk["cards"]
+             if c["tag"] == "combo"}
+    combos = [r for r in rows if r["kind"] == "combo" and r["add"] in shown]
     if not combos:
         pytest.skip("no combo picks for this deck")
-    for c in combos:
-        assert "takes this deck to bracket " in (c["detail"] or ""), c
+    for r in combos:
+        raises = r["bracket"] and (mine is None or r["bracket"] > mine)
+        assert ("takes this deck to bracket " in shown[r["add"]]) == bool(raises), r
 
 
 def test_duplicate_auto_names_fall_back_to_the_full_commander_name(monkeypatch, tmp_path):
@@ -1006,3 +1019,16 @@ def test_sideboard_payload_matches_the_typescript_contract():
     declared = set(re.findall(r"^  (\w+)\??:", m.group(1), re.M))
     got = set(client.get("/api/sideboard?format=modern").json())
     assert not declared - got, f"types.ts declares fields the API does not send: {declared - got}"
+
+
+def test_blocking_routes_run_on_the_threadpool():
+    """S18. An `async def` route runs on the event loop, so its synchronous
+    SQLite and matching work blocks every request in the process: one garbage
+    scan resolve made a 5ms `GET /api/meta` take 2.57s (2026-09-15). A plain
+    `def` runs on FastAPI's threadpool."""
+    import asyncio
+    import web.app as app_module
+    for fn in (app_module.api_scan_resolve, app_module.api_import,
+               app_module.api_scan_land, app_module.api_paste,
+               app_module.api_paste_preview):
+        assert not asyncio.iscoroutinefunction(fn), fn.__name__

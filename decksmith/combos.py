@@ -36,9 +36,14 @@ def deck_identity(conn: sqlite3.Connection, deck_id: int) -> set[str]:
     the one three external modules call as `A.deck_identity`, so the docstring
     moved here rather than the callers moving there.
     """
+    from .formats import SIZE_ZONES
+    marks = ",".join("?" * len(SIZE_ZONES))
     out: set[str] = set()
-    for (ci,) in conn.execute("""SELECT c.color_identity FROM deck_card dc
-            JOIN card c USING(oracle_id) WHERE dc.deck_id=?""", (deck_id,)):
+    # The deck's zones only (S13): a blue card parked in `maybe` does not make
+    # a Golgari deck blue, and every identity filter downstream trusts this.
+    for (ci,) in conn.execute(f"""SELECT c.color_identity FROM deck_card dc
+            JOIN card c USING(oracle_id)
+            WHERE dc.deck_id=? AND dc.zone IN ({marks})""", (deck_id, *SIZE_ZONES)):
         out |= set(json.loads(ci))
     return out
 
@@ -47,8 +52,20 @@ def deck_identity(conn: sqlite3.Connection, deck_id: int) -> set[str]:
 # two-card infinite combos outright, however weak the loop is. Deferring to
 # Spellbook's tag alone let an "Exhibition"-tagged infinite pass a bracket-2
 # ceiling, which is exactly the pod-safety promise the ceiling exists to keep.
-INFINITE_MARKERS = ("infinite", "win the game", "loses the game",
-                    "wins the game", "near-infinite")
+#
+# LOOPS ONLY (S3, audited 2026-09-15 against all 1,093 distinct
+# `combo_produces.feature` strings). The list also held "win the game", "loses
+# the game" and "wins the game", which name an OUTCOME, not a loop: eleven
+# feature strings matched on those alone ("Target opponent loses the game",
+# "Win the game at the beginning of your next upkeep") and they moved 282 of
+# 3,547 two-card combos into "infinite" -- Peer into the Abyss + Underworld
+# Dreams among them, which kills once. "infinite" already covers
+# "Near-infinite" and "nearly infinite"; "any number of times" is the one loop
+# Spellbook words without it ("Phase out any number of creatures any number of
+# times"). "any number of" alone is NOT a loop ("Destroy any number of
+# creatures") and is not a marker. `upgrade.WIN_MARKERS` keeps the outcomes:
+# winning is impact, not bracket.
+INFINITE_MARKERS = ("infinite", "any number of times")
 
 
 def is_infinite(produces: str | None) -> bool:
@@ -86,24 +103,28 @@ def one_away(conn: sqlite3.Connection, deck_id: int, limit: int = 12) -> list[di
         "SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0])
     fmt = rules.name.lower()
     ident = deck_identity(conn, deck_id)
-    rows = conn.execute("""
+    zm = ",".join("?" * len(formats.SIZE_ZONES))
+    rows = conn.execute(f"""
       SELECT k.id, k.bracket_tag, k.identity, k.mana_value_needed, k.popularity,
              k.card_count,
              (SELECT group_concat(c2.name, ' + ') FROM combo_card cc2
               JOIN card c2 ON c2.oracle_id=cc2.oracle_id WHERE cc2.combo_id=k.id) pieces,
              (SELECT cc3.oracle_id FROM combo_card cc3
               WHERE cc3.combo_id=k.id AND cc3.oracle_id NOT IN
-                (SELECT oracle_id FROM deck_card WHERE deck_id=?) LIMIT 1) missing_oid,
+                (SELECT oracle_id FROM deck_card WHERE deck_id=?
+                   AND zone IN ({zm})) LIMIT 1) missing_oid,
              (SELECT group_concat(feature, '; ') FROM combo_produces
               WHERE combo_id=k.id) produces,
              MAX(CASE WHEN dc.zone='commander' THEN 1 ELSE 0 END) uses_commander
       FROM combo k
       JOIN combo_card cc ON cc.combo_id=k.id
       JOIN deck_card dc ON dc.oracle_id=cc.oracle_id AND dc.deck_id=?
+                        AND dc.zone IN ({zm})
       WHERE k.template_count=0 AND k.card_count<=3
         AND EXISTS(SELECT 1 FROM combo_legality WHERE combo_id=k.id AND format=?)
       GROUP BY k.id HAVING COUNT(DISTINCT cc.oracle_id)=k.card_count-1
-      ORDER BY k.popularity DESC LIMIT 400""", (deck_id, deck_id, fmt)).fetchall()
+      ORDER BY k.popularity DESC LIMIT 400""",
+        (deck_id, *formats.SIZE_ZONES, deck_id, *formats.SIZE_ZONES, fmt)).fetchall()
 
     out = []
     for r in rows:
@@ -145,11 +166,18 @@ def one_away(conn: sqlite3.Connection, deck_id: int, limit: int = 12) -> list[di
 
 
 def plan(conn: sqlite3.Connection, deck_id: int, budget: float | None = None,
-         max_bracket: int | None = None, limit: int = 6) -> dict:
+         max_bracket: int | None = None, limit: int = 6,
+         ceiling: bool = True) -> dict:
     """A shopping list of combo completions this deck can legally and
-    affordably add, respecting a bracket ceiling if one is set."""
-    target = max_bracket
-    if target is None:
+    affordably add, respecting a bracket ceiling if one is set.
+
+    `ceiling=False` applies none at all -- not even the deck's stored
+    `target_bracket`. A constructed deck has no bracket (S11), and a stale
+    target left on a deck whose format changed would otherwise hide combos
+    by a rule the format does not have.
+    """
+    target = max_bracket if ceiling else None
+    if target is None and ceiling:
         row = conn.execute("SELECT target_bracket FROM deck WHERE id=?",
                            (deck_id,)).fetchone()
         target = row[0] if row and row[0] else None

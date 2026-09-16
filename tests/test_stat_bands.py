@@ -206,3 +206,22 @@ def _field_rows(conn, fmt, key):
         JOIN card c ON c.oracle_id = m.oracle_id
         WHERE e.format = ? AND m.zone = 'main'
         GROUP BY m.deck_id HAVING sz >= 55""", (fmt,))]
+
+
+def test_zero_precons_is_not_a_500_on_every_commander_page(monkeypatch):
+    """A1. A failed precon refresh deleted all 190 before fetching, and
+    `_commander_baselines` then raised `KeyError: 'lands'` merging an empty
+    precon baseline into the player one -- every Commander deck page 500'd.
+    With no precons the player population stands in, named as such."""
+    from decksmith import audit as A, db as _db
+    real = A._deck_source_baselines
+
+    def no_precons(conn, source, label):
+        if source == A.PRECON_SOURCE:
+            return A._empty_baseline() | {"format": "commander"}
+        return real(conn, source, label)
+
+    monkeypatch.setattr(A, "_deck_source_baselines", no_precons)
+    b = A._commander_baselines(_db.connect_shared())
+    assert b["n"] > 0 and "player" in b["label"]
+    assert set(b["bands"]) >= {"lands", "ramp", "sources"}

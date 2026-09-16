@@ -5,7 +5,24 @@ ManaBox exports carry binders, lists AND decks in one file, distinguished by
 collection_item; rows whose Binder Type is 'deck' ALSO materialise a deck, which
 is then a view over cards you own.
 
-Joins on `Scryfall ID` -> printing.scryfall_id. No fuzzy name matching.
+Joins on `Scryfall ID` -> printing.scryfall_id, and falls back to the shared
+name resolver (`names.py`) for a row whose ID the corpus does not hold. No
+fuzzy matching.
+
+**Only playable cards, on BOTH paths** (2026-09-15, `plans/sweep-fixes.md`
+D2). The name fallback was a `dict()` over every row of `card`, tokens and art
+cards included, where the last row of a duplicated name won: measured on the
+38k corpus, 47 names -- `Ajani's Pridemate`, `Champion of Wits`, `Blink` --
+landed on a token or art card although a real card holds the name. And the ID
+path took any printing: 6,771 printings in the corpus belong to a token,
+emblem, art card or Jumpstart divider, and ManaBox users do scan their tokens.
+An ID that names a non-playable is refused outright rather than retried by
+name, because by name a Tarmogoyf TOKEN is Tarmogoyf -- the collection would
+claim a card the box does not hold.
+
+**Decks get ids from `edit._next_deck_id`**, not the rowid. A plain INSERT
+hands a deleted deck's id to the next one, and the Ask tab scopes its
+conversation by deck id (see that function for the session it cost).
 """
 from __future__ import annotations
 
@@ -14,6 +31,9 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+from . import names
+from .names import _NOT_PLAYABLE
 
 FINISH = {"normal": "normal", "foil": "foil", "etched": "etched"}
 
@@ -34,12 +54,15 @@ def import_csv(conn: sqlite3.Connection, path: str | Path) -> dict:
     batch = uuid.uuid4().hex[:12]
     now = datetime.now(timezone.utc).isoformat()
 
-    # scryfall_id -> oracle_id, and a name fallback for rows that miss
-    p2o = dict(conn.execute("SELECT scryfall_id, oracle_id FROM printing"))
-    n2o = dict(conn.execute("SELECT lower(name), oracle_id FROM card"))
+    from .edit import _next_deck_id
+    # scryfall_id -> (oracle_id, playable), and a name fallback for rows that miss
+    p2o = {sid: (oid, layout not in _NOT_PLAYABLE) for sid, oid, layout in conn.execute(
+        """SELECT p.scryfall_id, p.oracle_id, c.layout FROM printing p
+           JOIN card c ON c.oracle_id = p.oracle_id""")}
+    idx = names.index(conn)
 
     stats = {"rows": 0, "cards": 0, "matched_id": 0, "matched_name": 0,
-             "unmatched": 0, "decks": 0}
+             "not_playable": 0, "unmatched": 0, "decks": 0}
     unmatched: list[str] = []
     decks: dict[str, list[tuple[str, int]]] = {}
 
@@ -50,15 +73,16 @@ def import_csv(conn: sqlite3.Connection, path: str | Path) -> dict:
             sid = (r.get("Scryfall ID") or "").strip()
             name = (r.get("Name") or "").strip()
 
-            oid = p2o.get(sid)
+            oid, playable = p2o.get(sid, (None, True))
+            if oid and not playable:
+                stats["not_playable"] += 1
+                unmatched.append(name)
+                continue
             if oid:
                 stats["matched_id"] += 1
             else:
-                oid = n2o.get(name.lower())
-                # split cards export as one face; try the full "a // b" name
-                if not oid:
-                    oid = next((v for k, v in n2o.items()
-                                if k.split(" // ")[0] == name.lower()), None)
+                # Split cards export as one face; the resolver reads faces.
+                oid = names.resolve_in(idx, name)
                 if oid:
                     stats["matched_name"] += 1
                 else:
@@ -85,11 +109,11 @@ def import_csv(conn: sqlite3.Connection, path: str | Path) -> dict:
                 decks.setdefault(r.get("Binder Name") or "Untitled", []).append((oid, qty))
 
     for deck_name, cards in decks.items():
-        cur = conn.execute(
-            "INSERT INTO deck (name, format, source, source_ref, created_at)"
-            " VALUES (?,?,?,?,?)",
-            (deck_name, "commander", "manabox", str(path.name), now))
-        did = cur.lastrowid
+        did = _next_deck_id(conn)
+        conn.execute(
+            "INSERT INTO deck (id, name, format, source, source_ref, created_at,"
+            " updated_at) VALUES (?,?,?,?,?,?,?)",
+            (did, deck_name, "commander", "manabox", str(path.name), now, now))
         merged: dict[str, int] = {}
         for oid, n in cards:
             merged[oid] = merged.get(oid, 0) + n

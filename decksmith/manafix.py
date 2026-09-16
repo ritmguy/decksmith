@@ -119,10 +119,11 @@ def candidates(conn: sqlite3.Connection, deck_id: int, limit: int = 25,
     The legality filter said `format='commander'` outright, so a Modern deck
     was offered lands that are not legal in Modern.
     """
-    ident = set()
-    for (ci,) in conn.execute("""SELECT c.color_identity FROM deck_card dc
-            JOIN card c USING(oracle_id) WHERE dc.deck_id=?""", (deck_id,)):
-        ident |= set(json.loads(ci))
+    # `combos.deck_identity`, which counts the deck's zones only (S13). This
+    # was its own every-zone copy, so a blue card in `maybe` got a Golgari
+    # deck offered Watery Grave.
+    from .combos import deck_identity
+    ident = deck_identity(conn, deck_id)
     need = deficits(conn, deck_id)
     if not need:
         return []

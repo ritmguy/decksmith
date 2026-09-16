@@ -22,7 +22,8 @@ import re
 import sqlite3
 
 from .cards import land_sql, nonland_sql
-from .metagame import _NOT_PLAYABLE, _NP_Q
+from . import names
+from .names import _NOT_PLAYABLE, _NP_Q
 
 LAND = land_sql("c")
 NONLAND = nonland_sql("c")
@@ -204,12 +205,12 @@ def swap_card(conn: sqlite3.Connection, deck_id: int, out_oid: str,
             "zone": zone, "quantity": quantity}
 
 
-def _wanted(conn: sqlite3.Connection, text: str
+def _wanted(conn: sqlite3.Connection, text: str, fmt: str | None = None
             ) -> tuple[dict[tuple[str, str], int], list[str]]:
     """A pasted list as `{(oracle_id, zone): quantity}`, plus what did not
     resolve. The shape `deck_card` is already in, so a diff is a dict compare
     rather than a second parser."""
-    entries = parse_decklist(text)
+    entries = parse_decklist(text, fmt)
     if not entries:
         raise EditError("no cards found in that list")
     resolved, unresolved = resolve_entries(conn, entries)
@@ -241,8 +242,8 @@ def diff_text(conn: sqlite3.Connection, deck_id: int, text: str) -> dict:
     typo swallowed silently surfaces later as a deck mysteriously one card
     short, and here it would surface as a CUT nobody asked for.
     """
-    _deck(conn, deck_id)
-    want, unresolved = _wanted(conn, text)
+    deck = _deck(conn, deck_id)
+    want, unresolved = _wanted(conn, text, deck["format"])
     have = _held(conn, deck_id)
     oids = sorted({o for o, _ in have} | {o for o, _ in want})
     names = dict(conn.execute(
@@ -278,8 +279,8 @@ def replace_from_text(conn: sqlite3.Connection, deck_id: int, text: str) -> dict
     One commit, so no reader ever sees the deck half-replaced, and one audit
     afterwards from the caller rather than per card.
     """
-    _deck(conn, deck_id)
-    want, unresolved = _wanted(conn, text)
+    deck = _deck(conn, deck_id)
+    want, unresolved = _wanted(conn, text, deck["format"])
     # A list that parsed but resolved to NOTHING would otherwise delete every
     # row and insert none -- a paste of 100 misspelled lines silently emptying
     # a deck, which is the exact outcome the preview step exists to prevent.
@@ -432,19 +433,62 @@ _SECTIONS = {
     "commander": "commander", "commanders": "commander",
     "deck": "main", "mainboard": "main", "main": "main", "maindeck": "main",
     "sideboard": "side", "side": "side",
+    # Arena writes a companion under its own header. It lives outside the
+    # game in the sideboard, and read as a plain line it landed in `main` --
+    # a 61st card in a 60-card deck.
+    "companion": "side",
     "maybeboard": "maybe", "maybe": "maybe", "considering": "maybe",
     # Arena's "About" section holds "Name My Deck", which is not a card.
     "about": None,
 }
 
 # Order matters: the printing suffix is anchored to the end of the line, so
-# the markers that can trail it ("*F*", "[Ramp]", comments) strip first.
+# the markers that can trail it ("*F*", "[Ramp]", "^Have^", comments) strip
+# first.
 _LINE_NOISE = (
+    # ^Have,#37d67a^ Archidekt labels -- before the comment pass, which would
+    # otherwise read the colour's `#` as a comment and leave `^Have,` behind.
+    re.compile(r"\^[^^]*\^"),
     re.compile(r"\s*#.*$"),                    # trailing comment
     re.compile(r"\*[A-Za-z]{1,4}\*"),          # *F* foil (*CMDR* handled first)
     re.compile(r"\[[^\]]*\]"),                 # [Ramp] category tags
-    re.compile(r"\(\w{2,6}\)\s*[\w-]*\s*$"),   # (SET) 123  printing suffix
+    # (SET) 123 printing suffix. `★` is a collector number too -- promo and
+    # Secret Lair printings export as `(SLD) 123★` -- and without it the
+    # suffix did not match, so the whole line failed to resolve.
+    re.compile(r"\(\w{2,6}\)\s*[\w★-]*\s*$"),
 )
+
+# Archidekt puts the ZONE inside the category tag -- `[Commander{top}]`,
+# `[Maybeboard{noDeck}{noPrice}]`, `[Removal,Sideboard{noDeck}]` -- and the
+# noise pass above strips every tag. So a pasted Archidekt list put its
+# commander, its sideboard and its maybeboard all in `main`: reproduced
+# 2026-09-15, three off-colour maybeboard cards became a COLOR_IDENTITY error
+# and a bracket 1 -> 3 jump on a deck that contained neither.
+_TAG = re.compile(r"\[([^\]]*)\]")
+_TAG_ZONES = {"commander": "commander", "commanders": "commander",
+              "maybeboard": "maybe", "maybe": "maybe", "considering": "maybe",
+              "sideboard": "side", "side": "side"}
+
+
+def _tag_zone(line: str) -> str | None:
+    """The zone an Archidekt category tag names, or None.
+
+    `{noDeck}` on any other category is Archidekt's own "not part of the
+    deck" flag (a `Tokens{noDeck}` or `Upgrades{noDeck}` category), so it
+    reads as `maybe` -- the one zone that is never measured.
+    """
+    seen = set()
+    for tag in _TAG.findall(line):
+        for cat in tag.split(","):
+            name = re.sub(r"\{[^}]*\}", "", cat).strip().lower()
+            if name in _TAG_ZONES:
+                seen.add(_TAG_ZONES[name])
+            elif "{nodeck}" in cat.lower():
+                seen.add("nodeck")
+    for z in ("commander", "maybe", "side"):
+        if z in seen:
+            return z
+    return "maybe" if "nodeck" in seen else None
 
 
 def create_deck(conn: sqlite3.Connection, name: str, fmt: str,
@@ -499,35 +543,92 @@ def _next_deck_id(conn: sqlite3.Connection) -> int:
     return nxt
 
 
-def parse_decklist(text: str) -> list[tuple[int, str, str]]:
+def parse_decklist(text: str, fmt: str | None = None
+                   ) -> list[tuple[int, str, str]]:
     """`(quantity, card name, zone)` per line, tolerant of export dialects.
 
     Kept separate from resolution so a parse is testable without a corpus.
+
+    `fmt` is only needed for ONE dialect: MTGO's `.txt` export has no headers
+    at all -- the maindeck, a blank line, the sideboard -- and Moxfield's
+    MTGO-style Commander export does the same with the commander as the last
+    line. Both used to land wholly in `main`: a Modern list read as 75 cards,
+    a Commander list as 100 cards with no commander. Without `fmt` nothing is
+    inferred (see `_trailing_block`).
     """
     out: list[tuple[int, str, str]] = []
+    blocks: list[int] = []
     zone = "main"
+    block, gap, explicit = 0, False, False
     for raw in (text or "").splitlines():
         line = raw.strip()
-        if not line or line.startswith(("#", "//")):
+        if not line:
+            gap = True
+            continue
+        if line.startswith(("#", "//")):
             continue
         header = _SECTIONS.get(line.rstrip(":").strip().lower(), "")
         if header != "":
-            zone = header
+            zone, explicit = header, True
             continue
         if zone is None:                       # inside About: metadata, not cards
             continue
         z = zone
         if line.upper().startswith("SB:"):
-            z, line = "side", line[3:].strip()
+            z, line, explicit = "side", line[3:].strip(), True
         if "*CMDR*" in line.upper():
-            z = "commander"
+            z, explicit = "commander", True
             line = re.sub(r"\*CMDR\*", "", line, flags=re.I).strip()
+        tagged = _tag_zone(line)
+        if tagged:
+            z, explicit = tagged, True
         m = re.match(r"^(\d+)\s*[xX]?\s+(.*)$", line)
         qty, name = (int(m.group(1)), m.group(2)) if m else (1, line)
         for noise in _LINE_NOISE:
             name = noise.sub("", name).strip()
         if name:
+            if gap and out:
+                block += 1
+            gap = False
             out.append((qty, name, z))
+            blocks.append(block)
+    if fmt and not explicit:
+        out = _trailing_block(out, blocks, fmt)
+    return out
+
+
+def _trailing_block(out: list[tuple[int, str, str]], blocks: list[int],
+                    fmt: str) -> list[tuple[int, str, str]]:
+    """Re-zone the last blank-line block of a list that has NO zone markers.
+
+    Deliberately narrow, because a blank line is also how a person groups a
+    list by card type, and a guess that moves real cards out of the deck is
+    worse than no guess:
+
+    * exactly TWO blocks -- a list grouped creatures / spells / lands is three
+      or more and is left alone;
+    * Commander-shaped formats: the trailing block is the commander only when
+      it is a single card at quantity 1 (Commander has no sideboard, so a
+      larger block stays in `main`);
+    * constructed: the trailing block is the sideboard only when it fits one
+      (`formats.Format.sideboard`, 15) -- "36 spells, blank, 24 lands" is not a
+      sideboard.
+    """
+    from .formats import FORMATS
+    rules = FORMATS.get((fmt or "").lower())
+    if not rules or not out or len(set(blocks)) != 2:
+        return out
+    last = blocks[-1]
+    tail = [i for i, b in enumerate(blocks) if b == last]
+    if rules.has_commander:
+        if len(tail) == 1 and out[tail[0]][0] == 1:
+            qty, name, _ = out[tail[0]]
+            out[tail[0]] = (qty, name, "commander")
+        return out
+    if rules.sideboard and sum(out[i][0] for i in tail) <= rules.sideboard:
+        for i in tail:
+            qty, name, _ = out[i]
+            out[i] = (qty, name, "side")
     return out
 
 
@@ -689,30 +790,23 @@ def resolve_entries(conn: sqlite3.Connection,
     card the model invented fails resolution here in exactly the same way a
     typo does, before any deck exists.
     """
-    # lower(name) -> oracle_id, with the front face of a split card as a
-    # fallback -- the same two-step ManaBox resolution uses.
-    #
-    # `_NOT_PLAYABLE` excluded, and the exclusion is load-bearing rather than
-    # tidy: this is a plain `dict()`, so the LAST row of a duplicated name wins,
-    # and a token carries its creature's name. Measured 2026-09-12 on the 38,627
-    # -card corpus: **45 names where a real card exists and the token won** --
-    # pasting "Ajani's Pridemate" or "Champion of Wits" landed a `Token
-    # Creature` with no mana cost, wrong type line, wrong legality, wrong price.
-    # A further 46 names reached a non-playable through `faces` alone (the
-    # `bounty:` rows, `base race`, `booster sleuth`).
-    #
-    # It survived this long because it is invisible at the only place anyone
-    # looks: the import reports UNRESOLVED lines, and these lines resolve. They
-    # just resolve to the wrong entity, and `reresolve()` -- which heals exactly
-    # this for `meta_deck_card` -- has never had a `deck_card` counterpart.
-    n2o = dict(conn.execute(
-        f"SELECT lower(name), oracle_id FROM card WHERE layout NOT IN ({_NP_Q})",
-        _NOT_PLAYABLE))
-    faces = {k.split(" // ")[0]: v for k, v in n2o.items() if " // " in k}
+    # `names.index` -- the resolver the tournament ingest uses. This path had
+    # its own until 2026-09-15: a plain `dict()` over `card` where the LAST
+    # row of a duplicated name won, plus front faces only. Before THAT it
+    # admitted tokens (45 names where a real card existed and the token won,
+    # 2026-09-12). Measured against the old dict across every playable name,
+    # face and tournament spelling (36,468 strings): 919 now resolve that did
+    # not -- back faces, `A/B`, MTGO printed names, `Nazgul` for `Nazgûl` --
+    # 12 resolve to a different card, every one a duplicated exact name
+    # (Unquenchable Fury was landing on its playtest twin), and 4 stop
+    # resolving because two cards claim them: `Fire` (`Fire // Ice` and
+    # `Start // Fire`), `Start`, `Monster`, `Royal`. Those four come back as
+    # unresolved lines, which is the honest answer to an ambiguous name.
+    idx = names.index(conn)
     resolved: list[tuple[int, str, str, str]] = []
     unresolved: list[str] = []
     for qty, cname, zone in entries:
-        oid = n2o.get(cname.lower()) or faces.get(cname.lower())
+        oid = names.resolve_in(idx, cname)
         if oid:
             resolved.append((qty, oid, zone, cname))
         else:
@@ -725,7 +819,7 @@ def import_text(conn: sqlite3.Connection, name: str, fmt: str,
     """Create a deck from a pasted list. All-or-nothing it is NOT: unresolved
     lines are reported back rather than failing the import, because a 99-card
     deck with one typo should arrive as 99 cards and one named complaint."""
-    entries = parse_decklist(text)
+    entries = parse_decklist(text, fmt)
     if not entries:
         raise EditError("no cards found in that list")
 

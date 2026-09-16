@@ -16,7 +16,7 @@ Whetstone reads a decklist and tells you how it measures up. It compares your de
 
 ## What it isn't
 
-- It isn't a rules judge. It doesn't yet flag banned cards, or a second copy of a card in Commander.
+- It isn't a rules judge. It does check the ban list and copy limits for your format, but it can't tell you whether a play is legal or who wins a stack of triggers.
 - It can't see your playgroup's house rules or how your games really go.
 - "Unusual" isn't "wrong". A pet card or a spicy plan will stand out, and that can be exactly what you meant.
 
@@ -25,11 +25,11 @@ Whetstone reads a decklist and tells you how it measures up. It compares your de
 **Decks** is home. Every deck gets a tile with its commander's art, grouped by format, with the decks you changed most recently first.
 
 - The coloured pips are the deck's colours.
-- The small grey tag says how long ago you last changed the deck. A tag reading **llm-built** means the deck came from [Build](#build).
-- The badge on the bottom line says how the deck is doing: **to fix**, **worth a look**, **nothing broken** or **not checked yet**. [Findings](#findings) explains each one.
+- The small grey tag says how long ago you last changed the deck. **made with Build**, beside the commander's name, means the deck came from [Build](#build).
+- The badges on the bottom line say how the deck is doing: **3 to fix**, **3 worth a look**, **nothing broken** or **not checked yet**. A deck with both kinds shows both, so the tiles add up to the count in the page header. [Findings](#findings) explains each one.
 - The **Import a deck** tile at the bottom adds another deck. See [Adding a deck](#adding-a-deck).
 
-> On a phone, the menu along the top scrolls sideways. Swipe it to reach Sideboard and Corpus.
+> On a phone, the menu along the top scrolls sideways; a **›** at the right edge means there's more. Only **?** and your name stay put. **Sign out** lives on your account page — tap your name to get there.
 
 ## Around the app
 
