@@ -22,7 +22,7 @@ Each finding wears one of three labels:
 
 :::example finding
 
-Tap a finding to open it. Inside are the cards or numbers behind it, and a small grey line naming the check that produced it. When the AI is switched on, there's also an **Explain this →** button (more below).
+Tap a finding to open it. Inside are the cards or numbers behind it, and a small grey line naming the check that produced it, like **check: mana strained**. When the AI is switched on, there's also an **Explain this →** button (more below).
 
 ## The sentence at the top
 
@@ -45,20 +45,20 @@ Each deck tile sums up its findings in one badge:
 - **Banned or not allowed** — a card that isn't legal in the deck's format, like "Phlage, Titan of Fire's Fury is banned in Modern". Always fix this one: the deck can't be played as it stands.
 - **Over the copy limit** — too many copies of one card, like "Lightning Bolt: 5 copies — Modern allows 4". Main deck and sideboard count together. Basic lands don't count, and nor do cards that say a deck can have any number of them, like Relentless Rats.
 - **Mana sources short** — "36 mana sources (29 lands + 7 ramp) — below the 48-54 band for 190 Commander precons". Add lands or ramp.
-- **Castable on curve** — a table of spells with the chance you'll have the right colours to cast each one on the turn its mana value says. Under 50% is fix this; 50–75% is worth a look. Where the table has **have** and **want** columns, have is the coloured pips and how many sources of that colour you run, and want is how many sources the spell needs. More sources of that colour is the cure.
+- **Castable on curve** — a table of spells with the chance you'll have the right colours to cast each one on the turn its mana value says. Under 50% is fix this; 50–75% is worth a look, like "1 spell castable on curve only 50–75% of the time". On the fix-this table, the **sources** column says how many sources of the spell's colour you run and how many it needs, like **0 black · needs 12**, and the line under the table lists all your sources: "your sources: 10 white, 18 blue, 0 black, 20 red". More sources of that colour is the cure.
 - **Curve vs mana** — your avg cost is above the middle deck while your mana sources are below it, "the worst pairing for consistency". Lower the curve or add sources.
-- **Role bands** — like "removal spot 11 (above the 5-10 band)", with a bar for each role. See [Command Zone](#command-zone) for how to read the bars.
-- **Commander cares about …** — your commander wants something, like +1/+1 counters, and few cards in the deck provide it.
+- **Role bands** — like "spot removal 11 (above the 5-10 band)", with a bar for each role. A key under the bars says what the shaded part, the line and **»** mean, and the line below it says how many of your cards have known roles, like "roles known for 62 of 63 nonland cards". See [Command Zone](#command-zone) for more on the bars.
+- **Commander cares about …** — your commander wants something and few cards in the deck provide it, like "Commander cares about +1/+1 counters, but only 2 of 63 nonland cards (3%) use +1/+1 counters".
 - **Shroud** — a card like Lightning Greaves gives shroud, which also stops you putting your own equipment and auras on that creature.
-- **Land plan** — "swap in with 5 lands for $1.07", naming lands that fix your colours and, when the deck is full, the spells to cut for them.
-- **Combos one card away** — cards that complete a combo with pieces you already run, with prices. Check the bracket first: see [Brackets and salt](#brackets-and-salt).
+- **Land plan** — "swap in 5 lands for $1.07, cutting the spells hardest to cast", or "fill the empty slots with 5 lands for $1.07" when the deck has room. It names lands that fix your colours and, when the deck is full, the spells to cut for them. The line under the list says how short you are, like "you're short 12 black sources and 5 white".
+- **Combos one card away** — cards that complete a combo with pieces you already run, with prices and Commander Spellbook's rating, like **Spellbook: Spicy**. Check the bracket first: see [Brackets and salt](#brackets-and-salt).
 - **Deck size** and **colour identity** — the list breaks a Commander rule. Always fix these.
 
 > A stat finding and the strip now say the same thing. If the strip calls your mana **typical**, there's no mana finding to contradict it; a finding appears only where the strip says **above** or **below**.
 
 ## Explain this →
 
-**Explain this →** jumps to the **Ask** tab and asks the AI to explain that finding and what you should do about it. The answer starts right away, and like any question it costs a few cents. See [Ask](#ask).
+**Explain this →** jumps to the **Ask** tab and puts a question about that finding in the box, ready to send. Nothing is sent until you press **Ask**, so tapping it costs nothing. The answer, like any question, costs a few cents. See [Ask](#ask).
 
 ## Keeping findings fresh
 
@@ -67,7 +67,7 @@ Findings are saved from the last check. The strip above them is always live.
 - **Last checked 2d ago** says when the check ran.
 - Prices and the tournament field update every day, so an old check can drift. Press **Check deck again** to bring the findings up to date with what the strip shows now. It doesn't use the AI, so it costs nothing.
 - "Since the check before this one:" lists what's **new** and what's **fixed**. New findings carry a **new** tag.
-- **older checks** opens earlier checks. **back to the latest** brings you back.
+- **older checks** opens earlier checks, listed by date and time, like **Sep 12, 9:08 PM**. **back to the latest** brings you back.
 
 ## What findings don't check
 

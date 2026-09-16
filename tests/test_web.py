@@ -173,16 +173,23 @@ def test_build_openers_come_from_the_real_field():
     then offer three hardcoded sentences. These are measurements: archetype,
     format and the share of decks that registered it."""
     b = client.get("/api/build/openers").json()
-    assert b["openers"], "no field ingested at all?"
+    assert len(b["openers"]) <= 4, "a doorway, not the Sideboard page"
     for o in b["openers"]:
         assert o.keys() >= {"text", "format", "archetype", "share", "decks"}
+    # Commander is offered as itself, ONCE and first (first-look): with every
+    # starter Standard or Modern, a Commander pod read Build as not for them.
+    # It has no archetypes, so it carries no share for the page to draw.
+    cmdr = [o for o in b["openers"] if o["format"] == "commander"]
+    assert len(cmdr) == 1 and b["openers"][0]["format"] == "commander"
+    assert cmdr[0]["share"] is None and cmdr[0]["archetype"] is None
+    field = b["openers"][1:]
+    assert field, "no field ingested at all?"
+    for o in field:
         assert 0 < o["share"] <= 1 and o["decks"] > 0
         assert o["archetype"] in o["text"]
-    # most-played first, and capped -- a doorway, not the Sideboard page
-    shares = [o["share"] for o in b["openers"]]
-    assert shares == sorted(shares, reverse=True) and len(shares) <= 4
-    # Commander has no archetypes to offer and must not appear
-    assert all(o["format"] != "commander" for o in b["openers"])
+    # most-played first
+    shares = [o["share"] for o in field]
+    assert shares == sorted(shares, reverse=True)
 
 
 def test_upgrade_plan_renders_as_card_lists():

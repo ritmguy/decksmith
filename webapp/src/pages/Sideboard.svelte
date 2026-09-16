@@ -2,8 +2,10 @@
   import { get } from '../lib/api'
   import { link, route, setParams } from '../lib/router.svelte'
   import { COLOR, arch, nice, plural, titleCase } from '../lib/util'
+  import { roleName } from '../lib/roles'
   import Shares from '../components/Shares.svelte'
   import State from '../components/State.svelte'
+  import HelpLink from '../components/HelpLink.svelte'
   import type { SideboardPayload, TrendMonth } from '../lib/types'
 
   // The constructed metagame. Commander is NOT here and must not arrive: it
@@ -48,6 +50,12 @@
   const partialMonth = $derived(data?.trend.months.find((m: TrendMonth) => m.partial)?.month ?? '')
   const lastComplete = $derived([...(data?.trend.months ?? [])]
     .reverse().find((m: TrendMonth) => !m.partial)?.month ?? '')
+  // What CHANGE is measured FROM. `sideboard.trend` subtracts the first month
+  // from the last complete one, and the header said only "change" -- so on a
+  // phone, where only the last two months fit, Eldrazi read 13.2% -> 16.7%
+  // beside a change of +5.6 that was really 2026-05 -> 2026-08 (first-look
+  // B7). The column names both ends and its values say what unit they are in.
+  const firstMonth = $derived(data?.trend.months[0]?.month ?? '')
 
   // The engine's note ends in a shell command (`sideboard.py`), which is right
   // for the CLI and wrong in a browser for a pod of Magic players (5a finding
@@ -63,6 +71,11 @@
   <header class="pagehead">
     <p class="eyebrow"><span>metagame</span></p>
     <h1 class="title plain">{titleCase(fmt)}</h1>
+    <!-- What the page is FOR, where Command Zone says it. The nav says
+         "Sideboard", the eyebrow "metagame" and the title "Modern", and not one
+         of the three said this page never looks at your deck (first-look L13). -->
+    <p class="meta">The Modern and Standard tournament field: who you'll face,
+      what's winning, and what sideboards bring in.</p>
     <!-- Bare, not wrapped in `.controls`: that panel is sized for a row of
          inputs and draws a mostly-empty box around two links. -->
     <span class="views">
@@ -79,7 +92,7 @@
   <dl class="stats">
     <div class="stat"><dt>sideboard slots</dt>
       <dd>{data.demand.slots.toLocaleString()}</dd></div>
-    <div class="stat"><dt>annotated</dt>
+    <div class="stat"><dt>role-tagged</dt>
       <dd>{Math.round(data.demand.coverage * 100)}%<span class="base">of those slots</span></dd></div>
     <div class="stat"><dt>archetypes</dt>
       <dd>{data.field.length}<span class="base">shown</span></dd></div>
@@ -108,7 +121,9 @@
   {#if data.trend.months.length > 1}
     <section class="layer">
       <div class="layerhead"><h2>How it is moving</h2><span class="line"></span>
-        <span class="n">share by month</span></div>
+        <!-- What a share is, why the month still filling is greyed, and what
+             "pts" are measured from: more than a column head holds (H3). -->
+        <span class="n">share by month · <HelpLink at="sideboard-how-it-is-moving" /></span></div>
       <div class="tblwrap">
         <table class="trend">
           <thead>
@@ -116,13 +131,13 @@
               {#each data.trend.months as m, i (m.month)}
                 <th class="num" class:partial={m.partial} class:oldmo={i < data.trend.months.length - 2}>{m.month}{#if m.partial}<span class="todate">to date</span>{/if}</th>
               {/each}
-              <th class="num">change</th></tr>
+              <th class="num">change<span class="todate">since {firstMonth}</span></th></tr>
             <!-- The denominator travels with the shares: 16% of 1,235 decks is
                  not the same claim as 16% of 3,710. -->
             <tr class="subhead"><td></td>
               {#each data.trend.months as m, i (m.month)}
                 <td class="num" class:partial={m.partial} class:oldmo={i < data.trend.months.length - 2}>{m.decks.toLocaleString()} decks</td>{/each}
-              <td></td></tr>
+              <td class="num">to {lastComplete}</td></tr>
           </thead>
           <tbody>
             {#each data.trend.rows as r (r.archetype)}
@@ -130,7 +145,7 @@
                 {#each r.shares as s, i (i)}
                   <td class="num" class:partial={data.trend.months[i]?.partial} class:oldmo={i < data.trend.months.length - 2}>{pct(s)}%</td>{/each}
                 <td class="num delta">{r.change == null ? '—'
-                  : (r.change >= 0 ? '+' : '−') + Math.abs(r.change * 100).toFixed(1)}</td>
+                  : (r.change >= 0 ? '+' : '−') + Math.abs(r.change * 100).toFixed(1) + ' pts'}</td>
               </tr>
             {/each}
           </tbody>
@@ -139,9 +154,11 @@
       <p class="note">The biggest {plural(data.trend.rows.length, 'archetype')} overall,
         by share of the decks that matched a definition in each month — so a column
         sums to 100% across the whole field, not across these rows.
-        <span class="phoneonly">Only the last two months and the change fit on a phone; earlier months show on a wider screen.</span>
-        {#if partialMonth}{partialMonth} is greyed because it is still filling:
-          the change is measured to {lastComplete}, the last complete month.
+        The change is in percentage points, from {firstMonth} to {lastComplete}.
+        <span class="phoneonly">Only the last two months and the change fit on a phone, so the
+          change starts from a month you can't see here; earlier months show on a wider screen.</span>
+        {#if partialMonth}{partialMonth} is greyed because it is still filling,
+          which is why the change stops at {lastComplete}, the last complete month.
         {/if}</p>
     </section>
   {/if}
@@ -153,7 +170,7 @@
       <div class="tblwrap">
         <table>
           <thead><tr><th>card</th><th class="num">copies</th>
-            <th class="num">share</th><th class="num">winners</th></tr></thead>
+            <th class="num">share</th><th class="num">in winning decks</th></tr></thead>
           <tbody>
             {#each data.staples as c (c.name)}
               <tr><td>{c.name}</td>
@@ -166,15 +183,16 @@
         </table>
       </div>
       <p class="note">Every deck runs lands, so lands are excluded — otherwise this
-        is a basic-land census. “Winners” is the {data.winner_pool.toLocaleString()}
-        decks with a <em>strictly</em> winning record, so a 3-3 finish is not counted
-        and decks whose result never parsed are left out entirely.</p>
+        is a basic-land census. “In winning decks” is the share of the
+        {data.winner_pool.toLocaleString()} decks with a <em>strictly</em> winning record
+        that run the card — compare it with the share beside it. A 3-3 finish is not
+        counted, and decks whose result never parsed are left out entirely.</p>
     </section>
   {/if}
 
   <section class="layer">
     <div class="layerhead"><h2>What sideboards want</h2><span class="line"></span>
-      <span class="n">share of annotated slots</span></div>
+      <span class="n">share of role-tagged slots</span></div>
     <Shares rows={data.demand.roles} valueKey="slots" labelKey="role" unit="slots" />
     <p class="note">Weighted by copies, so four Leylines count four times. A card with
       several roles counts under each, so the column does not sum to 100%.</p>
@@ -182,9 +200,14 @@
 
   <section class="layer">
     <div class="layerhead"><h2>Cards you could run</h2><span class="line"></span>
-      <span class="n">castable in your colours</span></div>
+      <span class="n">tap the colours your deck plays</span></div>
+    <!-- The pips are TOGGLES. Unlabelled, five filled circles looked exactly
+         like the static colour pips on every deck tile, and the aside --
+         "castable in your colours" -- read as if the page already knew your
+         deck, so nothing suggested pressing them (first-look L12). -->
     <form class="controls" onsubmit={e => e.preventDefault()}>
-      <span class="colorpick">
+      <span class="pickword" id="pick-label">Show cards castable in:</span>
+      <span class="colorpick" role="group" aria-labelledby="pick-label">
         {#each 'WUBRG'.split('') as c (c)}
           <label class="cbox" data-c={c} style="--c:{COLOR[c]}">
             <input type="checkbox" checked={colors.includes(c)} onchange={() => toggle(c)} />
@@ -193,14 +216,18 @@
         {/each}
       </span>
       <span class="summary">{plural(data.plan.groups.length, 'role')} ·
-        {Math.round(data.plan.coverage * 100)}% of slots annotated</span>
+        {Math.round(data.plan.coverage * 100)}% of slots role-tagged</span>
     </form>
     {#each showAll ? data.plan.groups : data.plan.groups.slice(0, 8) as g (g.role)}
       <div class="upblock">
         <!-- The role name links to its own definition: this page and /corpus
              carry the same taxonomy and nothing joined them (5a finding 23). -->
-        <h3><a href="/corpus/{g.role}" use:link>{nice(g.role)}</a>
-          <span style="color:var(--ink-3)">{(g.share * 100).toFixed(1)}% of the field</span></h3>
+        <!-- "of sideboard slots", not "of the field": the figure is
+             `sideboard.role_demand`'s slots / role-tagged slots, so 26.7%
+             counterspell read as "27% of decks bring counterspells" (first-look
+             B3). It is the same number "What sideboards want" draws above. -->
+        <h3><a href="/corpus/{g.role}" use:link>{roleName(g.role)}</a>
+          <span style="color:var(--ink-3)">{(g.share * 100).toFixed(1)}% of sideboard slots</span></h3>
         <ul class="cards">
           {#each g.cards as c (c.name)}
             <li><span class="cname">{c.name}</span>
@@ -221,7 +248,7 @@
       morning, so the pairings fill in as more events are played.</p>
   {/if}
 {:else if failed}
-  <State kind="failed" text="Couldn't reach the engine."
+  <State kind="failed" text="Couldn't reach Whetstone."
          action={{ label: 'Try again', onclick: retry }} />
 {:else}
   <State kind="loading" text="Reading the field…" />

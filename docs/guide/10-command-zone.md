@@ -4,21 +4,21 @@ summary: The yardstick your Commander decks are measured against, and how to rea
 pages: /command-zone
 ---
 
-The **Command Zone** page shows what Whetstone measures Commander decks against, then lays every one of your Commander decks on that yardstick, so you can compare them side by side.
+The **Command Zone** page shows what your Commander decks are compared with, then lays every one of your Commander decks on that yardstick, so you can compare them side by side.
 
 ## The middle deck
 
-The strip at the top shows what the middle deck runs: lands, ramp, mana sources, avg cost, tutors and salt. The caption says where each comes from. Mana is from WotC's precons; the rest is from player-built decks.
+The strip at the top, headed **The middle Commander deck runs**, shows lands, ramp, mana sources, avg cost, tutors and salt. The line under it says where each comes from, like "190 Commander precons for mana, and 814 player decks for avg cost, salt and tutors".
 
 ## What a Commander deck runs
 
 Eight roles, each with a band: the range the middle 60% of player-built decks fall in.
 
 - **ramp** and **card advantage**
-- **removal spot** (one target at a time) and **removal mass** (board wipes)
-- **protection**, **recursion** (getting cards back from the graveyard), **tutor**, and **anthem** (pumping your whole team)
+- **spot removal** (one target at a time) and **board wipes**
+- **protection**, **recursion** (getting cards back from the graveyard), **tutors**, and **anthems** (pumping your whole team)
 
-The numbers at the right are the band, like 5–10. Tap a role's name to see exactly what counts as that role, and every card that carries it.
+Before a deck is laid against it, the numbers at the right are the band, like 5–10. Tap a role's name to see exactly what counts as that role, and every card that carries it.
 
 As the page says, a deck outside a band is "unusual, not wrong".
 
@@ -29,10 +29,11 @@ Each of your Commander decks gets a row for every role.
 :::example bands
 
 - The shaded part of the bar is the band.
-- The tick is your deck, and the number at the right is your count.
-- An amber tick and number mean you're outside the band. **»** means you're so far over it runs off the end.
-- Under ramp, card advantage and anthem, a small line says how much. "9 mana from 6 · 7 another way" means six of your ramp cards add 9 mana between them, and seven more ramp another way, like fetching lands or making Treasure. **unknown** means a card couldn't be measured, so the real total is at least what's shown.
-- The heading beside each deck's name shows its lands, avg cost, and how many cards have roles tagged, like "62/63 annotated". An untagged card can't be counted, so a deck with many untagged cards reads low.
+- The line is your deck, and the number at the right is your count.
+- An amber line and number mean you're outside the band. **»** means you're so far over it runs off the end.
+- The short key under the bars says the same thing: "shaded: where most decks sit · line and number: this deck, amber when outside".
+- Under ramp, card advantage and anthems, a small line says how much. "6 cards make 9 mana · 7 ramp another way" means six of your ramp cards add 9 mana between them, and seven more ramp another way, like fetching lands or making Treasure. "1 couldn't be measured" means that card's amount isn't known, so the real total is at least what's shown.
+- The line beside each deck's name shows its lands, avg cost, and how many cards have roles tagged, like "37 lands · avg cost 2.95 · roles known for 62 of 63 nonland cards". An untagged card can't be counted, so a deck with many untagged cards reads low.
 
 ## What to do with it
 

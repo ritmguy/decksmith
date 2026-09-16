@@ -252,7 +252,7 @@ button.navlink:disabled{opacity:.45;cursor:default}
 /* One hue, because these bars are a single series: length carries magnitude
    and every value is direct-labelled, so colour encodes nothing on its own. */
 .shares{display:grid;gap:.3rem;margin:.6rem 0 0}
-.share{display:grid;grid-template-columns:11rem 1fr 5.5rem;gap:.7rem;
+.share{display:grid;grid-template-columns:11rem 1fr 10rem;gap:.7rem;
   align-items:center}
 @media(max-width:34rem){.share{grid-template-columns:1fr;gap:.15rem;
   padding:.15rem 0}
@@ -272,17 +272,24 @@ button.navlink:disabled{opacity:.45;cursor:default}
 .unmatched{color:var(--ink-3);margin-left:.3rem;font-weight:600}
 /* A second measured column: share is who you'll face, win rate is who is
    beating people. Two numbers side by side need naming, hence .sharehead. */
-.share.rated{grid-template-columns:11rem 1fr 5.5rem 4rem}
+/* The amount prints its unit ("1,737 decks", "57,752 slots" -- 18 characters
+   of 13px mono beside the share), and the rate column carries "WINNING
+   RECORDS", 15 caps at .1em tracking (~7.2rem), which wrapped over a 4rem
+   column of two-digit percentages (first-look L14). */
+.share.rated{grid-template-columns:11rem 1fr 10rem 7.5rem}
 .share .rate{font:500 13px/1 "IBM Plex Mono",monospace;text-align:right;
   color:var(--ink-2)}
-.sharehead{display:grid;grid-template-columns:11rem 1fr 5.5rem 4rem;gap:.7rem;
+.sharehead{display:grid;grid-template-columns:11rem 1fr 10rem 7.5rem;gap:.7rem;
   font:500 11px/1 "IBM Plex Mono",monospace;letter-spacing:.1em;
   text-transform:uppercase;color:var(--ink-3);margin:.7rem 0 -.1rem}
 .sharehead span:nth-child(3),.sharehead span:nth-child(4){text-align:right}
 @media(max-width:34rem){.share.rated{grid-template-columns:1fr}
   /* The header row is gone at this width, so the number has to name itself.
      Kept right-aligned, under the share it belongs beside. */
-  .share .rate::before{content:"win rate ";color:var(--ink-3);font-size:11px;
+  /* The only label a phone gets once `.sharehead` hides. It said "win rate"
+     after the desktop header was renamed, because every player read 45% as
+     "loses more than half" (5a finding 23; first-look B2). */
+  .share .rate::before{content:"winning records ";color:var(--ink-3);font-size:11px;
     letter-spacing:.08em;text-transform:uppercase}
   .sharehead{display:none}}
 
@@ -326,7 +333,15 @@ button.navlink:disabled{opacity:.45;cursor:default}
    `.rolerow` (same specificity, defined later) and the row kept its grid, at
    which point a `min-width` on the last span overflowed the 4rem track by 5px
    and put a horizontal scrollbar on the page. Work with the grid. */
-.rolerow.freshrow{grid-template-columns:11rem 6rem 1fr auto}
+.rolerow.freshrow{grid-template-columns:12rem 13rem 1fr auto}
+/* Source names are words now ("Card text", "Modern tournament decks"), not
+   engine keys, so they take the reading face -- in Plex Mono the 25
+   characters of "Standard tournament decks" overran an 11rem track. The count
+   names its unit beside it, which a 6rem column had no room for: "117,847
+   printings" is 17 characters (first-look, Sources). */
+.freshrow .rname{font:500 15px/1.25 "Alegreya Sans",sans-serif}
+.freshrow .funit{font:400 13px/1 "Alegreya Sans",sans-serif;color:var(--ink-3);
+  margin-left:.3em}
 .freshrow .fage{font:400 13px/1.4 "IBM Plex Mono",monospace;color:var(--ink-2);
   text-align:right}
 .freshrow .flimit{font:400 12px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3);
@@ -360,6 +375,7 @@ button.navlink:disabled{opacity:.45;cursor:default}
    would have said so. */
 .arch{display:inline-flex;align-items:baseline;gap:.4rem}
 .arch .unmatched{color:var(--ink-3);font-style:italic}
+.arch .archword{color:var(--ink-3)}
 .arch .said{font:500 11px/1.4 "Alegreya Sans",sans-serif;letter-spacing:.06em;
   text-transform:uppercase;color:var(--ink-3);border:1px solid var(--rule);
   border-radius:var(--radius);padding:.05rem .3rem}
@@ -367,6 +383,11 @@ button.navlink:disabled{opacity:.45;cursor:default}
   padding:0;color:var(--info);cursor:pointer;text-decoration:underline;
   text-underline-offset:2px}
 .archbtn:hover{color:var(--ink)}
+/* On a phone the archetype wraps under "60 maindeck · 15 sideboard" whatever
+   happens, and left its separator hanging at the end of the line above. Give
+   it the line outright: with `archetype:` in front it needs no dot to say it
+   is a new item (first-look, deck 194 at 390px). */
+@media(max-width:40rem){.meta .archdot{display:none}.meta .arch{flex-basis:100%}}
 .archpick{border:1px solid var(--rule);border-radius:var(--radius);
   background:var(--panel);padding:var(--s2) var(--s3);margin:0 0 var(--s3)}
 .archwhy{font:400 14px/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
@@ -400,8 +421,14 @@ button.navlink:disabled{opacity:.45;cursor:default}
 .stat dt{font:500 11px/1 "IBM Plex Mono",monospace;letter-spacing:.1em;
   text-transform:uppercase;color:var(--ink-3);margin:0 0 .35rem}
 .stat dd{margin:0;font:500 1.35rem/1 "IBM Plex Mono",monospace}
-.stat .base{font:400 12px/1 "IBM Plex Mono",monospace;color:var(--ink-3);
+/* 11px, the label's size, since first-look D1 made the line "middle player
+   3.09": 18 mono characters are 130px at 12px, and a desk cell is 154px wide
+   (70rem / 7) with 127px inside its padding, so three of seven cells stranded
+   the number on a second line. Narrower than that (a 1024px screen), `.nw`
+   keeps the population and its number together and only "middle" breaks. */
+.stat .base{font:400 11px/1.2 "IBM Plex Mono",monospace;color:var(--ink-3);
   display:block;margin-top:.3rem}
+.stat .base .nw{white-space:nowrap}
 
 /* --------------------------------------------------------------- layers */
 /* diagnosis -> measurement -> prescription is the engine's own ontology and
@@ -505,6 +532,15 @@ td.num{font-family:"IBM Plex Mono",monospace}
    with data either side, and TableShape gives its cells no class -- so the
    column is the only handle. If a third shape appears, give it classes. */
 .f-body td:not(:nth-child(2)){font-family:"IBM Plex Mono",monospace}
+/* Phone: the five-column castability table (have/want) is wider than 390px,
+   so `.tblwrap` scrolled it sideways with no sign that it could -- deck 211's
+   header read "WA" and the reader never learned the 12 was a WANT (first-look
+   L3). Headers and the card name wrap here instead, so the table fits. */
+@media(max-width:40rem){
+  .f-body th,.f-body td{padding-right:.45rem}
+  .f-body th{white-space:normal;letter-spacing:.06em}
+  .f-body td:nth-child(2){white-space:normal}
+}
 /* The trend table's header is two rows -- month, then the deck count that
    month's shares were computed on -- so the rule belongs under the pair. */
 table.trend thead th{border-bottom:0}
@@ -539,11 +575,15 @@ table.trend td.delta{color:var(--ink-2)}
 /* How MUCH, under how many. A sub-line rather than a fourth column: the track
    geometry is one shared scale across the panel (see BandsShape) and a column
    present on 2 of 7 rows would narrow every track to carry two of them. */
-.band .mag{grid-column:2/4;font:400 11px/1.3 "IBM Plex Mono",monospace;
+/* A sentence since first-look L10 ("9 cards make 13 mana"), so it is set as
+   words a person reads, not as mono data. */
+.band .mag{grid-column:2/4;font:400 13px/1.3 "Alegreya Sans",sans-serif;
   color:var(--ink-3);padding-top:.15rem}
 .band .mag .unk{color:var(--ink-3);opacity:.85}
-@media(max-width:34rem){.band .mag{font-size:10px}}
+@media(max-width:34rem){.band .mag{font-size:12px}}
 .band[data-status=low] .val,.band[data-status=high] .val{color:var(--warn)}
+/* The meter's key (first-look L2): one quiet line under the panel. */
+.bandkey{margin:.5rem 0 0;font:400 13px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3)}
 
 /* Mana costs are the vernacular of the subject; rendering them as literal
    braces is the one place this page would read as a database dump. */
@@ -633,6 +673,8 @@ table.trend td.delta{color:var(--ink-2)}
   color:var(--ink);background:var(--ground);border:1px solid var(--rule-2);
   border-radius:var(--radius);padding:.35rem .45rem;width:6rem}
 .controls input:focus-visible,.controls select:focus-visible{outline:2px solid var(--info)}
+.controls label .unit{font:500 14px/1 "IBM Plex Mono",monospace;color:var(--ink-3);
+  margin-right:-.25rem}
 .controls .summary{margin-left:auto;font:400 13px/1.4 "Alegreya Sans",sans-serif;
   color:var(--ink-2)}
 .controls .summary b{color:var(--ink);font-weight:600}
@@ -663,6 +705,9 @@ table.trend td.delta{color:var(--ink-2)}
 .upblock{border:1px solid var(--rule);border-radius:var(--radius);
   background:var(--panel);padding:.7rem .9rem .8rem;margin:0 0 var(--s1)}
 .colorpick{display:inline-flex;gap:.3rem}
+/* The words in front of the colour toggles (first-look L12): five filled
+   pips read as the static identity pips on every deck tile. */
+.controls .pickword{font:400 14px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2)}
 .cbox{position:relative;cursor:pointer}
 .cbox input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
 .cbox span{display:inline-flex;align-items:center;justify-content:center;
@@ -699,6 +744,15 @@ table.trend td.delta{color:var(--ink-2)}
 .rolerow:focus-visible{outline:2px solid var(--info);outline-offset:2px}
 .rolerow:hover .rname{color:var(--ink)}
 @media(max-width:40rem){.rolerow{grid-template-columns:7rem 4rem 1fr 3rem;gap:.4rem}}
+/* Column heads for the Roles list (first-look C4): two numbers per row and
+   the heading named one. On `.rolerow`'s own grid, phone tracks included, so
+   each head sits over its column at every width. The `.sharehead` type. Four
+   lines of tiny caps in a 115px phone track, so "agreement" alone there, with
+   the hand check named in the note under the list. */
+.rolerow.rolehead{font:500 11px/1.2 "IBM Plex Mono",monospace;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--ink-3);padding-top:0;align-items:end}
+.rolehead .r{text-align:right}
+@media(max-width:40rem){.rolehead .wide{display:none}}
 .rname{font:500 14px/1.2 "IBM Plex Mono",monospace;color:var(--ink-2)}
 .rn{font:400 13px/1 "IBM Plex Mono",monospace;color:var(--ink-3);text-align:right}
 .f1bar{position:relative;height:10px;background:var(--panel-2);
@@ -1287,6 +1341,12 @@ a.lbl:focus-visible{outline:2px solid var(--info);outline-offset:2px}
   font:400 14px/1.6 "Alegreya Sans",sans-serif;color:var(--ink-2);
   max-width:46rem}
 .gloss b{font-weight:600;color:var(--ink)}
+/* The Card data purpose line (first-look C1) is a sentence to read, so it
+   stops where `.gloss` does: full-width at 1440px it ran 1,280px. */
+.corpuslede{display:block;max-width:46rem}
+/* "Tell whoever runs Whetstone" hangs off the quoted definition (C5), not off
+   the stats below it: pulled up under the figure's own margin. */
+.tellus{margin:calc(var(--s3) * -1 + .4rem) 0 var(--s3);max-width:46rem}
 
 /* The annotator's instruction, framed as the quotation it is. Rendered bare
    under no heading, its prompt CAPS read as rules text that is inexplicably
@@ -1479,7 +1539,9 @@ table.trend .subhead td.partial{color:var(--ink-3);opacity:.72}
    `+` still sitting beside a confirm is an invitation to undo a decision the
    row has not finished making. */
 .qstep.armed{gap:0}
-.btn.swapbtn{margin-left:auto;font-size:15px}
+.btn.swapbtn{margin-left:auto;font:400 13px/1 "Alegreya Sans",sans-serif;
+  white-space:nowrap}
+.btn.swapbtn .swapglyph{font-size:15px}
 
 @media(max-width:720px){
   /* 44px each would spend 132px of a 390px row on controls. The row is 44px
@@ -1657,6 +1719,22 @@ table.usage tfoot td{border-top:1px solid var(--rule-2);border-bottom:0;
 .helpsummary{grid-column:1;margin:.15rem 0 0;font:400 14px/1.45 "Alegreya Sans",sans-serif;
   color:var(--ink-2)}
 .helpsecbody{padding:.1rem 0 var(--s3)}
+/* The heading a HelpLink opened the drawer at. The panel scrolls it to the
+   top, but a heading near the end of a section can only come part way up, so
+   the rule says which one was meant. */
+.helpsecbody .gh.helpat{box-shadow:inset 2px 0 0 var(--info);padding-left:.6rem}
+/* "how to read this" (HelpLink, first-look H3). A quiet text button in the
+   caption voice it sits beside -- it explains one thing on the page, and a
+   link-blue control next to every band would out-shout what it explains. The
+   dotted underline is the only affordance, the same one the role labels use
+   for "this opens something". On a phone the hit area grows by padding and
+   pays it back in margin, so a caption line does not get taller. */
+.helplink{display:inline;margin:0;padding:0;border:0;background:none;cursor:pointer;
+  font:400 13px/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3);
+  text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px}
+.helplink:hover,.helplink[aria-expanded=true]{color:var(--ink)}
+.helplink:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:var(--radius)}
+@media(max-width:40rem){.helplink{padding:.7rem .15rem;margin:-.7rem -.15rem}}
 .helpsecbody .gprose{font-size:15px}
 .helpfoot{padding:.55rem 1rem;border-top:1px solid var(--rule);
   font:500 15px/1.3 "Alegreya Sans",sans-serif}

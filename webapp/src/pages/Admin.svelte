@@ -135,7 +135,7 @@
       account can open it.</p>
   </State>
 {:else if error}
-  <State kind="failed" text="Couldn't reach the engine."
+  <State kind="failed" text="Couldn't reach Whetstone."
          action={{ label: 'Try again', onclick: load }}>
     <p class="note">{error}</p>
   </State>

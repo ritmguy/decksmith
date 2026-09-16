@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 import sqlite3
 
+from .cardtext import fill_faces
 from .cards import land_sql, nonland_sql
 from . import names
 from .names import _NOT_PLAYABLE, _NP_Q
@@ -93,7 +94,11 @@ def search(conn: sqlite3.Connection, q: str, limit: int = 20,
     if deck_id is not None:
         have = {r[0] for r in conn.execute(
             "SELECT oracle_id FROM deck_card WHERE deck_id=?", (deck_id,))}
-    return [dict(r) | {"in_deck": r["oracle_id"] in have} for r in rows]
+    # Faces fill the cost a transform or modal_dfc card keeps only per face, so
+    # "Valki, God of Lies // Tibalt" offers itself with {1}{B} // {5}{B}{R}
+    # rather than as a card that costs nothing.
+    return [r | {"in_deck": r["oracle_id"] in have}
+            for r in fill_faces(conn, [dict(r) for r in rows])]
 
 
 def add_card(conn: sqlite3.Connection, deck_id: int, oracle_id: str,
@@ -419,8 +424,11 @@ def cards(conn: sqlite3.Connection, deck_id: int,
         if pred != SEEN:
             roles.setdefault(oid, []).append(pred)
     art = printings(conn, [r["oracle_id"] for r in rows])
-    return [dict(r) | {"roles": sorted(roles.get(r["oracle_id"], [])),
-                       "print": art.get(r["oracle_id"])} for r in rows]
+    # The text and cost a double-faced card keeps only on its faces (see
+    # `cardtext`): the row showed Journey to Eternity with no cost at all.
+    rows = fill_faces(conn, [dict(r) for r in rows])
+    return [r | {"roles": sorted(roles.get(r["oracle_id"], [])),
+                 "print": art.get(r["oracle_id"])} for r in rows]
 
 
 # ------------------------------------------------------------------ import

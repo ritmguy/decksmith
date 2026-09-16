@@ -72,13 +72,40 @@
     }
   }
 
+  // A tap FILLS the box; only Ask sends (first-look D2, 2026-09-16). The
+  // starter chips and "Explain this" on every finding -- even "Commander:
+  // Meren" -- used to send on the tap, spending a paid turn on what looked
+  // like exploring, with the cost note sitting under a box the tap never
+  // touched. Now the question lands where it can be read, edited or dropped,
+  // and the one press that spends is the one labelled Ask.
+  let box = $state<HTMLTextAreaElement | null>(null)
+  let askBtn = $state<HTMLButtonElement | null>(null)
+  function fill(q: string) {
+    if (askbus.busy) return
+    askbus.draft = q
+    // Anything but a touch screen gets the caret at the end, so Enter sends. A
+    // phone gets the Ask button scrolled into reach and NO focus in the box:
+    // focusing a textarea raises the keyboard over the very button the reader
+    // needs. Tested as NOT coarse rather than fine: a pointerless desktop
+    // browser (and headless Chrome) matches neither, and should get the caret.
+    queueMicrotask(() => {
+      if (!matchMedia('(pointer: coarse)').matches && box) {
+        box.focus()
+        box.setSelectionRange(q.length, q.length)
+      } else {
+        askBtn?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      }
+    })
+  }
+
   // A question parked by "Explain this" on the Findings tab. Consume it once:
-  // copy, clear, then ask — clearing first so a re-render cannot re-send it.
+  // copy, clear, then fill -- clearing first so a re-render cannot re-fill
+  // over whatever the reader has since typed.
   $effect(() => {
     if (!askbus.pending) return
     const q = askbus.pending
     askbus.pending = ''
-    send(q)
+    fill(q)
   })
 </script>
 
@@ -86,11 +113,14 @@
   {#if askbus.messages.length === 0}
     <div class="chatstart">
       <p class="invite">What do you want to know about this deck?</p>
-      <p class="grounding">The advisor has already read the audit above, and
-        answers from those numbers rather than vibes.</p>
+      <!-- Not "the audit above" (first-look L6): nothing in the app is called
+           an audit, and the findings are on another tab, not above. -->
+      <p class="grounding">It has already read this deck's numbers and
+        findings, and answers from them rather than vibes. Tap a question to
+        put it in the box.</p>
       <div class="starters">
         {#each STARTERS as s (s)}
-          <button class="starter" onclick={() => send(s)}>{s}</button>
+          <button class="starter" onclick={() => fill(s)}>{s}</button>
         {/each}
       </div>
     </div>
@@ -121,7 +151,7 @@
          still sends, because this reads as a chat box and a reader who wants a
          newline reaches for Shift+Enter; without the keydown a textarea would
          swallow Enter and the form would never submit. -->
-    <textarea bind:value={askbus.draft} placeholder="Ask about this deck…"
+    <textarea bind:this={box} bind:value={askbus.draft} placeholder="Ask about this deck…"
               disabled={askbus.busy} rows="3" autocomplete="off"
               onkeydown={e => {
                 if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
@@ -130,11 +160,12 @@
       <!-- The cost caveat the stylesheet has promised since the tab was
            written ("the cost caveat drops to a footnote below the box"), in
            Import's register -- it is the one page that already tells a reader
-           what a call costs before they make it, and "Explain this" arrives
-           here with a paid request already in flight. -->
+           what a call costs before they make it. Since D2 it is also true:
+           nothing reaches the model until this button is pressed. -->
       <p class="sendhint">Enter to send. Shift+Enter for a new line.
         Each question costs a few cents to answer.</p>
-      <button class="btn primary" type="submit" disabled={askbus.busy || !askbus.draft.trim()}>
+      <button class="btn primary" type="submit" bind:this={askBtn}
+              disabled={askbus.busy || !askbus.draft.trim()}>
         {askbus.busy ? 'Thinking…' : 'Ask'}</button>
     </div>
   </form>

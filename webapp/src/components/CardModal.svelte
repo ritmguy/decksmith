@@ -27,7 +27,7 @@
   import { get } from '../lib/api'
   import Mana from './Mana.svelte'
   import State from './State.svelte'
-  import { nice } from '../lib/util'
+  import { roleName } from '../lib/roles'
   import type { Card } from '../lib/types'
 
   let { cards, index, group, onIndex, onClose }: {
@@ -131,7 +131,7 @@
           <p class="ctype">{body.c.type_line}</p>
           <p class="oracle">{body.c.oracle_text || '(no rules text)'}</p>
           {#if body.roles.length}
-            <p class="note">In this deck for: {body.roles.map(nice).join(' · ')}</p>
+            <p class="note">In this deck for: {body.roles.map(roleName).join(' · ')}</p>
           {/if}
           {#if body.print}
             <p class="note">

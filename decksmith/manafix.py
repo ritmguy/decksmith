@@ -90,6 +90,39 @@ def _tapped_penalty(text: str | None) -> float:
 SOURCE_CAP_RATIO = 24 / 99
 
 
+# Colour letters are the engine's notation; a player reads "black". The mana
+# findings printed `B×1 0` under a column called WANT, `sources: W 10, U 18,
+# B 0, R 20` and `short 12 B, 5 W` -- deck 211's one error, whose cells were the
+# only place on the page saying WHY Inevitable Defeat casts 0% of the time
+# (first-look L3, 2026-09-16).
+COLOUR_NAME = {"W": "white", "U": "blue", "B": "black", "R": "red",
+               "G": "green", "C": "colorless"}
+
+
+def colour_name(c: str) -> str:
+    return COLOUR_NAME.get(c, c)
+
+
+def _and(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def colours(letters: str) -> str:
+    """`BW` -> `black and white`."""
+    names = [colour_name(c) for c in letters or ""]
+    return _and(names) if names else ""
+
+
+def shortfall(short: dict[str, int]) -> str:
+    """`{B: 12, W: 5}` -> `12 black sources and 5 white`. The noun is said
+    once, on the first colour, the way a person lists it."""
+    items = list(short.items())
+    if not items:
+        return ""
+    first = f"{items[0][1]} {colour_name(items[0][0])} source" + ("" if items[0][1] == 1 else "s")
+    return _and([first] + [f"{n} {colour_name(c)}" for c, n in items[1:]])
+
+
 def deficits(conn: sqlite3.Connection, deck_id: int) -> dict[str, int]:
     """How many more sources of each colour the deck's own spells demand.
 

@@ -16,6 +16,11 @@
                3; the drawer's are h3, so it starts at 4.
     ids        false in the drawer, which can be open ON the guide page and
                would otherwise duplicate every heading id the page carries.
+               Headings then carry the same string as `data-help-at` instead,
+               which is what the drawer scrolls to when it opens AT a heading.
+    mark       a heading id to mark as the one the reader was sent to. The
+               drawer's scroll can only bring the LAST heading of a section
+               partway up the panel, so position alone does not say which.
     onAnchor   what a `#slug` link does. The guide page reveals the section in
                place; everywhere else the default opens `/guide#slug`.
 -->
@@ -24,10 +29,11 @@
   import type { Block, Inline } from '../lib/guide'
   import Example from './guide/Example.svelte'
 
-  let { blocks, level = 3, ids = true, onAnchor }: {
+  let { blocks, level = 3, ids = true, mark, onAnchor }: {
     blocks: Block[]
     level?: number
     ids?: boolean
+    mark?: string
     onAnchor?: (id: string) => void
   } = $props()
 
@@ -58,7 +64,8 @@
 <div class="gprose">
   {#each blocks as b, i (i)}
     {#if b.k === 'h2' || b.k === 'h3'}
-      <svelte:element this={h(b.k)} class="gh {b.k}" id={ids ? b.id : undefined}
+      <svelte:element this={h(b.k)} class="gh {b.k}" class:helpat={mark === b.id}
+        id={ids ? b.id : undefined} data-help-at={ids ? undefined : b.id}
         >{@render run(b.kids)}</svelte:element>
     {:else if b.k === 'p'}
       <p>{@render run(b.kids)}</p>

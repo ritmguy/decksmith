@@ -153,7 +153,10 @@
         <a class="navlink" href="/build" use:link aria-current={here('/build') || here('/import') ? 'page' : undefined}>Build</a>
         <a class="navlink" href="/command-zone" use:link aria-current={here('/command-zone') ? 'page' : undefined}>Command Zone</a>
         <a class="navlink" href="/sideboard" use:link aria-current={here('/sideboard') ? 'page' : undefined}>Sideboard</a>
-        <a class="navlink" href="/corpus" use:link aria-current={here('/corpus') ? 'page' : undefined}>Corpus</a>
+        <!-- `Card data`, not `Corpus` (first-look D3): a software word on every
+             page. It names both halves of what is there -- every card's role
+             tags, and how fresh the sources are. The route stays `/corpus`. -->
+        <a class="navlink" href="/corpus" use:link aria-current={here('/corpus') ? 'page' : undefined}>Card data</a>
       </span>
       {#if more}
         <!-- Out of the tab order and hidden from a screen reader: every link

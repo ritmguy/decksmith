@@ -1,13 +1,19 @@
 <script lang="ts">
   import { nice } from '../lib/util'
+  import { roleName } from '../lib/roles'
   import { link } from '../lib/router.svelte'
+  import HelpLink from './HelpLink.svelte'
   import type { BandRow, BandsPayload, Magnitude } from '../lib/types'
   // The band meter: a value against the p20-p80 of 190 precons, drawn so being
   // out of band reads as distance rather than a number to compare.
   // `bare` draws the band with no needle: the yardstick before any deck is
   // laid against it, which is what the Command Zone page opens with. A needle
   // at 0 would read as a measurement rather than the absence of one.
-  let { p, bare = false }: { p: BandsPayload; bare?: boolean } = $props()
+  // `legend` prints the key under a measured panel (first-look L2). A page
+  // stacking several panels -- Command Zone's one per deck -- can keep it to
+  // the first; it defaults on, because a panel alone with no key was the bug.
+  let { p, bare = false, legend = true }:
+    { p: BandsPayload; bare?: boolean; legend?: boolean } = $props()
 
   // ONE scale for the whole panel, needle or not. `top` used to be per row --
   // `Math.max(hi * 1.5, value * 1.15, 1)` -- and that broke the component's
@@ -40,12 +46,46 @@
   // fetchlands and Treasure makers -- they ramp, just never by adding mana,
   // and we know exactly what they do. Only a held-back scaling quantity or a
   // card magic.db never parsed is genuinely unknown.
-  function qualify(m: Magnitude): string {
-    const parts = []
-    if (m.elsewhere) parts.push(`${m.elsewhere} another way`)
-    if (m.unknown) parts.push(`${m.unknown} unknown`)
-    return parts.length ? `\u00a0· ${parts.join(', ')}` : ''
+  //
+  // As a SENTENCE since first-look L10. "13 mana from 9 · 2 another way, 1
+  // unknown" read as a formula, and under an anthem count of 1, "Nothing
+  // measurable · 1 unknown" read as a contradiction. The verb follows the
+  // unit, the "another way" follows the action, and the first clause carries
+  // the noun so a line that starts with an unmeasured count still says what
+  // it is counting.
+  // Keyed on `magnitude.ROLE_ACTION`'s five mappings; an action added there
+  // without a line here still reads, as "give" / "work another way".
+  const VERB: Record<string, string> = {
+    mana: 'make', cards: 'draw', tokens: 'make', life: 'gain',
   }
+  const OTHER: Record<string, string> = {
+    ADD_MANA: 'ramp another way', DRAW: 'get cards another way',
+    BUFF: 'pump another way', CREATE_TOKEN: 'make tokens another way',
+    GAIN_LIFE: 'gain life another way',
+  }
+  const cards = (n: number) => `${n} card${n === 1 ? '' : 's'}`
+  function measure(m: Magnitude): { main: string; rest: string } {
+    const parts: string[] = []
+    if (m.units !== null && m.cards) {
+      parts.push(`${cards(m.cards)} ${VERB[m.unit ?? ''] ?? 'give'} ${fmt(m.units)} ${m.unit ?? ''}`.trim())
+    }
+    if (m.elsewhere) {
+      const other = OTHER[m.action] ?? 'work another way'
+      parts.push(`${parts.length ? m.elsewhere : cards(m.elsewhere)} ${other}`)
+    }
+    if (m.unknown) {
+      parts.push(`${parts.length ? m.unknown : cards(m.unknown)} couldn't be measured`)
+    }
+    if (!parts.length) return { main: 'nothing measurable', rest: '' }
+    // The measured clause keeps the ink; the qualifiers after it stay quieter,
+    // as `.unk` always drew them.
+    const [first, ...more] = parts
+    return m.units !== null && m.cards
+      ? { main: first, rest: more.length ? `\u00a0· ${more.join(' · ')}` : '' }
+      : { main: '', rest: parts.join(' · ') }
+  }
+
+  const anyOver = $derived(!bare && p.rows.some((b: BandRow) => b.value > top))
 
   function geom(b: BandRow) {
     const lo = b.low ?? 0
@@ -70,7 +110,9 @@
            "mana sources" and "Commander size" opened a role page that could
            only fail (sweep E9). -->
       {#if b.role}
-        <a class="lbl" href="/corpus/{b.role}" use:link>{nice(b.label)}</a>
+        <!-- The player's name for the role, not its key (D4): "removal mass"
+             was engine word order; "board wipes" is what the table says. -->
+        <a class="lbl" href="/corpus/{b.role}" use:link>{roleName(b.role)}</a>
       {:else}
         <span class="lbl">{nice(b.label)}</span>
       {/if}
@@ -94,13 +136,23 @@
            `bare` is the yardstick with no deck laid against it, so it has
            nothing to measure. -->
       {#if !bare && b.magnitude}
-        <span class="mag">
-          {#if b.magnitude.units === null}<!--
-            -->Nothing measurable{:else}<!--
-            -->{fmt(b.magnitude.units)} {b.magnitude.unit} from {b.magnitude.cards}{/if}<!--
-          --><span class="unk">{qualify(b.magnitude)}</span>
-        </span>
+        {@const m = measure(b.magnitude)}
+        <span class="mag">{m.main}<span class="unk">{m.rest}</span></span>
       {/if}
     </div>
   {/each}
 </div>
+<!-- The key (first-look L2). Deck 196's role finding drew a shaded block, a
+     thin line and, on recursion, a bare `»` -- with nothing on screen to say
+     which was the deck. A caption rather than a legend of swatches: three
+     marks, and the words are shorter than the boxes would be. The number at
+     the right is the deck's count HERE and the band itself on the bare
+     yardstick, which is why the bare panel gets no key: its own note says
+     what the band is. -->
+{#if !bare && legend && p.rows.length}
+  <p class="bandkey">shaded: where most decks sit · line and number: this
+    deck, amber when outside{#if anyOver}{' '}· »: past the end of the scale{/if}
+    <!-- The key names the marks; what a band IS -- the middle of which decks,
+         and why outside is not a grade -- is a paragraph (first-look H3). -->
+    <HelpLink at="command-zone-your-decks-against-it" sep=" · " /></p>
+{/if}

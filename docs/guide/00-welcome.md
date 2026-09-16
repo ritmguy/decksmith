@@ -36,7 +36,7 @@ Whetstone reads a decklist and tells you how it measures up. It compares your de
 - [Build](/build) makes a new deck with the AI, or takes a pasted or scanned one.
 - [Command Zone](/command-zone) shows what Commander decks are measured against.
 - [Sideboard](/sideboard) shows the Modern and Standard tournament field.
-- [Corpus](/corpus) shows how every card's roles were decided, for the curious.
+- [Card data](/corpus) shows how every card's roles were decided, for the curious.
 
 ## Who can see your decks
 

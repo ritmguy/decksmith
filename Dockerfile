@@ -6,6 +6,8 @@ COPY webapp/package.json webapp/package-lock.json* ./
 RUN npm install --no-audit --no-fund
 COPY webapp/ ./
 COPY docs/guide/ /docs/guide/
+# The player's role names, shared with the engine (decksmith/role_names.py).
+COPY decksmith/role_names.json /decksmith/role_names.json
 RUN npm run build -- --outDir /ui/dist
 
 FROM python:3.12-slim AS base

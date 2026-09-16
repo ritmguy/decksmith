@@ -233,6 +233,48 @@ const G = ALL.find(s => s.slug === 'glossary')
 export const sections: Section[] = ALL.filter(s => s !== G)
 export const glossary: Glossary | null = G ? glossaryOf(G) : null
 
+// Every heading id a drawer-visible section carries, mapped to its section.
+// These are the ids `/guide` renders, so a help target and a `/guide#...` deep
+// link are one string. `tests/test_help_links.py` recomputes them in Python
+// with a port of `kebab` above, to fail a reworded heading before a link does.
+const HEADS = new Map<string, { s: Section; title: string }>()
+for (const s of sections) {
+  for (const b of s.blocks) {
+    if (b.k === 'h2' || b.k === 'h3') HEADS.set(b.id, { s, title: plain(b.kids) })
+  }
+}
+
+/** The section a help target lives in: a section slug is its own section, a
+ *  heading id is the section it sits under. `null` for anything else --
+ *  including glossary terms, which the drawer never shows. */
+export const sectionOf = (id: string): Section | null =>
+  sections.find(s => s.slug === id) ?? HEADS.get(id)?.s ?? null
+
+/** What a help target is called on screen: the heading's words, or the
+ *  section's title. A `HelpLink`'s accessible name ends with this, so three
+ *  "how to read this" links on one page are three different names. */
+export const titleOf = (id: string): string =>
+  sections.find(s => s.slug === id)?.title ?? HEADS.get(id)?.title ?? ''
+
+/** Set by a guide example around the real components it draws, so a
+ *  `HelpLink` inside one of them stays out of it: the example IS the reading,
+ *  and a link there would open help over the help it sits in. */
+export const IN_EXAMPLE = 'whetstone:guide-example'
+
+/** Which sections the deck page's `?` puts first, per tab (first-look H1).
+ *
+ *  `/deck/*` matches six sections and the drawer opened the first of them,
+ *  "Reading your deck page", whichever tab the reader was on -- a player on
+ *  Upgrades asking what "impact" means got the stat strip. The route cannot
+ *  tell the tabs apart (they are `$state`, not paths), so the page says which.
+ *  Keys are `Deck.svelte`'s tab values; every slug is checked by the test. */
+export const DECK_TAB_SECTIONS: Record<string, string[]> = {
+  cards: ['reading-a-deck', 'editing-a-deck'],
+  findings: ['findings'],
+  upgrades: ['upgrades'],
+  ask: ['ask'],
+}
+
 /** What the drawer shows when no section is about the page you are on. */
 export const welcome: Section | null =
   sections.find(s => s.slug === 'welcome') ?? sections[0] ?? null

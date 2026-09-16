@@ -17,6 +17,7 @@ import re
 import sqlite3
 
 from .cards import land_sql, nonland_sql
+from .cardtext import text_sql
 
 LAND = land_sql("c")
 NONLAND = nonland_sql("c")
@@ -50,12 +51,31 @@ def grants_shroud(text: str) -> bool:
             return True
     return False
 HEXPROOF_RE = re.compile(r"hexproof")
+# Rules text with the faces' as fallback, for every text match in this module.
+TEXT = text_sql("c")
 
 
 def commander(conn: sqlite3.Connection, deck_id: int):
-    return conn.execute("""SELECT c.oracle_id, c.name, c.oracle_text, c.power, c.type_line
+    # Face text when the card has none of its own (`cardtext.text_sql`): a
+    # double-faced commander's plan was read off a NULL and never seen.
+    return conn.execute(f"""SELECT c.oracle_id, c.name, {TEXT} AS oracle_text, c.power, c.type_line
         FROM deck_card dc JOIN card c USING(oracle_id)
         WHERE dc.deck_id=? AND dc.zone='commander'""", (deck_id,)).fetchone()
+
+
+def _cares(t: str, text: str) -> bool:
+    """Does the commander's text name `t` as something it cares about?
+
+    `counter` is the one bare substring that lies. It matched "you get an
+    EXPERIENCE counter" on Meren of Clan Nel Toth (deck 196) and "counter
+    target spell" on any blue commander, then measured the deck's +1/+1
+    counter cards against it: deck 196 was told its commander "cares about
+    counters but only 2/63 nonland cards (3%) are one" about a plan Meren does
+    not have. The density measures +1/+1 counters, so the care must name them.
+    """
+    if t == "counter":
+        return "+1/+1 counter" in text
+    return t in text
 
 
 def plan_alignment(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
@@ -68,13 +88,25 @@ def plan_alignment(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
         WHERE dc.deck_id=? AND {IN_DECK} AND {NONLAND}""", (deck_id,)).fetchone()[0]
     out = []
     for t in CARE_TYPES:
-        if t not in text or t not in CARE_FLOOR:
+        if t not in CARE_FLOOR or not _cares(t, text):
             continue
         like = "%Aura%" if t == "aura" else f"%{t.capitalize()}%"
         if t == "counter":
             n = conn.execute(f"""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
                 WHERE dc.deck_id=? AND {IN_DECK}
-                  AND lower(c.oracle_text) LIKE '%+1/+1 counter%'""",
+                  AND lower({TEXT}) LIKE '%+1/+1 counter%'""",
+                (deck_id,)).fetchone()[0]
+        elif t == "token":
+            # By what the card DOES, like `counter` above. The type-line LIKE
+            # below matched `%Token%`, which in a deck is nothing at all: in the
+            # corpus only token layouts and 5 flip cards carry it, so every
+            # commander that mentions a token read "0 of 63" -- a warning the
+            # check could never not give (first-look B4, 2026-09-16). NONLAND
+            # because the denominator is, and a density over 100% is the bug
+            # `cards.py` warns about.
+            n = conn.execute(f"""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
+                WHERE dc.deck_id=? AND {IN_DECK} AND {NONLAND}
+                  AND lower({TEXT}) LIKE '%create%token%'""",
                 (deck_id,)).fetchone()[0]
         else:
             n = conn.execute(f"""SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
@@ -116,9 +148,9 @@ def mentor_reach(conn: sqlite3.Connection, deck_id: int) -> dict | None:
 def targeting_anti_synergy(conn: sqlite3.Connection, deck_id: int) -> dict | None:
     """Shroud sources vs. the deck's reliance on targeting its own permanents."""
     shroud, hexproof = [], []
-    for name, txt in conn.execute(f"""SELECT c.name, lower(c.oracle_text) FROM deck_card dc
+    for name, txt in conn.execute(f"""SELECT c.name, lower({TEXT}) FROM deck_card dc
             JOIN card c USING(oracle_id)
-            WHERE dc.deck_id=? AND {IN_DECK} AND c.oracle_text IS NOT NULL""",
+            WHERE dc.deck_id=? AND {IN_DECK} AND {TEXT} IS NOT NULL""",
             (deck_id,)):
         if grants_shroud(txt):
             shroud.append(name)

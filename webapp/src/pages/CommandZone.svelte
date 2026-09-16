@@ -57,16 +57,25 @@
     }
     return `runs ${trim(C.player.tutors)} against the precons' ${trim(C.precon.tutors)} on tutors`
   })
+
+  // The deck whose panel carries the bands key: the first that draws bands at
+  // all, since a deck with no tagged cards gets a sentence instead of a panel.
+  const firstBands = $derived(data?.decks.findIndex((d: any) => d.usable) ?? -1)
 </script>
 
 {#if data}
   <header class="pagehead">
     <p class="eyebrow"><span>commander</span></p>
     <h1 class="title plain">Command Zone</h1>
-    <p class="meta">what the audit measures your decks against</p>
+    <p class="meta">what your Commander decks are compared with</p>
   </header>
 
   {#if data.baseline.n}
+    <!-- Whose numbers these are. Six cells straight under the title read as
+         "my decks? my average?", and SALT 27.4 as a score out of 100 -- the
+         strip is the MIDDLE deck of the populations the caption names, in the
+         guide's own words (first-look L8). -->
+    <div class="layerhead"><h2>The middle Commander deck runs</h2><span class="line"></span></div>
     <dl class="stats">
       {#each STRIP as [label, val] (label)}
         <div class="stat"><dt>{label}</dt><dd>{val}</dd></div>
@@ -92,17 +101,23 @@
     <div class="layerhead"><h2>Your decks against it</h2><span class="line"></span>
       <span class="n">{plural(data.decks.length, 'deck')}</span></div>
     {#if data.decks.length}
-      {#each data.decks as d (d.id)}
+      {#each data.decks as d, i (d.id)}
         <div class="upblock">
           <h3><a href="/deck/{d.id}" use:link>{titleCase(d.name)}</a>
+            <!-- "avg 2.95 · 63/63 annotated" asked "avg of what?" and
+                 "annotated how?" -- the strip calls it avg cost, and the count
+                 is how many nonland cards have roles Whetstone can place
+                 (first-look L7). -->
             <span style="color:var(--ink-3)">{d.stats.lands} lands ·
-              avg {d.stats.avg_mv.toFixed(2)} ·
-              {d.coverage}/{d.nonland} annotated</span></h3>
+              avg cost {d.stats.avg_mv.toFixed(2)} ·
+              roles known for {d.coverage} of {d.nonland} nonland cards</span></h3>
           {#if d.usable}
-            <BandsShape p={{ rows: d.rows }} />
+            <!-- The key once, under the first deck that draws bands: five panels
+                 repeating the same caption read as five different notes. -->
+            <BandsShape p={{ rows: d.rows }} legend={i === firstBands} />
           {:else}
-            <p class="note">No cards in this deck are annotated yet, so there is
-              nothing to place against the bands.</p>
+            <p class="note">None of this deck's cards have their roles tagged yet,
+              so there is nothing to place against the bands.</p>
           {/if}
         </div>
       {/each}
@@ -129,12 +144,12 @@
       rather than the product line. The mana axes — lands, ramp and mana
       sources — landed within {d1(manaGap)} cards of each other, so those three
       read the same whichever population you had in mind. The role bands come
-      from the {C.annotated_n.toLocaleString()} of those player decks whose
-      cards are fully annotated: a deck the corpus has not finished annotating
-      cannot place a role, so it sits out.</p>
+      from the {C.annotated_n.toLocaleString()} of those player decks with every
+      card's roles tagged: a deck with cards still untagged cannot place a role,
+      so it sits out.</p>
   {/if}
 {:else if failed}
-  <State kind="failed" text="Couldn't reach the engine."
+  <State kind="failed" text="Couldn't reach Whetstone."
          action={{ label: 'Try again', onclick: retry }} />
 {:else}
   <State kind="loading" text="Reading the precons…" />

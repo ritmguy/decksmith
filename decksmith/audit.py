@@ -24,7 +24,7 @@ import sqlite3
 import statistics as st
 
 from . import (archetypes, coherence, combos, formats, legality, mana, manafix,
-               role_budget)
+               role_budget, role_names)
 # Combo vocabulary has ONE owner. `audit` carried its own copies of all four of
 # these -- the tag table, the strong-tag tuple, the cheap-combo mana value as a
 # bare `5`, and a byte-for-byte `deck_identity`. `deck_identity` is re-exported
@@ -302,7 +302,13 @@ def _commander_baselines(conn: sqlite3.Connection) -> dict:
     # or the strip would print a precon median beside a player band.
     out["bands"] = {k: pre["bands"][k] for k in PRECON_STATS} | {
         k: ply["bands"][k] for k in PLAYER_STATS}
-    out["label"] = f"{pre['label']} (mana) + {ply['label']} (curve, salt, tutors)"
+    # A noun phrase, because every reader wraps it in its own words: the deck
+    # page "Measured against {label}.", Import "Commander is measured against
+    # {label}.", the advisor "deck vs {label}". It was "190 Commander precons
+    # (mana) + 814 player decks (curve, salt, tutors)" -- shorthand, and
+    # "curve" named no box on the strip, whose cell says avg cost (first-look L9).
+    out["label"] = (f"{pre['label']} for mana, and {ply['label']} for avg cost, "
+                    f"salt and tutors")
     out["n"] = pre["n"]
     out["player_n"] = ply["n"]
     return out
@@ -508,8 +514,10 @@ def archetype_baselines(conn: sqlite3.Connection, fmt: str,
     if len(rows) < role_budget.MIN_FIELD_N:
         _BASELINE_CACHE[key] = None
         return None
+    # "tournament", as the format-wide label says: "426 Modern Boros Energy
+    # decks" left a newcomer to guess whose decks they were.
     b = _rows_baseline(rows, fmt,
-                       f"{len(rows):,} {formats.get(fmt).name} {archetype} decks")
+                       f"{len(rows):,} {formats.get(fmt).name} {archetype} tournament decks")
     b["archetype"] = archetype
     _BASELINE_CACHE[key] = b
     return b
@@ -710,18 +718,43 @@ def _population(b: dict, stat: str) -> str:
     return (b.get("labels") or {}).get(stat) or b.get("label") or ""
 
 
+# What each `coherence.CARE_FLOOR` type is called, and what a card has to do to
+# count toward it. "…only 2/63 nonland cards (3%) are one" was the sentence on
+# deck 196: "one" what? A counter is not a thing a card can BE, and neither is
+# a token, so those two say what the counted cards do instead.
+_CARES = {
+    "enchantment": ("enchantments", "are enchantments"),
+    "artifact": ("artifacts", "are artifacts"),
+    "equipment": ("Equipment", "are Equipment"),
+    "aura": ("Auras", "are Auras"),
+    "token": ("tokens", "make tokens"),
+    "counter": ("+1/+1 counters", "use +1/+1 counters"),
+}
+
+
+def plan_claim(pl: dict, supported: bool = False) -> str:
+    """The rest of "Commander cares about …" for one `plan_alignment` row."""
+    t = pl["cares_about"]
+    noun, does = _CARES.get(t, (f"{t}s", f"are {t}s"))
+    share = f"{pl['count']} of {pl['of']} nonland cards ({pl['density']:.0%}) {does}"
+    return f"{noun}; {share}" if supported else f"{noun}, but only {share}"
+
+
 def _role_claim(off: list[dict]) -> str:
     """The off-band roles as a sentence, for either population's band.
 
     `removal_spot` is an ontology key, not a phrase. The band meter beneath
     this claim already renders it as "removal spot"; the claim printing the
     raw key put two spellings of the same role two lines apart, and the
-    readers are Magic players, not people who write predicates.
+    readers are Magic players, not people who write predicates. Swapping the
+    underscore for a space was half of that: "removal spot", "removal mass"
+    and "neutralise" are still engine word order, so the claim now says what a
+    player calls them (`role_names`, first-look D4).
     """
     # "(above 5-10)" read to several players as a target they had beaten; the
     # word "band" makes it a range the deck sits outside of.
     return "; ".join(
-        f"{r['role'].replace('_', ' ')} {r['count']} "
+        f"{role_names.display(r['role'])} {r['count']} "
         f"({'below' if r['status'] == 'low' else 'above'} the "
         f"{r['low']}-{r['high']} band)" for r in off)
 
@@ -914,10 +947,17 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
             options=[{"add": k["add"], "with": k["pieces"], "tag": k["tag"],
                       "price": k["price"], "owned": k["owned"],
                       "anchor": k["anchor"], "bracket": k["bracket_floor"],
-                      "produces": (k["produces"] or "")[:70]} for k in cp["picks"]])
+                      # Whole, not `[:70]`: the fixed cut stored "Infinite
+                      # creature ETB; Infin" and "…colorless m" on deck 196
+                      # (first-look B6). `findings` trims on READ, on the `;`
+                      # boundary, which also hides the half-word in findings
+                      # stored before this.
+                      "produces": k["produces"] or ""} for k in cp["picks"]])
     if cp["over_bracket"]:
+        # "further" only beside the one-card-away finding it continues (B5).
+        combo = "further combo" if cp["picks"] else "combo"
         add("prescription", "COMBO_OVER_BRACKET",
-            f"{_plural(len(cp['over_bracket']), 'further combo')} excluded as too powerful "
+            f"{_plural(len(cp['over_bracket']), combo)} excluded as too powerful "
             f"for bracket {cp['bracket_ceiling']}",
             "info", options=[{"add": k["add"], "bracket": k["bracket_floor"],
                               "tag": k["tag"]} for k in cp["over_bracket"]])
@@ -926,13 +966,11 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     for pl in coherence.plan_alignment(conn, deck_id):
         if pl["density"] < pl["floor"]:
             add("diagnosis", "PLAN_UNSUPPORTED",
-                f"Commander cares about {pl['cares_about']}s but only "
-                f"{pl['count']}/{pl['of']} nonland cards ({pl['density']:.0%}) are one",
-                "warn", **pl)
+                f"Commander cares about {plan_claim(pl)}", "warn", **pl)
         else:
             add("diagnosis", "PLAN_SUPPORTED",
-                f"Commander cares about {pl['cares_about']}s; deck runs "
-                f"{pl['count']}/{pl['of']} ({pl['density']:.0%})", "info", **pl)
+                f"Commander cares about {plan_claim(pl, supported=True)}",
+                "info", **pl)
 
     mr = coherence.mentor_reach(conn, deck_id)
     if mr and mr["at_base"] < 0.40:
@@ -1050,8 +1088,12 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
                      "want": r["want"]} for r in dead[:10]],
             sources={c: n for c, n in src.items() if c in ident})
     if weak:
+        # "further" only when the error finding above it exists. Deck 196 has no
+        # spell under 50% and read "1 further spell between 50% and 75%
+        # castable on curve" -- further than what? (first-look B5)
+        spell = "further spell" if dead else "spell"
         add("measurement", "MANA_STRAINED",
-            f"{_plural(len(weak), 'further spell')} between 50% and 75% castable on curve",
+            f"{_plural(len(weak), spell)} castable on curve only 50–75% of the time",
             "warn",
             spells=[{"name": r["name"], "cost": r["cost"], "p": round(r["p"], 3)}
                     for r in weak[:10]])
@@ -1059,14 +1101,18 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     # ---- prescription: a concrete land plan ----
     lp = manafix.plan(conn, deck_id)
     if lp["picks"]:
-        verb = "fill the empty slots" if lp["mode"] == "fill" else "swap in"
+        # "swap in with 5 lands" was two verbs' grammar in one phrase, and a
+        # newcomer read deck 211's claim twice (first-look, 2026-09-16).
+        lands = _plural(len(lp['picks']), 'land')
+        lead = (f"fill the empty slots with {lands}" if lp["mode"] == "fill"
+                else f"swap in {lands}")
         # Only promise cuts when there ARE cuts. A full deck whose spells are
         # all comfortably castable yields no cut candidates, and the sentence
         # went on saying "cutting the least castable spells" over an empty
         # list -- which only became reachable once source counting was fixed.
         add(("prescription"), "MANA_PLAN",
-            f"{verb} with {_plural(len(lp['picks']), 'land')} for ${lp['spend']:.2f}"
-            + (", cutting the least castable spells" if lp["cuts"] else
+            f"{lead} for ${lp['spend']:.2f}"
+            + (", cutting the spells hardest to cast" if lp["cuts"] else
                ", but nothing here is a clear cut — the spells all cast"
                if lp["mode"] == "swap" else ""),
             "info", mode=lp["mode"], spend=lp["spend"],

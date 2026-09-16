@@ -10,7 +10,7 @@ You can change a deck right on its page. Every change is saved at once and the d
 
 ## One card at a time
 
-On the **Cards** tab, every row has **− 1 +** on the left and **⇄** on the right.
+On the **Cards** tab, every row has **− 1 +** on the left and **⇄ swap** on the right.
 
 - **+** adds another copy.
 - **−** removes one copy. On the last copy it turns into **remove?**, and you press it again within a few seconds to take the card out.
@@ -18,7 +18,7 @@ On the **Cards** tab, every row has **− 1 +** on the left and **⇄** on the r
 
 ## Swap a card
 
-Press **⇄** on a row to open **Swap**.
+Press **⇄ swap** on a row to open **Swap**.
 
 1. The card going **out** is at the top.
 2. Start typing the card coming **in**.
@@ -30,7 +30,7 @@ A swap moves **every copy** on that row: swapping a 4-of takes all four out and 
 
 ### Changing your commander
 
-Press **⇄** on your commander's row and swap in the new one. It goes straight into the command zone. Whetstone won't stop you picking a card that can't be a commander, but Findings will tell you if the deck's colours no longer fit.
+Press **⇄ swap** on your commander's row and swap in the new one. It goes straight into the command zone. Whetstone won't stop you picking a card that can't be a commander, but Findings will tell you if the deck's colours no longer fit.
 
 ## Add a card
 

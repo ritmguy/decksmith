@@ -148,7 +148,9 @@
                 onclick={() => onScan(name, fmt, chosen?.has_commander ?? true)}>
           <span class="lens" aria-hidden="true"></span>Scan instead</button>
       {/if}
-      <p class="cmwhere">checked as soon as it lands</p>
+      <!-- Not "as soon as it lands": in a Magic app, lands are cards
+           (first-look E2). -->
+      <p class="cmwhere">checked as soon as you import it</p>
     </footer>
   </div>
 </dialog>

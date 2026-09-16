@@ -828,12 +828,17 @@ def api_card(oracle_id: str, user: str = Depends(_me)):
            FROM card WHERE oracle_id=?""", (oracle_id,)).fetchone()
     if not row:
         raise HTTPException(404, "no such card")
+    # "(no rules text)" was what the viewer said for every double-faced, split
+    # and adventure card -- Journey to Eternity in deck 196 among them -- because
+    # their text lives on `card_face` (first-look B1).
+    from decksmith.cardtext import fill_faces
+    card = fill_faces(conn, [dict(row)])[0]
     art = E.printings(conn, [oracle_id]).get(oracle_id)
     from decksmith.annotate import SEEN, active_version
     roles = sorted(pred for (pred,) in conn.execute(
         """SELECT predicate FROM card_predicate WHERE oracle_id=? AND version=?""",
         (oracle_id, active_version(conn))) if pred != SEEN)
-    return _j({"c": dict(row), "print": art, "roles": roles})
+    return _j({"c": card, "print": art, "roles": roles})
 
 
 @app.post("/api/import")
@@ -1132,7 +1137,14 @@ def api_build_openers(user: str = Depends(_me)):
     # Most-played first across every format, then capped: this is a doorway,
     # not the Sideboard page's field table.
     out.sort(key=lambda o: o["share"], reverse=True)
-    return _j({"openers": out[:4]})
+    # ...and Commander "is offered as itself", which the docstring promised and
+    # the loop above skipped: all four starters were Standard or Modern, so the
+    # pod -- Commander players -- read Build as not for them (first-look). One
+    # starter, first, with no share: there is no field for it to be a share of,
+    # and the page draws none when `share` is null.
+    cmdr = {"text": "A Meren graveyard Commander deck for about $50",
+            "format": "commander", "archetype": None, "share": None, "decks": None}
+    return _j({"openers": [cmdr] + out[:3]})
 
 
 @app.get("/api/sideboard")

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ApiError, get } from '../lib/api'
   import { link, route, setParams } from '../lib/router.svelte'
-  import { nice } from '../lib/util'
+  import { roleName } from '../lib/roles'
   import Mana from '../components/Mana.svelte'
   import State from '../components/State.svelte'
 
@@ -35,7 +35,7 @@
   const toTop = () => window.scrollTo({ top: 0 })
 
   $effect(() => {
-    document.title = `${nice(role)} · corpus · Whetstone`
+    document.title = `${roleName(role)} · card data · Whetstone`
     tries                        // read, so `retry()` re-runs the fetch
     const p = new URLSearchParams({ view, offset: String(offset) })
     if (q) p.set('q', q)
@@ -68,34 +68,45 @@
   const pc = (n: number) => Math.round(n * 100) + '%'
 
   const VIEWS = [['all', 'tagged'], ['fp', 'disputed'], ['fn', 'missed']]
+  // The guide's words for the two sides (first-look C2): "the AI" and "the
+  // hand check", which `12-the-corpus.md` already uses for these very tabs.
   const HINTS: Record<string, string> = {
-    fp: 'run says yes, the hand pass judged the card and said no',
-    fn: 'the hand pass says yes, the run does not',
-    all: 'every card carrying the role',
+    fp: 'the AI says yes, but the hand check said no',
+    fn: "the hand check says yes, but the AI didn't tag it",
+    all: 'every card the AI tagged with this role',
   }
+  const name = $derived(roleName(role))
 </script>
 
 {#if data}
   <header class="pagehead">
-    <p class="eyebrow"><a href="/corpus" use:link>corpus</a></p>
-    <h1 class="title plain">{nice(role)}</h1>
+    <p class="eyebrow"><a href="/corpus" use:link>card data</a></p>
+    <h1 class="title plain">{name}</h1>
   </header>
 
-  <!-- Verbatim, and framed. Rendered bare, the annotator's instruction reads
-       as rules text that is inexplicably shouting; named as the instruction it
-       is, the CAPS are emphasis in a prompt and the reader is being handed the
-       thing to judge (5a finding 13). -->
+  <!-- Verbatim, and framed. Rendered bare, the instruction reads as rules text
+       that is inexplicably shouting; named as what it is, the CAPS are
+       emphasis in a prompt (5a finding 13). Framed as a DEFINITION, not a
+       grading exercise (first-look C5): most arrivals tapped a role name on a
+       deck's bands to learn what counts, and "judge whether it was fair" asked
+       them to grade something with nowhere to send the grade. The line after
+       the quote is that somewhere. -->
   <figure class="instruction">
-    <figcaption>The exact instruction the annotator was given — judge whether it
-      was fair:</figcaption>
+    <figcaption>What counts as {name} — the definition the AI tagged every card
+      against:</figcaption>
     <blockquote class="defn quote">{data.definition}</blockquote>
   </figure>
+  <p class="note tellus">If a card below looks wrong, tell whoever runs Whetstone
+    which card.</p>
 
   {#if data.summary}
     <dl class="stats">
-      <div class="stat"><dt>tagged</dt><dd>{data.summary.count.toLocaleString()}</dd></div>
-      <div class="stat"><dt>baseline</dt>
-        <dd>{data.summary.baseline}<span class="base">hand-annotated</span></dd></div>
+      <div class="stat"><dt>tagged</dt>
+        <dd>{data.summary.count.toLocaleString()}<span class="base">by the AI</span></dd></div>
+      <!-- `baseline` / `hand-annotated` was two engine words for one number:
+           the cards the hand check gave this role (`corpus.role_summary`). -->
+      <div class="stat"><dt>hand check</dt>
+        <dd>{data.summary.baseline.toLocaleString()}<span class="base">cards a person tagged</span></dd></div>
       <div class="stat"><dt>precision</dt>
         <dd>{data.summary.scored ? data.summary.precision.toFixed(2) : 'n/a'}
           <span class="base">{data.summary.fp} disputed</span></dd></div>
@@ -111,16 +122,26 @@
          no F1, and nothing in the app defined any of the three (5a finding 12).
          Same three numbers, same sentence, both pages. -->
     {#if data.summary.scored}
-      <p class="gloss">When the run tags a card <b>{nice(role)}</b>, the hand
-        pass agrees {pc(data.summary.precision)} of the time — that is
+      <!-- "Puts a card under", not "tags a card": the player names are plural
+           count nouns (D4), and "tags a card anthems" does not parse. -->
+      <p class="gloss">When the AI puts a card under <b>{name}</b>, the hand
+        check agrees {pc(data.summary.precision)} of the time — that is
         <b>precision</b>. It catches {pc(data.summary.recall)} of the cards the
-        hand pass tagged {nice(role)} — that is <b>recall</b>. <b>F1</b> is the
+        hand check put there — that is <b>recall</b>. <b>F1</b> is the
         balance of the two. The disputed and missed counts are those same
         disagreements card by card, and the tabs below list them.</p>
+    {:else if data.summary.post_baseline}
+      <!-- "by construction" said the right thing in a statistician's words: a
+           role the hand check never looked for makes every AI tag a
+           "disagreement", right or not (theft reads 0.18 precision on v18). -->
+      <p class="gloss">This role was added after the hand check was done, so
+        there is nothing to score it against. The hand check never looked for
+        it, so every card the AI tags would count as a mistake, right or not.</p>
     {:else}
-      <p class="gloss">This role was added after the hand baseline was drawn, so
-        there is nothing to score it against: the baseline never ruled on it,
-        and every card the run tags would count as a mistake by construction.</p>
+      <!-- The other reason `role_summary` leaves a role unscored: under 25
+           hand-checked cards is too few for a precision to mean anything. -->
+      <p class="gloss">Too few cards were checked by hand for this role
+        ({data.summary.support}) to score the AI fairly.</p>
     {/if}
   {/if}
 
@@ -154,7 +175,7 @@
             <!-- The other roles a card carries are the shortest path to the
                  next definition, and were plain text: the reference pages had
                  no links between them at all (5a finding 23). -->
-            {#if c.roles?.length}<p class="note roles">{#each c.roles as rk, i (rk)}{#if i}<span aria-hidden="true">&nbsp;·&nbsp;</span>{/if}<a href="/corpus/{rk}" use:link>{nice(rk)}</a>{/each}</p>{/if}
+            {#if c.roles?.length}<p class="note roles">{#each c.roles as rk, i (rk)}{#if i}<span aria-hidden="true">&nbsp;·&nbsp;</span>{/if}<a href="/corpus/{rk}" use:link>{roleName(rk)}</a>{/each}</p>{/if}
             <p class="oracle">{c.oracle_text || '(no rules text)'}</p>
           </div>
         {/each}
@@ -174,7 +195,7 @@
            bottom of it (5a finding 23). -->
       <div class="runs backto">
         <button type="button" onclick={toTop}>↑ top</button>
-        <a href="/corpus" use:link>← corpus</a>
+        <a href="/corpus" use:link>← card data</a>
       </div>
     {:else}
       <State kind="empty" text="Nothing matches."
@@ -183,13 +204,13 @@
     {/if}
   </section>
 {:else if missing}
-  <State kind="empty" text="There's no role called “{nice(role)}”."
+  <State kind="empty" text="There's no role called “{name}”."
          action={{ label: 'Every role', href: '/corpus' }}>
     <p class="note">Roles are the jobs a card can do in a deck — ramp, removal,
-      card draw. The corpus page lists every one.</p>
+      card draw. The card data page lists every one.</p>
   </State>
 {:else if failed}
-  <State kind="failed" text="Couldn't reach the engine."
+  <State kind="failed" text="Couldn't reach Whetstone."
          action={{ label: 'Try again', onclick: retry }} />
 {:else}
   <State kind="loading" text="Reading the role…" />

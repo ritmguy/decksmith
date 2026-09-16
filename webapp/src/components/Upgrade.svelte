@@ -2,6 +2,7 @@
   import { get } from '../lib/api'
   import CardListShape from './CardListShape.svelte'
   import State from './State.svelte'
+  import HelpLink from './HelpLink.svelte'
   import type { Bracket } from '../lib/types'
 
   // stamp changes whenever the deck changed; budget/bracket are this block's
@@ -81,8 +82,11 @@
   <State kind="loading" text="Pricing the upgrades…" />
 {:else}
   <form class="controls" onsubmit={e => e.preventDefault()}>
-    <label>Budget
-      <input type="number" min="0" step="5" placeholder="any" bind:value={budget} />
+    <!-- The `$` names the unit (first-look L4): a bare box reading "any"
+         did not say whether it wanted dollars, cards or a count. -->
+    <label>Budget <span class="unit" aria-hidden="true">$</span>
+      <input type="number" min="0" step="5" placeholder="any" bind:value={budget}
+             aria-label="Budget in dollars" />
     </label>
     {#if ceiling}
       <label>Bracket ceiling
@@ -113,20 +117,31 @@
            along; a player who buys five cards on that reading ends up with a
            105-card deck. -->
       {#if data.plan.needs_cut}
-        your deck is full — for each card you add, take one out ·
+        your deck is full — for each card you add, take one out
       {:else}
-        <b>{data.plan.picks.length}</b> of {data.plan.slots} slots filled ·
+        <b>{data.plan.picks.length}</b> of {data.plan.slots} slots filled
       {/if}
-      <b>${data.plan.spend.toFixed(2)}</b> to spend ·
-      <!-- `impact` is a 1-10 score per card, summed. Printed bare it was a
-           number with no scale: "impact 30" says nothing unless you know how
-           many cards it covers and what one card can score. -->
-      impact <b>{data.plan.total_impact}</b> of {data.plan.picks.length * 10}
+      <!-- What the picks COST, not money left (first-look L4). "$7.81 to
+           spend" on deck 196 read as a balance -- "I didn't set a budget" --
+           when it is the five picks' prices added up. -->
+      {#if data.plan.picks.length}
+        · <b>${data.plan.spend.toFixed(2)}</b>
+        {data.plan.picks.length === 1 ? 'for the one pick' : `for all ${data.plan.picks.length}`} ·
+        <!-- `impact` is a 1-10 score per card, summed. Printed bare it was a
+             number with no scale: "impact 30" says nothing unless you know how
+             many cards it covers and what one card can score -- and "of 50"
+             still left the reader to work out that 50 is five tens. -->
+        impact <b>{data.plan.total_impact}</b> of {data.plan.picks.length * 10}
+        (up to 10 a pick)
+      {/if}
       {#if data.plan.free_upgrades} · {data.plan.free_upgrades} you already own{/if}
     </span>
   </form>
   {#if brwarn}
-    <p class="brwarn"><span class="bang wrn" aria-hidden="true">!</span>{brwarn}</p>
+    <!-- Where the ceiling stops being a setting and starts costing the pod
+         something, and why a combo sets a floor, is a paragraph (H3). -->
+    <p class="brwarn"><span class="bang wrn" aria-hidden="true">!</span>{brwarn}{' '}<HelpLink
+      at="upgrades-bracket-ceiling" /></p>
   {/if}
   {#each data.blocks as b (b.title)}
     <div class="upblock">

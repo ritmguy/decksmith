@@ -1,0 +1,21 @@
+{
+  "removal_spot": "spot removal",
+  "removal_mass": "board wipes",
+  "removal_flexible": "flexible removal",
+  "graveyard_hate": "graveyard hate",
+  "counterspell": "counterspells",
+  "protection": "protection",
+  "ramp": "ramp",
+  "fixing": "fixing",
+  "card_advantage": "card advantage",
+  "tutor": "tutors",
+  "recursion": "recursion",
+  "evasion_grant": "gives evasion",
+  "sac_outlet": "sac outlets",
+  "theft": "theft",
+  "neutralise": "lockdown",
+  "stax": "stax",
+  "anthem": "anthems",
+  "token_maker": "token makers",
+  "lifegain": "lifegain"
+}

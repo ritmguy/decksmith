@@ -62,9 +62,11 @@
   // two, so saying nothing is not an option.
   const SAYS: Record<string, string> = {
     drafting: 'Drafting a list…',
-    verifying: 'Checking every card against the corpus…',
+    // "the corpus" and "landing / auditing" were the engine's words, and in a
+    // Magic app "lands" is a card type (first-look E2).
+    verifying: 'Checking every card is real and legal…',
     revising: 'Found problems — sending them back for one revision…',
-    landing: 'Landing the deck and auditing it…',
+    landing: 'Saving the deck and checking it…',
   }
 
   // Starts on mount: this component only exists once the brief is settled and
@@ -137,7 +139,7 @@
     {/if}
     <p class="actions">
       <button class="btn" type="button" onclick={stop}>Stop</button>
-      <span class="note">Nothing is written until the deck lands, so stopping
+      <span class="note">Nothing is saved until the deck is finished, so stopping
         now leaves nothing behind.</span>
     </p>
   {/if}

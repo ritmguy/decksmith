@@ -8,7 +8,7 @@
     kind     'loading' | 'failed' | 'empty' | 'clean'
     text     the line, in the app's voice:
                loading  "Measuring this deck…"        (a line, never a spinner)
-               failed   "Couldn't reach the engine."  (say what broke)
+               failed   "Couldn't reach Whetstone."   (say what broke)
                empty    "No decks here yet."          (neutral)
                clean    "Nothing broken."             (quiet, positive)
     action   optional { label, href?, onclick? }

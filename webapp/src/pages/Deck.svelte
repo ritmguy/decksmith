@@ -1,7 +1,8 @@
 <script lang="ts">
   import { ApiError, get, post, del, formats } from '../lib/api'
   import { link, route, setParams, navigate } from '../lib/router.svelte'
-  import { COLOR, ago, nice, severityLine, titleCase } from '../lib/util'
+  import { COLOR, ago, nice, severityLine, titleCase, when, whens } from '../lib/util'
+  import { roleName } from '../lib/roles'
   import Pips from '../components/Pips.svelte'
   import DeckCards from '../components/DeckCards.svelte'
   import Findings from '../components/Findings.svelte'
@@ -12,6 +13,8 @@
   import ExportModal from '../components/ExportModal.svelte'
   import PasteModal from '../components/PasteModal.svelte'
   import HelpDrawer from '../components/HelpDrawer.svelte'
+  import HelpLink from '../components/HelpLink.svelte'
+  import { DECK_TAB_SECTIONS } from '../lib/guide'
   import { askbus, scopeOf } from '../lib/askbus.svelte'
   import type { DeckBundle, Finding, Run } from '../lib/types'
 
@@ -45,7 +48,8 @@
   $effect(() => { void id; void run; load() })
 
   // "Explain this" fires from a finding; the chat lives in another tab. The
-  // question waits on the bus, AskDeck consumes it when it mounts here.
+  // question waits on the bus, and AskDeck puts it in its box when it mounts
+  // here -- in the box, not sent: only Ask spends a turn (first-look D2).
   $effect(() => { if (askbus.pending) tab = 'ask' })
 
   function fresh(b: DeckBundle) { bundle = b; stamp += 1 }
@@ -187,6 +191,7 @@
   // survive into a nested callback, so `.find(r => ... bundle.current)` read
   // as possibly-null even inside `{#if bundle}`.
   const runShown = $derived(bundle?.runs.find((r: Run) => r.run_id === bundle?.current))
+  const olderLabels = $derived(whens((bundle?.runs ?? []).slice(1, 6).map((r: Run) => r.created_at)))
 
   // A clean archetype pass is a payload field, not a finding (D7/D13): the
   // work still gets credited without teaching every count to exclude it.
@@ -194,7 +199,7 @@
   const passLine = $derived(!pass ? ''
     : `Compared against ${pass.n.toLocaleString()} ${pass.archetype} tournament `
       + `decks — every role inside the band: `
-      + `${pass.roles.map((r: string) => nice(r)).join(', ')}.`)
+      + `${pass.roles.map((r: string) => roleName(r)).join(', ')}.`)
 </script>
 
 {#if missing}
@@ -204,7 +209,7 @@
       who owns it — ask them to export the list and paste it into yours.</p>
   </State>
 {:else if error}
-  <State kind="failed" text="Couldn't reach the engine."
+  <State kind="failed" text="Couldn't reach Whetstone."
          action={{ label: 'Try again', onclick: load }}>
     <p class="note">{error}</p>
   </State>
@@ -265,11 +270,19 @@
         <span>{bundle.stats.size} cards</span>
       {/if}
       {#if arch && arch.kind !== 'unavailable'}
-        <span class="dot">·</span>
+        <span class="dot archdot">·</span>
+        <!-- `archetype:` names what the name IS (first-look L1). Bare, deck
+             194 read "Boros Energy change" -- a deck itself NAMED Boros
+             Energy, one line under `rename` -- and `change` read as a second
+             rename rather than as the population every number above is
+             compared with. The unmatched label already says "archetype". -->
         <span class="arch">
+          {#if arch.kind === 'archetype' || arch.kind === 'declared'}<span
+            class="archword">archetype:</span>{/if}
           <span class:unmatched={arch.kind !== 'archetype' && arch.kind !== 'declared'}
             >{archLabel}</span>
           {#if arch.kind === 'declared'}<span class="said">you said</span>{/if}
+          <span class="dot">·</span>
           <button class="archbtn" onclick={openArch}
             >{arch.kind === 'archetype' || arch.kind === 'declared' ? 'change' : 'set it'}</button>
         </span>
@@ -323,8 +336,11 @@
     {/if}
 
     {#if bundle.baseline?.n}
+      <!-- The strip's link (first-look H3): "typical" and "middle precon 38" are
+           positions in a population, which a label names but cannot explain. -->
       <p class="popline">Measured against {bundle.baseline.label}.{' '}{#if bundle.sideboard}The
-        sideboard row has no population to be measured against.{/if}</p>
+        sideboard row has no population to be measured against.{' '}{/if}<HelpLink
+        at="reading-a-deck-the-stat-strip" /></p>
     {/if}
 
     <nav class="tabs">
@@ -366,7 +382,10 @@
       </span>
     </nav>
 
-    {#if helping}<HelpDrawer onClose={closeHelp} />{/if}
+    <!-- The tab's own section first (first-look H1). By route alone, `/deck/*`
+         matched six sections and always opened "Reading your deck page", so a
+         player at Upgrades asking what a bracket ceiling is got the stat strip. -->
+    {#if helping}<HelpDrawer onClose={closeHelp} section={DECK_TAB_SECTIONS[tab]} />{/if}
 
     {#if exporting}
       <ExportModal deckId={id} cards={nCards} onClose={() => (exporting = false)} />
@@ -396,7 +415,7 @@
             <span class="tlabel">Last checked {ago(bundle.runs[0].created_at)}</span>
           {:else}
             <span class="tlabel">Viewing an older check
-              ({ago(runShown?.created_at ?? '')})</span>
+              ({when(runShown?.created_at ?? '')})</span>
             <a href="/deck/{id}" use:link
                onclick={() => setParams({ run: null })}>back to the latest</a>
           {/if}
@@ -404,10 +423,13 @@
             <details class="history">
               <summary class="listtoggle">older checks</summary>
               <span class="hlist">
-                {#each bundle.runs.slice(1, 6) as r (r.run_id)}
-                  <a href="#top" title={r.created_at}
+                <!-- When, not which: the chips read "3d ago · b2d2e1" five
+                     times over on deck 211, told apart only by a hex id
+                     (first-look L5). -->
+                {#each bundle.runs.slice(1, 6) as r, k (r.run_id)}
+                  <a href="#top"
                      onclick={e => { e.preventDefault(); setParams({ run: r.run_id }, true) }}>
-                    {ago(r.created_at)} · {r.run_id.slice(0, 6)}</a>
+                    {olderLabels[k]}</a>
                 {/each}
               </span>
             </details>

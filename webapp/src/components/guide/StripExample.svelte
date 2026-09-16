@@ -11,6 +11,10 @@
   real Commander deck would. Renumbered 2026-09-15 with S7: ramp counts the
   annotated role now, and the old 5-10/median-7 sample read as a different
   game from the precon 13 on the reader's own deck page.
+
+  The buttons say `fewer ramp` / `more ramp`, not `fewer` / `more`: printed
+  under a lands box AND a ramp box, a bare "more" did not say more of which,
+  and the full names lived only in `aria-label` (first-look G2).
 -->
 <script lang="ts">
   import StatCell from '../StatCell.svelte'
@@ -38,8 +42,8 @@
 </dl>
 <div class="gexctl">
   <button class="btn" type="button" onclick={() => (n = Math.max(0, n - 1))}
-          disabled={n <= 0} aria-label="Fewer ramp cards">fewer</button>
+          disabled={n <= 0} aria-label="Fewer ramp cards">fewer ramp</button>
   <button class="btn" type="button" onclick={() => (n = Math.min(24, n + 1))}
-          disabled={n >= 24} aria-label="More ramp cards">more</button>
+          disabled={n >= 24} aria-label="More ramp cards">more ramp</button>
   <p class="gexsay" aria-live="polite">{said}</p>
 </div>

@@ -160,7 +160,7 @@ def test_no_claim_carries_statistics_notation(conn):
 def test_role_claim_reads_as_a_band_not_a_target():
     off = [{"role": "removal_spot", "count": 11, "low": 5, "high": 10,
             "status": "high"}]
-    assert A._role_claim(off) == "removal spot 11 (above the 5-10 band)"
+    assert A._role_claim(off) == "spot removal 11 (above the 5-10 band)"
     assert A._plural(1, "spell") == "1 spell"
     assert A._plural(3, "further spell") == "3 further spells"
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 import sqlite3
 
 from .annotate import BASELINE_VERSION, SEEN, active_version
+from .cardtext import faces_sql, fill_faces
 from .roles import ADDED_AFTER_BASELINE, ROLES
 
 _SUMMARY_CACHE: dict = {}
@@ -244,8 +245,9 @@ def cards(conn: sqlite3.Connection, role: str, version: int | None = None,
         where = f"c.oracle_id IN ({run})"
         params = [role]
     if q:
-        where += " AND (c.oracle_text LIKE ? COLLATE NOCASE OR c.name LIKE ? COLLATE NOCASE)"
-        params += [f"%{q}%", f"%{q}%"]
+        where += (" AND (c.oracle_text LIKE ? COLLATE NOCASE OR c.name LIKE ? COLLATE NOCASE"
+                  f" OR {faces_sql('c')})")
+        params += [f"%{q}%", f"%{q}%", f"%{q}%"]
 
     total = conn.execute(
         f"SELECT COUNT(*) FROM card c WHERE {where}", params).fetchone()[0]
@@ -266,5 +268,7 @@ def cards(conn: sqlite3.Connection, role: str, version: int | None = None,
     return {"role": role, "view": view, "q": q, "total": total,
             "limit": limit, "offset": offset,
             "definition": ROLES[role],
-            "cards": [dict(r) | {"roles": sorted(others.get(r["oracle_id"], []))}
-                      for r in rows]}
+            # This page asks the reader to judge each card's tags against its
+            # text, and showed "(no rules text)" for every double-faced one.
+            "cards": [r | {"roles": sorted(others.get(r["oracle_id"], []))}
+                      for r in fill_faces(conn, [dict(r) for r in rows])]}

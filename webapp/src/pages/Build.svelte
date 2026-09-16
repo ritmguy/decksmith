@@ -152,6 +152,20 @@
     }
   }
 
+  // A starter FILLS the box; it does not send (first-look D2). Tapping one
+  // used to spend a model turn on what looked like browsing the suggestions,
+  // and the cost note sat only under the box it bypassed. Now the words land
+  // where they can be read, changed or sent -- one more tap, nothing spent by
+  // looking. The caret goes to the end so "…for about $50" is a keystroke away.
+  let composer = $state<HTMLTextAreaElement | null>(null)
+  function start(text: string) {
+    draft = text
+    queueMicrotask(() => {
+      composer?.focus()
+      composer?.setSelectionRange(text.length, text.length)
+    })
+  }
+
   function key(e: KeyboardEvent) {
     // Enter sends, Shift+Enter breaks the line: the box is one sentence more
     // often than it is a paragraph.
@@ -165,7 +179,7 @@
 <header class="pagehead">
   <p class="eyebrow"><span>build</span></p>
   <h1 class="title plain">Build a deck</h1>
-  <p class="meta">Say what you want and the engine answers from the real field
+  <p class="meta">Say what you want and the AI answers from the real field
     while you decide. It asks at most twice, and it will build the moment you
     tell it to.</p>
   <!-- The other intent, kept as the transaction it is. A deck you ALREADY
@@ -181,9 +195,9 @@
   <!-- Graceful absence, and NOT a dead end: this is the only doorway now, so
        with no provider the page still has to make a deck. Pasting and
        scanning need no model at all. -->
-  <State kind="empty" text="No model is configured, so there is nothing to talk to."
+  <State kind="empty" text="The AI isn't switched on for this Whetstone."
          action={{ label: 'Paste a decklist', onclick: () => (importing = true) }}>
-    <p class="note">Building a deck needs an LLM provider. Pasting one in, or
+    <p class="note">Building a deck needs the AI. Pasting one in, or
       scanning it with the camera, does not — both are above.</p>
   </State>
 {:else if result}
@@ -221,16 +235,20 @@
       <div class="chatstart">
         <p class="invite">What should this deck do?</p>
         <p class="grounding">Name a commander, an archetype, a budget — or just
-          a feeling. The engine knows what the format is actually playing.</p>
+          a feeling. It knows what the format is actually playing. Tap a
+          suggestion to start from it.</p>
         <div class="starters">
           {#each openers as o (o.text)}
-            <button class="btn opener" onclick={() => send(`${o.text}`)} disabled={busy}>
+            <button class="btn opener" onclick={() => start(o.text)} disabled={busy}>
               <span>{o.text}</span>
-              <span class="oshare">{(o.share * 100).toFixed(0)}% of the field</span>
+              <!-- A Commander starter has no field to be a share of. -->
+              {#if o.share != null}
+                <span class="oshare">{(o.share * 100).toFixed(0)}% of the field</span>
+              {/if}
             </button>
           {/each}
           {#each openers.length ? [] : FALLBACK as s}
-            <button class="btn" onclick={() => send(s)} disabled={busy}>{s}</button>
+            <button class="btn" onclick={() => start(s)} disabled={busy}>{s}</button>
           {/each}
         </div>
       </div>
@@ -345,7 +363,7 @@
                  oncancel={() => (running = null)} />
     {:else}
       <form class="composer" onsubmit={e => { e.preventDefault(); send() }}>
-        <textarea bind:value={draft} onkeydown={key} disabled={busy} rows="2"
+        <textarea bind:this={composer} bind:value={draft} onkeydown={key} disabled={busy} rows="2"
           placeholder={messages.length ? 'change something, or say “build it”'
                                        : 'a commander, an archetype, a budget…'}
           aria-label="What should this deck do?"></textarea>

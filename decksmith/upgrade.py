@@ -43,8 +43,9 @@ def _land_items(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
         out.append({
             "kind": "land", "add": p["name"], "price": p["price"],
             "owned": p["owned"], "impact": max(1, impact),
-            "why": f"covers {p['produces']}; deck is short "
-                   f"{', '.join(f'{v} {k}' for k, v in plan['deficits'].items())}",
+            # In words (first-look L3): "covers BW; deck is short 12 B, 5 W".
+            "why": f"makes {manafix.colours(p['produces'])}; you're short "
+                   f"{manafix.shortfall(plan['deficits'])}",
             "mode": plan["mode"],
         })
     return out

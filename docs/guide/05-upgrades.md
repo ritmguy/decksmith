@@ -10,7 +10,7 @@ The **Upgrades** tab picks the best cards to add for the money. It weighs every 
 
 Two kinds of card, tagged on each row:
 
-- **land** — a land that fixes a colour your deck is short on. The row says which colours it covers and how short you are.
+- **land** — a land that fixes a colour your deck is short on. The row says which colours it makes and how short you are, like "makes black and white; you're short 12 black sources and 5 white".
 - **combo** — a card that completes a combo with cards you already run. The row names the other pieces and what the combo does.
 
 It doesn't suggest general "better card" swaps, like a stronger removal spell. For that, try [Ask](#ask): "What should I cut?", or name the kind of card you're after.
@@ -19,26 +19,26 @@ If there's nothing to suggest, you'll see "Nothing to add to this deck."
 
 ## The line at the top
 
-It reads like "your deck is full — for each card you add, take one out · $7.63 to spend · impact 38 of 50".
+It reads like "your deck is full — for each card you add, take one out · $7.81 for all 5 · impact 38 of 50 (up to 10 a pick)".
 
 - **5 of 5 slots filled** — your deck has room (say it's at 95 cards), and the picks fill the empty slots.
 - **your deck is full — for each card you add, take one out** — there's no room, so every pick means a cut.
-- **to spend** — the total price of the picks.
+- **for all 5** — the total price of the picks, not money left over. With one pick it says **for the one pick**.
 - **impact** — each pick scores up to 10: a combo that wins the game scores 10, a land your colours badly need up to 8, other combos 6 or 7, smaller fixes less. The total is out of 10 per pick.
 - **you already own** — how many picks cost nothing because they're in your collection.
 
 ## The lists
 
 - **swaps** — the deck is full and Whetstone can see a clear cut, so each row names one: "cut Erode — castable on curve only 74% of the time".
-- **what to add** — the same list when no cut could be named. A row then says "cut: your call — none of your spells is hard to cast", which is what a well-tuned list usually gets.
+- **what to add** — the same list when no cut could be named. A note under it says so once: "Whetstone names a cut only for a spell that's hard to cast, and none of yours is — so each cut is your call." That's what a well-tuned list usually gets.
 - **picks** — the cards to add, when the deck has empty slots.
-- **next best** — good cards that didn't make the list because there were no slots, or no budget, left.
+- **next best** — good cards that didn't make the list. The heading says why, like **next best (past the 5 swaps shown)** on a full deck, or **next best (past your 3 empty slots, or over budget)** on a deck with room and a budget set.
 
-A full deck shows the picks Whetstone could pair with a cut and the ones it couldn't in one list, so nothing is hidden from you.
+A full deck shows the picks Whetstone could pair with a cut and the ones it couldn't in one list, so nothing is hidden from you. The ones it couldn't pair say **cut: your call**.
 
 ## Budget
 
-Type a dollar amount in **Budget**. It's the total for all the picks together. Leave it empty (it shows **any**) to see the best picks at any price.
+Type a dollar amount in **Budget**, the box with the **$**. It's the total for all the picks together. Leave it empty (it shows **any**) to see the best picks at any price.
 
 With a budget, Whetstone finds the set with the most impact that fits. It won't spend $25 on five marginal cards and skip the one that matters.
 

@@ -18,13 +18,13 @@ Public decklists from online tournament events, added every morning. Keep two th
 ## The numbers at the top
 
 - **sideboard slots** — every sideboard card across the field, counting copies.
-- **annotated** — how many of those slots have roles tagged.
+- **role-tagged** — how many of those slots have roles tagged.
 - **archetypes** — how many are listed below.
 - **matches** — recorded matches between known archetypes, and how many different pairings they cover.
 
 ## The field
 
-"Who you'll sit across from." Each archetype with its **share** of all decks, how many decks that is, and **winning records**: the share of that archetype's decks that finished with more wins than losses. That counts decks, not games.
+"Who you'll sit across from." Each archetype with its **share** of all decks, how many decks that is, like **1,737 decks**, and **winning records**: the share of that archetype's decks that finished with more wins than losses. That counts decks, not games.
 
 - Decks that matched no archetype are grouped by colour as Unknown, marked with a ?. Colour is all they have in common.
 - The shares add up to less than 100%, because only the top archetypes are listed.
@@ -33,9 +33,9 @@ Public decklists from online tournament events, added every morning. Keep two th
 
 The biggest archetypes' share month by month, with how many decks each month holds.
 
-- **change** is the share in the last full month minus the share in the first month shown.
+- **change** is the share in the last full month minus the share in the first month shown, in percentage points, like **+5.6 pts**. Its heading names the month it counts from, like **since 2026-05**.
 - The current month is greyed and marked "to date", because it's still filling.
-- On a phone only the last two months fit. A wider screen shows the rest.
+- On a phone only the last two months and the change fit, so the change starts from a month you can't see there. A wider screen shows the rest.
 
 ## What the field plays
 
@@ -43,17 +43,18 @@ The most-played non-land maindeck cards:
 
 - **copies** — the average number of copies in decks that run it.
 - **share** — how many decks run it.
-- **winners** — the same share, among decks with a strictly winning record. A 3-3 finish doesn't count.
+- **in winning decks** — the same share, among decks with a strictly winning record. Compare it with the share beside it. A 3-3 finish doesn't count.
 
 ## What sideboards want
 
-The roles sideboard cards fill across the field: counterspells, removal, graveyard hate and so on. It's weighted by copies, so four Leylines count four times. A card with several roles counts under each, so the column doesn't add up to 100%.
+The roles sideboard cards fill across the field: counterspells, spot removal, graveyard hate and so on, each with its share of the role-tagged slots and how many slots that is, like **57,752 slots**. It's weighted by copies, so four Leylines count four times. A card with several roles counts under each, so the column doesn't add up to 100%.
 
 ## Cards you could run
 
 The sideboard cards the field plays most for each role, filtered to your colours.
 
-- Tick the colour boxes, **W U B R G**, to match your deck.
+- The line **Show cards castable in:** holds the colours **W U B R G**. Tap the ones your deck plays; a colour that's switched off shows as a hollow circle.
+- Each role's heading gives its share of sideboard slots, like **counterspells 26.7% of sideboard slots**.
 - Tap a role's name to see what counts as that role.
 - **Show all** reveals the roles past the first eight.
 

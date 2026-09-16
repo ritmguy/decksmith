@@ -10,9 +10,14 @@
 
   An unknown name renders nothing (the content contract), and says so in the
   console during development, where the person who typed it will see it.
+
+  It also tells what it draws that it is inside an example (`IN_EXAMPLE`):
+  a "how to read this" link on the real component would, here, open the help
+  drawer over the very guide text explaining it.
 -->
 <script lang="ts">
-  import type { Component } from 'svelte'
+  import { setContext, type Component } from 'svelte'
+  import { IN_EXAMPLE } from '../../lib/guide'
   import StripExample from './StripExample.svelte'
   import TilesExample from './TilesExample.svelte'
   import FindingExample from './FindingExample.svelte'
@@ -20,6 +25,7 @@
   import CurveExample from './CurveExample.svelte'
 
   let { name }: { name: string } = $props()
+  setContext(IN_EXAMPLE, true)
 
   const KNOWN: Record<string, Component> = {
     strip: StripExample,

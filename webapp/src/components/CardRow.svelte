@@ -88,6 +88,11 @@
     <span class="price">{#if card.mana_cost}<Mana cost={card.mana_cost} />{/if}</span>
   </button>
 
+  <!-- A word beside the glyph (first-look). `⇄` alone had an aria-label and
+       not even a `title`, and on deck 194 -- Blood Moon in the maindeck AND
+       the sideboard -- two arrows read as "move this to the other zone". It
+       replaces every copy with another card; the word says which. -->
   <button class="btn swapbtn" type="button" onclick={e => act(e, onSwap)}
-          aria-label="Swap {card.name} for another card">⇄</button>
+          aria-label="Swap {card.name} for another card"><span class="swapglyph"
+          aria-hidden="true">⇄</span> swap</button>
 </li>

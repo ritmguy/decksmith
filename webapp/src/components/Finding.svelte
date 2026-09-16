@@ -52,11 +52,18 @@
       {#if p.note}<p class="note">{p.note}</p>{/if}
     {/if}
     <div class="f-foot">
-      <span class="prov">engine: {nice(f.code).toLowerCase()}</span>
+      <!-- `check:`, not `engine:` (first-look). D5 put the code here as
+           provenance and that stands; the word changed because to a Magic
+           player an engine is a card engine, and "engine: combo one away"
+           read as a remark about the deck. The guide calls it the check. -->
+      <span class="prov">check: {nice(f.code).toLowerCase()}</span>
       {#if llm}
+        <!-- Parks the question for the Ask tab, which FILLS its box with it
+             and waits for Ask (D2). It lands in front of the reader now, so it
+             is written in their words: the code in lower case, as above. -->
         <button class="listtoggle explain"
                 onclick={() => (askbus.pending =
-                  `Explain the "${nice(f.code)}" finding — ${f.claim} — and what I should do about it.`)}>
+                  `Explain the "${nice(f.code).toLowerCase()}" finding — ${f.claim} — and what I should do about it.`)}>
           Explain this →</button>
       {/if}
     </div>

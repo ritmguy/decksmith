@@ -796,6 +796,7 @@ def mentioned_cards(conn: sqlite3.Connection, question: str, *,
     costs a few tokens of context the model is free to ignore, which is why
     the threshold above leans generous rather than clever.
     """
+    from . import cardtext as CT
     from .annotate import SEEN, active_version
     from .scanner import normalise, vocabulary
 
@@ -867,7 +868,11 @@ def mentioned_cards(conn: sqlite3.Connection, question: str, *,
                      f" AND l.format IN ({','.join('?' * len(keys))}))")
         args = [*keys, *oids]
     for r in conn.execute(
-            f"""SELECT c.oracle_id, c.name, c.mana_cost, c.type_line, c.oracle_text,
+            # Faces when the card has no text or cost of its own: 3,221 cards
+            # keep theirs only in `card_face`, and the model was being sent a
+            # double-faced card as a name and a type line (first-look).
+            f"""SELECT c.oracle_id, c.name, {CT.cost_sql("c")} AS mana_cost, c.type_line,
+                       {CT.text_sql("c", names=True)} AS oracle_text,
                        {legal_sql} AS legal,
                        (SELECT MIN(pr.price_usd) FROM corpus.printing pr
                          WHERE pr.oracle_id=c.oracle_id AND pr.price_usd>0) AS price

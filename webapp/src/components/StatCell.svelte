@@ -19,11 +19,23 @@
   // repeats it, so nothing here rides on colour alone; `typical` gets no
   // arrow because there is no direction to point in.
   const ARROW: Record<string, string> = { above: '▲', below: '▼', typical: '' }
+
+  // The number under the verdict is the MIDDLE deck's, and it used to be
+  // printed as the bare population word: "player 1" under TUTORS read as
+  // Player 1, the seat at the table, and "precon 38" asked "which precon?"
+  // (first-look D1, 2026-09-16). "Middle" is the guide's word for the median.
+  // A constructed deck's rows all share one population, which the caption
+  // under the strip names ("426 Modern Boros Energy decks"), so the cell says
+  // `middle deck` -- "middle Boros Energy 2.00" wrapped a 160px phone cell.
+  const WHO: Record<string, string> = {
+    precon: 'precon', player: 'player', archetype: 'deck', field: 'deck',
+  }
+  const who = $derived(WHO[s.who] ?? s.who)
 </script>
 
 <div class="stat">
   <dt>{s.label}</dt>
   <dd>{s.value}{#if s.verdict}<span class="verdict {s.verdict}"
     >{ARROW[s.verdict]} {s.verdict}</span>{/if}<span class="base"
-    >{s.base !== null ? `${s.who} ${s.base}` : ' '}</span></dd>
+    >{#if s.base !== null}middle <span class="nw">{who} {s.base}</span>{:else}{' '}{/if}</span></dd>
 </div>

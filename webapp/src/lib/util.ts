@@ -37,6 +37,29 @@ export function ago(iso: string): string {
   return t.toLocaleDateString(undefined, { day: '2-digit', month: 'short' })
 }
 
+/** `2026-09-13 14:02:11` (UTC, no zone) -> `Sep 13, 2:02 PM` in the reader's
+ *  own locale and clock. Where `ago` blurs on purpose, this tells apart: the
+ *  deck page's older checks were five chips reading `3d ago` apart from a hex
+ *  id (`b2d2e1`), which named nothing a player could use (first-look L5).
+ *  `seconds` for when minutes collide -- see `whens`. */
+export function when(iso: string, seconds = false): string {
+  const t = new Date(iso.includes('Z') || iso.includes('+') ? iso : iso + 'Z')
+  if (isNaN(t.getTime())) return ''
+  return t.toLocaleString(undefined, {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    ...(seconds ? { second: '2-digit' } : {}) })
+}
+
+/** `when` for a LIST, with seconds only on the labels that would otherwise
+ *  read the same. A re-audit of every deck lands its runs inside one minute:
+ *  deck 211's five older checks were three chips reading "Sep 12, 9:00 PM"
+ *  and two reading "9:08 PM", which is the hex-id problem again in new words. */
+export function whens(isos: string[]): string[] {
+  const plain = isos.map(i => when(i))
+  return isos.map((i, k) =>
+    plain.indexOf(plain[k]) !== plain.lastIndexOf(plain[k]) ? when(i, true) : plain[k])
+}
+
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** What a set of findings ADDS UP TO, in D5's vocabulary.

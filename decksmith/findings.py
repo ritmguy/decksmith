@@ -71,23 +71,38 @@ def _card(name, price=None, owned=None, tag=None, detail=None) -> dict:
             "tag": tag, "detail": detail}
 
 
+def _spellbook(tag: str | None) -> str | None:
+    """`Spicy` -> `Spellbook: Spicy`. A bare "Exhibition" or "Ruthless" in a
+    box beside a price read as Whetstone's own verdict; it is Commander
+    Spellbook's power rating for the combo, and says so (first-look)."""
+    return f"Spellbook: {tag}" if tag else None
+
+
+def _effects(produced: str | None) -> str:
+    """A combo's results, whole, on the `;` boundary -- `upgrade._features`,
+    the rule the Upgrades tab already used. The finding cut at 70 characters
+    and printed "Infinite creature ETB; Infin" (first-look B6)."""
+    from .upgrade import _features
+    return _features(produced, 2)
+
+
 def _card_list(code: str, ev: dict) -> dict:
     items, note = [], None
     if code == "COMBO_ONE_AWAY":
         for o in ev.get("options", []):
             items.append(_card(o.get("add"), o.get("price"), o.get("owned"),
-                               o.get("tag"),
-                               f"with {o.get('with','')} → {o.get('produces','')}"))
+                               _spellbook(o.get("tag")),
+                               f"with {o.get('with','')} → {_effects(o.get('produces'))}"))
         if ev.get("spend") is not None:
             note = f"${ev['spend']:.2f} to complete all of them"
     elif code == "COMBO_OVER_BRACKET":
         for o in ev.get("options", []):
-            items.append(_card(o.get("add"), tag=o.get("tag"),
+            items.append(_card(o.get("add"), tag=_spellbook(o.get("tag")),
                                detail=f"needs bracket {o.get('bracket')}"))
     elif code == "COMBO_PRESENT":
         for k in ev.get("combos", []):
-            items.append(_card(k.get("pieces"), tag=k.get("tag"),
-                               detail=k.get("produces")))
+            items.append(_card(k.get("pieces"), tag=_spellbook(k.get("tag")),
+                               detail=_effects(k["produces"]) if k.get("produces") else None))
     elif code == "MANA_PLAN":
         cuts = ev.get("cuts") or []
         for i, x in enumerate(ev.get("picks", [])):
@@ -97,7 +112,8 @@ def _card_list(code: str, ev: dict) -> dict:
                                f"cut {cut}" if cut else None))
         d = ev.get("deficits") or {}
         if d:
-            note = "short " + ", ".join(f"{v} {k}" for k, v in d.items())
+            from .manafix import shortfall
+            note = f"you're short {shortfall(d)}"
     elif code == "COMMANDER_AMBIGUOUS":
         items = [_card(n) for n in ev.get("candidates", [])]
         note = "more than one card can command this deck"
@@ -117,13 +133,20 @@ def _card_list(code: str, ev: dict) -> dict:
 def _table(code: str, ev: dict) -> dict:
     note = None
     if code == "MANA_UNCASTABLE":
-        cols = ["castable", "card", "cost", "have", "want"]
+        from .manafix import colour_name
+        # One column in words where two held `B×1 0` and `12`. The pip count
+        # is already the cost column; what the reader lacks is the colour, how
+        # many sources of it the deck runs, and how many the spell needs. Four
+        # columns also stop the phone clipping the fifth header to "WA".
+        cols = ["castable", "card", "cost", "sources"]
         rows = [[f"{r['p']:.0%}", r["name"], r["cost"],
-                 f"{r.get('color','')}×{r.get('pips','')} {r.get('have','')}",
-                 r.get("want", "")]
+                 f"{r.get('have', '')} {colour_name(r.get('color', ''))}"
+                 f" · needs {r.get('want', '')}"]
                 for r in ev.get("spells", [])]
         src = ev.get("sources") or {}
-        note = "sources: " + ", ".join(f"{k} {v}" for k, v in src.items())
+        note = ("your sources: "
+                + ", ".join(f"{v} {colour_name(k)}" for k, v in src.items())
+                if src else None)
     else:                                            # MANA_STRAINED
         cols = ["castable", "card", "cost"]
         rows = [[f"{r['p']:.0%}", r["name"], r["cost"]]
@@ -150,10 +173,20 @@ def band_rows(rows: list[dict]) -> list[dict]:
 def _bands(code: str, ev: dict) -> dict:
     rows, note = [], None
     if code == "ROLE_BUDGET":
+        from .role_budget import COVERAGE_GATE
         rows = band_rows(ev.get("rows", []))
         note = ev["rows"][0].get("source") if ev.get("rows") else None
+        # Why this band's count is not the strip's. Deck 196's page said "814
+        # player decks" under the strip and "809 player decks" here: the role
+        # bands count only decks whose cards are tagged past the coverage gate
+        # (ui-ux-5b D6's "812", re-measured as new cards arrive untagged). Both
+        # numbers are right, so the caption says which is which (first-look K4).
+        if note:
+            note = f"{note} (the ones whose cards are at least {COVERAGE_GATE:.0%} tagged)"
         if ev.get("nonland"):
-            note = f"{ev.get('coverage')}/{ev['nonland']} annotated · {note}"
+            # "62/63 annotated" -- an engine word, and a fraction of what?
+            note = (f"roles known for {ev.get('coverage')} of {ev['nonland']} "
+                    f"nonland cards · {note}")
     elif code == "MANA_SOURCES_LOW":
         # The band the strip reads (S5). A finding stored before 2026-09-15
         # carries only the median, which is what drew as the low edge then.
@@ -180,8 +213,10 @@ def _prose(code: str, ev: dict) -> dict:
                    f"{ev.get('at_pumped', 0):.0%} once pumped to "
                    f"{ev.get('pumped_power')}"]
     elif code == "PLAN_SUPPORTED":
-        bullets = [f"{ev.get('count')}/{ev.get('of')} cards "
-                   f"({ev.get('density', 0):.0%}), floor {ev.get('floor', 0):.0%}"]
+        # "floor 25%" was the engine's word for the density a plan needs.
+        bullets = [f"{ev.get('count')} of {ev.get('of')} nonland cards "
+                   f"({ev.get('density', 0):.0%}); the check looks for at least "
+                   f"{ev.get('floor', 0):.0%}"]
     return {"kind": PROSE, "bullets": bullets, "note": None}
 
 
@@ -289,6 +324,11 @@ def counts(conn, deck_id: int, run: str | None = None) -> dict:
 # that are hard to cast, so "no cut" means the deck's spells all cast -- which
 # is worth saying rather than leaving the row looking like a plain addition.
 _YOUR_CALL = "cut: your call — none of your spells is hard to cast"
+# The same fact, said ONCE, when no row in the block has a cut (K2). Deck 196
+# printed `_YOUR_CALL` on all five rows, where it read as five separate
+# remarks about castability rather than one about the deck.
+_YOUR_CALL_NOTE = ("Whetstone names a cut only for a spell that's hard to cast, "
+                   "and none of yours is — so each cut is your call.")
 
 
 def upgrade_lists(plan: dict) -> list[dict]:
@@ -326,9 +366,12 @@ def upgrade_lists(plan: dict) -> list[dict]:
         # ONE block for a full deck (S10): the paired swaps, then the picks no
         # cut could be found for. They used to be two different fates -- the
         # swaps drawn, the unpaired picks dropped from the page entirely.
-        cards = [card(s, s.get("cut"), s.get("cut_reason"))
-                 for s in plan.get("swaps") or []]
-        cards += [card(x, _YOUR_CALL) for x in plan.get("unpaired_picks") or []]
+        paired = plan.get("swaps") or []
+        cards = [card(s, s.get("cut"), s.get("cut_reason")) for s in paired]
+        # Per row only where it tells unpaired picks apart from paired ones;
+        # with nothing paired, the block note says it once (K2).
+        cards += [card(x, _YOUR_CALL if paired else None)
+                  for x in plan.get("unpaired_picks") or []]
         # No note: the Upgrades panel prints "Your deck is full — for each
         # card you add, take one out." as its summary directly above this
         # block (S10, W4), and the note repeated the sentence verbatim under
@@ -336,8 +379,9 @@ def upgrade_lists(plan: dict) -> list[dict]:
         # "swaps" is a lie when nothing paired: deck 196 draws five rows that
         # all read "cut: your call" under a heading promising swaps (seen on
         # the deployed build, 2026-09-15). The heading follows the rows.
-        title = "swaps" if plan.get("swaps") else "what to add"
-        out.append({"title": title, "kind": CARD_LIST, "note": None,
+        title = "swaps" if paired else "what to add"
+        out.append({"title": title, "kind": CARD_LIST,
+                    "note": None if paired else _YOUR_CALL_NOTE,
                     "cards": cards})
     elif plan.get("picks"):
         out.append({"title": "picks", "kind": CARD_LIST, "note": None,
@@ -348,8 +392,13 @@ def upgrade_lists(plan: dict) -> list[dict]:
         cap = plan.get("budget")
         cheap = sum(1 for x in plan["over_budget"]
                     if cap is None or x["cost"] <= cap)
-        why = ("no slots left" if cheap == len(plan["over_budget"])
-               else "no slots or budget left")
+        # "no slots left" was untrue on a full deck, which never had slots: its
+        # list is capped at `upgrade.deck_slots`' 5 swaps, and that cap is what
+        # crowded these out (first-look L4).
+        n = plan.get("slots") or 0
+        limit = (f"past the {n} swap{'' if n == 1 else 's'} shown" if plan.get("needs_cut")
+                 else f"past your {n} empty slot{'' if n == 1 else 's'}")
+        why = limit if cheap == len(plan["over_budget"]) else f"{limit}, or over budget"
         out.append({"title": f"next best ({why})", "kind": CARD_LIST,
                     "note": None,
                     "cards": [card(x) for x in plan["over_budget"][:8]]})

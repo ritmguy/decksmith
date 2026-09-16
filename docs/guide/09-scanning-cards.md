@@ -39,7 +39,7 @@ When you scan a new Commander deck, each scanned card has a **Commander** button
 
 Press **Add 12 cards**. The number matches your list.
 
-- A new deck lands just like a pasted one: named, checked, and with any names that didn't match listed.
+- A new deck arrives just like a pasted one: named, checked, and with any names that didn't match listed.
 - On an existing deck you'll see a note like "12 cards added", followed by "not added:" and the names of any that failed.
 
 ## Tips for a clean read
