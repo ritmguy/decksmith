@@ -206,7 +206,7 @@
 {/if}
 
 <div class:busy>
-  <Curve curve={bundle.curve} />
+  <Curve curve={bundle.curve} maindeck={!!bundle.sideboard} />
   <div class="cardcols">
     {#each bundle.groups as g (g.label)}
       <div class="cardgroup" id="g-{slug(g.label)}">

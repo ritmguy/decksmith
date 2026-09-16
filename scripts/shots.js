@@ -17,8 +17,14 @@ const OUT = process.env.OUT || '/out/shots';
 const ROLE = process.env.ROLE || 'anthem';
 const STATES = process.argv.includes('--states');
 const SESSION = process.env.SESSION || '';
+// ONLY=regex narrows the sweep by surface name: ONLY='^d196' shoots one deck.
+const ONLY = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
 
-async function signedInPage(browser) {
+async function signedInPage(browser, anon = false) {
+  // A cookie set on one page is set for the whole browser context, so the
+  // signed-out shot needs a context of its own -- a bare `newPage()` came up
+  // signed in as whoever the previous surface was shot as (2026-09-16).
+  if (anon) return (await browser.createBrowserContext()).newPage();
   const p = await browser.newPage();
   if (SESSION) await p.setCookie({ name: 'ws_session', value: SESSION, url: BASE });
   else console.warn('  (no SESSION: every page will be the sign-in page)');
@@ -33,6 +39,11 @@ const SURFACES = [
   ['corpus', '/corpus'],
   ['corpusrole', `/corpus/${ROLE}`],
   ['notfound', '/no/such/page'],
+  ['build', '/build'],
+  ['guide', '/guide'],
+  ['account', '/account'],
+  ['admin', '/admin'],
+  ['login', '/login'],
   ['d196-cards', '/deck/196', 'Cards'],
   ['d196-findings', '/deck/196', 'Findings'],
   ['d196-upgrades', '/deck/196', 'Upgrades'],
@@ -41,6 +52,8 @@ const SURFACES = [
   ['d194-findings', '/deck/194', 'Findings'],
   ['d194-upgrades', '/deck/194', 'Upgrades'],
   ['d194-ask', '/deck/194', 'Ask'],
+  ['d211-cards', '/deck/211', 'Cards'],
+  ['d211-findings', '/deck/211', 'Findings'],
 ];
 
 const VIEWPORTS = {
@@ -64,8 +77,11 @@ async function clickTab(p, text) {
 async function sweep(browser) {
   fs.mkdirSync(OUT, { recursive: true });
   for (const [name, path, tab] of SURFACES) {
+    if (ONLY && !ONLY.test(name)) continue;
     for (const [mode, cfg] of Object.entries(VIEWPORTS)) {
-      const p = await signedInPage(browser);
+      // The sign-in page is the one surface shot WITHOUT the cookie: with it,
+      // /login is a signed-in member's view and says nothing about the door.
+      const p = await signedInPage(browser, name === 'login');
       await p.setViewport(cfg.vp);
       await p.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: cfg.scheme }]);
       await p.goto(BASE + path, { waitUntil: 'networkidle0', timeout: 60000 });
