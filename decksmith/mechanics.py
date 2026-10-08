@@ -38,15 +38,20 @@ knows the JSON; everything else reads `card_mechanic`, which decksmith owns
 and whose `source` column lets our own annotation pass write the same facts
 for sets the file never saw. A new file shape means rewriting `read`.
 
-WHAT IS NOT CLAIMED. Eleven mechanics are mapped -- graveyard, death,
-sacrifice, lifegain, landfall, spellcast, and since 2026-09-18 the five Chris
-chose: tokens, counters, etb (blink), discard, attack -- because each was
-checked against the 1,004 corpus Commander decks and put the expected
-commanders on top with no labels (Tatyova and Omnath for landfall, Oloro for
-lifegain, Teval and Mirko for graveyard, Dina and The Mycotyrant for death).
-Draw-matters, energy and the rest are NOT mapped: `magnitude.py`'s rule holds
-here too, and every mapping needs a hand-checked anchor card before it ships
-(`tests/test_mechanics.py::test_anchor`).
+WHAT IS NOT CLAIMED. Twelve mechanics are mapped -- graveyard, death,
+sacrifice, lifegain, landfall, spellcast, since 2026-09-18 the five Chris
+chose: tokens, counters, etb (blink), discard, attack -- and since 2026-10-08
+draw (plans/brew.md D17), because each was checked against the 1,004 corpus
+Commander decks and put the expected commanders on top with no labels
+(Tatyova and Omnath for landfall, Oloro for lifegain, Teval and Mirko for
+graveyard, Dina and The Mycotyrant for death; Morska, Gavi, The Watcher in
+the Water and Niv-Mizzet, Parun for draw). Energy and the rest are NOT
+mapped: `magnitude.py`'s rule holds here too, and every mapping needs a
+hand-checked anchor card before it ships (`tests/test_mechanics.py::
+test_anchor`).
+
+Cards the file never saw are read by our own pass, `mechanics_read`, which
+writes these same facts under `source = 'whetstone:<model>'`.
 """
 from __future__ import annotations
 
@@ -176,6 +181,68 @@ _TRIGGER_THEIRS = frozenset({"opponent", "each_opponent"})
 # aims them at itself, so a targeted mill fills. A targeted DISCARD does not --
 # that is Mind Rot.
 _SELF_MILL = frozenset({"you", "target_player", "each_player"})
+
+# DRAW, mapped 2026-10-08 (plans/brew.md D17), for The Theorist, Jace Beleren:
+# he draws at the beginning of each OPPONENT's draw step, which is a second
+# card on their turn for every "whenever you draw your second card each turn"
+# payoff in the deck.
+#
+# It has `tokens`' breadth problem, worse. In the file 1,309 triggered
+# abilities, 743 spells and 702 activated abilities draw you cards; read as
+# supply, Ponder and every enter-the-battlefield cantrip would make every deck
+# a draw deck. So `gives` is only what draws MORE than the game already does:
+# two or more cards at once (Divination, Mulldrifter, a wheel), or a draw on
+# an ability that fires again and again (Rhystic Study, Beast Whisperer,
+# Phyrexian Arena, Sensei's Divining Top, Theorist's draw-step trigger). A
+# single draw that happens once is a cantrip and supplies nothing -- the same
+# cut as "a token with a body, not a Treasure".
+#
+# `wants` is YOUR draws (97 "whenever you draw" triggers). An opponent's draw
+# is Sheoldred's second ability and Orcish Bowmasters, and is skipped as
+# Megrim is for discard: punishing their draws is a different deck.
+_ONE_OFF = frozenset({"enters", "dies", "leaves"})
+# "cards you've drawn this turn", "if you drew two or more cards this turn".
+# Not "an opponent who drew" (Smuggler's Share) and not "if you would draw"
+# (a replacement, read separately).
+_DRAWN = re.compile(r"\byou(?:'ve| have)? (?:drawn|drew)\b", re.I)
+# Krang's "If a player drawing a card causes a triggered ability ... that
+# ability triggers an additional time" -- Panharmonicon for draw triggers.
+_DRAW_DOUBLER = re.compile(r"\bdraw\w*\b.{0,100}triggers? an additional time", re.I | re.S)
+
+
+def _repeats(a: dict) -> bool:
+    """Whether an ability can fire turn after turn, which is what turns a
+    one-card draw into a draw ENGINE. Activated, unless it pays with the card
+    itself (Mind Stone's sacrifice, a channel discard); triggered, unless the
+    trigger is the card's own arrival or departure (Elvish Visionary,
+    Solemn Simulacrum), a Saga chapter, or "when you cast this spell"."""
+    text = a.get("text") or ""
+    kind = a.get("kind")
+    if kind == "activated":
+        cost = a.get("cost") or {}
+        sacs = cost.get("sacrifice") if isinstance(cost, dict) else None
+        if any(isinstance(x, dict) and x.get("what") == "self" for x in sacs or []):
+            return False
+        return not re.search(r"\b(?:sacrifice|discard|exile) (?:this \w+|~)",
+                             text.split(":")[0], re.I)
+    if kind == "triggered":
+        trig = a.get("trigger") or {}
+        events = set((trig.get("event") or "").split("|")) - {""}
+        if not events or "chapter" in events \
+                or re.match(r"\s*when you cast (?:this|~)", text, re.I):
+            return False
+        return not (trig.get("object_controller") == "self" and events <= _ONE_OFF)
+    return False
+
+
+def _draw_count(e: dict) -> int | None:
+    """Cards one DRAW effect draws: a number, or None when it varies ("draw
+    X cards", "draw cards equal to its power"), which in practice is several."""
+    amt = e.get("amount") or {}
+    if amt.get("kind") in ("x", "ref"):
+        return None
+    v = amt.get("value")
+    return v if isinstance(v, int) else 1
 
 
 class Vocab(NamedTuple):
@@ -379,6 +446,17 @@ def read(payload: str | dict, vocab: Vocab = Vocab()) -> set[Fact]:
         # deck's payoff from a spellslinger's.
         clause = _trigger_clause(a) if events else ""
         theirs = theirs or "opponent" in clause.lower()
+        # YOUR draws, on anyone's turn -- read before the `theirs` gate,
+        # because The Watcher in the Water's "whenever you draw a card during
+        # an opponent's turn" names an opponent and is the most draw-matters
+        # sentence there is. "Whenever a player draws" counts when it pays
+        # you (Krang, The Council of Four), not when it punishes the drawer
+        # (Spiteful Visions, Phyrexian Tyranny).
+        actor = trig.get("actor")
+        if "draw" in events and (actor == "you" or (
+                actor in ("each_player", "target_player")
+                and any(e.get("owner") == "you" for e in a.get("effects") or []))):
+            facts.add(Fact(WANTS, "draw", "trigger"))
         if events and not theirs:
             types(f"{trig.get('object') or ''} | {clause}", WANTS, "trigger")
             who = trig.get("object_controller")
@@ -449,6 +527,9 @@ def read(payload: str | dict, vocab: Vocab = Vocab()) -> set[Fact]:
         # Panharmonicon's effect is `OTHER` in the source; its sentence is not.
         if re.search(r"enter\w*\b.{0,80}triggers? an additional time", text, re.I | re.S):
             facts.add(Fact(WANTS, "etb", "supports"))
+        if _DRAW_DOUBLER.search(text):
+            facts.add(Fact(WANTS, "draw", "supports"))
+        repeats = _repeats(a)
         for e in effs:
             action, subject = e.get("action") or "", e.get("subject")
             owner, zf, zt = e.get("owner"), e.get("zone_from"), e.get("zone_to")
@@ -535,6 +616,35 @@ def read(payload: str | dict, vocab: Vocab = Vocab()) -> set[Fact]:
                 facts.add(Fact(WANTS, "counters", "supports"))
             if action == "EXTRA_COMBAT" and owner == "you":
                 facts.add(Fact(GIVES, "attack", "produces"))
+            # Draw: more than one card, or again and again (see `_repeats`).
+            # `both` is Howling Mine and a wheel: you draw too.
+            if action == "DRAW" and owner in ("you", "both"):
+                n = _draw_count(e)
+                if n is None or n >= 2 or repeats:
+                    facts.add(Fact(GIVES, "draw", "produces"))
+            # Alhammarret's Archive and Teferi's Ageless Insight: "if you
+            # would draw a card ..., draw two cards instead". More draws, and
+            # better the more draws there are -- Proliferate's shape.
+            rep = e.get("replace") if isinstance(e.get("replace"), dict) else {}
+            instead = rep.get("instead") if isinstance(rep.get("instead"), dict) else {}
+            if instead.get("action") == "DRAW" \
+                    and re.search(r"\byou would draw\b", str(rep.get("would") or ""), re.I):
+                facts.add(Fact(GIVES, "draw", "produces"))
+                facts.add(Fact(WANTS, "draw", "supports"))
+            # "for each card you've drawn this turn" (Kydele, Knowledge Is
+            # Power) and "as long as you've drawn two or more cards this
+            # turn" (Gwaihir, Archmage Ascension).
+            for k in ("amount", "count"):
+                dm = (e.get(k) or {}).get("measure") if isinstance(e.get(k), dict) else None
+                if isinstance(dm, dict) and _DRAWN.search(f"{dm.get('what') or ''} {dm.get('text') or ''}"):
+                    facts.add(Fact(WANTS, "draw", "scales"))
+            conds = [str(e.get("condition") or "")]
+            for w in (e.get("when") or {}).get("all") or []:
+                if isinstance(w, dict) and w.get("asks") != "event":
+                    wm = w.get("measure") if isinstance(w.get("measure"), dict) else {}
+                    conds.append(f"{w.get('text') or ''} {wm.get('what') or ''}")
+            if any(_DRAWN.search(c) for c in conds):
+                facts.add(Fact(WANTS, "draw", "condition"))
             # "+X/+X where X is the number of creatures you control".
             if isinstance(m, dict) and m.get("what") == "creature" \
                     and m.get("counts") == "objects" \
@@ -648,12 +758,24 @@ def import_from(conn: sqlite3.Connection, path: str | Path) -> dict[str, int]:
     Replaces only ITS OWN rows (`source LIKE 'magic.db:%'`): the table is
     shaped so decksmith's annotation pass can add facts for cards the file
     never saw, and a re-import must not delete those.
+
+    ONE CARD, ONE READER. A card our own reading pass already read
+    (`mechanics_read`, `source LIKE 'whetstone:%'`) is skipped whole and
+    counted in `kept_ours`. The primary key has no `source` in it, so the
+    file's rows would otherwise REPLACE ours where they collide and sit
+    beside them where they do not: half of each reading, on one card. Our
+    pass skips the file's cards the same way. To hand a card back to the file,
+    delete its `whetstone:` rows and import again.
     """
     path = Path(path)
     if not path.exists():
         return {"cards": 0, "rows": 0, "missing": 1}
     idx, vocab = name_index(conn), vocabulary(conn)
     src = f"magic.db:{path.name}"
+    ours = {o for (o,) in conn.execute(
+        "SELECT oracle_id FROM card_mechanic WHERE side = ? AND source LIKE 'whetstone:%'",
+        (READ,))}
+    kept_ours: set[str] = set()
     # ATTACH refuses to run inside a transaction -- see `magnitude.import_from`.
     conn.commit()
     conn.execute("ATTACH DATABASE ? AS mag", (f"file:{path}?mode=ro",))
@@ -666,6 +788,9 @@ def import_from(conn: sqlite3.Connection, path: str | Path) -> dict[str, int]:
                 "SELECT card_name, payload FROM mag.card_reading_current"):
             oid = idx.get(name)
             if oid is None:
+                continue
+            if oid in ours:
+                kept_ours.add(oid)
                 continue
             cards += 1
             rows.append((oid, READ, "", "", 0, 0, src))
@@ -702,7 +827,8 @@ def import_from(conn: sqlite3.Connection, path: str | Path) -> dict[str, int]:
                          " AND subject = ? AND how = 'sweeps'", (ok, oid, HOSTILE, sub))
     conn.commit()
     db.touch_corpus()
-    return {"cards": cards, "rows": len(rows), "missing": 0, "sweeps_agreed": agreed}
+    return {"cards": cards, "rows": len(rows), "missing": 0, "sweeps_agreed": agreed,
+            "kept_ours": len(kept_ours)}
 
 
 def _narrowest(facts: set[Fact]) -> list[Fact]:
@@ -1089,7 +1215,7 @@ MECHANIC_LABELS = {"graveyard": "the graveyard", "death": "creatures dying",
                    "spellcast": "instants and sorceries",
                    "tokens": "creature tokens", "counters": "+1/+1 counters",
                    "etb": "blinking your permanents", "discard": "discarding",
-                   "attack": "attacking"}
+                   "attack": "attacking", "draw": "drawing cards"}
 # What the two numbers count, where "payoffs" and "enablers" would be the wrong
 # way round or simply untrue. A blink spell WANTS enter triggers, so the engine
 # files it under `wants` -- and a player calls it the enabler.
@@ -1101,6 +1227,9 @@ _PAGE_WORDS = {
     # payoffs · 0 extra combats" on Boros Energy reads as a fault it is not.
     "attack": (("attack payoff", "attack payoffs"), None),
     "spellcast": (("payoff", "payoffs"), ("instant or sorcery", "instants and sorceries")),
+    # The supply is extra draws, not "draw enablers": the page reads "light on
+    # ways to draw extra cards", which a player can act on.
+    "draw": (("payoff", "payoffs"), ("way to draw extra cards", "ways to draw extra cards")),
 }
 
 
@@ -1158,8 +1287,9 @@ def themes(conn: sqlite3.Connection, deck_id: int, src: str = "") -> dict:
     player opening their deck needs to be told.
 
     `unread` is the honest remainder: cards printed after the source stops
-    (2026-09-11) have no reading, which is different from having nothing to
-    say, and the page says how many.
+    (2026-09-11) have no reading until our own pass (`mechanics_read`) reads
+    them, which is different from having nothing to say, and the page says
+    how many.
     """
     prof = deck_profile(conn, deck_id, src)
     out = {"reliable": prof["reliable"], "population": prof["population"],
@@ -1296,6 +1426,20 @@ MIN_SUGGEST = 5
 # rebalances ("A-The One Ring"), Arena-only cards, playtest cards.
 _OBTAINABLE = ("EXISTS(SELECT 1 FROM printing p WHERE p.oracle_id = c.oracle_id"
                " AND p.price_usd IS NOT NULL)")
+# ...which is a PAPER rule. On Arena those same cards are the ones you craft:
+# 922 Historic-legal cards have no USD price, 216 of them `A-` rebalances,
+# and in Historic every one of them is obtainable (plans/brew.md D2, measured
+# 2026-10-08). Scryfall's legality list for an Arena format IS the list of
+# what Arena offers, so there obtainable means legal and nothing more. Brawl
+# is Scryfall's Arena Brawl and has the same 922.
+ARENA_FORMATS = frozenset({"historic", "brawl"})
+
+
+def obtainable(fmt: str) -> str:
+    """SQL over card alias `c`: can a player of `fmt` get this card? Legality
+    is checked separately by every caller; this is the part legality misses.
+    Paper formats keep the paper-price rule byte-for-byte."""
+    return "1=1" if (fmt or "").lower() in ARENA_FORMATS else _OBTAINABLE
 
 
 def _played(conn: sqlite3.Connection, fmt: str) -> tuple[dict[str, int], str]:
@@ -1326,7 +1470,8 @@ def suggest(conn: sqlite3.Connection, deck_id: int, src: str = "",
     because that is the list the deck needs.
 
     Offered only when legal in the deck's format, inside its colour identity,
-    not already in it, and buyable in paper. Ordered by how much the card is
+    not already in it, and obtainable there (`obtainable`: buyable in paper,
+    or simply legal in an Arena format). Ordered by how much the card is
     PLAYED -- EDHREC rank in Commander, tournament decks running it in a
     constructed format -- so the list is the fitting cards people actually
     run, not the 1,837 cards that technically fill a graveyard.
@@ -1388,7 +1533,7 @@ def suggest(conn: sqlite3.Connection, deck_id: int, src: str = "",
                  WHERE m.side = ? AND m.subject IN ({marks}) AND m.broad = 0 AND m.shared = 0
                    AND EXISTS(SELECT 1 FROM legality l WHERE l.oracle_id = c.oracle_id
                               AND l.format = ? AND l.status = 'legal')
-                   AND {_OBTAINABLE}""", (side, *subjects, fmt)).fetchall()
+                   AND {obtainable(fmt)}""", (side, *subjects, fmt)).fetchall()
             seen: dict[str, dict] = {}
             for oid, name, ci, how, fact_subject, price, owned in rows:
                 if oid in in_deck or oid in seen or oid not in played:

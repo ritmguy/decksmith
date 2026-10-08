@@ -1,0 +1,15 @@
+-- When Scryfall stopped carrying a card. NULL: it is in the latest full
+-- oracle dump.
+--
+-- `ingest oracle` only ever added and updated, so a card Scryfall REMOVED
+-- stayed exactly as it was last seen, legality included, forever. On
+-- 2026-09-22 Arena reverted all of its rebalanced cards to their originals and
+-- Scryfall deleted its `A-` entries; this corpus kept 216 of them marked
+-- Historic-legal beside their originals, which the same morning's ingest had
+-- flipped to legal -- two legal versions of 198 cards in one format, where
+-- Scryfall had never once had both (0 of 203 pairs, 2026-09-04 backup).
+--
+-- A retired card keeps its row, so a decklist that names it still reads, and
+-- loses its legality, so nothing offers it. `scryfall.retire` sets this; the
+-- card upsert clears it if the card ever comes back.
+ALTER TABLE card ADD COLUMN retired_at TEXT;

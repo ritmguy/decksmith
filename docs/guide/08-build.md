@@ -1,24 +1,30 @@
 ---
 title: Build
-summary: Having the AI build a deck — settling the brief, adjusting it, waiting for the checked draft, and stopping.
+summary: Having the AI build a Commander deck — settling the brief, adjusting it, waiting for the checked draft, and stopping.
 pages: /build
 ---
 
-**Build** makes a new deck from a short description. You chat until the brief is settled, press **Build it**, and a minute or two later the deck arrives in your account, already checked.
+**Build** makes a new Commander or Brawl deck from a short description. You chat until the brief is settled, press **Build it**, and a minute or two later the deck arrives in your account, already checked.
 
-If the page says "The AI isn't switched on for this Whetstone.", Build can't make a deck for you. You can still paste or scan a deck from the same page.
+60-card decks (Historic, Modern, Standard and the rest) aren't built here. They're made in [Brew](#brew), together with you, a few cards at a time. The page's **Brew it with the AI** button, beside "Building a 60-card deck?", goes there.
+
+If the page says "The AI isn't switched on for this Whetstone.", Build can't make a deck for you. You can still paste or scan a deck of any format from the same page.
 
 ## 1. Say what you want
 
 Type in the box and press **Send**. One line is usually enough:
 
 - "A Meren graveyard deck for about $50, bracket 2"
-- "Something aggressive in Standard I can build from cards I own"
-- "Jeskai control for Modern"
+- "Something aggressive I can build from cards I own"
+- "An Atraxa counters deck at precon strength"
 
-Or tap a starter. The first is a Commander deck; the rest are the Modern and Standard archetypes people are playing most right now, with their share of the field. A starter goes into the box rather than being sent, so change it if you like, then press **Send**.
+Or tap a starter. A starter goes into the box rather than being sent, so change it if you like, then press **Send**.
 
-The AI can tell you what the format is actually playing while you decide. It asks at most two questions in the whole chat, and offers to build every time it answers. Say "build it" whenever you're ready.
+The AI can tell you what decks like yours actually play while you decide. It asks at most two questions in the whole chat, and offers to build every time it answers. Say "build it" whenever you're ready.
+
+### Asking for a 60-card deck
+
+If you ask for a Modern, Historic or other 60-card deck anyway, the AI says in a line that it belongs in Brew, and the brief card offers **Open in Brew** where **Build it** would be: "This brief becomes its first message." Press it and a brew starts from what you already said, at Bo3 and high effort. Both are one tap to change there.
 
 ## 2. Check the brief
 
@@ -26,8 +32,8 @@ Once it knows enough, a card appears headed **the brief**, with the deck's name 
 
 Press **adjust** to change it directly, with no need to send another message:
 
-- **Format**
-- **Commander**, for Commander and Brawl
+- **Format**: Commander or Brawl
+- **Commander**
 - **Budget**, in dollars for the whole deck
 - **Bracket**: any, 1 — just for fun, 2 — precon strength, 3 — upgraded, 4 — optimised, or 5 — cEDH
 - **Prefer cards I own**, which only helps once your collection is loaded
@@ -55,6 +61,6 @@ Press **Stop** at any point before the deck is finished. As the page says, "Noth
 - Whetstone catches invented cards, banned cards, extra copies, wrong colours, the wrong size and a blown budget.
 - After the one revision, anything still wrong shows up in the deck's [Findings](#findings). The findings are the quality report, and the line when the deck arrives says how many there are.
 - Built decks are tagged **made with Build** on the Decks page.
-- Pioneer, Legacy, Vintage and Pauper decks can be built and checked, but not compared: "the deck will be built and checked, but not compared." The AI still gets a shortlist of real cards in those formats to build from.
+- Build makes Commander and Brawl decks only. For anything with 60 cards, see [Brew](#brew).
 
 > Unhappy with the result? Edit it like any deck, ask about it on its Ask tab, or build another with a sharper brief.

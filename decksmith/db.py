@@ -253,6 +253,84 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     cache_read    INTEGER NOT NULL DEFAULT 0,
     cache_write   INTEGER NOT NULL DEFAULT 0,
     ok            INTEGER NOT NULL DEFAULT 1
+)""",
+# --- Brew (plans/brew.md). No CREATE INDEX here: tests/test_user_schema.py
+# rewinds a database by DROP TABLE on the name after "EXISTS", which an index
+# would break; these tables hold one member's builds, so they need no index.
+#
+# A Brew build is a real deck (deck.format is the truth for format) plus this
+# row. `seed` and `thesis` are JSON; their shapes are `BrewSeed` and `Thesis` in
+# webapp/src/lib/types.ts. `status` is draft|done: a draft holds back size and
+# land-count findings while it is under size (the draft-aware audit default).
+"""CREATE TABLE IF NOT EXISTS brew (
+    deck_id     INTEGER PRIMARY KEY REFERENCES deck(id) ON DELETE CASCADE,
+    bo          INTEGER NOT NULL DEFAULT 3,
+    effort      TEXT NOT NULL DEFAULT 'high',
+    seed        TEXT,
+    thesis      TEXT,
+    status      TEXT NOT NULL DEFAULT 'draft',
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+)""",
+# The conversation, saved server-side so a build runs over days (D21). One row
+# per message in the provider-neutral transcript `tools.py` documents: role is
+# user|assistant|tool, content is that message as JSON.
+"""CREATE TABLE IF NOT EXISTS brew_turn (
+    id          INTEGER PRIMARY KEY,
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    at          TEXT NOT NULL,
+    role        TEXT NOT NULL,
+    content     TEXT NOT NULL
+)""",
+# One proposed batch (D11). `cards` is {add, remove, refused}; `struck` is the
+# list of {oracle_id, zone} Chris struck out. pencilled -> kept when he sends
+# his next message; reopened puts a kept batch back under the pencil (D5).
+"""CREATE TABLE IF NOT EXISTS brew_batch (
+    id          INTEGER PRIMARY KEY,
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    turn_id     INTEGER,
+    at          TEXT NOT NULL,
+    cards       TEXT NOT NULL,
+    struck      TEXT NOT NULL DEFAULT '[]',
+    status      TEXT NOT NULL DEFAULT 'pencilled'
+)""",
+# Why each card is in, and which package it serves. This is what lets the
+# engine say "swapping X removes the only enabler for package Y" when an early
+# batch is reopened. `kind` is one of wincon|engine|interaction|cardflow|mana|
+# other, so the guide strip can count win cons; `package` is the free label.
+"""CREATE TABLE IF NOT EXISTS deck_card_note (
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    oracle_id   TEXT NOT NULL,
+    zone        TEXT NOT NULL DEFAULT 'main',
+    package     TEXT,
+    kind        TEXT,
+    why         TEXT,
+    batch_id    INTEGER,
+    PRIMARY KEY (deck_id, oracle_id, zone)
+)""",
+# An overruled concern, kept WITH ITS NUMBER (D13): `metric` is a dotted path
+# into `tools.measure()`'s result, `worse_if` is lower|higher. The model raises
+# it again only when a later measurement moves past `value` that way.
+"""CREATE TABLE IF NOT EXISTS brew_risk (
+    id           INTEGER PRIMARY KEY,
+    deck_id      INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    note         TEXT NOT NULL,
+    metric       TEXT,
+    value        REAL,
+    worse_if     TEXT,
+    raised_at    TEXT NOT NULL,
+    overruled_at TEXT,
+    reraised_at  TEXT
+)""",
+# Deck history for ANY deck, not only Brew ones (D25): saved on a list replace,
+# at a Brew checkpoint, or by hand. `cards` is [{oracle_id, zone, quantity}].
+"""CREATE TABLE IF NOT EXISTS deck_version (
+    id          INTEGER PRIMARY KEY,
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    at          TEXT NOT NULL,
+    reason      TEXT NOT NULL,
+    label       TEXT,
+    cards       TEXT NOT NULL
 )""")
 
 

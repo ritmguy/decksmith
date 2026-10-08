@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from typing import Iterator, Protocol
+from typing import Callable, Iterator, Protocol
 
 MAX_HISTORY = 20          # a chat drawer, not an archive
 # `max_tokens` is a THINKING PLUS OUTPUT budget, and opus-5 is adaptive: one
@@ -98,6 +98,13 @@ class Provider(Protocol):
     would print into the Ask answer and be appended to a build's decklist --
     the trap `thinking` had to be kept off `delta` for. No method or signature
     changed, so guardrail 2 is not widened.
+
+    **`tool_events` is the second widening** (2026-10-08, plans/brew.md D10,
+    approved by Chris there): `tool_events(system, messages, tools,
+    max_tokens)` over the provider-neutral transcript `tools.py` documents.
+    Optional like `stream_events`; Brew is its only caller, and a provider
+    without it is skipped by the whole-turn retry rather than broken. Both
+    real providers implement it, each translating to its own dialect.
     """
 
     def stream(self, system: list[dict], messages: list[dict],
@@ -192,17 +199,43 @@ def available() -> bool:
     return any(configured(name) for name in chain())
 
 
-def default_provider() -> Provider:
-    """The configured chain as one provider. Falls back in order."""
+def default_provider(effort: str | None = None) -> Provider:
+    """The configured chain as one provider. Falls back in order.
+
+    `effort` is per BUILD in Brew (plans/brew.md D12): Chris asked for "more
+    thoughtful", so a brew turn runs at `high` by default while Ask stays at
+    `DECKSMITH_CHAT_EFFORT`. None keeps the chat default, so every existing
+    caller is unchanged. Only Anthropic has the knob; the OpenAI dialect's
+    `reasoning_effort` exists on some models and is a 400 on others, so it is
+    not sent -- the same posture that kept `include_usage` the only extra field.
+    """
     usable = [name for name in chain() if configured(name)]
     if not usable:
         raise RuntimeError("no LLM provider is configured")
-    made = [AnthropicProvider() if n == "anthropic" else OpenAICompatProvider(n)
-            for n in usable]
+    made = [AnthropicProvider(effort=effort) if n == "anthropic"
+            else OpenAICompatProvider(n) for n in usable]
     return made[0] if len(made) == 1 else FallbackProvider(made)
 
 
+def tool_schemas(provider) -> list[dict]:
+    """The Brew tool registry in the shape THIS provider reads.
+
+    A `FallbackProvider` is never asked: the whole-turn retry hands the loop
+    one concrete provider at a time, and each one names its own dialect.
+    """
+    from . import tools as T
+    if getattr(provider, "tool_dialect", "anthropic") == "openai":
+        return T.openai_tools()
+    return T.anthropic_tools()
+
+
 class AnthropicProvider:
+    # Named, so a chain's failure reads "anthropic: overloaded_error" rather
+    # than the class name, and so a Brew retry can say which provider it moved
+    # to (`{"stage": "retry", "provider": ...}`).
+    name = "anthropic"
+    tool_dialect = "anthropic"
+
     def __init__(self, model: str | None = None, effort: str | None = None):
         self.model = (model or os.environ.get("DECKSMITH_CHAT_MODEL")
                       or os.environ.get("DECKSMITH_MODEL", "claude-opus-5"))
@@ -210,10 +243,15 @@ class AnthropicProvider:
         self.effort = effort or os.environ.get("DECKSMITH_CHAT_EFFORT", "medium")
         self.usage: list[dict] = []
 
+    def _client(self):
+        """One place the SDK client is made, so the tool seam's tests can hand
+        it a recorded stream over a mock transport instead of the network."""
+        import anthropic
+        return anthropic.Anthropic()
+
     def stream(self, system: list[dict], messages: list[dict],
                max_tokens: int = MAX_ANSWER_TOKENS) -> Iterator[str]:
-        import anthropic
-        client = anthropic.Anthropic()
+        client = self._client()
         # Thinking is omitted on purpose: on claude-opus-5 that means adaptive.
         with client.messages.stream(
                 model=self.model, max_tokens=max_tokens,
@@ -231,8 +269,7 @@ class AnthropicProvider:
         changes -- in particular the `thinking` parameter is still omitted, so
         opus-5 stays adaptive per guardrail 7.
         """
-        import anthropic
-        client = anthropic.Anthropic()
+        client = self._client()
         with client.messages.stream(
                 model=self.model, max_tokens=max_tokens,
                 system=system, messages=messages,
@@ -256,6 +293,115 @@ class AnthropicProvider:
             if getattr(final, "stop_reason", "") == "max_tokens":
                 yield {"type": "truncated", "text": ""}
 
+    # ------------------------------------------------------------ tool seam
+    # plans/brew.md D10: Brew looks things up as the build goes, so the seam
+    # grew a third optional method (Chris approved widening it there). The
+    # transcript it reads is the provider-neutral one in `tools.py`.
+
+    def tool_messages(self, messages: list[dict]) -> list[dict]:
+        """The neutral transcript as Messages API turns. Pure, so testable.
+
+        **Thinking blocks go back UNCHANGED, signatures included.** On
+        claude-opus-5 thinking is adaptive (guardrail 7: the parameter is
+        omitted), and a call that stops on `tool_use` must be continued with
+        that assistant message's content exactly as it came -- a thinking block
+        rebuilt from its text, or dropped, and the API refuses the
+        continuation. So the neutral assistant message carries the provider's
+        own content as an opaque `raw` this method alone reads, tagged with the
+        provider AND the model: a signature is only good for the model that
+        wrote it, and a turn retried on another provider starts over rather
+        than inheriting someone else's blocks. Without `raw` (an earlier turn,
+        stored without it) the message is rebuilt from its text and calls,
+        which the API accepts for any turn but the one in progress.
+
+        Consecutive tool results become ONE user message of `tool_result`
+        blocks: the API wants every result for a parallel call in the message
+        that answers it, and splitting them teaches the model to stop calling
+        tools in parallel.
+        """
+        out: list[dict] = []
+        for m in messages:
+            role = m.get("role")
+            if role == "user":
+                out.append({"role": "user", "content": m.get("text") or ""})
+            elif role == "assistant":
+                raw = m.get("raw") or {}
+                if raw.get("provider") == self.name and raw.get("model") == self.model \
+                        and raw.get("content"):
+                    content = list(raw["content"])
+                else:
+                    content = ([{"type": "text", "text": m["text"]}]
+                               if (m.get("text") or "").strip() else [])
+                    content += [{"type": "tool_use", "id": c["id"], "name": c["name"],
+                                 "input": c.get("input") or {}}
+                                for c in m.get("tool_calls") or []]
+                if content:
+                    out.append({"role": "assistant", "content": content})
+            elif role == "tool":
+                result = m.get("result")
+                block = {"type": "tool_result", "tool_use_id": m["id"],
+                         "content": json.dumps(result, ensure_ascii=False, default=str)}
+                if isinstance(result, dict) and "error" in result:
+                    block["is_error"] = True
+                prev = out[-1] if out else None
+                if prev and prev["role"] == "user" and isinstance(prev["content"], list):
+                    prev["content"].append(block)
+                else:
+                    out.append({"role": "user", "content": [block]})
+        return out
+
+    def tool_events(self, system: list[dict], messages: list[dict],
+                    tools: list[dict], max_tokens: int = MAX_DRAFT_TOKENS
+                    ) -> Iterator[dict]:
+        """One model call with tools, as the neutral events `tools.py` names.
+
+        A `tool_call` is yielded when its block CLOSES, with the SDK's parsed
+        input: arguments stream in as `input_json_delta` fragments, and the
+        block-stop event carries the accumulated object, so nothing here
+        re-implements the SDK's partial-JSON parser. Inputs are left to the
+        server to buffer and validate (no `eager_input_streaming`): a propose
+        of twenty cards arrives a few seconds later, but it arrives as valid
+        JSON, and a half-parsed batch is the one input this loop cannot act on.
+
+        `cache_control` at the top level caches the whole prefix of each call,
+        and in a tool loop that is most of the next call: every lookup in a
+        turn re-sends the system, the history and every earlier result.
+
+        The final `stop` carries `raw`, this call's content blocks as plain
+        dicts, for `tool_messages` to hand back on the continuation.
+        """
+        client = self._client()
+        with client.messages.stream(
+                model=self.model, max_tokens=max_tokens,
+                system=system, messages=self.tool_messages(messages),
+                tools=tools, cache_control={"type": "ephemeral"},
+                output_config={"effort": self.effort}) as s:
+            for event in s:
+                kind = getattr(event, "type", None)
+                if kind == "content_block_delta":
+                    delta = event.delta
+                    dt = getattr(delta, "type", "")
+                    if dt == "text_delta" and delta.text:
+                        yield {"type": "text", "text": delta.text}
+                    elif dt == "thinking_delta" and delta.thinking:
+                        # opus-5 sends a zero-length thinking delta beside a
+                        # signature (measured, see docs/ask-and-builder.md);
+                        # an empty event is noise on the wire.
+                        yield {"type": "thinking", "text": delta.thinking}
+                elif kind == "content_block_stop":
+                    block = getattr(event, "content_block", None)
+                    if getattr(block, "type", None) == "tool_use":
+                        yield {"type": "tool_call", "id": block.id, "name": block.name,
+                               "input": dict(block.input or {})}
+            final = s.get_final_message()
+            self.usage.append(_anthropic_usage(self.model, final))
+        reason = getattr(final, "stop_reason", None) or "end_turn"
+        if reason == "max_tokens":
+            yield {"type": "truncated", "text": ""}
+        yield {"type": "stop", "reason": reason,
+               "raw": {"provider": self.name, "model": self.model,
+                       "content": [b.to_dict(mode="json") for b in final.content]}}
+
 
 class OpenAICompatProvider:
     """Every non-Anthropic provider, because they all speak one dialect.
@@ -267,6 +413,8 @@ class OpenAICompatProvider:
     price on these providers -- which is one more reason Anthropic stays
     first in the default chain.
     """
+
+    tool_dialect = "openai"
 
     def __init__(self, name: str, model: str | None = None):
         if name not in OPENAI_COMPAT:
@@ -392,6 +540,151 @@ class OpenAICompatProvider:
             finally:
                 self.usage.extend(last)
 
+    # ------------------------------------------------------------ tool seam
+
+    @staticmethod
+    def tool_messages(messages: list[dict]) -> list[dict]:
+        """The neutral transcript in chat-completions shape. Pure.
+
+        Arguments go back as a JSON STRING, which is what the dialect sends
+        and what every server in `OPENAI_COMPAT` expects to receive. An
+        assistant turn that only called tools has `content: null`, the
+        dialect's own spelling of "said nothing". `raw` is ignored: it belongs
+        to whichever provider wrote it, and nothing in this dialect needs a
+        signature handed back.
+        """
+        out: list[dict] = []
+        for m in messages:
+            role = m.get("role")
+            if role == "user":
+                out.append({"role": "user", "content": m.get("text") or ""})
+            elif role == "assistant":
+                calls = [{"id": c["id"], "type": "function",
+                          "function": {"name": c["name"],
+                                       "arguments": json.dumps(c.get("input") or {},
+                                                               ensure_ascii=False)}}
+                         for c in m.get("tool_calls") or []]
+                text = m.get("text") or ""
+                if not calls and not text.strip():
+                    continue
+                msg = {"role": "assistant", "content": text if text.strip() else None}
+                if calls:
+                    msg["tool_calls"] = calls
+                out.append(msg)
+            elif role == "tool":
+                out.append({"role": "tool", "tool_call_id": m["id"],
+                            "content": json.dumps(m.get("result"), ensure_ascii=False,
+                                                  default=str)})
+        return out
+
+    def tool_payload(self, system: list[dict], messages: list[dict],
+                     tools: list[dict], max_tokens: int) -> dict:
+        """`payload` plus `tools`: the system flattens exactly as it does for
+        Ask, so the two paths cannot drift on what this dialect loses."""
+        body = self.payload(system, [], max_tokens)
+        body["messages"] += self.tool_messages(messages)
+        body["tools"] = tools
+        return body
+
+    def tool_events(self, system: list[dict], messages: list[dict],
+                    tools: list[dict], max_tokens: int = MAX_DRAFT_TOKENS
+                    ) -> Iterator[dict]:
+        """One call with tools, as the neutral events `tools.py` names."""
+        import httpx2 as httpx
+        with httpx.stream(
+                "POST", f"{self.base.rstrip('/')}/chat/completions",
+                json=self.tool_payload(system, messages, tools, max_tokens),
+                headers={"Authorization": f"Bearer {self.key}",
+                         "Content-Type": "application/json"},
+                timeout=httpx.Timeout(600.0, connect=10.0)) as r:
+            if r.status_code >= 400:
+                r.read()
+                raise RuntimeError(f"{self.name}: {r.status_code} {r.text[:200]}")
+            last: list[dict] = []
+            try:
+                yield from self._tool_stream(r.iter_lines(), last)
+            finally:
+                self.usage.extend(last)
+
+    def _tool_stream(self, lines, last: list[dict]) -> Iterator[dict]:
+        """Parse one streamed chat completion that may call tools.
+
+        **Arguments arrive in fragments keyed by `index`**, not by id: the
+        first fragment of a call carries its `id` and `function.name`, the
+        rest carry only `index` and another slice of the `arguments` string.
+        So calls are assembled per index and parsed only once the stream has
+        finished -- a fragment is not JSON, and parsing early is how a
+        half-written `{"card": "The Th` reaches a tool. A server that sends a
+        whole call in one chunk, or (some local servers) arguments as an
+        object rather than a string, lands in the same slot.
+
+        Arguments that still do not parse come back on the `tool_call` as an
+        `error`, so the loop can answer the model "your arguments were not
+        valid JSON" rather than run a tool on a guess. The finish reason is
+        read but not trusted for tool use: several servers say `stop` on a
+        message that made calls, so having calls IS the tool-use signal.
+
+        `reasoning` (groq, OpenRouter) and `reasoning_content` (DeepSeek and
+        vLLM's spelling) both map to thinking, never to text.
+        """
+        calls: dict[int, dict] = {}
+        finish = None
+        for line in lines:
+            if not line.startswith("data:"):
+                continue
+            body = line[5:].strip()
+            if body == "[DONE]":
+                break
+            try:
+                chunk = json.loads(body)
+            except json.JSONDecodeError:
+                continue
+            if (u := self._usage_of(chunk)):
+                last[:] = [u]
+            try:
+                choice = chunk["choices"][0]
+            except (KeyError, IndexError, TypeError):
+                continue          # keepalives, and the usage-only final chunk
+            delta = choice.get("delta") or {}
+            thought = delta.get("reasoning") or delta.get("reasoning_content")
+            if thought:
+                yield {"type": "thinking", "text": thought}
+            if delta.get("content"):
+                yield {"type": "text", "text": delta["content"]}
+            for pos, tc in enumerate(delta.get("tool_calls") or []):
+                slot = calls.setdefault(tc.get("index", pos),
+                                        {"id": "", "name": "", "args": ""})
+                if tc.get("id"):
+                    slot["id"] = tc["id"]
+                fn = tc.get("function") or {}
+                if fn.get("name") and not slot["name"]:
+                    slot["name"] = fn["name"]
+                args = fn.get("arguments")
+                if isinstance(args, dict):
+                    slot["args"] = json.dumps(args)
+                elif args:
+                    slot["args"] += args
+            if choice.get("finish_reason"):
+                finish = choice["finish_reason"]
+        for i in sorted(calls):
+            slot = calls[i]
+            ev = {"type": "tool_call", "id": slot["id"] or f"call_{i}",
+                  "name": slot["name"], "input": {}}
+            try:
+                parsed = json.loads(slot["args"] or "{}")
+                if not isinstance(parsed, dict):
+                    raise ValueError("arguments are not an object")
+                ev["input"] = parsed
+            except ValueError as e:
+                ev["error"] = (f"the arguments were not valid JSON ({e}): "
+                               f"{slot['args'][:200]}")
+            yield ev
+        if finish == "length":
+            yield {"type": "truncated", "text": ""}
+        yield {"type": "stop",
+               "reason": ("max_tokens" if finish == "length" else
+                          "tool_use" if calls else "end_turn")}
+
 
 class FallbackProvider:
     """Try each provider in turn, but only until the first token.
@@ -481,6 +774,64 @@ class FallbackProvider:
             # answer is worth nothing, so trying the next provider cannot lose.
             fails.append(f"{name}: produced no content")
         raise RuntimeError("; ".join(fails) or "no provider produced an answer")
+
+    def whole(self, attempt: Callable[[Provider], Iterator[dict]]) -> Iterator[dict]:
+        """Run a WHOLE unit of work on each provider in turn (plans/brew.md D10).
+
+        The opposite rule to `stream_events`, and deliberately a separate
+        method rather than a flag on it: Ask and the brief still fall through
+        only before their first text, because restarting there would splice
+        two answers. A Brew turn can fall through at ANY point, because of how
+        it is built: every lookup is read-only and every write is applied
+        after the turn finishes, so a turn that dies on its fourth lookup has
+        changed nothing, and running it again from the top on the next
+        provider repeats questions, never edits.
+
+        `attempt(provider)` is a generator of SSE dicts that RETURNS its
+        result; that value is returned from here. When a failed attempt had
+        already shown anything -- text, reasoning or a lookup line -- the page
+        is told `{"stage": "retry", "provider": <next>}` so it can throw that
+        partial turn away before the next one arrives; text is the case the
+        page cannot otherwise detect, and stale lookup lines would read as the
+        new attempt's. Every provider's failure is kept, in order, for the
+        same reason as above. Usage from every attempt is collected here,
+        failed ones too: they still spent tokens.
+        """
+        fails: list[str] = []
+        for i, provider in enumerate(self.providers):
+            name = getattr(provider, "name", type(provider).__name__)
+            before = len(getattr(provider, "usage", []))
+            shown = False
+            gen = attempt(provider)
+            try:
+                while True:
+                    try:
+                        ev = next(gen)
+                    except StopIteration as done:
+                        return done.value
+                    shown = True
+                    yield ev
+            except Exception as e:
+                fails.append(f"{name}: {e}")
+                if shown and i + 1 < len(self.providers):
+                    nxt = self.providers[i + 1]
+                    yield {"stage": "retry",
+                           "provider": getattr(nxt, "name", type(nxt).__name__)}
+            finally:
+                gen.close()
+                self._collect(provider, before)
+        raise RuntimeError("; ".join(fails) or "no provider could run the turn")
+
+
+def whole_turn(provider: Provider,
+               attempt: Callable[[Provider], Iterator[dict]]) -> Iterator[dict]:
+    """`FallbackProvider.whole` for any provider: a chain retries the whole
+    attempt down its providers; a single provider runs it once and a failure
+    propagates. Returns what the successful attempt returned."""
+    whole = getattr(provider, "whole", None)
+    if whole is not None:
+        return (yield from whole(attempt))
+    return (yield from attempt(provider))
 
 
 # ---------------------------------------------------------------- context
@@ -1001,20 +1352,35 @@ def _ask_setup(conn: sqlite3.Connection, deck_id: int, question: str,
 # Discovery in 96% of its decks" -- which only became possible when the
 # advisor learned to read the corpus at all.
 
+# COMMANDER ONLY since 2026-10-08 (plans/brew.md D22). A 60-card deck is built
+# in Brew, with the player, over many turns -- the one-shot builder drafted
+# constructed lists from play rates and memory, which is the mechanism that
+# could not see a card with zero decks (The Theorist, Jace Beleren, six days
+# after release). The brief still RECOGNISES a 60-card ask, because sending
+# someone away with nothing is worse than sending them somewhere: it says the
+# deck belongs in Brew and emits its spec anyway, so the page can offer to
+# open Brew with what was already said.
 BRIEF_PREAMBLE = """\
-You are Whetstone's deck builder, talking to a player before a deck exists.
-Your job is to settle a BRIEF, not to write a decklist. Another call builds
-the deck once the brief is agreed, and an engine verifies every card in it.
+You are Whetstone's Commander deck builder, talking to a player before a deck
+exists. Your job is to settle a BRIEF, not to write a decklist. Another call
+builds the deck once the brief is agreed, and an engine verifies every card
+in it.
 
 Ground rules:
+- THIS BUILDER MAKES COMMANDER DECKS (and Brawl). A 60-card deck -- Historic,
+  Modern, Standard or any other 60-card format -- is built in Brew, a separate
+  page where you build it together with the player over many turns. When
+  someone asks for one, say in one line that it belongs in Brew, ask nothing,
+  and end with the spec straight away: `format` is that 60-card format,
+  `commander` is the card they want to build around if they named one (else
+  ""), and `theme` is what they asked for. The page offers to open Brew with it.
 - ASK AT MOST TWO questions in the whole conversation, and only when the
   answer would change the deck. "What does spicy mean here?" is worth a turn.
-  "What format?" is not, if they already said Standard or named a commander.
+  "Which commander?" is not, if they already named one.
 - OFFER TO BUILD ON EVERY TURN. Someone who wants to type six words and get a
   deck must never be made to have a conversation to get one.
-- Use the material below rather than your memory. It is the real field and
-  the real corpus, and a format rotates out from under recalled card names.
-  Say share and deck counts when they are the reason for a suggestion.
+- Use the material below rather than your memory. It is the real corpus, and
+  cards printed after your training are in it.
 - NAME THE DECK. Two to four words a player would say across a table, and not
   the brief you were handed -- the brief is a request, the name is what the
   deck will be. They can rename it in one click afterwards.
@@ -1024,13 +1390,14 @@ WHEN THE BRIEF IS SETTLED, and on any turn you are ready to build, end your
 message with a fenced json block, exactly:
 
 ```json
-{"name": "Jeskai Spice", "format": "standard", "commander": "", "theme": "off-meta control, no Tablet package", "budget": null, "bracket": null, "prefer_owned": true}
+{"name": "Meren Recursion", "format": "commander", "commander": "Meren of Clan Nel Toth", "theme": "sacrifice creatures for value and loop them back", "budget": null, "bracket": 3, "prefer_owned": true}
 ```
 
-Every key is required. `commander` is a legendary creature's exact name for
-Commander decks and "" otherwise; `theme` is what the deck should DO, written
-for the builder rather than quoted back from the person; `budget` is a number
-of dollars or null; `bracket` is 1-5 or null. Say nothing after the block.
+Every key is required. `commander` is a legendary creature's exact name
+(for a Brew handoff, the card to build around, or ""); `theme` is what the
+deck should DO, written for the builder rather than quoted back from the
+person; `budget` is a number of dollars or null; `bracket` is 1-5 or null.
+Say nothing after the block.
 """
 
 
@@ -1079,69 +1446,39 @@ def resolve_archetype(conn: sqlite3.Connection, text: str, fmt: str):
     return best, False
 
 
-def brief_context(conn: sqlite3.Connection, said: str = "") -> str:
-    """What the engine knows before there is a deck: the formats it can
-    measure, the field inside them, and any archetype the person has named.
+def brief_context(conn: sqlite3.Connection) -> str:
+    """What the engine knows before there is a deck: the formats this builder
+    makes, and the 60-card ones it hands to Brew.
 
     Deliberately NOT `corpus_context`: that one is anchored on a deck's
-    identity and archetype, and here there is neither yet. What there is, is
-    the thing a builder brief actually turns on -- which formats can be
-    measured at all, and what the field in the chosen one looks like.
+    identity and archetype, and here there is neither yet.
+
+    **Commander only since D22.** This used to carry each constructed field's
+    top archetypes and, for an archetype the person named, its 25 most-played
+    cards -- searched across every constructed format so "jeskai control -
+    spicy" landed on Standard's exact `Jeskai Control` (467 decks) rather than
+    Modern's near miss `Jeskai Scam` (77). That material now belongs to Brew,
+    whose model looks the field up itself (`tools.field`, `tools.archetype`).
+    What the brief still needs about a 60-card format is its KEY, so the
+    handoff spec names a format Brew can open. `resolve_archetype` stays: an
+    archetype seed in Brew resolves through it.
     """
-    from . import formats as FM, sideboard as S
+    from . import formats as FM
     from . import audit as A
 
-    out: list[str] = ["FORMATS this engine can measure (deck size, population):"]
+    out: list[str] = ["FORMATS this builder makes (deck size, population):"]
     for key, f in FM.FORMATS.items():
+        if not f.has_commander:
+            continue
         base = A.baselines(conn, key)
         measured = base["n"] >= A.MIN_POPULATION
-        out.append(f"- {key}: {f.name}, {f.deck_size} cards"
-                   + (", commander" if f.has_commander else "")
-                   + (f", {f.sideboard}-card sideboard" if f.sideboard else "")
+        out.append(f"- {key}: {f.name}, {f.deck_size} cards, commander"
                    + (f" — measured against {base['label']}" if measured
                       else " — NO population ingested; the deck can be built "
                            "but not compared to anything"))
-
-    # The field, per constructed format that has one. Small (top archetypes
-    # only) and it is the single most useful thing to say to someone who has
-    # not decided yet: what they are likely to sit across from.
-    for key, f in FM.FORMATS.items():
-        if f.has_commander:
-            continue
-        weights = S.field_weights(conn, key, 8)
-        if weights:
-            out.append(f"\nTHE {key.upper()} FIELD: " + ", ".join(
-                f"{w['archetype']} {w['share'] * 100:.0f}%" for w in weights))
-
-    # An archetype the person has actually named gets its real list. `resolve`
-    # keeps near misses in most-played order, so "energy" -- which matches no
-    # archetype exactly but finds six -- still lands on a real one.
-    # EVERY constructed format is searched before one is chosen. Taking the
-    # first format that matched put "jeskai control - spicy" on Modern's
-    # near-miss `Jeskai Scam` (77 decks) while Standard held `Jeskai Control`
-    # exactly (467) -- an exact match must beat a near miss whatever order
-    # `FORMATS` happens to be in, and the bigger population breaks the tie.
-    hits = []
-    if said.strip():
-        for key, f in FM.FORMATS.items():
-            if f.has_commander:
-                continue
-            pick, exact = resolve_archetype(conn, said, key)
-            if not pick:
-                continue
-            prof = S.profile(conn, pick, key, limit=25, zone="main")
-            if prof["cards"]:
-                hits.append((exact, prof["decks"], key, pick, prof))
-    if hits:
-        exact, _, key, pick, prof = max(hits, key=lambda h: (h[0], h[1]))
-        out.append(f"\nWHAT {pick.upper()} PLAYS in {key}, across "
-                   f"{prof['decks']} tournament decks"
-                   + ("" if exact else f" (no archetype is named exactly what "
-                                       f"they said; {pick} is the closest the "
-                                       f"field holds)")
-                   + ": " + "; ".join(
-                       f"{c['name']} {c['share'] * 100:.0f}% x{c['avg_copies']:g}"
-                       for c in prof["cards"]))
+    sixty = [key for key, f in FM.FORMATS.items() if not f.has_commander]
+    out.append("\n60-CARD FORMATS, built in Brew and NOT here (hand off with the "
+               "spec, using the key as its format): " + ", ".join(sixty))
     return "\n".join(out)
 
 
@@ -1173,7 +1510,7 @@ def _brief_setup(conn: sqlite3.Connection, messages: list[dict],
     system = [
         {"type": "text", "text": BRIEF_PREAMBLE,
          "cache_control": {"type": "ephemeral"}},
-        {"type": "text", "text": brief_context(conn, said)},
+        {"type": "text", "text": brief_context(conn)},
     ]
     named = mentioned_cards(conn, said)
     if named:
@@ -1288,21 +1625,36 @@ _SHAPE_CONSTRUCTED = (
     "  unsupported set fails the same way an invented card does.")
 
 
-def _shape_rules(fmt_name: str) -> str:
-    """Deck rules for one format, generated from the format table."""
+def _shape_rules(fmt_name: str, decklist: bool = True, bo: int | None = None) -> str:
+    """Deck rules for one format, generated from the format table.
+
+    `decklist=False` is Brew's reading (plans/brew.md): the same facts about
+    the format without the lines telling a one-shot builder how to WRITE a
+    list -- Brew's model never writes one, it proposes batches, and "start
+    with a line reading `Deck`" would be an instruction it cannot follow.
+    `bo` is D8: a Bo1 build has no sideboard at all, so the sideboard line
+    says that instead of asking for fifteen cards against the field.
+    """
     from . import formats as FM
     f = FM.get(fmt_name)
-    out = [f"DECK RULES for {f.name}:"]
+    out = [f"DECK RULES for {f.name}" + (f", best-of-{bo}" if bo else "") + ":"]
     if f.has_commander:
-        out.append("- Start with a line reading `Commander`, then one line for "
-                   "the commander, then a line reading `Deck`.")
+        if decklist:
+            out.append("- Start with a line reading `Commander`, then one line for "
+                       "the commander, then a line reading `Deck`.")
         out.append("- Exactly one legendary creature in the Commander section.")
         out.append("- Every card must be inside the commander's colour identity.")
-    else:
+    elif decklist:
         out.append("- Start with a line reading `Deck`.")
-    if f.sideboard:
+    if f.sideboard and bo == 1:
+        out.append("- NO sideboard: best-of-one has none. The main deck's "
+                   "interaction has to handle the field on its own.")
+    elif f.sideboard and decklist:
         out.append(f"- Then a line reading `Sideboard` and exactly "
                    f"{f.sideboard} cards under it, chosen against the field.")
+    elif f.sideboard:
+        out.append(f"- A sideboard of exactly {f.sideboard} cards, chosen "
+                   f"against the field once the main deck is settled.")
     if f.exact_size:
         out.append(f"- EXACTLY {f.deck_size} cards"
                    + (" counting the commander." if f.has_commander else ".")

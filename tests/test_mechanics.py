@@ -171,6 +171,8 @@ def test_a_list_of_subtypes_is_narrow_and_survives_the_sources_comma_split():
                    trigger=trig("cast_spell", "any", "you"),
                    effects=[eff("DRAW", "Equipment, or Vehicle spell, draw a card")]))
     got = {f.subject: f for f in facts(sram)}
+    # (And a draw on every such cast is a draw engine: `draw` is the 12th.)
+    assert got.pop("draw") == Fact(GIVES, "draw", "produces")
     assert set(got) == {"aura", "equipment", "vehicle"}
     # Narrow -- and SHARED: any one of the three satisfies it.
     assert all(f == Fact(WANTS, s, "trigger", False, True) for s, f in got.items())
@@ -384,7 +386,115 @@ def test_an_attack_deck_is_made_of_attack_triggers_its_own_included():
     assert facts(aurelia) == {Fact(WANTS, "attack", "trigger"), Fact(GIVES, "attack", "produces")}
     toski = card(ab("triggered", "Whenever a creature you control deals combat damage to a player, draw a card.",
                     trigger=trig("combat_damage_to_player", "you"), effects=[eff("DRAW", "draw a card")]))
-    assert facts(toski) == {Fact(WANTS, "attack", "trigger")}
+    # A draw on every hit is also a draw engine (mapped 2026-10-08).
+    assert facts(toski) == {Fact(WANTS, "attack", "trigger"), Fact(GIVES, "draw", "produces")}
+
+
+# --- draw, mapped 2026-10-08 (plans/brew.md D17) -----------------------------
+
+def _draws(n=1, **kw):
+    return eff("DRAW", "draw", amount={"kind": "fixed", "measure": None, "value": n}, **kw)
+
+
+def test_a_cantrip_is_not_a_draw_deck():
+    """1,309 triggered abilities and 743 spells in the file draw you a card.
+    Read as supply, every deck would be a draw deck."""
+    ponder = card(ab("spell", "Draw a card.", effects=[_draws(1)]))
+    visionary = {"_types": "Creature", "abilities": [ab(
+        "triggered", "When this creature enters, draw a card.",
+        trigger=trig("enters", "self"), effects=[_draws(1)])]}
+    mind_stone = card(ab("activated", "{1}, {T}, Sacrifice this artifact: Draw a card.",
+                         cost={"sacrifice": [{"count": 1, "what": "self"}]}, effects=[_draws(1)]))
+    saga = card(ab("triggered", "At chapter II, draw a card.",
+                   trigger=trig("chapter"), effects=[_draws(1)]))
+    for c in (ponder, visionary, mind_stone, saga):
+        assert "draw" not in {f.subject for f in facts(c)}
+    assert facts(ponder) == facts(saga) == set()
+
+
+def test_more_than_one_card_or_again_and_again_is_supply():
+    divination = card(ab("spell", "Draw two cards.", effects=[_draws(2)]))
+    stroke = card(ab("spell", "Target player draws X cards.", effects=[
+        eff("DRAW", "draws X cards", subject="target_player", amount={"kind": "x", "measure": None})]))
+    arena = card(ab("triggered", "At the beginning of your upkeep, you draw a card and you lose 1 life.",
+                    trigger=trig("upkeep", "any"), effects=[_draws(1)]))
+    arcanis = card(ab("activated", "{T}: Draw a card.", effects=[_draws(1)]))
+    mine = card(ab("triggered", "At the beginning of each player's draw step, that player draws an additional card.",
+                   trigger=trig("draw_step", "any", "each_player"),
+                   effects=[_draws(1, owner="both", subject="ref")]))
+    for c in (divination, stroke, arena, arcanis, mine):
+        assert facts(c) == {Fact(GIVES, "draw", "produces")}
+    # Mulldrifter: one-off, but two cards.
+    drifter = {"_types": "Creature", "abilities": [ab(
+        "triggered", "When this creature enters, draw two cards.",
+        trigger=trig("enters", "self"), effects=[_draws(2)])]}
+    assert Fact(GIVES, "draw", "produces") in facts(drifter)
+    # A card only an opponent draws is not your supply.
+    gift = card(ab("spell", "Target opponent draws two cards.", effects=[
+        _draws(2, owner="opp", subject="opponent")]))
+    assert facts(gift) == set()
+
+
+def test_theorist_draws_on_their_turn_and_the_watcher_rewards_it():
+    """The motivating case. The Theorist, Jace Beleren draws at the beginning
+    of each OPPONENT's draw step; The Watcher in the Water pays off a draw
+    "during an opponent's turn". Both triggers name an opponent, and neither
+    is about the opponent's draws."""
+    theorist = card(ab("triggered", "At the beginning of each opponent's draw step, you draw a card.",
+                       trigger=trig("draw_step", "opponent", "opponent"), effects=[_draws(1)]))
+    assert facts(theorist) == {Fact(GIVES, "draw", "produces")}
+    watcher = card(ab("triggered", "Whenever you draw a card during an opponent's turn, "
+                                   "create a 1/1 blue Tentacle creature token.",
+                      trigger=trig("draw", "opponent", "you"),
+                      effects=[eff("CREATE_TOKEN", token={"name": "Tentacle", "power": 1})]))
+    assert Fact(WANTS, "draw", "trigger") in facts(watcher)
+    vandal = card(ab("triggered", "Whenever you draw your second card each turn, put a +1/+1 counter on this creature.",
+                     trigger=trig("draw", "any", "you"), effects=[eff("PUT_COUNTER", keyword="+1/+1")]))
+    assert Fact(WANTS, "draw", "trigger") in facts(vandal)
+
+
+def test_their_draws_are_not_yours():
+    """Sheoldred's second ability and Orcish Bowmasters punish an opponent's
+    draws: a different deck, skipped as Megrim is for discard. "Whenever a
+    player draws" counts when it pays YOU (Krang), not when it punishes the
+    drawer (Spiteful Visions)."""
+    sheoldred = card(ab("triggered", "Whenever an opponent draws a card, they lose 2 life.",
+                        trigger=trig("draw", "any", "opponent"),
+                        effects=[eff("LOSE_LIFE", owner="opp", subject="ref")]))
+    visions = card(ab("triggered", "Whenever a player draws a card, this enchantment deals 1 damage to that player.",
+                      trigger=trig("draw", "any", "target_player"),
+                      effects=[eff("DEAL_DAMAGE", owner="both", subject="ref")]))
+    krang = card(ab("triggered", "Whenever a player draws their second card each turn, put a +1/+1 counter on ~.",
+                    trigger=trig("draw", "any", "each_player"),
+                    effects=[eff("PUT_COUNTER", keyword="+1/+1")]))
+    assert "draw" not in {f.subject for f in facts(sheoldred) | facts(visions)}
+    assert Fact(WANTS, "draw", "trigger") in facts(krang)
+
+
+def test_cards_drawn_this_turn_scale_and_turn_things_on():
+    kydele = card(ab("activated", "{T}: Add {C} for each card you've drawn this turn.", effects=[
+        eff("ADD_MANA", amount={"kind": "ref", "measure": {
+            "what": "card you've drawn this turn", "counts": "history", "whose": {"side": "you"}}})]))
+    gwaihir = card(ab("static", "This spell costs {2} less to cast as long as you've drawn two or more cards this turn.",
+                      effects=[eff("COST_REDUCTION", when={"all": [{"asks": "happened", "text": "as long as you've drawn two or more cards this turn",
+                                                                     "measure": {"what": "you've drawn two or more cards this turn"}}]})]))
+    share = card(ab("static", "x", effects=[eff("BUFF", amount={"kind": "ref", "measure": {
+        "what": "opponent who drew two or more cards this", "counts": "history", "whose": {"side": "them"}}})]))
+    assert facts(kydele) == {Fact(WANTS, "draw", "scales")}
+    assert facts(gwaihir) == {Fact(WANTS, "draw", "condition")}
+    assert facts(share) == set()
+
+
+def test_a_draw_doubler_gives_draws_and_wants_them():
+    archive = card(ab("static", "If you would draw a card except the first one you draw in each of your "
+                                "draw steps, draw two cards instead.", effects=[eff("REPLACE", replace={
+        "would": "you would draw a card except the first one",
+        "instead": {"action": "DRAW", "amount": {"kind": "fixed", "value": 2}}})]))
+    assert facts(archive) == {Fact(GIVES, "draw", "produces"), Fact(WANTS, "draw", "supports")}
+    lab_man = card(ab("static", "If you would draw a card while your library has no cards in it, you win the game instead.",
+                      effects=[eff("REPLACE", replace={"would": "you would draw a card while your library has no cards in it",
+                                                       "instead": {"action": "WIN_GAME"}})]))
+    assert facts(lab_man) == set()
 
 
 def test_attacking_prints_one_number(tmp_path):
@@ -666,7 +776,7 @@ def test_being_the_type_feeds_a_type_theme(tmp_path):
     ("artifact", "artifacts"), ("sorcery", "sorceries"), ("aura", "Auras"),
     ("equipment", "Equipment"), ("angel", "Angels"), ("elf", "Elves"),
     ("fox", "Foxes"), ("faerie", "Faeries"), ("merfolk", "Merfolk"),
-    ("legendary", "legendary cards")])
+    ("legendary", "legendary cards"), ("draw", "drawing cards")])
 def test_a_subject_is_said_the_way_a_player_says_it(subject, said):
     assert mechanics.label(subject) == said
 
@@ -844,6 +954,70 @@ def test_a_deck_with_no_theme_is_offered_nothing(tmp_path, monkeypatch):
     assert mechanics.suggest(conn, 9000, "corpus.") == []
 
 
+def test_obtainable_follows_the_format():
+    """922 Historic-legal cards have no USD price -- the Arena-only and
+    Alchemy cards, 216 of them `A-` rebalances. In paper that means
+    unobtainable; on Arena it means craftable. Paper keeps its rule exactly."""
+    for paper in ("commander", "modern", "standard", "pioneer", "legacy", "pauper"):
+        assert mechanics.obtainable(paper) == mechanics._OBTAINABLE
+    c = sqlite3.connect(":memory:")
+    c.executescript("""CREATE TABLE card (oracle_id TEXT); CREATE TABLE printing (oracle_id TEXT, price_usd REAL);
+        INSERT INTO card VALUES ('paper'), ('arena'); INSERT INTO printing VALUES ('paper', 1.0), ('arena', NULL);""")
+
+    def got(fmt):
+        return {o for (o,) in c.execute(f"SELECT oracle_id FROM card c WHERE {mechanics.obtainable(fmt)}")}
+    assert got("modern") == {"paper"}
+    assert got("historic") == got("Historic") == got("brawl") == {"paper", "arena"}
+
+
+def _field_suggest_world(tmp_path, fmt):
+    """A 60-card graveyard deck in `fmt`'s field, with six fillers the field
+    plays, one of which (`arena`) has no paper price at all."""
+    path = tmp_path / f"{fmt}.sqlite"
+    c = _corpus(path)
+    c.executescript(f"""
+        ALTER TABLE card ADD COLUMN color_identity TEXT;
+        ALTER TABLE card ADD COLUMN edhrec_rank INTEGER;
+        CREATE TABLE meta_event (id TEXT PRIMARY KEY, format TEXT);
+        CREATE TABLE meta_deck (id INTEGER PRIMARY KEY, event_id TEXT);
+        CREATE TABLE meta_deck_card (deck_id INT, card_name TEXT, oracle_id TEXT, zone TEXT, count INT);
+        CREATE TABLE legality (oracle_id TEXT, format TEXT, status TEXT);
+        CREATE TABLE printing (oracle_id TEXT, price_usd REAL);
+        INSERT INTO meta_event VALUES ('e1', '{fmt}');""")
+    cands = ["arena", "c1", "c2", "c3", "c4", "c5"]
+    ids = ["pay1", "pay2", "bear", *cands]
+    c.executemany("INSERT INTO card VALUES (?,?,'normal','[\"Creature\"]','[]','[]','[\"B\"]',NULL)",
+                  [(o, o) for o in ids])
+    c.executemany("INSERT INTO card_mechanic (oracle_id, side, subject, how, source) VALUES (?,?,?,?,'t')",
+                  [("pay1", "wants", "graveyard", "recursion"), ("pay2", "wants", "graveyard", "scales")]
+                  + [(o, "gives", "graveyard", "fills") for o in cands])
+    c.executemany("INSERT INTO meta_deck VALUES (?, 'e1')", [(i,) for i in range(1, 13)])
+    c.executemany("INSERT INTO meta_deck_card VALUES (?,?,?,'main',4)",
+                  [(i, "bear", "bear") for i in range(1, 12)]
+                  + [(12, o, o) for o in ("pay1", "pay2", *cands)])
+    c.executemany("INSERT INTO legality VALUES (?,?,'legal')", [(o, fmt) for o in ids])
+    c.executemany("INSERT INTO printing VALUES (?,?)", [(o, None if o == "arena" else 1.0) for o in ids])
+    c.execute("INSERT INTO deck VALUES (1, ?)", (fmt,))
+    c.executemany("INSERT INTO deck_card VALUES (1,?,'main',4)", [("pay1",), ("pay2",)])
+    c.commit(); c.close()
+    conn = sqlite3.connect(":memory:")
+    conn.execute("ATTACH DATABASE ? AS corpus", (str(path),))
+    conn.execute("CREATE TABLE collection_item (oracle_id TEXT)")
+    mechanics._POP_CACHE.clear()
+    return conn
+
+
+@pytest.mark.parametrize("fmt,offered", [("historic", True), ("modern", False)])
+def test_an_arena_only_card_is_offered_in_historic_and_not_in_paper(tmp_path, monkeypatch, fmt, offered):
+    from decksmith import combos
+    monkeypatch.setattr(combos, "deck_identity", lambda c, d: {"B"})
+    conn = _field_suggest_world(tmp_path, fmt)
+    (th,) = mechanics.suggest(conn, 1, "corpus.")
+    names = {c["name"] for l in th["lists"] for c in l["cards"]}
+    assert {"c1", "c2", "c3", "c4", "c5"} <= names
+    assert ("arena" in names) is offered
+
+
 def test_a_channel_land_is_not_a_graveyard_enabler():
     """Boseiju, Who Endures was the most-played "graveyard enabler" offered to a
     Meren deck. It discards ITSELF."""
@@ -904,6 +1078,14 @@ def reading():
     ("Wild Mongrel", Fact(GIVES, "discard", "produces")),
     ("Aurelia, the Warleader", Fact(WANTS, "attack", "trigger")),
     ("Relentless Assault", Fact(GIVES, "attack", "produces")),
+    # draw, added 2026-10-08: your draws, and only EXTRA or repeated supply
+    ("Psychosis Crawler", Fact(WANTS, "draw", "trigger")),
+    ("Faerie Vandal", Fact(WANTS, "draw", "trigger")),                  # "second card each turn"
+    ("The Watcher in the Water", Fact(WANTS, "draw", "trigger")),       # "during an opponent's turn"
+    ("Kydele, Chosen of Kruphix", Fact(WANTS, "draw", "scales")),
+    ("Phyrexian Arena", Fact(GIVES, "draw", "produces")),
+    ("Rhystic Study", Fact(GIVES, "draw", "produces")),
+    ("Divination", Fact(GIVES, "draw", "produces")),
 ])
 def test_anchor(reading, name, expected):
     """Every mapping has a hand-checked anchor card -- `magnitude.py`'s rule."""
@@ -911,7 +1093,7 @@ def test_anchor(reading, name, expected):
 
 
 @real
-@pytest.mark.parametrize("name", ["Ponder", "Sol Ring", "Mind Rot", "Megrim", "Swords to Plowshares"])
+@pytest.mark.parametrize("name", ["Ponder", "Opt", "Sol Ring", "Mind Rot", "Megrim", "Swords to Plowshares"])
 def test_anchor_has_nothing_to_say(reading, name):
     assert reading(name) == set()
 

@@ -1,0 +1,161 @@
+<!--
+  BrewConversation -- the left pane: what was said, and the box to say more.
+
+  An instrument, not a chat app: no bubbles, no avatars, no alignment by
+  speaker. A column of prose, each turn headed by who spoke in tiny mono caps,
+  the AI's words rendered by `Prose` like every other answer in the app.
+
+  What it shows besides words, each as ONE quiet line:
+    - a lookup the AI made ("looking up reach for The Theorist"), because a
+      turn at high effort can run a minute and the lookups are the only
+      honest sign of what it is doing;
+    - "retrying with <provider>" when a provider failed partway and the whole
+      turn restarted on the next one (D10) -- the half-written answer it
+      replaces is DISCARDED by the parent, never left on screen to be
+      mistaken for part of the real one;
+    - the batch a turn pencilled in, with a way to go and look at it.
+  Reasoning never joins the answer: it sits in the feed above it while the
+  answer is still empty, exactly as on the Ask tab.
+
+  Props
+    messages   the saved transcript (BrewMessage[])
+    local      turns sent from this page that the saved transcript does not
+               hold yet -- the live one, and any that failed or were stopped
+    busy       a turn is streaming
+    waited     seconds since it started, for the clock
+    batches    to say what a turn's batch was
+    draft      the box's text (bindable)
+    pencilled  an open batch is waiting on the person
+    onsend / onstop / onseebatch
+-->
+<script lang="ts">
+  import Prose from '../Prose.svelte'
+  import { when } from '../../lib/util'
+  import type { LocalTurn } from '../../lib/brew'
+  import type { BrewBatch, BrewMessage } from '../../lib/types'
+
+  let { messages, local, busy, waited, batches, draft = $bindable(), pencilled,
+        onsend, onstop, onseebatch }: {
+    messages: BrewMessage[]
+    local: LocalTurn[]
+    busy: boolean
+    waited: number
+    batches: BrewBatch[]
+    draft: string
+    pencilled: boolean
+    onsend: () => void
+    onstop: () => void
+    onseebatch: () => void
+  } = $props()
+
+  // The batch a saved turn pencilled in, by its place in this build.
+  const order = $derived(new Map([...batches].sort((a, b) => a.id - b.id).map((b, i) => [b.id, i + 1])))
+  const qty = (cs: { qty: number }[]) => cs.reduce((s, c) => s + c.qty, 0)
+  function batchLine(id: number): string {
+    const b = batches.find(x => x.id === id)
+    if (!b) return 'pencilled in a batch'
+    const parts = [b.add.length ? `+${qty(b.add)}` : '', b.remove.length ? `−${qty(b.remove)}` : '']
+      .filter(Boolean).join(' ')
+    return `batch ${order.get(id) ?? ''}${parts ? ` · ${parts}` : ''}`
+      + (b.refused.length ? ` · ${b.refused.length} refused` : '')
+  }
+
+  function key(e: KeyboardEvent) {
+    // Enter sends, Shift+Enter breaks the line. Not while a turn is running:
+    // the box stays open so the next message can be written during the wait,
+    // but it can only be SENT once this one is answered.
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      if (!busy) onsend()
+    }
+  }
+</script>
+
+{#snippet who(label: string, at: string | null)}
+  <p class="brewwho">{label}{#if at}<span class="brewat">{when(at)}</span>{/if}</p>
+{/snippet}
+
+{#snippet lookups(tools: { name: string; summary: string }[], live: boolean)}
+  {#if tools.length > 3 && !live}
+    <!-- Twelve lookups are twelve lines between a question and its answer;
+         saved, they fold to one. Live, every one shows: they are the progress. -->
+    <details class="brewtools">
+      <summary class="brewquiet">looked up {tools.length} things</summary>
+      {#each tools as t, i (i)}<p class="brewquiet">{t.summary || t.name}</p>{/each}
+    </details>
+  {:else}
+    {#each tools as t, i (i)}<p class="brewquiet">{t.summary || t.name}</p>{/each}
+  {/if}
+{/snippet}
+
+<div class="brewlog">
+  {#if !messages.length && !local.length}
+    <div class="brewopen">
+      <p class="invite">Say what you're building, or why.</p>
+      <p class="grounding">The AI looks up cards and the field as it goes, and
+        pencils cards into the draft beside this. Strike what you don't want;
+        whatever your next message leaves alone is kept.</p>
+    </div>
+  {/if}
+
+  {#each messages as m (m.id)}
+    <div class="brewmsg {m.role}">
+      {@render who(m.role === 'user' ? 'you' : 'AI', m.at)}
+      {#if m.role === 'assistant'}
+        {@render lookups(m.tools, false)}
+        <div class="brewprose"><Prose text={m.text} /></div>
+        {#if m.batch_id !== null}
+          <p class="brewbatchline">✎ {batchLine(m.batch_id)}
+            <button class="archbtn" type="button" onclick={onseebatch}>see it in the draft</button></p>
+        {/if}
+      {:else}
+        <p class="brewsaid">{m.text}</p>
+      {/if}
+    </div>
+  {/each}
+
+  {#each local as t, i (i)}
+    {@const last = i === local.length - 1}
+    <div class="brewmsg user">
+      {@render who('you', null)}
+      <p class="brewsaid">{t.user}</p>
+    </div>
+    <div class="brewmsg assistant">
+      {@render who('AI', null)}
+      {#each t.retries as p, j (j)}<p class="brewquiet brewretry">retrying with {p}</p>{/each}
+      {@render lookups(t.tools, true)}
+      {#if t.thinking && !t.text}<p class="thinkfeed">{t.thinking.slice(-420)}</p>{/if}
+      {#if busy && last && !t.text && waited >= 2}
+        <p class="thinkfeed waitonly">thinking… <span class="waited">{waited}s</span></p>
+      {/if}
+      <div class="brewprose"><Prose text={t.text} cursor={busy && last} /></div>
+      {#if t.stopped}<p class="brewquiet">stopped{t.applied ? ''
+        : ' before the end of the turn, so nothing was pencilled in'}</p>{/if}
+      <!-- After any partial text, not instead of it: what arrived is still
+           worth reading, and the error says why it ends there. -->
+      {#if t.error}<p class="formmsg err brewerr">{t.error}</p>{/if}
+    </div>
+  {/each}
+</div>
+
+<form class="brewcomposer" onsubmit={e => { e.preventDefault(); if (!busy) onsend() }}>
+  {#if pencilled}
+    <p class="brewpencil"><span aria-hidden="true">✎</span> Pencilled cards are waiting
+      in the draft. Strike what you don't want — your next message keeps the rest.</p>
+  {/if}
+  <div class="brewcomprow">
+    <textarea bind:value={draft} onkeydown={key} rows="2" aria-label="Your message"
+              placeholder={messages.length || local.length
+                ? 'answer, push back, or ask for the next batch…'
+                : 'a card, an idea, a deck you want to change…'}></textarea>
+    {#if busy}
+      <!-- Stop is SAFE: write tools are applied at the END of a turn (D10), so
+           a turn stopped partway has pencilled nothing in. -->
+      <button class="btn" type="button" onclick={onstop}>Stop</button>
+    {:else}
+      <button class="btn primary" type="submit" disabled={!draft.trim()}>Send</button>
+    {/if}
+  </div>
+  <p class="sendhint"><span class="keyhint">Enter to send, Shift+Enter for a new
+    line.</span> Each turn is a paid AI call.</p>
+</form>

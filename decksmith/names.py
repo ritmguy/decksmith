@@ -39,6 +39,11 @@ rather than refusing to choose between it and `Fire // Ice`.
 
 `_NOT_PLAYABLE` layouts never enter the index at all -- a token carries its
 creature's name; see the comment on `_NOT_PLAYABLE` for the cost of forgetting.
+Nor do RETIRED cards (`card.retired_at`, sql/015): a card Scryfall no longer
+carries is not one anybody can play. Arena's rebalanced `A-` cards were all
+reverted on 2026-09-22, so a retired `A-X` resolves to `X` (rule 1b) -- what
+Scryfall did to its own decklists -- and the 53 slots in 37 of Arena
+Championship 12's Historic decks that named one heal through `reresolve`.
 """
 from __future__ import annotations
 
@@ -109,7 +114,29 @@ def _faces(low: str) -> list[str]:
     return [*parts, "/".join(parts)]
 
 
+def rebalance_original(name: str | None) -> str | None:
+    """'A-Cauldron Familiar' -> 'Cauldron Familiar'; None for a name that is
+    not an Arena rebalance. A double-faced rebalance is prefixed on EVERY face
+    ('A-Binding Geist // A-Spectral Binding'): 13 of the 216 were, and
+    stripping only the first prefix leaves a name no card has."""
+    faces = (name or "").split(" // ")
+    if not all(f.startswith("A-") for f in faces):
+        return None
+    return " // ".join(f[2:] for f in faces)
+
+
+def _retired_clause(conn: sqlite3.Connection, alias: str = "") -> str:
+    """`AND <alias>retired_at IS NULL` where the column exists. The web app
+    opens the corpus read-only and only `ingest` migrates, so a corpus from
+    before sql/015 must still build an index (it simply has no retired cards)."""
+    # The column list of whichever `card` an unqualified name reaches -- the
+    # corpus is `main` for ingest and attached as `corpus` everywhere else.
+    cols = {d[0] for d in conn.execute("SELECT * FROM card LIMIT 0").description}
+    return f" AND {alias}retired_at IS NULL" if "retired_at" in cols else ""
+
+
 def _build(conn: sqlite3.Connection) -> dict[str, str]:
+    live = _retired_clause(conn)
     legal = dict(conn.execute(
         """SELECT oracle_id, COUNT(*) FROM legality
            WHERE status = 'legal' GROUP BY oracle_id"""))
@@ -117,11 +144,23 @@ def _build(conn: sqlite3.Connection) -> dict[str, str]:
     # cards share. Sorted so the winner is the first row seen per name.
     rows = sorted(
         conn.execute(f"""SELECT name, oracle_id, type_line FROM card
-                         WHERE layout NOT IN ({_NP_Q})""", _NOT_PLAYABLE),
+                         WHERE layout NOT IN ({_NP_Q}){live}""", _NOT_PLAYABLE),
         key=lambda r: (_key(r[0]), -legal.get(r[1], 0), r[1]))
     idx: dict[str, str] = {}
     for name, oid, _ in rows:
         idx.setdefault(_key(name), oid)
+
+    # Pass 1b: a retired Arena rebalance names the card it was reverted to.
+    # Gap-filling like every alias, and it cannot shadow a real card: no
+    # playable card's name starts with "A-", and the retired one just left.
+    if live:
+        for (name,) in conn.execute(
+                f"""SELECT name FROM card WHERE retired_at IS NOT NULL
+                     AND name LIKE 'A-%' AND layout NOT IN ({_NP_Q})""", _NOT_PLAYABLE):
+            orig = rebalance_original(name)
+            k = _key(name)
+            if orig and k not in idx and _key(orig) in idx:
+                idx[k] = idx[_key(orig)]
 
     def fill(claims: dict[str, set[str]]) -> None:
         # Gap-filling only, and a key more than one card claims is refused:
@@ -152,7 +191,7 @@ def _build(conn: sqlite3.Connection) -> dict[str, str]:
             f"""SELECT DISTINCT p.printed_name, p.oracle_id FROM printing p
                 JOIN card c ON c.oracle_id = p.oracle_id
                 WHERE p.printed_name IS NOT NULL AND p.lang = 'en'
-                  AND c.layout NOT IN ({_NP_Q})""", _NOT_PLAYABLE):
+                  AND c.layout NOT IN ({_NP_Q}){_retired_clause(conn, 'c.')}""", _NOT_PLAYABLE):
         low = _key(pname)
         for k in (low, *_faces(low)):
             claims.setdefault(k, set()).add(oid)

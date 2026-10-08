@@ -4,7 +4,7 @@ summary: Pasting a list from Moxfield, Arena, MTGO or anywhere else, picking the
 pages: / /build /import
 ---
 
-There are three ways to get a deck in: paste a list, scan your paper cards, or have the AI build one. This section covers pasting. See [Scanning cards](#scanning-cards) and [Build](#build) for the other two.
+There are three ways to get a deck in: paste a list, scan your paper cards, or have the AI build one. This section covers pasting. See [Scanning cards](#scanning-cards), and [Build](#build) for Commander or [Brew](#brew) for 60-card decks, for the other two.
 
 ## Open the paste box
 
@@ -36,6 +36,7 @@ Choose **Format** before you import. It decides what your deck is compared with,
 
 - **Commander** and **Brawl** are compared with WotC precons and player-built Commander decks.
 - **Modern** and **Standard** are compared with recent tournament decks in that format.
+- **Historic** is compared with 109 Historic tournament decks: the lists from Arena Championship 12 (May 2026), the only ones published in the last year. That's a thin, dated yardstick, so read Historic comparisons loosely.
 - **Pioneer**, **Legacy**, **Vintage** and **Pauper** sit under "checks only — no measured population yet". You can keep those decks here, but there's nothing to compare them with yet, so you only get the basic checks.
 
 The line under the format says exactly what the deck will be measured against.

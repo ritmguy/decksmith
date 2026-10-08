@@ -49,7 +49,8 @@
          that row with four pips and an age -- it wrapped under the pips on
          every three-colour built deck. -->
     <span class="tcmdr">{d.commander ?? ''}{#if d.source === 'llm'}<span class="tsrc"
-      >{d.commander ? ' · ' : ''}made with Build</span>{/if}</span>
+      >{d.commander ? ' · ' : ''}made with Build</span>{:else if d.source === 'brew'}<span
+      class="tsrc">{d.commander ? ' · ' : ''}made with Brew</span>{/if}</span>
     <span class="trow">
       <Pips identity={d.identity} />
       <!-- No format tag: the heading above the group already says it,

@@ -448,7 +448,13 @@ def summary(conn: sqlite3.Connection, fmt: str) -> dict:
         SELECT COUNT(DISTINCT e.id), COUNT(d.id), MIN(e.date), MAX(e.date)
         FROM meta_event e LEFT JOIN meta_deck d ON d.event_id=e.id
         WHERE e.format=?""", (fmt,)).fetchone()
-    winners = len(_deck_pool(conn, fmt, True))
+    # None, not 0, where no result was ever published: magic.gg's Historic
+    # lists carry no records at all (all 109 AC12 decks have NULL wins), and
+    # "0 winning decks" reads as a field that lost every match.
+    recorded = conn.execute("""
+        SELECT 1 FROM meta_deck d JOIN meta_event e ON e.id = d.event_id
+        WHERE e.format = ? AND d.wins IS NOT NULL LIMIT 1""", (fmt,)).fetchone()
+    winners = len(_deck_pool(conn, fmt, True)) if recorded else None
     return {"format": fmt, "events": row[0], "decks": row[1],
             "from": row[2], "to": row[3], "winning_decks": winners}
 

@@ -707,6 +707,61 @@ class Finding(dict):
     pass
 
 
+# ---- the draft-aware audit (plans/brew.md, Defaults) ----------------------
+#
+# A Brew build is a real deck from its first turn, and it is built in pieces:
+# the core first, the mana base last (the plan's phase 4, which the engine
+# computes). Audited as a finished deck, a 16-card Historic core read
+# "16 cards; Historic requires at least 60 (-44)" at ERROR, "16 mana sources
+# (0 lands + 0 ramp)" below the field band, and every spell castable 0% of the
+# time -- six findings describing a deck nobody has built yet, over the one
+# fact the guide strip already says ("no lands").
+#
+# Held back are exactly the findings computed from the deck's SIZE or its
+# LANDS, because on a draft under size both are unfinished by definition:
+#
+#   DECK_SIZE                   the size itself
+#   MANA_SOURCES_LOW            lands + ramp against the field band
+#   CURVE_VS_MANA               the same sources, against the curve
+#   MANA_UNCASTABLE / _STRAINED hypergeometric over a library that is not
+#                               the deck yet, with sources not yet added
+#   MANA_PLAN                   "fill the empty slots with N lands" -- 44 of
+#                               them on that core; `manabase` answers this
+#
+# Everything else is reported as usual -- legality, copy limits, combos, the
+# role bands (a draft BELOW its removal band is being told what is still to
+# do, which is the point of measuring it) -- and the hold lifts the moment the
+# main deck reaches the format's size or Chris marks the build done.
+DRAFT_HELD = {"DECK_SIZE": "deck size",
+              "MANA_SOURCES_LOW": "how many mana sources it runs",
+              "CURVE_VS_MANA": "its curve against its mana",
+              "MANA_UNCASTABLE": "whether each spell can be cast on time",
+              "MANA_STRAINED": "whether each spell can be cast on time",
+              "MANA_PLAN": "which lands to add"}
+
+
+def draft_under_size(conn: sqlite3.Connection, deck_id: int,
+                     rules: formats.Format, size: int) -> bool:
+    """A Brew draft (`brew.status = 'draft'`) whose deck is under its format's
+    size: the one state the findings above are held back in.
+
+    Reads the `brew` table directly rather than importing `brew.py`, which is
+    the model loop and has no business in the audit's import graph. A database
+    with no `brew` table -- `connect_shared`'s in-memory user, or a member file
+    from before Brew that has not been migrated -- has no drafts.
+    """
+    if size >= rules.deck_size:
+        return False
+    try:
+        row = conn.execute("SELECT status FROM brew WHERE deck_id=?",
+                           (deck_id,)).fetchone()
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            raise
+        return False
+    return bool(row) and row[0] == "draft"
+
+
 def _population(b: dict, stat: str) -> str:
     """Which population a given statistic's baseline came from.
 
@@ -769,6 +824,13 @@ _NOT_SORTED = ("None of this deck's cards have been sorted into roles yet, so "
 def _plural(n: int, word: str) -> str:
     """"1 spell" / "3 spells". `spell(s)` read as an unfinished sentence."""
     return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def _has_field(conn: sqlite3.Connection, fmt: str | None) -> bool:
+    """Whether any tournament decks of this format are ingested at all."""
+    return conn.execute(
+        """SELECT 1 FROM meta_deck d JOIN meta_event e ON e.id = d.event_id
+           WHERE e.format = ? LIMIT 1""", ((fmt or "").lower(),)).fetchone() is not None
 
 
 def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> list[Finding]:
@@ -1032,7 +1094,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
                     "warn", coverage=bud["coverage"], nonland=bud["nonland"],
                     rows=off, archetype=bud["archetype"], format=rules.name,
                     archetype_kind=cls["kind"])
-        elif cls["kind"] == "unavailable":
+        elif cls["kind"] == "unavailable" and not _has_field(conn, fmt):
             # No archetype definitions ingested for this format at all. Only
             # Modern and Standard have been ingested; Pioneer and Legacy are
             # rows in formats.py with nothing behind them, and telling a
@@ -1044,6 +1106,13 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
                 "info", format=rules.name,
                 fix=formats.ingest_hint(rules, (fmt or "").lower()))
         elif cls["kind"] != "archetype":
+            # Also reached by a format with a field but no DEFINITIONS to match
+            # against: Historic's field is magic.gg's WotC-labelled event lists
+            # (plans/brew.md D15) and MTGOFormatData has no Historic file, so
+            # `classify_deck` answers "unavailable" while 109 named decks sit
+            # in the field. Saying "no field ingested" there was false; saying
+            # "say which one it is" is true, because declaring one works.
+            #
             # A colour fallback ("Azorius Unknown") is a similarity bucket, not
             # an archetype. Pooling those decks would rebuild the format-wide
             # band that the measurement rejected, so say nothing instead.
@@ -1156,6 +1225,21 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
             add("measurement", "COLOR_IDENTITY",
                 f"No legal commander in the list covers the deck's full color identity "
                 f"{''.join(sorted(need))}", "error", identity=sorted(need))
+
+    # ---- a Brew draft under size: see DRAFT_HELD ----
+    # Filtered after the fact rather than skipped at each site, so the six
+    # sites above stay exactly what a finished deck runs, and the one finding
+    # left in their place says what is waiting -- an empty Mana section must
+    # not read as a verdict that the mana is fine.
+    if draft_under_size(conn, deck_id, rules, s["size"]):
+        waiting = list(dict.fromkeys(DRAFT_HELD[f["code"]] for f in F
+                                     if f["code"] in DRAFT_HELD))
+        F[:] = [f for f in F if f["code"] not in DRAFT_HELD]
+        add("measurement", "BREW_DRAFT",
+            f"Still a draft: {s['size']} of {rules.deck_size} cards, so its size "
+            f"and mana are checked once it's full or marked finished",
+            "info", have=s["size"], want=rules.deck_size, format=rules.name,
+            waiting=waiting)
     return F
 
 

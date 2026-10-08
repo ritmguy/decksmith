@@ -12,18 +12,24 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **avg cost** — the average mana value of your non-land cards.
 - **band** — the range most comparable decks fall in for one number or role. For Commander it's the middle 60% of decks. Outside the band means unusual, not wrong.
 - **banned** — a card the format doesn't allow. Whetstone checks every deck against its format's list and says so as a fix-this finding.
+- **batch** — in Brew, the cards the AI adds in one answer. They go into the deck together, pencilled in, and you strike the ones you don't want.
+- **Bo1 / Bo3** — best of one, or best of three. A Brew setting: Bo1 has no sideboard, so the main deck has to answer everything; Bo3 builds a 15-card sideboard last.
 - **board wipes** — a role: anything that removes many things at once.
 - **bracket** — WotC's 1 to 5 scale of Commander power. Whetstone reads it from the hard rules a list can show, and says 1-2 when nothing rules out bracket 1. Commander and Brawl only.
 - **bracket ceiling** — the highest bracket you want upgrade picks to reach. Picks above it are hidden.
+- **brew** — building a 60-card deck together with the AI on the **Brew** page, a few cards at a time; also a deck built that way.
 - **brief** — the settled description Build works from: format, commander, budget, bracket, theme, and whether to prefer cards you own.
 - **card advantage** — a role: cards that draw or otherwise get you extra cards.
 - **card data** — every card Whetstone knows, with its text, prices and role tags. The **Card data** page shows how the role tags were decided and how fresh the data is.
 - **castable on curve** — the chance you'll have the right colours of mana to cast a spell on the turn matching its mana value.
 - **check** — Whetstone measuring a deck and writing up its findings. It happens after every change, and whenever you press **Check deck again**.
+- **checkpoint** — a version of a brew the AI saves at a natural point, like a thesis agreed or a core settled.
 - **colour identity** — every colour in a card's cost and rules text. In Commander, every card must fit inside your commander's.
 - **combo tags** — Commander Spellbook's rating of a combo, shown like **Spellbook: Spicy**: Ruthless, Spicy, Powerful, Oddball, Core or Exhibition. Ruthless, Spicy and Powerful are the ones that push a deck up the brackets.
 - **commander zone** — where your commander lives. On the card sheet it's the **Commander** group at the top.
+- **Compare** — two decks, or two versions of one deck, side by side: the cards that came in and went out, and how every number moved.
 - **copy limit** — how many of one card a deck may hold: four in Modern and Standard, one under Commander's singleton rule. Basic lands are exempt, and so are cards that say a deck can have any number of them. Main deck and sideboard count together.
+- **effort** — how long the AI thinks before each answer in Brew: low, medium or high. Higher is more thoughtful, slower and costs more.
 - **Explain this** — the button on a finding that puts a question about it in the Ask box, ready for you to send.
 - **field** — the recent tournament decks for a format. On a Modern or Standard deck, **middle deck 22** under a stat means the middle tournament deck runs 22: the middle deck of your own archetype once 30 such decks exist, otherwise of the whole format.
 - **finding** — one thing a check has to say about your deck, with the cards or numbers behind it.
@@ -41,23 +47,31 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **middle deck** — the deck right in the middle of a group, with as many decks above it as below. The small line under each stat, like **middle precon 38**, **middle player 3.09** or **middle deck 23**, is the middle deck's number.
 - **note** — the label on a finding that's just information, like your commander or bracket.
 - **owned** — a card in your collection. It shows instead of a price, and costs nothing in an upgrade budget.
+- **package** — in Brew, a group of cards that do one job for the deck, like a card-draw engine or counter backup. Each card in it says why it's in.
+- **pencilled in** — marked ✎ in Brew: a card the AI has just added. Strike it to take it out; your next message keeps whatever you didn't strike.
 - **picked** — a scanned card you chose from the scanner's "Not sure" list.
 - **player decks** — hundreds of Commander decks built by real players and shared online. Commander curve, tutors, salt and role bands are compared with them.
 - **precon** — a preconstructed Commander deck from WotC. Whetstone compares Commander mana with 190 of them.
 - **protection** — a role: cards that keep your creatures or commander safe, like Lightning Greaves or Heroic Intervention.
 - **ramp** — cards tagged with the ramp role: anything that gets you extra mana, including Treasure makers and cost reducers. The strip, the role band and mana sources all use this one count.
 - **recursion** — a role: cards that get things back from your graveyard.
+- **reopen** — putting a kept Brew batch back under the pencil, so its cards can be struck again.
+- **risk** — in Brew, a concern of the AI's that you overruled, saved with the number behind it. It's raised again only if that number gets worse.
 - **role** — a job a card does in a deck, like ramp, removal or card advantage.
 - **roles known for** — how many of your cards have roles Whetstone can count. "roles known for 62 of 63 nonland cards" means one card isn't tagged yet, so a role count can read one low. Sideboard calls the same thing **role-tagged**.
 - **salt** — how much Commander players dislike facing a card, from EDHREC's saltiness scores. Whetstone adds up the salt of your non-land cards. Commander and Brawl only.
 - **share** — the percentage of decks in the field that belong to an archetype, or that run a card.
 - **sideboard** — the up-to-15 cards a Modern or Standard deck brings in between games. Whetstone describes it but doesn't judge it.
 - **spot removal** — a role: removal that hits one target.
+- **strike** — in Brew, taking a pencilled card back out. Press **put back** to undo it.
 - **swap** — the **⇄ swap** button on a card row: one row out, the new card in, in a single step, so the deck is checked once at full size. Every copy on the row moves: swapping a 4-of swaps all four.
+- **thesis** — in Brew, what the deck is for: its intent, how it wins, its colours and its place among what people play. You and the AI can both change it.
 - **tutors** — a role: cards that search your library for a card.
 - **typical** — the word under a stat when your number sits inside the range most comparable decks sit in.
 - **Unknown archetype** — a tournament deck that matched no named archetype, grouped with others of its colours and marked with a ?.
 - **Update from list** — changing a deck by editing or pasting its whole list, with a preview of every change before anything is applied.
 - **upgrade** — a card the Upgrades tab suggests adding: a land that fixes your colours, or a card that completes a combo.
+- **version** — a saved copy of a deck's list from earlier. One is kept before **Update from list** replaces it, at each Brew checkpoint, and when you press **Save this version**.
+- **wildcards** — what a deck costs to craft on Arena, by rarity, like **8M 16R 6U**. Shown for Historic brews in place of a paper price.
 - **winning records** — the share of an archetype's tournament decks that finished with more wins than losses. It counts decks, not games.
 - **worth a look** — the label on a finding that's unusual but not broken.

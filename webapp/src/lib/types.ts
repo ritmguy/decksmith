@@ -59,7 +59,7 @@ export type UsageMember = {
   /** ISO-8601 UTC, or null for a member who has never called. */
   last_at: string | null
   /** Calls per SSE route. A route nobody has used may be absent, not 0. */
-  routes: { ask?: number; brief?: number; build?: number }
+  routes: { ask?: number; brief?: number; build?: number; brew?: number }
 }
 
 export type UsagePayload = {
@@ -518,4 +518,160 @@ export type LandingResult = {
   /** The build stream only. */
   stage?: string
   elapsed_ms?: number
+}
+
+// ---------------------------------------------------------------- brew
+//
+// plans/brew.md. Written in P0 BEFORE the server exists, as the contract P4
+// (decksmith/brew.py), P5 (web/app.py) and P6 (pages/Brew.svelte) build
+// against. A field changed here is changed in brew.py's docstring too.
+
+/** What a build started from (D6). */
+export type BrewSeed = {
+  kind: 'card' | 'idea' | 'list' | 'archetype'
+  text: string
+  card?: string
+  deck_id?: number
+  archetype?: string
+}
+
+/** The three readings of the seed card's job (D14): the engine's measured
+ *  "cards like it", the model's reading of the text, and the person's own,
+ *  which leads. Any can be null while unsaid. */
+export type JobReading = {
+  card: string | null
+  engine: string | null
+  model: string | null
+  mine: string | null
+}
+
+export type Thesis = {
+  intent: string | null
+  win_cons: string[]
+  colours: string | null
+  /** Where it sits in the field, or the empty spot it fills. */
+  field: string | null
+  job: JobReading | null
+  notes: string | null
+}
+
+export type PackageKind = 'wincon' | 'engine' | 'interaction' | 'cardflow' | 'mana' | 'other'
+
+export type BrewCard = {
+  oracle_id: string
+  name: string
+  mana_cost: string | null
+  qty: number
+  zone: 'main' | 'side'
+  package: string | null
+  kind: PackageKind | null
+  why: string | null
+  /** In a batch that is still pencilled (or reopened): shown with ✎ and strikeable. */
+  pencilled: boolean
+  batch_id: number | null
+}
+
+export type BrewPackage = { name: string; kind: PackageKind | null; n: number; cards: BrewCard[] }
+
+export type BrewBatchCard = {
+  oracle_id: string
+  name: string
+  qty: number
+  zone: 'main' | 'side'
+  package?: string | null
+  kind?: PackageKind | null
+  why: string
+}
+
+export type BrewBatch = {
+  id: number
+  turn_id: number | null
+  at: string
+  add: BrewBatchCard[]
+  remove: BrewBatchCard[]
+  /** Proposed but refused by the engine (unknown name, not legal, over the copy limit), with why. */
+  refused: { card: string; reason: string }[]
+  struck: { oracle_id: string; zone: string }[]
+  status: 'pencilled' | 'kept' | 'reopened'
+}
+
+/** An overruled concern with its number (D13). `now` is the metric's current value. */
+export type BrewRisk = {
+  id: number
+  note: string
+  metric: string | null
+  value: number | null
+  worse_if: 'lower' | 'higher' | null
+  now: number | null
+  raised_at: string
+  overruled_at: string | null
+  reraised_at: string | null
+}
+
+/** One message for display. Tool calls show as one-line summaries, never raw JSON. */
+export type BrewMessage = {
+  id: number
+  at: string
+  role: 'user' | 'assistant'
+  text: string
+  tools: { name: string; summary: string }[]
+  batch_id: number | null
+}
+
+/** The guide strip, read off the deck's own state; never a gate (D5). */
+export type BrewGuide = {
+  thesis: boolean
+  win_cons: number
+  core: { cards: number; packages: number }
+  main: number
+  side: number
+  lands: number
+  size: number
+  sideboard: number
+}
+
+export type Wildcards = { mythic: number; rare: number; uncommon: number; common: number; unknown: number }
+
+export type BrewState = Base & {
+  deck: { id: number; name: string; format: string; archetype: string | null }
+  bo: 1 | 3
+  effort: 'low' | 'medium' | 'high'
+  status: 'draft' | 'done'
+  seed: BrewSeed | null
+  thesis: Thesis
+  packages: BrewPackage[]
+  batches: BrewBatch[]
+  risks: BrewRisk[]
+  messages: BrewMessage[]
+  guide: BrewGuide
+  /** Arena formats only (Historic); null for paper formats, which show `price`. */
+  wildcards: Wildcards | null
+  price: number | null
+}
+
+export type BrewSummary = {
+  deck_id: number
+  name: string
+  format: string
+  status: 'draft' | 'done'
+  main: number
+  updated_at: string
+}
+
+export type DeckVersion = {
+  id: number
+  at: string
+  reason: 'replace' | 'checkpoint' | 'manual'
+  label: string | null
+  cards: number
+}
+
+export type CompareCard = { name: string; qty: number; zone: string }
+
+/** D26. `measures` walks the same keys as the engine's `measure`, so a risk's metric means the same here. */
+export type Comparison = {
+  a: { ref: string; name: string; at: string | null }
+  b: { ref: string; name: string; at: string | null }
+  cards: { in: CompareCard[]; out: CompareCard[] }
+  measures: { metric: string; a: number | null; b: number | null; delta: number | null }[]
 }

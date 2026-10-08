@@ -65,6 +65,9 @@ KINDS = {
     # draws as a card list too, because the useful part is which cards and the
     # date each one lands.
     "UNRELEASED_CARD": CARD_LIST,
+    # A Brew draft under size (plans/brew.md, the draft-aware audit): what
+    # `audit.DRAFT_HELD` is holding back, in words, in place of the findings.
+    "BREW_DRAFT": PROSE,
 }
 
 SEVERITY_ORDER = {"error": 0, "warn": 1, "info": 2}
@@ -221,6 +224,10 @@ def _prose(code: str, ev: dict) -> dict:
         bullets = [f"{ev.get('count')} of {ev.get('of')} nonland cards "
                    f"({ev.get('density', 0):.0%}); the check looks for at least "
                    f"{ev.get('floor', 0):.0%}"]
+    elif code == "BREW_DRAFT":
+        # What is waiting, never the held numbers: "-44" and "0 lands" are
+        # exactly what a draft is spared from reading.
+        bullets = [f"waiting: {w}" for w in ev.get("waiting") or []]
     return {"kind": PROSE, "bullets": bullets, "note": None}
 
 
@@ -344,6 +351,9 @@ _FIT_GIVES = {
     "landfall": "puts extra lands into play", "counters": "puts +1/+1 counters on",
     "etb": "has an enter effect to reuse", "discard": "a discard outlet",
     "attack": "an extra combat", "tokens": "makes creature tokens",
+    # P2 mapped `draw` (plans/brew.md D17); without this a draw enabler on the
+    # Upgrades fit list carried an empty reason.
+    "draw": "draws you extra cards",
 }
 _FIT_WANTS = {"trigger": "triggers on {x}", "scales": "grows with {x}",
               "recursion": "gets {x} back", "tutor": "finds {x}",

@@ -22,10 +22,19 @@
   Import keeps the other intent. Bringing a deck IN (paste, scan) and making
   one UP are different jobs; they shared a page, two format selects and one
   repeated population note until this split them.
+
+  **Commander only, since Brew (plans/brew.md D22).** A 60-card deck "needs to
+  be more thoughtful and understand what the user is trying to do" (D1), so
+  it is built WITH the person in Brew rather than here in one shot. The brief
+  offers only Commander-type formats; a brief that still settles on a 60-card
+  format offers "Open in Brew" where "Build it" was, and carries the brief
+  across as the brew's seed. Import is unchanged and takes every format --
+  bringing a deck in is a transaction, not a conversation.
 -->
 <script lang="ts">
-  import { get, post, formats, type Format } from '../lib/api'
-  import { link } from '../lib/router.svelte'
+  import { get, post, formats, createBrew, type BrewHandoff, type Format } from '../lib/api'
+  import { link, navigate } from '../lib/router.svelte'
+  import { firstTurn } from '../lib/brew'
   import { severityLine } from '../lib/util'
   import { readSse } from '../lib/stream'
   import BuildDeck from '../components/BuildDeck.svelte'
@@ -118,7 +127,60 @@
   let fmts = $state<Format[]>([])
   $effect(() => { formats().then(f => (fmts = f)).catch(() => (fmts = [])) })
   const specFmt = $derived(fmts.find(f => f.key === spec?.format) ?? null)
+  // D22: what this page builds. The engine's own `has_commander`, never a
+  // list of keys typed in here.
+  const cmdrFmts = $derived(fmts.filter(f => f.has_commander))
+  // A brief that settled on a 60-card format goes to Brew instead of being
+  // built here. Unknown until the format table arrives, and then "Build it"
+  // stays: the server is the one that refuses a constructed build.
+  const toBrew = $derived(!!specFmt && !specFmt.has_commander)
   let editing = $state(false)
+
+  // The starters are the openers the server measured, Commander ones only:
+  // a page that builds Commander advertising "Izzet Prowess in Modern" would
+  // be offering the one kind of deck it hands elsewhere. The fallback fills
+  // the row out to two.
+  const starters = $derived.by(() => {
+    // Before the format table arrives, the server's own sign: a Commander
+    // opener is the one with no field share.
+    const own = openers.filter(o => fmts.find(f => f.key === o.format)?.has_commander ?? o.share == null)
+    return { openers: own, fill: FALLBACK.slice(own.length) }
+  })
+
+  // "Open in Brew": the brief becomes the brew's seed -- an idea, in the words
+  // the conversation settled on, with the named card along if there was one
+  // -- and the brew opens with that as its first turn. Bo3 and high effort,
+  // Brew's own defaults (D8, D12); both are one tap to change there.
+  //
+  // `made` is the server's own handoff, when there is one: `/api/build`
+  // answers a 60-card spec with a 400 carrying a ready seed (D22), which only
+  // happens if "Build it" was pressed before the format table could say the
+  // brief was a 60-card one. Either way the same POST, the same page.
+  let handing = $state(false)
+  async function openInBrew(made?: BrewHandoff) {
+    if ((!spec && !made) || handing) return
+    const h: BrewHandoff = made ?? {
+      format: String(spec?.format),
+      seed: { kind: 'idea',
+              text: String(spec?.theme || spec?.name || '').trim()
+                    || `A ${specFmt?.name ?? spec?.format} deck`,
+              ...(String(spec?.commander ?? '').trim()
+                  ? { card: String(spec?.commander).trim() } : {}) },
+      name: String(spec?.name ?? ''),
+    }
+    handing = true
+    error = ''
+    try {
+      const r = await createBrew({ seed: h.seed, format: h.format, bo: 3, effort: 'high',
+                                   name: h.name?.trim() || undefined })
+      firstTurn.set(r.deck_id, h.seed.text)
+      navigate(`/brew/${r.deck_id}`)
+    } catch (e: any) {
+      error = String(e.message ?? e)
+    } finally {
+      handing = false
+    }
+  }
 
   async function send(q?: string) {
     const text = (q ?? draft).trim()
@@ -178,10 +240,10 @@
 
 <header class="pagehead">
   <p class="eyebrow"><span>build</span></p>
-  <h1 class="title plain">Build a deck</h1>
-  <p class="meta">Say what you want and the AI answers from the real field
-    while you decide. It asks at most twice, and it will build the moment you
-    tell it to.</p>
+  <h1 class="title plain">Build a Commander deck</h1>
+  <p class="meta">Say what you want and the AI answers from what decks like it
+    play while you decide. It asks at most twice, and it will build the moment
+    you tell it to.</p>
   <!-- The other intent, kept as the transaction it is. A deck you ALREADY
        have does not need a conversation; it needs a box to paste into. -->
   <p class="doorways">
@@ -189,6 +251,14 @@
     <button class="btn" onclick={() => (importing = true)}
       >{scan ? 'Paste or scan it' : 'Paste a decklist'}</button>
   </p>
+  <!-- The third doorway (D22): 60-card decks are brewed, not built. Only
+       with the AI, like Brew's nav link. -->
+  {#if llm}
+    <p class="doorways">
+      <span class="note">Building a 60-card deck?</span>
+      <a class="btn" href="/brew" use:link>Brew it with the AI</a>
+    </p>
+  {/if}
 </header>
 
 {#if llm === false && !result}
@@ -234,11 +304,14 @@
     {#if messages.length === 0}
       <div class="chatstart">
         <p class="invite">What should this deck do?</p>
-        <p class="grounding">Name a commander, an archetype, a budget — or just
-          a feeling. It knows what the format is actually playing. Tap a
-          suggestion to start from it.</p>
+        <!-- Commander words since D22: "an archetype" and "what the format is
+             playing" described the constructed field this page no longer
+             builds for. -->
+        <p class="grounding">Name a commander, a theme, a budget — or just a
+          feeling. It knows what decks like it actually play. Tap a suggestion
+          to start from it.</p>
         <div class="starters">
-          {#each openers as o (o.text)}
+          {#each starters.openers as o (o.text)}
             <button class="btn opener" onclick={() => start(o.text)} disabled={busy}>
               <span>{o.text}</span>
               <!-- A Commander starter has no field to be a share of. -->
@@ -247,7 +320,7 @@
               {/if}
             </button>
           {/each}
-          {#each openers.length ? [] : FALLBACK as s}
+          {#each starters.fill as s}
             <button class="btn" onclick={() => start(s)} disabled={busy}>{s}</button>
           {/each}
         </div>
@@ -299,35 +372,49 @@
 
         {#if editing}
           <div class="briefedit">
-            <label>Format
-              <select bind:value={spec.format}>
-                {#each fmts as f (f.key)}<option value={f.key}>{f.name}</option>{/each}
-              </select>
-            </label>
-            {#if specFmt?.has_commander}
-              <label class="grow">Commander
-                <input bind:value={spec.commander}
-                       placeholder="a legendary creature" />
+            {#if toBrew}
+              <!-- Not a select: this page builds none of the formats a 60-card
+                   brief could be moved to, so the format is stated, and the
+                   way forward is the button below. -->
+              <label>Format
+                <input value="{specFmt?.name} — built in Brew" readonly />
+              </label>
+            {:else}
+              <label>Format
+                <select bind:value={spec.format}>
+                  {#each cmdrFmts as f (f.key)}<option value={f.key}>{f.name}</option>{/each}
+                </select>
               </label>
             {/if}
-            <label>Budget
-              <input type="number" min="0" step="10" bind:value={spec.budget}
-                     placeholder="$ whole deck" />
-            </label>
-            <label>Bracket
-              <select bind:value={spec.bracket}>
-                <option value={null}>any</option>
-                <option value={1}>1 — just for fun</option>
-                <option value={2}>2 — precon strength</option>
-                <option value={3}>3 — upgraded</option>
-                <option value={4}>4 — optimised</option>
-                <option value={5}>5 — cEDH</option>
-              </select>
-            </label>
-            <label class="check">
-              <input type="checkbox" bind:checked={spec.prefer_owned} />
-              Prefer cards I own
-            </label>
+            {#if !toBrew}
+              <!-- A bracket, a budget and owned cards are the Commander
+                   builder's; Brew has none of them (D16), so a brief on its
+                   way there does not offer to set them. -->
+              {#if specFmt?.has_commander}
+                <label class="grow">Commander
+                  <input bind:value={spec.commander}
+                         placeholder="a legendary creature" />
+                </label>
+              {/if}
+              <label>Budget
+                <input type="number" min="0" step="10" bind:value={spec.budget}
+                       placeholder="$ whole deck" />
+              </label>
+              <label>Bracket
+                <select bind:value={spec.bracket}>
+                  <option value={null}>any</option>
+                  <option value={1}>1 — just for fun</option>
+                  <option value={2}>2 — precon strength</option>
+                  <option value={3}>3 — upgraded</option>
+                  <option value={4}>4 — optimised</option>
+                  <option value={5}>5 — cEDH</option>
+                </select>
+              </label>
+              <label class="check">
+                <input type="checkbox" bind:checked={spec.prefer_owned} />
+                Prefer cards I own
+              </label>
+            {/if}
             <label class="grow theme">Theme
               <textarea bind:value={spec.theme} rows="3"
                         placeholder="what the deck should do"></textarea>
@@ -349,10 +436,18 @@
         {/if}
 
         <div class="actions">
-          <button class="btn primary" onclick={() => (running = { ...spec })} disabled={busy}
-            >Build it</button>
-          <span class="note">Takes a minute or two, and costs a few tens of
-            cents. Adjust it here, or say anything below to change it.</span>
+          {#if toBrew}
+            <button class="btn primary" onclick={() => openInBrew()} disabled={busy || handing}
+              >{handing ? 'Opening…' : 'Open in Brew'}</button>
+            <span class="note">{specFmt?.name} is a 60-card format, and those are
+              built in Brew: together, a few cards at a time, with you deciding
+              what stays. This brief becomes its first message.</span>
+          {:else}
+            <button class="btn primary" onclick={() => (running = { ...spec })} disabled={busy}
+              >Build it</button>
+            <span class="note">Takes a minute or two, and costs a few tens of
+              cents. Adjust it here, or say anything below to change it.</span>
+          {/if}
         </div>
       </div>
     {/if}
@@ -360,12 +455,13 @@
     {#if running}
       <BuildDeck spec={running}
                  onresult={(r) => { result = r; resultFrom = 'build'; window.scrollTo({ top: 0 }) }}
+                 onbrew={(h) => { running = null; openInBrew(h) }}
                  oncancel={() => (running = null)} />
     {:else}
       <form class="composer" onsubmit={e => { e.preventDefault(); send() }}>
         <textarea bind:this={composer} bind:value={draft} onkeydown={key} disabled={busy} rows="2"
           placeholder={messages.length ? 'change something, or say “build it”'
-                                       : 'a commander, an archetype, a budget…'}
+                                       : 'a commander, a theme, a budget…'}
           aria-label="What should this deck do?"></textarea>
         <button class="btn primary" type="submit" disabled={busy || !draft.trim()}
           >{busy ? 'Thinking…' : 'Send'}</button>

@@ -13,9 +13,13 @@
   import Account from './pages/Account.svelte'
   import Admin from './pages/Admin.svelte'
   import Guide from './pages/Guide.svelte'
+  import Brew from './pages/Brew.svelte'
+  import Compare from './pages/Compare.svelte'
 
   const deckMatch = $derived(route.path.match(/^\/deck\/(\d+)$/))
   const roleMatch = $derived(route.path.match(/^\/corpus\/([^/]+)$/))
+  // `/brew` is the list and the start form; `/brew/<id>` one build.
+  const brewMatch = $derived(route.path.match(/^\/brew(?:\/(\d+))?$/))
 </script>
 
 <div class="wrap">
@@ -42,6 +46,13 @@
          modal is linkable. Keyed so arriving at one from the other remounts
          and the dialog state matches the address. -->
     {#key route.path}<Build />{/key}
+  {:else if brewMatch}
+    <!-- Keyed, like the deck page: one brew's stream and draft must not carry
+         over into the next one opened from the list. -->
+    {#key brewMatch[1] ?? ''}<Brew id={brewMatch[1] ? Number(brewMatch[1]) : null} />{/key}
+  {:else if route.path === '/compare'}
+    <!-- Not keyed: `?a=&b=` changing is the same page reading new refs. -->
+    <Compare />
   {:else if route.path === '/sideboard'}
     <Sideboard />
   {:else if route.path === '/command-zone'}

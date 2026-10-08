@@ -41,9 +41,18 @@ def _key(conn: sqlite3.Connection, ver: int):
 # worth showing at all, and they encode real differences in cadence:
 # `printings` carries PRICES, which move daily and drive every dollar figure in
 # the upgrade block, while precons only change when WotC releases a product.
+#
+# `oracle` went daily on 2026-10-08 (plans/brew.md D28): legality comes only
+# from it, and the stack being down from ~09-25 left all 285 Reality Fracture
+# cards reading "not legal" six days after release. A 7-day bar would have
+# called that state fresh.
+#
+# A full `source` key overrides its family: `metagame:historic` is magic.gg,
+# ingested weekly because its events are weeks apart, so the family's 3 days
+# would show it stale four days in seven.
 FRESH_DAYS = {
-    "oracle": 7, "printings": 2, "precons": 45, "combos": 14,
-    "metagame": 3, "archetypes": 14,
+    "oracle": 2, "printings": 2, "precons": 45, "combos": 14,
+    "metagame": 3, "metagame:historic": 8, "archetypes": 14,
 }
 
 
@@ -93,7 +102,7 @@ def freshness(conn: sqlite3.Connection) -> list[dict]:
                  # Why the latest attempt failed, when it did; else None.
                  "failure": t.get("detail") if t.get("status") == "failed" else None,
                  "failed_at": t.get("at") if t.get("status") == "failed" else None}
-        limit = FRESH_DAYS.get(src.split(":")[0], 14)
+        limit = FRESH_DAYS.get(src, FRESH_DAYS.get(src.split(":")[0], 14))
         age = None
         if r["last"]:
             try:
@@ -272,3 +281,31 @@ def cards(conn: sqlite3.Connection, role: str, version: int | None = None,
             # text, and showed "(no rules text)" for every double-faced one.
             "cards": [r | {"roles": sorted(others.get(r["oracle_id"], []))}
                       for r in fill_faces(conn, [dict(r) for r in rows])]}
+
+
+def name_collisions(conn: sqlite3.Connection) -> list[dict]:
+    """Names more than one card answers to in the SAME format. Should be empty.
+
+    Scryfall never makes two cards of one name legal in one format: measured on
+    the 2026-09-04 backup, 0 of the 203 rebalanced `A-X` / `X` pairs had both
+    Historic-legal. When this corpus does, its own data has drifted -- on
+    2026-10-08 it had 198 such pairs, because the morning's ingest flipped the
+    originals to legal after Arena reverted every rebalance while the `A-`
+    rows, gone from Scryfall, stayed frozen as legal (fixed by
+    `scryfall.retire`). The same check catches the older family of this bug,
+    a token or a Jumpstart divider claiming a real card's name, should one ever
+    be given a legal row. A rebalance is read as its original's name, because
+    that is what a decklist means by either.
+    """
+    from .names import rebalance_original
+    seen: dict[tuple[str, str], dict[str, str]] = {}
+    for oid, name, fmt in conn.execute("""
+            SELECT c.oracle_id, c.name, l.format FROM card c
+            JOIN legality l ON l.oracle_id = c.oracle_id
+            WHERE l.status IN ('legal', 'restricted')"""):
+        base = rebalance_original(name) or name
+        seen.setdefault((base, fmt), {})[oid] = name
+    return [{"name": base, "format": fmt, "cards": sorted(cards.values()),
+             "n": len(cards)}
+            for (base, fmt), cards in sorted(seen.items(), key=lambda kv: (kv[0][1], kv[0][0]))
+            if len(cards) > 1]

@@ -9,8 +9,10 @@ deck, where EDHREC ranks them 383 and 142. Mechanics stores what each card
 own cards with no declared archetype. The rule: **a theme is a claim, and a
 claim needs a population.**
 
-Last verified against the code: 2026-09-18. On the deck page since the same day
-(Commander decks; "What this deck is doing", under the stat strip).
+Last verified against the code: 2026-10-08 (draw-matters, format-aware
+obtainability and our own reading pass added for Brew, `plans/brew.md` D17,
+D18, D29). On the deck page since 2026-09-18 (Commander decks; "What this
+deck is doing", under the stat strip).
 
 ## The input: `magic.db`'s JSON readings, not its flat index
 
@@ -30,8 +32,9 @@ effects, were read and never flattened.
 that made it (a regex parser plus Sonnet). So nothing downstream depends on its
 schema: `mechanics.read` is the only function that knows the JSON, and
 everything else reads `card_mechanic`, which decksmith owns. A new file shape
-means rewriting `read`. New sets will need decksmith's own annotation pass to
-write the same facts; the `source` column is there for it.
+means rewriting `read`. Cards the file never saw are read by decksmith's own
+pass, which writes the same facts under its own `source` (see *Our own
+reading pass*).
 
 ## A fact
 
@@ -55,15 +58,19 @@ very little of the schema.
   subtypes come from the corpus (a capitalised word of three letters or more on
   at least three creature cards) and are matched **capitalised**, as oracle
   text prints them; lower-case, "human" and "will" read out of plain sentences.
-- *Mechanics:* eleven. `graveyard`, `death`, `sacrifice`, `lifegain`,
-  `landfall`, `spellcast`, and since 2026-09-18 the five Chris chose: `tokens`,
-  `counters` (+1/+1), `etb` (blink), `discard`, `attack`. Each was checked
-  against the 1,004 corpus Commander decks and put the expected commanders on
-  top with no labels: Atraxa, Praetors' Voice takes four of the top seven for
-  counters, Brago tops blink, Anje Falkenrath discard, Najeela and Edward Kenway
-  attack, Neyali and Adrix and Nev tokens. Draw-matters and **energy** are
-  **not mapped**: every mapping needs a hand-checked anchor card first
-  (`tests/test_mechanics.py::test_anchor`, one `wants` and one `gives` each).
+- *Mechanics:* twelve. `graveyard`, `death`, `sacrifice`, `lifegain`,
+  `landfall`, `spellcast`, since 2026-09-18 the five Chris chose: `tokens`,
+  `counters` (+1/+1), `etb` (blink), `discard`, `attack`, and since 2026-10-08
+  `draw`, for Brew (D17). Each was checked against the 1,004 corpus Commander
+  decks and put the expected commanders on top with no labels: Atraxa,
+  Praetors' Voice takes four of the top seven for counters, Brago tops blink,
+  Anje Falkenrath discard, Najeela and Edward Kenway attack, Neyali and Adrix
+  and Nev tokens; for draw, Morska, Undersea Sleuth, Gavi, Nest Warden (twice),
+  The Watcher in the Water, The Astonishing Ant-Man, Ms. Bumbleflower (the
+  "second card each turn" precon, five decks), Queza and Niv-Mizzet, Parun.
+  **Energy** is **not mapped**: every mapping needs a hand-checked anchor card
+  first (`tests/test_mechanics.py::test_anchor`, one `wants` and one `gives`
+  each).
 
   How the five are read: `tokens` from the word "token" where a type word
   would sit (Intangible Virtue's filter is that one word), from "+X/+X where X
@@ -78,6 +85,37 @@ very little of the schema.
   source files Archfiend of Ifnir under `other`) and Madness; an opponent's
   discard is Megrim and is skipped. `attack` from attack and combat-damage
   triggers, the card's own included (Aurelia's is `object_controller=self`).
+
+  How `draw` is read. It has `tokens`' breadth problem, worse: 1,309
+  triggered abilities, 743 spells and 702 activated abilities in the file
+  draw you a card, and read as supply, Ponder and every enter-the-battlefield
+  cantrip would make every deck a draw deck. So `gives` is only **extra or
+  repeated** draws: two or more cards at once (Divination, Mulldrifter, a
+  wheel, "draw X"), or a draw on an ability that fires again and again
+  (`_repeats`: an activated ability that does not sacrifice or discard the
+  card itself, or a trigger other than the card's own enters/dies/leaves, a
+  Saga chapter or "when you cast this spell" -- Rhystic Study, Phyrexian
+  Arena, Sensei's Divining Top). A single draw that happens once supplies
+  nothing; Ponder, Opt and Mind Stone stay empty. This is the cut that lets
+  The Theorist, Jace Beleren count: he draws at the beginning of each
+  *opponent's* draw step, a second card on their turn for every "whenever you
+  draw your second card each turn" payoff. `wants` is YOUR draws: the `draw`
+  trigger (97 "whenever you draw" abilities), read **before** the `theirs`
+  gate, because The Watcher in the Water's "whenever you draw a card during an
+  opponent's turn" names an opponent; "whenever a player draws" counts when it
+  pays you (Krang, The Council of Four) and not when it punishes the drawer
+  (Spiteful Visions). Also `scales` and `condition` on "cards you've drawn
+  this turn" (Kydele, Gwaihir), and a doubler (Alhammarret's Archive's "draw
+  two cards instead") both gives and wants, Proliferate's shape. An
+  OPPONENT's draws (Sheoldred's second ability, Orcish Bowmasters, Nekusar's
+  payoff) are skipped as Megrim is for discard: punishing their draws is a
+  different deck.
+
+  Over the corpus decks draw payoffs sit at median / 90th percentile /
+  maximum 0 / 1 / 10, so the theme bar is `MIN_WANTS` (3) and 28 of 1,004
+  decks pass. Supply is 8 / 11 (75th) / 33, so `heavy` needs 11. None of
+  Chris's seven decks has a draw payoff; deck 196 has 13 extra-draw cards and
+  reads `heavy`, which is what lets `fit` score a Psychosis Crawler there.
 
 **`broad`** marks a reference that lists two or more *generic* types ("artifact
 or creature" on Deadly Dispute). Broad wants never count toward a theme and are
@@ -97,7 +135,8 @@ array into one reference, or each item reads as exclusive.
 read time.
 
 Live, 2026-09-18: 33,999 cards read, 28,701 facts on 16,327 cards, 257
-subjects. For artifacts: **796 non-artifact cards want them, 327 more only in a
+subjects. Draw adds 2,511 rows on the next import (measured in memory
+2026-10-08, nothing written): 2,377 cards give it, 132 want it. For artifacts: **796 non-artifact cards want them, 327 more only in a
 list, 562 are only hostile.** `decksmith corpus status` prints the live count.
 
 ## The import
@@ -108,6 +147,18 @@ resolve once through `magnitude.name_index`, so tokens and ambiguous names are
 dropped, not guessed. Idempotent, and it replaces **only its own rows**
 (`source LIKE 'magic.db:%'`). A missing file returns `{"missing": 1}` and
 leaves the table alone.
+
+**One card, one reader.** The primary key is `(oracle_id, side, subject,
+how)`, with no `source`, so two readings of one card would replace each other
+where they collide and sit side by side where they do not: half of each, on
+one card. The import therefore skips a card our own pass has read
+(`kept_ours` in its result), and our pass never writes a card magic.db read.
+Neither deletes the other's rows. To hand a card back to the file, delete its
+`whetstone:` rows and import again.
+
+**Draw went live on 2026-10-08,** when the import ran after deploy: 2,377
+cards give draw and 134 want it. The table always holds what the last import
+wrote, so a change to `read` needs an import before anyone sees it.
 
 ## Reading a deck
 
@@ -262,8 +313,13 @@ and/or available to obtain. Budget is less a factor."* So:
   Boros Energy decks), Phelia, Aurelia the Law Above. Where the archetype runs
   three or more candidates, only those are offered.
 - **Obtainable** means legal in the format, inside the colour identity, not in
-  the deck, and with a USD price on some printing (so no Alchemy or Arena-only
-  cards). A budget is a ceiling, never the sort.
+  the deck, and obtainable *there* (`mechanics.obtainable(fmt)`). In a paper
+  format that is a USD price on some printing (so no Alchemy or Arena-only
+  cards), exactly as before. In an Arena format (`ARENA_FORMATS`: Historic,
+  and Brawl, which Scryfall lists as Arena Brawl) it is legality alone: 922
+  Historic-legal cards have no USD price, 216 of them `A-` rebalances, and on
+  Arena every one of them is craftable. A budget is a ceiling, never the
+  sort.
 - A list under `MIN_SUGGEST` (5) candidates is dropped ("legendary cards,
   enablers: Living Laser"). An `underfed` theme lists its enablers first.
 - The field's play counts are gathered in `population`'s own pass (`_running`);
@@ -280,6 +336,89 @@ in `docs/guide/05-upgrades.md`.
 Deck 196 is offered Phyrexian Altar, Entomb, Buried Alive, Blood Artist,
 Pitiless Plunderer, Zulaport Cutthroat. A channel land is not an enabler
 (Boseiju discards itself and topped the first list).
+
+## Our own reading pass
+
+`magic.db` stops at 2026-09-11, so nothing after it has a fact. On
+2026-10-08 that was **549 playable cards with no reading at all**: 284
+printed after the snapshot (Reality Fracture 266, its Commander decks 18, The
+Theorist among them) and 265 older ones the file never covered (The Hobbit
+180 and its Commander decks 21, ~45 Alchemy and `A-` cards, meld halves).
+`decksmith/mechanics_read.py` reads them (D18).
+
+- **The model reads oracle text and answers in this table's vocabulary**:
+  side, subject, how, broad, shared. Faces are filled in by
+  `annotate.fetch_cards`, so a double-faced card is not sent blind. Model
+  `claude-opus-5` (`annotate.MODEL`), Batches at 50%, strict JSON through
+  `output_config`. Effort `medium` (`DECKSMITH_MECHANICS_EFFORT`), one notch
+  above annotate's roles, because reading *whose* permanents an effect
+  touches is the hard part here; calibration is where to settle it.
+- **Validated, not trusted.** An unknown subject, a `how` that is not its
+  side's, or an index outside the request is **dropped and counted**, never
+  stored. `side` is a schema enum (the model must never write `_read`);
+  `subject` and `how` are free strings on purpose, so a gap in the vocabulary
+  ("energy") shows up as a count instead of being forced onto the nearest
+  legal word. Every one of the 262 live subjects is inside the vocabulary
+  the validator accepts (a test keeps it so).
+- **Rows** carry `source = 'whetstone:<model>'` and a `_read` marker per card,
+  so the deck page's `unread` and Brew's `read: false` treat them exactly as
+  magic.db's. A `sweeps` fact from this pass has `agreed` NULL (Forge's
+  scripts stop at the same snapshot) and so is never read as a sweep:
+  conservative on purpose, as for every unconfirmed sweep.
+- **Calibration** reads a seeded sample of cards magic.db DID read (200
+  random, topped up to 12 per mechanic: 223 cards) and reports agreement per
+  side and per subject: `recall` (the share of magic.db's facts we also
+  found), `precision` (the share of ours magic.db also has), and whether the
+  `how` matches among the pairs that agree, with a review queue of
+  disagreements per mechanic. magic.db is the reading every mapping was
+  checked against, not ground truth. **There is no pass mark in code: Chris
+  decides.** Calibration facts are never imported; they live in
+  `mechanics-calibration-<batch>.json`.
+- **D29's lesson.** The request-to-card mapping goes under `scryfall.RAW_DIR`
+  (`DECKSMITH_RAW`, `/data/raw` in the container), and is written **before**
+  the batch is created: an unwritable directory fails with nothing spent.
+  annotate's `_index_path` now uses the same directory.
+- `collect` writes a results file and nothing else; `import` writes it into
+  the table, per card idempotent. A second `run --submit` is refused while a
+  run is submitted and not imported, since its cards are not marked read
+  until then and would be paid for twice.
+
+```sh
+.venv/bin/python scripts/mechanics_read.py estimate            # nothing sent
+.venv/bin/python scripts/mechanics_read.py calibrate --submit
+.venv/bin/python scripts/mechanics_read.py collect <batch_id>  # prints the report
+.venv/bin/python scripts/mechanics_read.py run --submit
+.venv/bin/python scripts/mechanics_read.py collect <batch_id>
+.venv/bin/python scripts/mechanics_read.py import              # every collected run
+```
+
+Estimated 2026-10-08, read-only against the live corpus: **calibration 223
+cards, 12 requests, ~$0.79; the real pass 549 cards, 28 requests, ~$1.94**.
+The output side is an assumption (250 tokens a card, thinking included,
+about four times what the FRA role batch implies for roles at effort low);
+`collect` prints the real usage, so the calibration batch measures it before
+the real pass is sent. **Nothing has been submitted.**
+
+### First live run (2026-10-08)
+
+- **Calibration:** 223 cards, **$0.60** (163 output tokens per card against
+  the 250 assumed). Identical (side, subject) sets on 67% of cards. By side:
+  wants recall .81 / precision .80, gives .92/.80, hostile .82/1.00. Weakest:
+  spellcast (R .58), sorcery (.53), instant (.73), graveyard (.70).
+  **Reading the disagreements, they split both ways.** "Ours only" is often
+  right where magic.db missed it: prowess (Riptide Gearhulk), delirium
+  (Moldgraf Scavenger), threshold (Far Wanderings), lifelink givers. "magic.db
+  only" includes magic.db's own false positives: "when you cast THIS spell"
+  self-triggers (Genesis Storm, Temporal Extortion). Our pass also has real
+  misses: Baron Helmut Zemo (casting black spells), Red XIII (returns Auras
+  and Equipment). Chris judged it good enough to run.
+- **Real pass:** 531 cards (284 printed after 2026-09-11, FRA 266 and FRC 18;
+  247 older cards magic.db never read), 1,209 facts kept, 16 dropped as
+  out-of-vocabulary subjects (token-only creature types like saproling), 0
+  failed, **$1.71**. Imported as 1,740 `whetstone:claude-opus-5` rows. All
+  285 FRA cards are read.
+- The card retirement (sql/015) ran first, so none of the 216 reverted `A-`
+  rebalances was paid for.
 
 ## Limits and known gaps
 
@@ -300,7 +439,14 @@ Pitiless Plunderer, Zulaport Cutthroat. A channel land is not an enabler
   by the sentence.
 - **12% of the source's triggers are `other`** (scry, becomes tapped, counters
   placed). Engines on those events are invisible.
-- **The input stops at 2026-09-11.** Later cards are unread, never "no facts".
+- **The input stops at 2026-09-11.** Later cards are unread, never "no facts",
+  until our own reading pass is run and imported.
+- **Draw: what is not read.** An opponent's draws (Nekusar's payoff,
+  Sheoldred's second ability, Orcish Bowmasters): a different deck, not
+  mapped. Draw hate (Narset, Spirit of the Labyrinth) is not a `hostile` fact.
+  A Clue is a draw deferred and is not counted (Tireless Tracker reads as
+  `clue` supply, not `draw`). Ian Malcolm's "a player draws" rewards the
+  drawer through an `EXILE` effect and is missed.
 - Forge is the second annotator for `sweeps` ONLY. A rough reading of its
   scripts agrees with ours on about 70% of artifact-carers; extending the
   cross-check to `wants` and `gives` is not built.
@@ -309,10 +455,13 @@ Pitiless Plunderer, Zulaport Cutthroat. A channel land is not an enabler
 
 | file | what |
 |---|---|
-| `decksmith/mechanics.py` | vocabulary, `read` (the adapter), `import_from`, `population`, `deck_profile`, `fit` |
+| `decksmith/mechanics.py` | vocabulary, `read` (the adapter), `import_from`, `population`, `deck_profile`, `fit`, `suggest`, `obtainable` |
+| `decksmith/mechanics_read.py` | our own reading pass: prompt, validation, Batches submit/collect, import, calibration |
+| `scripts/mechanics_read.py` | its command line: `estimate`, `calibrate`, `run`, `collect`, `import` |
 | `sql/011_mechanic.sql` | the table |
 | `decksmith/cli.py` | `ingest mechanics`, `_mechanics`, the `corpus status` row |
 | `tests/test_mechanics.py` | synthetic readings; the real-file anchors skip without `magic.db` |
+| `tests/test_mechanics_read.py` | the reading pass on fake API responses: validation, D29, one card one reader, calibration |
 | `web/app.py`, `webapp/src/components/Themes.svelte`, `webapp/src/lib/types.ts` | the bundle key, the section, its type |
 
 Build record: `plans/mechanic-fit.md`; findings that led here:

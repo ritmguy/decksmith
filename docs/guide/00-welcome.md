@@ -33,7 +33,8 @@ Whetstone reads a decklist and tells you how it measures up. It compares your de
 
 ## Around the app
 
-- [Build](/build) makes a new deck with the AI, or takes a pasted or scanned one.
+- [Build](/build) makes a new Commander deck with the AI, or takes a pasted or scanned deck of any format.
+- [Brew](/brew) builds a 60-card deck together with the AI, a few cards at a time. Only when the AI is switched on.
 - [Command Zone](/command-zone) shows what Commander decks are measured against.
 - [Sideboard](/sideboard) shows the Modern and Standard tournament field.
 - [Card data](/corpus) shows how every card's roles were decided, for the curious.
@@ -42,7 +43,7 @@ Whetstone reads a decklist and tells you how it measures up. It compares your de
 
 - Your decks belong to your account. Other members can't open them, even with a link.
 - To share a deck, press **Export** on its page and send your friend the list. They paste it into their own account.
-- Ask and Build cost real money, so whoever runs Whetstone can see how often each member uses them. That view shows usage, not decks.
+- Ask, Build and Brew cost real money, so whoever runs Whetstone can see how often each member uses them. That view shows usage, not decks.
 
 ## Getting help
 

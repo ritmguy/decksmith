@@ -1,0 +1,725 @@
+"""Brew's model loop (plans/brew.md): create, state, strike and reopen, and the
+turn -- reads as the model asks, writes once at the end, the whole turn
+retried down the chain, overruled risks re-raised on evidence.
+
+The model is a SCRIPT here (`Script`, a fake provider speaking the neutral
+`tool_events` seam), so every test is offline and free. The engine modules
+being written in parallel -- measure, wildcards, versions, reach -- are
+replaced with small fakes, so these tests pin the LOOP and not their numbers;
+their own suites pin those.
+"""
+import copy
+import sqlite3
+import threading
+
+import pytest
+
+from decksmith import advisor, brew, db, tools
+
+assert "decksmith-test-" in str(db.CORPUS_PATH), (
+    f"refusing to run against {db.CORPUS_PATH} -- conftest did not isolate the DB")
+
+THEORIST = "The Theorist, Jace Beleren"
+
+
+# ------------------------------------------------------------- the fakes
+
+class Script:
+    """A provider whose model is a list of steps, one per model call. A step
+    is a list of neutral events, or a function of the messages it was sent
+    that returns one. "DIE" raises mid-step, as a provider failing would."""
+
+    tool_dialect = "anthropic"
+
+    def __init__(self, name, *steps):
+        self.name, self.steps = name, list(steps)
+        self.usage: list[dict] = []
+        self.seen: list[dict] = []
+
+    def tool_events(self, system, messages, tools_, max_tokens):
+        i = len(self.seen)
+        self.seen.append({"system": copy.deepcopy(system),
+                          "messages": copy.deepcopy(messages)})
+        self.usage.append(advisor.usage_row(self.name, "scripted", 10, 5))
+        step = self.steps[min(i, len(self.steps) - 1)]
+        if callable(step):
+            step = step(messages)
+        called = False
+        for ev in step:
+            if ev == "DIE":
+                raise RuntimeError(f"{self.name} died")
+            called = called or ev["type"] == "tool_call"
+            yield ev
+        yield {"type": "stop", "reason": "tool_use" if called else "end_turn"}
+
+
+_ids = iter(range(1, 10_000))
+
+
+def call(name, **args):
+    return {"type": "tool_call", "id": f"toolu_{next(_ids)}", "name": name, "input": args}
+
+
+def say(text):
+    return {"type": "text", "text": text}
+
+
+def think(text):
+    return {"type": "thinking", "text": text}
+
+
+def add(card, qty=1, zone="main", package="Card flow", kind="cardflow", why="digs"):
+    return {"card": card, "qty": qty, "zone": zone, "package": package,
+            "kind": kind, "why": why}
+
+
+class Engine:
+    """Stand-ins for the parallel packages' modules. `sources_u` is what the
+    fake `measure` reports, so a test can move a risk's number."""
+
+    def __init__(self):
+        self.sources_u = 15
+        self.reach_calls: list[dict] = []
+        self.saved: list[tuple] = []
+        self.audited: list[int] = []
+
+
+@pytest.fixture
+def engine(monkeypatch):
+    from decksmith import audit, measure, versions, wildcards
+    e = Engine()
+
+    def fake_measure(conn, deck_id):
+        main = conn.execute("SELECT COALESCE(SUM(quantity),0) FROM deck_card "
+                            "WHERE deck_id=? AND zone='main'", (deck_id,)).fetchone()[0]
+        return {"size": {"main": main, "side": 0, "target": 60},
+                "sources": {"U": e.sources_u}, "findings": []}
+
+    def fake_metric(result, path):
+        cur = result
+        for part in path.split("."):
+            if not isinstance(cur, dict) or part not in cur:
+                return None
+            cur = cur[part]
+        return cur if isinstance(cur, (int, float)) else None
+
+    def fake_reach(ctx, card):
+        e.reach_calls.append({"card": card, "conn": ctx.conn,
+                              "thread": threading.get_ident()})
+        return {"card": card, "like_it": [{"name": "Memory Deluge"}],
+                "played_by": [{"archetype": "Azorius Control", "share": 0.034,
+                               "castable": 0.92}],
+                "open": [{"colours": "WUB", "why": "nobody plays it"}],
+                "reliable": False, "population": 109}
+
+    monkeypatch.setattr(measure, "measure", fake_measure)
+    monkeypatch.setattr(measure, "metric", fake_metric)
+    monkeypatch.setattr(wildcards, "deck_cost",
+                        lambda conn, did: {"mythic": 1, "rare": 0, "uncommon": 0,
+                                           "common": 3, "unknown": 0})
+    monkeypatch.setattr(versions, "save",
+                        lambda conn, did, reason, label=None: e.saved.append(
+                            (did, reason, label)) or len(e.saved))
+    monkeypatch.setattr(audit, "audit", lambda conn, did: [])
+    monkeypatch.setattr(audit, "persist", lambda conn, did, rows: e.audited.append(did))
+    old = tools.TOOLS["reach"]
+    monkeypatch.setitem(tools.TOOLS, "reach",
+                        tools.Tool("reach", old.description, old.params, fn=fake_reach))
+    return e
+
+
+_MADE: list[int] = []        # decks a test created; the fixture deletes them
+
+
+@pytest.fixture
+def conn():
+    c = db.connect()
+    yield c
+    for did in _MADE:
+        # brew, brew_turn, brew_batch, deck_card_note and brew_risk all
+        # cascade from deck; finding does too, but say it.
+        c.execute("DELETE FROM finding WHERE deck_id=?", (did,))
+        c.execute("DELETE FROM deck WHERE id=?", (did,))
+    c.commit()
+    c.close()
+    _MADE.clear()
+
+
+def _new(conn, seed=None, fmt="historic", **kw) -> int:
+    did = brew.create(conn, seed or {"kind": "idea", "text": "punish people for drawing"},
+                      fmt, **kw)
+    _MADE.append(did)
+    return did
+
+
+def _turn(conn, did, message, provider):
+    """setup on this connection, the stream on its own -- as the route will."""
+    plan = brew.turn_setup(conn, did, message)
+    return list(brew.turn_events(plan, provider, db.connect))
+
+
+def _qty(conn, did, name, zone="main"):
+    r = conn.execute("""SELECT dc.quantity FROM deck_card dc JOIN card c USING(oracle_id)
+                         WHERE dc.deck_id=? AND c.name=? AND dc.zone=?""",
+                     (did, name, zone)).fetchone()
+    return r[0] if r else 0
+
+
+def _oid(conn, name):
+    return conn.execute("SELECT oracle_id FROM card WHERE name=?", (name,)).fetchone()[0]
+
+
+# --------------------------------------------------------------- create
+
+def test_a_card_seed_makes_a_real_deck_with_the_card_pencilled_in(conn, engine):
+    did = _new(conn, {"kind": "card", "text": "I just opened Theorist",
+                      "card": "the theorist, jace beleren"})
+    d = conn.execute("SELECT name, format, source FROM deck WHERE id=?", (did,)).fetchone()
+    assert d["name"].startswith(THEORIST) and d["format"] == "historic"
+    assert d["source"] == "brew"
+    s = brew.state(conn, did)
+    assert (s["bo"], s["effort"], s["status"]) == (3, "high", "draft")
+    assert s["seed"]["card"] == THEORIST
+    assert s["thesis"]["job"]["card"] == THEORIST and s["thesis"]["job"]["mine"] is None
+    [batch] = s["batches"]
+    assert batch["status"] == "pencilled" and batch["add"][0]["name"] == THEORIST
+    [pkg] = s["packages"]
+    assert pkg["cards"][0]["pencilled"] and pkg["cards"][0]["qty"] == 1
+    assert s["guide"]["main"] == 1 and s["guide"]["size"] == 60
+    assert s["guide"]["sideboard"] == 15 and s["guide"]["thesis"] is False
+    # Arena pays in wildcards, not dollars (D16)
+    assert s["wildcards"]["mythic"] == 1 and s["price"] is None
+
+
+def test_create_refuses_what_brew_does_not_build(conn, engine):
+    with pytest.raises(ValueError, match="60-card"):
+        brew.create(conn, {"kind": "idea", "text": "x"}, "commander")
+    with pytest.raises(ValueError, match="no card called"):
+        brew.create(conn, {"kind": "card", "text": "", "card": "Not A Real Card Name"},
+                    "historic")
+    with pytest.raises(ValueError):
+        brew.create(conn, {"kind": "vibes", "text": "x"}, "historic")
+    with pytest.raises(ValueError, match="bo"):
+        brew.create(conn, {"kind": "idea", "text": "x"}, "historic", bo=2)
+    with pytest.raises(ValueError, match="effort"):
+        brew.create(conn, {"kind": "idea", "text": "x"}, "historic", effort="max")
+
+
+def test_a_list_seed_copies_the_deck_in_kept_not_pencilled(conn, engine):
+    src = conn.execute("SELECT id, name FROM deck WHERE format='modern' LIMIT 1").fetchone()
+    if not src:
+        pytest.skip("no modern deck in the fixture database")
+    did = _new(conn, {"kind": "list", "text": "", "deck_id": src["id"]}, fmt="modern")
+    s = brew.state(conn, did)
+    assert s["deck"]["name"] == f"{src['name']} (brew)"
+    assert s["batches"] == []
+    assert [p["name"] for p in s["packages"]] == [brew.UNSORTED]
+    have = conn.execute("""SELECT SUM(quantity) FROM deck_card WHERE deck_id=?
+                            AND zone IN ('main','side')""", (src["id"],)).fetchone()[0]
+    assert s["guide"]["main"] + s["guide"]["side"] == have
+    assert not any(c["pencilled"] for p in s["packages"] for c in p["cards"])
+
+
+def test_a_pasted_list_keeps_the_names_it_could_not_read(conn, engine):
+    did = _new(conn, {"kind": "list", "text": "4 Opt\n2 Notacard Atall\n20 Island"})
+    s = brew.state(conn, did)
+    assert s["seed"]["unresolved"] == ["Notacard Atall"]
+    assert s["guide"]["main"] == 24 and s["guide"]["lands"] == 20
+    assert "Notacard Atall" in brew.turn_setup(conn, did, "go")["system"][1]["text"]
+
+
+def test_two_brews_of_one_card_do_not_share_a_name(conn, engine):
+    a = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+    b = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+    names = [conn.execute("SELECT name FROM deck WHERE id=?", (i,)).fetchone()[0]
+             for i in (a, b)]
+    assert names[0] != names[1]
+    listed = [x["deck_id"] for x in brew.listing(conn)]
+    assert a in listed and b in listed
+
+
+def test_update_checks_its_fields_and_the_person_writes_their_own_reading(conn, engine):
+    did = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+    brew.update(conn, did, bo=1, effort="medium",
+                thesis={"intent": "control", "job": {"mine": "a card-draw engine"}})
+    s = brew.state(conn, did)
+    assert (s["bo"], s["effort"]) == (1, "medium")
+    assert s["thesis"]["job"] == {"card": THEORIST, "engine": None, "model": None,
+                                  "mine": "a card-draw engine"}
+    assert s["guide"]["sideboard"] == 0                  # Bo1 has none (D8)
+    for bad in ({"bo": 2}, {"effort": "max"}, {"status": "lost"}, {"name": "x"}):
+        with pytest.raises(ValueError):
+            brew.update(conn, did, **bad)
+    with pytest.raises(LookupError):
+        brew.state(conn, 987654321)
+
+
+# ------------------------------------------------------------- the turn
+
+def test_reads_run_as_asked_and_writes_wait_for_the_end_of_the_turn(conn, engine):
+    did = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+
+    def check_nothing_written_yet(messages):
+        # Mid-turn, after propose was ANSWERED: the result says what will be
+        # pencilled, and the deck has not been touched.
+        result = next(m["result"] for m in messages
+                      if m.get("role") == "tool" and m["name"] == "propose")
+        assert [c["card"] for c in result["pencilled"]] == ["Opt"]
+        probe = db.connect()
+        assert _qty(probe, did, "Opt") == 0
+        probe.close()
+        return [say("Opt is in. The engine sees an open Esper slot.")]
+
+    script = Script("anthropic",
+                    [think("weighing blue cantrips"), say("Looking it up. "),
+                     call("reach", card=THEORIST),
+                     call("propose", add=[add("Opt", 4)]),
+                     call("thesis", intent="Esper control", job_model="a draw engine")],
+                    check_nothing_written_yet)
+    events = _turn(conn, did, "Build around Theorist", script)
+
+    tool_lines = [e for e in events if "tool" in e]
+    assert tool_lines[0] == {"tool": "reach",
+                             "summary": f"looking up reach for {THEORIST}"}
+    assert tool_lines[1]["summary"] == "pencilling in 4 cards"
+    assert _qty(conn, did, "Opt") == 4
+    batch = next(e["batch"] for e in events if "batch" in e)
+    assert batch["status"] == "pencilled" and batch["add"][0]["qty"] == 4
+    thesis = next(e["thesis"] for e in events if "thesis" in e)
+    assert thesis["intent"] == "Esper control"
+    assert thesis["job"]["model"] == "a draw engine"
+    # D14: reach on the seed card files the engine's reading of its job
+    assert "Azorius Control" in thesis["job"]["engine"]
+    assert "thin field" in thesis["job"]["engine"]
+    assert events[-1] == {"done": True}
+    # Reasoning never rides on `delta` (guardrail 9).
+    deltas = "".join(e.get("delta", "") for e in events)
+    assert "weighing" not in deltas and "Looking it up." in deltas
+    assert any(e.get("thinking") == "weighing blue cantrips" for e in events)
+    assert engine.audited == [did]                  # the deck page is not left stale
+    # The seed batch was KEPT by the message (D11); this turn's is pencilled.
+    s = brew.state(conn, did)
+    assert [b["status"] for b in s["batches"]] == ["kept", "pencilled"]
+    opt = next(c for p in s["packages"] for c in p["cards"] if c["name"] == "Opt")
+    assert opt["pencilled"] and opt["why"] == "digs" and opt["package"] == "Card flow"
+
+
+def test_the_turn_runs_on_its_own_connection_on_the_streaming_thread(conn, engine):
+    """Guardrail 10: setup reads on the request thread; the stream opens its
+    own connection, so a lookup on the streaming thread never touches the
+    request's. The plan carries no connection at all."""
+    did = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+    plan = brew.turn_setup(conn, did, "where can it live?")
+
+    def no_conn(x):
+        if isinstance(x, sqlite3.Connection):
+            return False
+        if isinstance(x, dict):
+            return all(no_conn(v) for v in x.values())
+        if isinstance(x, list):
+            return all(no_conn(v) for v in x)
+        return True
+    assert no_conn(plan)
+
+    made: list = []
+
+    def connect():
+        c = db.connect()
+        made.append(c)
+        return c
+
+    out: list = []
+    worker = threading.Thread(target=lambda: out.extend(brew.turn_events(
+        plan, Script("anthropic", [call("reach", card=THEORIST)], [say("ok")]), connect)))
+    worker.start()
+    worker.join(30)
+    assert out and out[-1] == {"done": True}, out
+    [r] = engine.reach_calls
+    assert r["conn"] is made[0] and r["thread"] != threading.get_ident()
+
+
+def test_a_mid_turn_failure_reruns_the_whole_turn_and_writes_once(conn, engine):
+    """D10. The first provider proposes, talks, and dies on its next call:
+    nothing it asked for was written, the page is told to drop what it
+    showed, and the second provider's turn is the one that lands -- once."""
+    did = _new(conn)
+    dying = Script("anthropic",
+                   [say("Pencilling the core. "), call("propose", add=[add("Opt", 4)])],
+                   ["DIE"])
+    ok = Script("groq", [call("propose", add=[add("Opt", 4)])], [say("Done.")])
+    chain = advisor.FallbackProvider([dying, ok])
+    events = _turn(conn, did, "start the core", chain)
+
+    assert {"stage": "retry", "provider": "groq"} in events
+    retry = events.index({"stage": "retry", "provider": "groq"})
+    assert any(e.get("delta") == "Pencilling the core. " for e in events[:retry])
+    assert sum(1 for e in events if "batch" in e) == 1
+    assert _qty(conn, did, "Opt") == 4                     # not 8
+    assert conn.execute("SELECT COUNT(*) FROM brew_batch WHERE deck_id=?",
+                        (did,)).fetchone()[0] == 1
+    said = " ".join(r[0] for r in conn.execute(
+        "SELECT content FROM brew_turn WHERE deck_id=?", (did,)))
+    assert "Pencilling the core" not in said and "Done." in said
+    # both providers' calls are on the chain's usage, the failed one too
+    assert {u["provider"] for u in chain.usage} == {"anthropic", "groq"}
+
+
+def test_a_turn_no_provider_can_finish_raises_with_every_reason(conn, engine):
+    did = _new(conn)
+    chain = advisor.FallbackProvider([Script("anthropic", ["DIE"]), Script("groq", ["DIE"])])
+    plan = brew.turn_setup(conn, did, "hello")
+    with pytest.raises(RuntimeError) as e:
+        list(brew.turn_events(plan, chain, db.connect))
+    assert "anthropic: anthropic died" in str(e.value) and "groq: groq died" in str(e.value)
+    assert conn.execute("SELECT COUNT(*) FROM brew_turn WHERE deck_id=?",
+                        (did,)).fetchone()[0] == 0
+
+
+def test_the_engine_refuses_what_it_should_and_the_model_hears_why(conn, engine):
+    banned = conn.execute(
+        """SELECT c.name FROM legality l JOIN card c USING(oracle_id)
+            WHERE l.format='historic' AND l.status='banned'
+              AND c.type_line NOT LIKE '%Land%' ORDER BY c.name LIMIT 1""").fetchone()[0]
+    did = _new(conn, bo=1)
+    script = Script("anthropic",
+                    [call("propose", add=[add("Opt", 4), add("Consider", 5),
+                                          add("Not A Real Card Name"), add(banned, 2),
+                                          add("Counterspell", 2, zone="side")])],
+                    [say("Fixed.")])
+    events = _turn(conn, did, "go", script)
+    answered = script.seen[1]["messages"][-1]["result"]
+    reasons = {r["card"]: r["reason"] for r in answered["refused"]}
+    assert "Consider" in reasons and "allows 4" in reasons["Consider"]
+    assert "no card by that name" in reasons["Not A Real Card Name"]
+    assert "banned" in reasons[banned]
+    assert reasons["Counterspell"] == "best-of-one has no sideboard"
+    batch = next(e["batch"] for e in events if "batch" in e)
+    assert [c["name"] for c in batch["add"]] == ["Opt"]
+    assert {r["card"] for r in batch["refused"]} == set(reasons)
+    assert _qty(conn, did, "Consider") == 0 and _qty(conn, did, banned) == 0
+
+
+def test_strike_reopen_and_the_next_message_keeping_the_rest(conn, engine):
+    did = _new(conn, {"kind": "list", "text": "2 Opt\n10 Island"})
+    conn.execute("""INSERT INTO deck_card_note (deck_id, oracle_id, zone, package, kind, why)
+                    VALUES (?,?,?,?,?,?)""",
+                 (did, _oid(conn, "Island"), "main", "Mana", "mana", "blue"))
+    conn.commit()
+    _turn(conn, did, "go", Script("anthropic", [call("propose",
+        add=[add("Opt", 2, package="Cantrips", why="smooths draws"),
+             add("Consider", 3)],
+        remove=[{"card": "Island", "qty": 2, "zone": "main", "why": "too many"}])],
+        [say("Pencilled.")]))
+    bid = conn.execute("SELECT MAX(id) FROM brew_batch WHERE deck_id=?", (did,)).fetchone()[0]
+    opt, island = _oid(conn, "Opt"), _oid(conn, "Island")
+    assert (_qty(conn, did, "Opt"), _qty(conn, did, "Island")) == (4, 8)
+
+    # Strike the ADD: the two new copies go, the two kept ones stay, filed as before.
+    brew.strike(conn, did, bid, opt, "main")
+    assert _qty(conn, did, "Opt") == 2
+    assert brew._note(conn, did, opt, "main") is None          # it had no note before
+    # Strike again: back in, filed as the batch filed it.
+    brew.strike(conn, did, bid, opt, "main")
+    assert _qty(conn, did, "Opt") == 4
+    assert brew._note(conn, did, opt, "main")["package"] == "Cantrips"
+    # Strike the REMOVE: the Islands come back with their old note.
+    brew.strike(conn, did, bid, island, "main")
+    assert _qty(conn, did, "Island") == 10
+    assert brew._note(conn, did, island, "main")["why"] == "blue"
+    s = brew.state(conn, did)
+    assert s["batches"][-1]["struck"] == [{"oracle_id": island, "zone": "main"}]
+
+    # The next message keeps the batch, tells the model what was struck...
+    plan = brew.turn_setup(conn, did, "looks good")
+    ctx = plan["system"][1]["text"]
+    assert f"Batch #{bid} was pencilled in; this message keeps it, except what they " \
+           f"struck: -2 Island" in ctx
+    assert brew.state(conn, did)["batches"][-1]["status"] == "kept"
+    with pytest.raises(ValueError, match="reopen"):
+        brew.strike(conn, did, bid, opt, "main")
+
+    # ...and a kept batch can be reopened, struck, and the model hears of it.
+    brew.reopen(conn, did, bid)
+    assert brew.state(conn, did)["batches"][-1]["status"] == "reopened"
+    brew.strike(conn, did, bid, _oid(conn, "Consider"), "main")
+    assert _qty(conn, did, "Consider") == 0
+    ctx = brew.turn_setup(conn, did, "one more change")["system"][1]["text"]
+    assert f"The player REOPENED batch #{bid}" in ctx and "+3 Consider" in ctx
+    brew.reopen(conn, did, bid)
+    with pytest.raises(ValueError, match="not in batch"):
+        brew.strike(conn, did, bid, _oid(conn, "Plains"), "main")
+    with pytest.raises(LookupError):
+        brew.reopen(conn, did, 987654321)
+
+
+def test_an_overruled_risk_comes_back_only_when_its_number_gets_worse(conn, engine):
+    """D13. Recorded with the ENGINE's number, re-raised once when that number
+    moves the wrong way, with both numbers in front of the model."""
+    did = _new(conn)
+    engine.sources_u = 15
+    events = _turn(conn, did, "I'll keep 15 blue sources", Script("anthropic", [
+        call("risk", note="UU on turn four is shaky", metric="sources.U", value=14,
+             worse_if="lower")], [say("Noted.")]))
+    risk = next(e["risk"] for e in events if "risk" in e)
+    assert risk["value"] == 15 and risk["now"] == 15        # the engine's, not the 14
+    assert risk["overruled_at"] and not risk["reraised_at"]
+
+    engine.sources_u = 16                                   # better: nothing said
+    plan = brew.turn_setup(conn, did, "add a land")
+    assert plan["reraised"] == [] and "RE-RAISED" not in plan["system"][1]["text"]
+
+    engine.sources_u = 13                                   # worse: raised again
+    plan = brew.turn_setup(conn, did, "cut two islands")
+    [again] = plan["reraised"]
+    assert again["reraised_at"] and again["now"] == 13
+    text = plan["system"][1]["text"]
+    assert "RISK RE-RAISED: UU on turn four is shaky" in text
+    assert "was 15 when" in text and "is 13 now" in text
+    first = next(brew.turn_events(plan, Script("anthropic", [say("x")]), db.connect))
+    assert first == {"risk": again}
+
+    plan = brew.turn_setup(conn, did, "and again")          # once, not every turn
+    assert plan["reraised"] == []
+
+
+def test_a_risk_on_a_metric_the_engine_cannot_measure_is_sent_back(conn, engine):
+    did = _new(conn)
+    script = Script("anthropic", [call("risk", note="x", metric="vibes.U", value=1,
+                                       worse_if="lower")], [say("ok")])
+    events = _turn(conn, did, "go", script)
+    assert "measure has no number" in script.seen[1]["messages"][-1]["result"]["error"]
+    assert not any("risk" in e for e in events)
+
+
+def test_the_model_writes_its_own_reading_never_the_persons(conn, engine):
+    did = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+    brew.update(conn, did, thesis={"job": {"mine": "the control finisher"}})
+    script = Script("anthropic",
+                    [call("thesis", job_model="card advantage", win_cons=["ultimate"]),
+                     call("thesis", job={"mine": "overwritten"})], [say("ok")])
+    events = _turn(conn, did, "go", script)
+    assert "unknown thesis fields" in script.seen[1]["messages"][-1]["result"]["error"]
+    thesis = next(e["thesis"] for e in events if "thesis" in e)
+    assert thesis["job"]["mine"] == "the control finisher"
+    assert thesis["job"]["model"] == "card advantage" and thesis["win_cons"] == ["ultimate"]
+
+
+def test_a_checkpoint_saves_a_version_after_the_batch_lands(conn, engine, monkeypatch):
+    """Asked for BEFORE the propose in the same turn, and still saved after
+    it: the version is the deck the person is now looking at."""
+    from decksmith import versions
+    did = _new(conn)
+    seen_qty: list[int] = []
+    recorder = versions.save
+
+    def save(c, d, reason, label=None):
+        seen_qty.append(_qty(c, d, "Opt"))
+        return recorder(c, d, reason, label)
+
+    monkeypatch.setattr(versions, "save", save)
+    _turn(conn, did, "settle the core", Script("anthropic", [
+        call("checkpoint", label="core settled"), call("propose", add=[add("Opt", 4)])],
+        [say("Saved.")]))
+    assert engine.saved == [(did, "checkpoint", "core settled")] and seen_qty == [4]
+
+
+def test_a_runaway_loop_is_capped_and_says_so(conn, engine):
+    did = _new(conn)
+    script = Script("anthropic", [call("propose", add=[add("Opt", 1)]),
+                                  call("field")])
+    events = _turn(conn, did, "go", script)
+    assert len(script.seen) == brew.MAX_STEPS
+    err = next(e["error"] for e in events if "error" in e)
+    assert f"after {brew.MAX_STEPS} rounds" in err
+    # what it proposed before it ran away still lands, before the error
+    assert events.index(next(e for e in events if "batch" in e)) < \
+        events.index(next(e for e in events if "error" in e))
+    assert events[-1] == {"done": True}
+
+
+def test_a_cut_off_answer_keeps_what_it_proposed_and_says_so(conn, engine):
+    did = _new(conn)
+
+    class Cut(Script):
+        def tool_events(self, system, messages, tools_, max_tokens):
+            if self.seen:
+                self.seen.append({})
+                yield say("Half an ans")
+                yield {"type": "truncated", "text": ""}
+                yield {"type": "stop", "reason": "max_tokens"}
+                return
+            yield from super().tool_events(system, messages, tools_, max_tokens)
+
+    events = _turn(conn, did, "go", Cut("anthropic", [call("propose", add=[add("Opt", 2)])]))
+    assert _qty(conn, did, "Opt") == 2
+    assert "length limit" in next(e["error"] for e in events if "error" in e)
+
+
+def test_the_transcript_shows_lookups_as_lines_and_the_model_gets_words_only(conn, engine):
+    did = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+    _turn(conn, did, "where does it live?", Script(
+        "anthropic", [say("Checking."), call("reach", card=THEORIST),
+                      call("propose", add=[add("Opt", 2)])], [say("Azorius, mostly.")]))
+    msgs = brew.state(conn, did)["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant"]
+    answer = msgs[1]
+    assert answer["text"] == "Checking.\n\nAzorius, mostly."
+    assert answer["tools"][0] == {"name": "reach",
+                                  "summary": f"looking up reach for {THEORIST}"}
+    assert "{" not in "".join(t["summary"] for t in answer["tools"])
+    assert answer["batch_id"] == brew.state(conn, did)["batches"][-1]["id"]
+
+    # The next turn's model sees the words, not last turn's lookups.
+    plan = brew.turn_setup(conn, did, "and the mana?")
+    assert plan["history"] == [{"role": "user", "text": "where does it live?"},
+                               {"role": "assistant", "text": "Checking.\n\nAzorius, mostly."}]
+
+
+def test_history_is_the_last_messages_starting_on_the_persons(conn, engine):
+    did = _new(conn)
+    for i in range(brew.HISTORY_TURNS):           # twice as many messages as kept
+        conn.execute("INSERT INTO brew_turn (deck_id, at, role, content) VALUES (?,?,?,?)",
+                     (did, "t", "user", f'{{"role": "user", "text": "q{i}"}}'))
+        conn.execute("INSERT INTO brew_turn (deck_id, at, role, content) VALUES (?,?,?,?)",
+                     (did, "t", "assistant",
+                      f'{{"role": "assistant", "text": "a{i}", "tool_calls": []}}'))
+    conn.commit()
+    hist = brew.turn_setup(conn, did, "now")["history"]
+    assert len(hist) == brew.HISTORY_TURNS and hist[0]["role"] == "user"
+    assert hist[-1] == {"role": "assistant", "text": f"a{brew.HISTORY_TURNS - 1}"}
+
+
+def test_the_state_block_is_the_long_term_memory(conn, engine):
+    did = _new(conn, {"kind": "card", "text": "I just opened it", "card": THEORIST})
+    brew.update(conn, did, thesis={"intent": "Esper control", "win_cons": ["Theorist"],
+                                   "job": {"mine": "the finisher"}})
+    plan = brew.turn_setup(conn, did, "next")
+    system = plan["system"]
+    assert system[0]["cache_control"] and "cache_control" not in system[1]
+    assert system[0]["text"].startswith(brew.BREW_PREAMBLE)
+    assert "DECK RULES for Historic, best-of-3" in system[0]["text"]
+    ctx = system[1]["text"]
+    for want in ("STARTED FROM (card): The Theorist", "intent: Esper control",
+                 "the player's reading (it LEADS): the finisher",
+                 f"1x {THEORIST}", "MEASURED NOW", "sources: U 15"):
+        assert want in ctx, want
+    assert plan["effort"] == "high" and plan["seed_oid"] == _oid(conn, THEORIST)
+
+
+def test_the_preamble_carries_the_rules_of_the_build():
+    p = " ".join(brew.BREW_PREAMBLE.split())       # wrapping is not content
+    for rule in ("you PROPOSE, the engine MEASURES, the player DECIDES",   # D3
+                 "guides, not gates",                                      # D5
+                 "intent and how it wins",                                 # D5
+                 "Propose in BATCHES",                                     # D11
+                 "Never ask permission card by card",                      # D11
+                 "make the case ONCE",                                     # D13
+                 "The player's leads",                                     # D14
+                 "Never guess a mana base",
+                 "`mechanics.read` is false",
+                 "Best-of-one has NO sideboard",                           # D8
+                 "never present it as fact",
+                 "No flattery"):
+        assert rule in p, rule
+
+
+# ------------------------------------------------- the contract with the page
+
+def _ts_fields(name: str) -> set[str]:
+    """The top-level field names of `export type <name>` in types.ts, read from
+    the file itself: the page and this module were written by different hands
+    against that file, and a field renamed on one side only is a page that
+    silently draws nothing."""
+    import re
+    src = (db.ROOT / "webapp" / "src" / "lib" / "types.ts").read_text()
+    head = re.search(rf"^export type {name} = (?:Base & )?\{{(.*)$", src, re.M)
+    assert head, name
+    if head.group(1).rstrip().endswith("}"):            # the one-line form
+        body = head.group(1).rstrip()[:-1]
+        return {f.split(":")[0].strip().rstrip("?") for f in body.split(";") if ":" in f}
+    start = head.end()
+    end = src.index("\n}", start)
+    fields = set()
+    for line in src[start:end].splitlines():
+        fm = re.match(r"^  (\w+)\??:", line)              # two-space indent: top level
+        if fm:
+            fields.add(fm.group(1))
+    return fields
+
+
+def test_state_and_listing_match_the_types_the_page_reads(conn, engine):
+    did = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+    _turn(conn, did, "go", Script("anthropic", [
+        call("propose", add=[add("Opt", 2)],
+             remove=[{"card": THEORIST, "qty": 1, "zone": "main", "why": "x"}]),
+        call("risk", note="n", metric="sources.U", value=15, worse_if="lower")],
+        [say("ok")]))
+    s = brew.state(conn, did)
+    assert set(s) == _ts_fields("BrewState")
+    assert set(s["deck"]) == {"id", "name", "format", "archetype"}
+    assert set(s["thesis"]) == _ts_fields("Thesis")
+    assert set(s["thesis"]["job"]) == _ts_fields("JobReading")
+    assert set(s["packages"][0]) == _ts_fields("BrewPackage")
+    assert set(s["packages"][0]["cards"][0]) == _ts_fields("BrewCard")
+    batch = s["batches"][-1]
+    assert set(batch) == _ts_fields("BrewBatch")
+    assert set(batch["add"][0]) == set(batch["remove"][0]) == _ts_fields("BrewBatchCard")
+    assert set(s["risks"][0]) == _ts_fields("BrewRisk")
+    assert {set(m) == _ts_fields("BrewMessage") for m in s["messages"]} == {True}
+    assert set(s["guide"]) == _ts_fields("BrewGuide")
+    assert set(s["wildcards"]) == _ts_fields("Wildcards")
+    [mine] = [x for x in brew.listing(conn) if x["deck_id"] == did]
+    assert set(mine) == _ts_fields("BrewSummary")
+    import json
+    json.dumps(s)                                     # it is a response body as-is
+
+
+def test_the_compact_measure_reads_the_shapes_measure_returns():
+    """P3b's shapes: a theme is {subject, label, payoffs, enablers, underfed}
+    -- reading `name` printed "None" into every turn's state block."""
+    text = brew._measure_text({
+        "size": {"main": 28, "side": 0, "target": 60}, "draft": True,
+        "lands": {"n": 12, "band": [22, 26]},
+        "archetype": {"kind": "archetype", "archetype": "Azorius Control"},
+        "curve": {"buckets": [0, 4, 8], "avg": 1.67, "band": [2.1, 2.9]},
+        "sources": {"W": 4, "U": 12},
+        "castability": [{"card": THEORIST, "pips": "UU", "colour": "U", "turn": 4,
+                         "p": 0.701, "have": 12, "need": 20}],
+        "roles": {"counterspell": {"n": 8, "band": None}},
+        "themes": [{"subject": "draw", "label": "Drawing cards", "payoffs": 2,
+                    "enablers": 9, "underfed": False}],
+        "wildcards": None, "findings": [{"code": "X", "severity": "warn", "claim": "c"}],
+        "population": 109, "population_label": "109 Historic decks", "reliable": False})
+    assert "None" not in text
+    for want in ("main 28 of 60", "draft under size", "Azorius Control (matched",
+                 "lands: 12 (band 22-26)", "average 1.67 (band 2.1-2.9)",
+                 f"{THEORIST} UU by turn 4 70% (12 sources, 20 wanted)",
+                 "counterspell 8", "Drawing cards (2 payoffs, 9 enablers)",
+                 "109 Historic decks -- NOT reliable"):
+        assert want in text, want
+
+
+def test_the_state_block_reads_the_real_measure(conn):
+    """No fakes: whatever `measure` returns today renders without a crash and
+    without a "None" where a name should be."""
+    did = _new(conn, {"kind": "list", "text": "4 Opt\n4 Consider\n20 Island"})
+    ctx = brew.turn_setup(conn, did, "go")["system"][1]["text"]
+    measured = ctx.split("MEASURED NOW", 1)[1]
+    assert "main 28 of 60" in measured and "None" not in measured
+
+
+def test_text_resuming_after_a_lookup_streams_as_a_new_paragraph(conn, engine):
+    """Found on the first live turn (2026-10-08): the stream ran a step's text
+    straight on from the previous one -- "...can actually live.**Where it
+    lives" -- while the stored transcript joins steps with a blank line, so the
+    page read differently before and after a reload. One break, only between
+    steps that both spoke; never before the turn's first word."""
+    did = _new(conn)
+    script = Script("anthropic",
+                    [say("Reading the card first."), call("field")],
+                    [say("**Where it lives.**"), say(" Dimir.")])
+    deltas = [e["delta"] for e in _turn(conn, did, "where does it go?", script)
+              if "delta" in e]
+    assert "".join(deltas) == "Reading the card first.\n\n**Where it lives.** Dimir."
+    shown = brew.state(conn, did)["messages"][-1]["text"]
+    assert shown == "".join(deltas)

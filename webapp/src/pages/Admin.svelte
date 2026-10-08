@@ -40,7 +40,7 @@
     load()
   })
 
-  const ROUTES = ['ask', 'brief', 'build'] as const
+  const ROUTES = ['ask', 'brief', 'build', 'brew'] as const
   const TOKENS = ['input_tokens', 'output_tokens', 'cache_read', 'cache_write'] as const
 
   // Heaviest user first, so the row a cap decision would be about is on top;
@@ -50,7 +50,7 @@
   )
   const total = $derived.by(() => {
     const t = { calls: 0, input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0,
-                ask: 0, brief: 0, build: 0 }
+                ask: 0, brief: 0, build: 0, brew: 0 }
     for (const m of rows) {
       t.calls += m.calls
       for (const k of TOKENS) t[k] += m[k]
@@ -80,7 +80,7 @@
         <thead>
           <tr class="grouphead">
             <th></th>
-            <th colspan="4" class="grp"><span>calls</span></th>
+            <th colspan="5" class="grp"><span>calls</span></th>
             <th colspan="4" class="grp"><span>tokens</span></th>
             <th></th>
           </tr>
@@ -124,7 +124,9 @@
       </table>
     </div>
     <p class="note usagenote">Ask is the deck page's questions; brief and build are
-      the deck builder's conversation and the build itself. No cap is applied.</p>
+      the Commander builder's conversation and the build itself; brew is every
+      model call in a Brew turn, several per turn when it looks things up. No
+      cap is applied.</p>
   {:else}
     <State kind="empty" text="No members yet." />
   {/if}

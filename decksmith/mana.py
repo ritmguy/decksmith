@@ -15,6 +15,7 @@ import re
 import sqlite3
 from functools import lru_cache
 from math import comb
+from typing import Iterable
 
 from .cards import land_sql, nonland_sql
 
@@ -109,6 +110,17 @@ def fetch_types(oracle_text: str | None) -> tuple[list[str], bool] | None:
     return None
 
 
+@lru_cache(maxsize=4096)
+def _fetch_types_once(oracle_text: str | None) -> tuple[tuple[str, ...], bool] | None:
+    """`fetch_types`, remembered per rules text and returned immutable.
+
+    A field reading asks it of every fetchland in every deck -- 48,501 times
+    for one pass over Modern, which was 0.93s of regex for the same few dozen
+    texts."""
+    found = fetch_types(oracle_text)
+    return (tuple(found[0]), found[1]) if found else None
+
+
 def source_counts(conn: sqlite3.Connection, deck_id: int) -> dict[str, int]:
     """Maindeck sources of each colour, COUNTING COPIES.
 
@@ -123,24 +135,78 @@ def source_counts(conn: sqlite3.Connection, deck_id: int) -> dict[str, int]:
     Maindeck, not "everything but the commander": a sideboard land is not a
     source for a turn-three cast.
     """
+    return count_sources(conn.execute(
+        f"""SELECT dc.quantity, c.produced_mana, c.subtypes, c.type_line,
+                   {FRONT_TEXT_SQL}
+            FROM deck_card dc JOIN card c USING(oracle_id)
+            WHERE dc.deck_id=? AND dc.zone='main'""", (deck_id,)))
+
+
+def _json_list(v) -> list:
+    """A JSON array column, or the list a caller already parsed."""
+    if isinstance(v, (list, tuple, set, frozenset)):
+        return list(v)
+    return json.loads(v or "[]")
+
+
+# The text of the face a card is CAST as. `card.oracle_text` is empty for the
+# 3,212 double-faced, split and adventure cards, whose faces live in
+# `card_face`; a check that read only the column would drop Birgi, Esika and
+# Kessig Naturalist, which make mana from their front faces.
+FRONT_TEXT_SQL = ("COALESCE(NULLIF(c.oracle_text, ''), (SELECT f.oracle_text FROM "
+                  "card_face f WHERE f.oracle_id = c.oracle_id ORDER BY f.face_index "
+                  "LIMIT 1), '')")
+
+
+def _casts_as_source(type_line: str | None, front_text: str | None) -> bool:
+    """Whether a card with `produced_mana` is a colour source when you cast it.
+
+    Lands always are. A nonland card is when the face you cast can make mana:
+    rocks, dorks and Utopia Sprawl ("adds an additional one mana") count, as
+    the Commander bands calibrated against them always have. Scryfall's
+    `produced_mana` also lists mana a card makes on its OTHER face or under a
+    condition: Tamiyo, Inquisitive Student reads [W,U,B,R,G] because her
+    flipped side's -3 can "add one mana of any color" if the returned card is
+    green. Counted, she made every deck running her a source of all five
+    colours -- found on the first live Brew turn, 2026-10-08, when a Dimir
+    draft read 27 blue and 5 white sources against 23 and 0 in its lands. 77
+    cards are like that, in 1,878 of 22,133 tournament decks (8.5%), mostly
+    Tamiyo (853) and Esper Origins (636).
+    """
+    if "land" in (type_line or "").lower():
+        return True
+    return "add" in (front_text or "").lower()
+
+
+def count_sources(rows: Iterable) -> dict[str, int]:
+    """Sources of each colour in ONE list of cards: `source_counts` without the
+    query, so a list that is not a `deck_card` deck counts the same way.
+
+    Each row is `(quantity, produced_mana, subtypes, type_line, oracle_text)`;
+    the two JSON columns may arrive already parsed. `oracle_text` must be the
+    FACE YOU CAST (`FRONT_TEXT_SQL`), because a nonland card counts only when
+    that face can make mana -- see `_casts_as_source`. Split out 2026-10-08 for
+    Brew's reach (plans/brew.md), which reads the median blue sources of every
+    archetype in a 15,409-deck Modern field -- and a second copy of the fetch
+    logic is how the field and the deck page would come to disagree about the
+    same mana base.
+    """
     out = {c: 0 for c in COLORS}
     producers: list[tuple[set, bool, list[str]]] = []
     fetchers: list[tuple[int, set, bool]] = []
 
-    for r in conn.execute(
-            """SELECT dc.quantity, c.produced_mana, c.subtypes, c.type_line,
-                      c.oracle_text
-               FROM deck_card dc JOIN card c USING(oracle_id)
-               WHERE dc.deck_id=? AND dc.zone='main'""", (deck_id,)):
-        qty = r["quantity"] or 1
-        produced = [c for c in json.loads(r["produced_mana"] or "[]") if c in out]
+    for qty, produced_mana, subtypes, type_line, oracle_text in rows:
+        qty = qty or 1
+        produced = [c for c in _json_list(produced_mana) if c in out]
+        if produced and not _casts_as_source(type_line, oracle_text):
+            produced = []
         if produced:
             for col in produced:
                 out[col] += qty
-            producers.append((set(json.loads(r["subtypes"] or "[]")),
-                              "basic" in (r["type_line"] or "").lower(), produced))
-        elif "land" in (r["type_line"] or "").lower():
-            found = fetch_types(r["oracle_text"])
+            producers.append((set(_json_list(subtypes)),
+                              "basic" in (type_line or "").lower(), produced))
+        elif "land" in (type_line or "").lower():
+            found = _fetch_types_once(oracle_text)
             if found:
                 fetchers.append((qty, set(found[0]), found[1]))
 

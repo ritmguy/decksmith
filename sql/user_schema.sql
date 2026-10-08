@@ -87,3 +87,60 @@ CREATE INDEX idx_coll_oracle ON collection_item(oracle_id);
 CREATE INDEX idx_coll_scryfall ON collection_item(scryfall_id);
 CREATE INDEX idx_deckcard_oracle ON deck_card(oracle_id);
 CREATE INDEX idx_finding_deck ON finding(deck_id, run_id);
+-- Brew (plans/brew.md); kept identical to db._USER_TABLES, where each table's
+-- reason is written down.
+CREATE TABLE IF NOT EXISTS brew (
+    deck_id     INTEGER PRIMARY KEY REFERENCES deck(id) ON DELETE CASCADE,
+    bo          INTEGER NOT NULL DEFAULT 3,
+    effort      TEXT NOT NULL DEFAULT 'high',
+    seed        TEXT,
+    thesis      TEXT,
+    status      TEXT NOT NULL DEFAULT 'draft',
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS brew_turn (
+    id          INTEGER PRIMARY KEY,
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    at          TEXT NOT NULL,
+    role        TEXT NOT NULL,
+    content     TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS brew_batch (
+    id          INTEGER PRIMARY KEY,
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    turn_id     INTEGER,
+    at          TEXT NOT NULL,
+    cards       TEXT NOT NULL,
+    struck      TEXT NOT NULL DEFAULT '[]',
+    status      TEXT NOT NULL DEFAULT 'pencilled'
+);
+CREATE TABLE IF NOT EXISTS deck_card_note (
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    oracle_id   TEXT NOT NULL,
+    zone        TEXT NOT NULL DEFAULT 'main',
+    package     TEXT,
+    kind        TEXT,
+    why         TEXT,
+    batch_id    INTEGER,
+    PRIMARY KEY (deck_id, oracle_id, zone)
+);
+CREATE TABLE IF NOT EXISTS brew_risk (
+    id           INTEGER PRIMARY KEY,
+    deck_id      INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    note         TEXT NOT NULL,
+    metric       TEXT,
+    value        REAL,
+    worse_if     TEXT,
+    raised_at    TEXT NOT NULL,
+    overruled_at TEXT,
+    reraised_at  TEXT
+);
+CREATE TABLE IF NOT EXISTS deck_version (
+    id          INTEGER PRIMARY KEY,
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    at          TEXT NOT NULL,
+    reason      TEXT NOT NULL,
+    label       TEXT,
+    cards       TEXT NOT NULL
+);

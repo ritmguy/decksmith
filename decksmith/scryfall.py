@@ -99,7 +99,7 @@ ON CONFLICT(oracle_id) DO UPDATE SET
     layout=excluded.layout, is_reserved=excluded.is_reserved,
     is_game_changer=excluded.is_game_changer, edhrec_rank=excluded.edhrec_rank,
     penny_rank=excluded.penny_rank, scryfall_uri=excluded.scryfall_uri,
-    ingested_at=excluded.ingested_at
+    ingested_at=excluded.ingested_at, retired_at=NULL
 """
 # NB: upsert, not INSERT OR REPLACE -- replace would delete+insert and
 # cascade-destroy card_predicate annotations.
@@ -162,7 +162,52 @@ def ingest_oracle(conn: sqlite3.Connection, path: Path) -> int:
     if cards:
         flush()
     print(f"\r    {total:,} cards ({skipped} skipped, no oracle_id)")
+    gone = retire(conn, now, total)
+    if gone is None:
+        print("    retirement skipped: this dump is too small to be the whole corpus")
+    elif gone:
+        print(f"    {len(gone):,} cards retired (no longer on Scryfall), e.g. "
+              + ", ".join(gone[:5]))
     return total
+
+
+# A dump this much smaller than the corpus is not the whole of Scryfall -- a
+# fixture, a truncated download -- and retiring everything it lacks would
+# strip the legality from most of the corpus. Scryfall's oracle dump was
+# 38,708 cards on 2026-10-08; the 2026-09-22 removal was 216 of them (0.6%).
+RETIRE_FLOOR = 0.9
+
+
+def retire(conn: sqlite3.Connection, run_at: str, seen: int) -> list[str] | None:
+    """Retire every card this oracle run did not see; return their names.
+
+    Every card the run saw was stamped `ingested_at = run_at` by the upsert,
+    so "not in the dump" is exactly `ingested_at < run_at`. A retired card
+    keeps its row (old decklists still name it, and `meta_deck_card` keeps raw
+    names on purpose) but loses its legality, so no format offers it, and it
+    leaves the name index, so its name resolves to whatever replaced it.
+
+    In the same transaction as the run that refreshed legality, on purpose:
+    the run that marked the original Cauldron Familiar Historic-legal is the
+    run that retires `A-Cauldron Familiar`, so there is never a moment when
+    both are legal. None, and nothing touched, when `seen` is under
+    RETIRE_FLOOR of the live corpus.
+    """
+    live = conn.execute(
+        "SELECT COUNT(*) FROM card WHERE retired_at IS NULL").fetchone()[0]
+    if live and seen < RETIRE_FLOOR * live:
+        return None
+    rows = conn.execute(
+        """SELECT oracle_id, name FROM card
+           WHERE retired_at IS NULL AND ingested_at < ? ORDER BY name""",
+        (run_at,)).fetchall()
+    if rows:
+        ids = [(r[0],) for r in rows]
+        conn.executemany("UPDATE card SET retired_at=? WHERE oracle_id=?",
+                         [(run_at, r[0]) for r in rows])
+        conn.executemany("DELETE FROM legality WHERE oracle_id=?", ids)
+        conn.commit()
+    return [r[1] for r in rows]
 
 
 # ---------------------------------------------------------------- printings
@@ -190,8 +235,9 @@ PRINT_UPSERT = """
 INSERT INTO printing (
     scryfall_id, oracle_id, set_code, set_name, collector_number, rarity,
     released_at, lang, is_promo, is_reprint, is_variation, finishes,
-    image_normal, price_usd, price_usd_foil, price_eur, price_tix, printed_name
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    image_normal, price_usd, price_usd_foil, price_eur, price_tix, printed_name,
+    games
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(scryfall_id) DO UPDATE SET
     oracle_id=excluded.oracle_id, set_code=excluded.set_code,
     set_name=excluded.set_name, collector_number=excluded.collector_number,
@@ -201,8 +247,11 @@ ON CONFLICT(scryfall_id) DO UPDATE SET
     finishes=excluded.finishes, image_normal=excluded.image_normal,
     price_usd=excluded.price_usd, price_usd_foil=excluded.price_usd_foil,
     price_eur=excluded.price_eur, price_tix=excluded.price_tix,
-    printed_name=excluded.printed_name
+    printed_name=excluded.printed_name, games=excluded.games
 """
+# `games` needs migration 014 (`cli._ingest` applies migrations before any
+# ingest). It is Scryfall's array as JSON, e.g. ["arena","mtgo","paper"]: which
+# printing exists on Arena is how `wildcards` finds the rarity Arena charges.
 
 
 def _num(v):
@@ -238,6 +287,10 @@ def ingest_printings(conn: sqlite3.Connection, path: Path) -> int:
             # would double the alias index with rows that resolve to
             # themselves, and hide how rare (and how load-bearing) this is.
             _printed_name(c),
+            # NULL when Scryfall sent no array, so "not on record" never reads
+            # as "on no platform". In the 2026-10-08 dump 21,374 of 118,601
+            # printings were on Arena, 3,465 of them on Arena alone.
+            json.dumps(c["games"]) if c.get("games") is not None else None,
         ))
         total += 1
         if len(rows) >= BATCH:

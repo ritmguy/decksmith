@@ -1,0 +1,631 @@
+# Brew
+
+Brew builds a 60-card deck **with** the person, over many turns. The model
+looks things up as it goes and pencils cards into a real deck, the engine
+checks and measures every card, and the person strikes what they don't want.
+It sits beside the one-shot Commander builder (`docs/ask-and-builder.md`)
+rather than replacing it.
+
+It exists because of one card. On 2026-10-08 Chris opened **The Theorist, Jace
+Beleren** from Reality Fracture and asked for a deck around it. The old builder
+found cards three ways: role shortlists ordered by EDHREC rank, archetype lists
+ordered by play rate, and the model's memory. A card with **zero decks** can
+come in only from memory, and the model's memory stops in June 2026. That day
+the engine held Theorist's text and price and nothing else: its legality read
+`not_legal` six days after release, and it had no roles, no mechanics and no
+tournament decks. Chris's own method was three steps: read the abilities
+(**job**), read the cost (**cost**), and from the two get **reach**, the set of
+decks the card could live in. Reach works for a card nobody has played yet;
+the field only says which of those decks exist so far.
+
+The rule stays the same as everywhere else: **the model proposes, the engine
+measures, the person decides** (D3). No card lands without being resolved and
+checked for legality, and no number the model quotes comes from anywhere but a
+lookup.
+
+Last verified against the code: 2026-10-08
+
+The full record of decisions and of what each build package changed is
+`plans/brew.md`, which is local and untracked like the rest of `plans/`.
+
+## The decisions, in brief
+
+All 29 were agreed with Chris on 2026-10-08. Where the build came out
+differently, the right-hand column says how; the code is what is described.
+
+| | Decision | As built |
+|---|---|---|
+| D1 | A separate surface from the Commander builder | `/brew`; Commander stays on Build |
+| D2 | Historic and Modern are the focus | Historic is the start form's default format |
+| D3 | Co-building, not delegation | — |
+| D4 | No approval per card | A batch per turn, struck by exception |
+| D5 | Phases guide; they do not gate. Nothing committed is locked | Guide strip; any kept batch can be reopened |
+| D6 | Four starting points: card, idea, list, archetype | The engine takes a pasted list too; the page offers only "one of my decks" |
+| D7 | Every 60-card format | Any format without `has_commander` |
+| D8 | Bo1 or Bo3 per build | A sideboard proposal in Bo1 is refused |
+| D9 | Every member can use it; tuned for Chris | — |
+| D10 | Tool use on every provider; reads only, writes at end of turn, whole-turn retry | `tool_events` on both providers, `advisor.whole_turn` |
+| D11 | Batches are pencilled in; the next message keeps them | `turn_setup` marks them kept |
+| D12 | Effort per build, default high | `DECKSMITH_BREW_EFFORT` overrides the default |
+| D13 | Pushback re-raised only on evidence | A risk also stores `worse_if` (lower or higher) |
+| D14 | A card's job has three readings; the person's leads | `thesis.job = {card, engine, model, mine}` |
+| D15 | Historic's field is magic.gg, last 12 months, dated | One event (AC12, 109 decks); `archetype_kind='archetype'`, not `'wotc'` |
+| D16 | Wildcard cost shown, no ceiling | `wildcards.deck_cost` |
+| D17 | Draw-matters mechanic and our own reading pass | Draw is live. Calibration ran 2026-10-08 ($0.60; agreement ~80% with magic.db, disagreements split both ways); the real pass (531 cards, $1.71) was imported the same day |
+| D18 | The reading pass writes `card_mechanic` as `whetstone:<model>` | See `docs/mechanics.md` |
+| D19 | Called Brew | — |
+| D20 | Two panes; tabs on a phone | — |
+| D21 | Conversation saved server-side, per deck | `brew_turn`; older turns dropped, not summarised |
+| D22 | Build becomes Commander-only | 400 with a `brew` handoff body |
+| D23 | Chris's decks are a library the app can use | `my_decks`, `deck` lookups; list seeds |
+| D24 | Brew first, Ask gets lookups next build | Ask is unchanged |
+| D25 | Deck history as snapshots | `deck_version`, for any deck |
+| D26 | Compare: one engine diff, used by the model and a page | `compare.compare`, `/compare` |
+| D27 | Pasting one deck at a time is enough | Import gained Historic |
+| D28 | `ingest oracle` daily | Crontab 04:15, before `printings` at 04:40 |
+| D29 | One-line `annotate.py` fix: write under `RAW_DIR` | Two lines inside `_index_path` |
+
+## The shape of a build
+
+A Brew build is a **real deck from its first turn** (`deck.source = 'brew'`)
+plus a `brew` row. Everything the app can say about a deck it can already say
+about a brew, and the workspace links to the deck page for the full audit.
+
+**Guide phases, not gates (D5).** Seed, direction, core, the full 60, and a
+sideboard for Bo3. The preamble names them as "guides, not gates" and tells the
+model to call `checkpoint` at a natural decision point, never on a schedule.
+Nothing on the page enforces a phase. The **guide strip** reads the deck's own
+state (`brew._guide`): `thesis ✓ · 2 win cons · core 14 in 3 packages · main
+16/60 · no lands · side 0/15`. The thesis tick needs both an intent and a win
+condition, the two things D5 says must get settled. "Win cons" counts the
+distinct main-deck cards filed as `wincon`, not the thesis's list, so it moves
+when the deck does. Bo1 drops the side count, since a zero there is nothing to
+work towards.
+
+**The thesis** is `{intent, win_cons, colours, field, job, notes}`, editable by
+the person at any time (`PATCH /api/brew/{id}`, partial: an absent key keeps
+its value, an empty one clears it) and by the model through the `thesis` tool.
+The preamble tells the model to say so when a change goes against it, and to
+ask which is wrong.
+
+**Packages.** Every card the model proposes carries a package (a free label), a
+kind (`wincon | engine | interaction | cardflow | mana | other`) and a one-line
+why, stored in `deck_card_note`. Packages are ordered by their dominant kind
+in `KINDS` order (win condition, engine, interaction, card flow, mana,
+other), then by the batch they first arrived in.
+Cards with no note (copied in from a list, or added on the deck page) sit in
+**"Not in a package yet"** at the end. A card seed's card is filed under
+**"Starting card"**. The why is what makes reopening safe: "swapping X out
+removes the only enabler for package Y" can only be seen when X sits beside
+the package it holds up.
+
+**Pencilled batches (D11).** All the `propose` calls in one turn become **one
+batch**, because the person keeps or strikes per turn, and two proposals in one
+answer are one thing to judge. Repeated adds of a card sum, and the last
+package and why win. The batch lands in the deck at the end of the turn, marked
+`pencilled` (✎ on the page). Strike is a toggle per card:
+
+- striking an add takes the copies out, and restores the note the batch
+  overwrote (`was`), so striking "+2 Opt" from a deck that already held two
+  leaves those two filed where they were;
+- striking a remove puts the copies back.
+
+The person's next message keeps the rest: `turn_setup` marks every
+`pencilled` and `reopened` batch `kept` before the model is called, and first
+tells it what was struck (`_since`). A strike is the clearest thing the person
+says about taste, and it says it without words. A kept batch refuses a strike
+(400, "reopen it to change it"), so a stray click on history can't edit a
+settled deck. **Reopen** puts it back under the pencil. No card moves, so
+there's no re-audit, and the next turn is told which batch is open. A strike
+re-audits the deck, about 2.5 s for 60 cards, because the deck page reads
+persisted findings.
+
+**Risks, re-raised on evidence (D13).** When the person overrules the model,
+it records `risk(note, metric, value, worse_if)`. `metric` is a dotted path
+into `measure` (`sources.U`, `castability.The Theorist, Jace Beleren.p`).
+The stored value is the **engine's** number, measured on the draft after the
+turn's batch landed. The model's own figure is used only when the engine has
+no number at that path; a path the engine can't read is refused when the
+model asks for it. At the start of each later turn `_reraise` measures every
+live risk again. One that has moved past its value in its `worse_if`
+direction gets `reraised_at`, is streamed as a `risk` event, and goes to the
+model with both numbers and the instruction to raise it once. A risk is
+re-raised only once. If the person overrules it again, the model records a
+fresh risk at the new number, and that one is watched.
+
+**The three readings of the job (D14).** `thesis.job` is `{card, engine,
+model, mine}`:
+
+- `engine` is filled automatically when the model calls `reach` on the seed
+  card (`_engine_line`): what it is like, who plays cards like it and whether
+  their mana casts it, and which colour combinations are open;
+- `model` is the model's reading of the text, written through `thesis`
+  (`job_model`);
+- `mine` is the person's, and only a PATCH writes it.
+
+The context labels the person's reading "it LEADS". A disagreement is shown
+side by side, never settled. As built, only a **card** seed fills this in;
+other seeds have no seed card for `reach` to recognise.
+
+## Starting a brew
+
+`brew.create` makes the deck and its row and **makes no model call**, so a
+build created and never talked to costs nothing. The page then sends the
+seed's words as the first turn. A reload never resends it: the words are
+parked in a module-level `firstTurn` map, not in the address, and a reload
+only pre-fills the box.
+
+| Seed | What `create` does |
+|---|---|
+| `card` | Resolves the name (400 if unknown) and pencils in **one copy**: how many the deck wants is the first thing to decide, and a strikeable single is the honest default |
+| `idea` | Words only; the deck is named after the first five |
+| `list` | `deck_id`: copies that deck's main and side in **kept**, since the person's own list is not a proposal. Pasted `text`: parsed like any paste, with unreadable names kept on the seed as `unresolved` so the first turn hears about them |
+| `archetype` | Resolved through `advisor.resolve_archetype`, so "izzet prowess, made mine" lands on the field's `Izzet Prowess` and the model's first `archetype` lookup hits |
+
+A Commander-type format is refused (D1), and so are `bo` other than 1 or 3 and
+`effort` other than `low | medium | high`.
+
+## One turn
+
+**On the request thread** (`turn_setup`, writable connection, committed and
+closed before the stream starts):
+
+1. Read the brew, and note what was struck since the last answer.
+2. Mark the open batches kept.
+3. `measure` the draft (a fresh in-memory audit), then re-raise any risk the
+   numbers have brought back.
+4. Build two system blocks: `BREW_PREAMBLE` plus the format's deck rules
+   (`advisor._shape_rules(fmt, decklist=False, bo=bo)`), **cached**; then
+   **THE BUILD SO FAR**, uncached because it changes every turn. That is the
+   position Ask gives the cards a question names.
+
+**On the streaming thread** (`turn_events`, its own connection through
+`_opener`, corpus attached read-only, the whole generator pinned to one thread
+by `_pinned`):
+
+1. Stream any re-raised risks as `risk` events.
+2. `advisor.whole_turn(provider, attempt)` runs `_attempt` on one provider at
+   a time.
+3. `_attempt` loops up to `MAX_STEPS = 20` model calls of `MAX_STEP_TOKENS =
+   16384` (thinking plus output; see `MAX_DRAFT_TOKENS`). Text streams as
+   `delta`, reasoning as `thinking`, each tool call as `tool` with a one-line
+   summary ("looking up reach for The Theorist, Jace Beleren", never the JSON).
+   Read tools run when asked. Write tools are **checked when asked and
+   collected**, and the model hears at once what was refused and why, so it can
+   fix it in the same turn.
+4. `_finish` applies everything in a fixed order: transcript, batch, thesis,
+   risks, checkpoints, then a re-audit. The batch goes before the risks so a
+   risk's number describes the draft the person is now looking at, and before
+   the checkpoint so the saved version holds it.
+
+**Why writes wait for the end of the turn.** Every lookup is read-only and
+nothing is written until the model has finished. So a provider that fails at
+any point (on its fourth lookup, or mid-sentence) has changed nothing, and
+`whole_turn` can run the whole turn again on the next provider. The retry
+repeats questions, never edits. That is simpler than Ask's rule of falling
+through only before the first text token, and it's why Stop on the page is
+safe.
+
+**How a turn ends badly.** A `refusal` stop reason raises inside the attempt,
+so the next provider gets a try. A `max_tokens` stop ends the loop without
+running that call's tool inputs, since a cut-off call's arguments can't be
+trusted. A turn that reaches `MAX_STEPS` without answering is reported as
+circling. In both of the last two cases the collected writes are still
+applied, and an `error` follows them: "Anything it proposed is pencilled in;
+say 'go on'." A turn that fails on every provider raises. The route turns that
+into the stream's `error`, and **nothing is written**, transcript included.
+
+### The tools
+
+`decksmith/tools.py` is the registry: plain functions with JSON schemas,
+because `decksmith/` never imports a web framework. Each returns compact JSON
+and carries `reliable` and the population size wherever a population is
+involved. A `ToolError` (an unknown card, an archetype not in this format)
+goes back to the model as `{"error"}` so it can correct itself; anything else
+a tool raises is a bug and propagates.
+
+| Tool | Kind | Returns / does |
+|---|---|---|
+| `card(name)` | read | Text with faces filled in, cost, roles (`roles_read`), mechanic facts (`mechanics.read: false` means the engine hasn't read it), legality here, lowest rarity (the Arena printing's in Historic), price, `arena` |
+| `search(colours, roles?, gives?, wants?, mv_min?, mv_max?, types?, text?, limit?)` | read | Legal and obtainable cards matching every filter, by field play, with 40% of the slots kept for unplayed cards |
+| `reach(card)` | read | `like_it`, `played_by` (with `home`), `open`; see below |
+| `field()` | read | Top 30 archetypes, shares, `last_seen`, dates, source, `window_days` for Historic |
+| `archetype(name)` | read | The typical list: cards in at least 10% of the lists and at least 8 decks (main capped at 45, side at 25), colours, median sources |
+| `measure()` | read | The draft measured now; see below |
+| `manabase(lands?)` | read | Land count, sources per colour, ranked candidates, a one-paragraph `note` |
+| `my_decks()` / `deck(id)` | read | The member's library (D23) / one deck, `measure`-shaped plus its list |
+| `compare(a, b)` | read | D26's diff; a ref is `"draft"`, `deck:<id>` or `version:<id>` |
+| `propose(add, remove)` | write | Checked against the draft as it will stand (name through the paste resolver, legality, copy limits across main and side, Bo1 sideboard), then pencilled in at end of turn. `qty 0` re-files a card already in the draft |
+| `thesis(fields)` | write | `intent, win_cons, colours, field, job_model, notes`; never `job.mine` |
+| `risk(note, metric, value, worse_if)` | write | Recorded with the engine's number |
+| `checkpoint(label)` | write | Saves a `checkpoint` version at end of turn |
+
+### The provider-neutral transcript
+
+`brew_turn.content` and the `messages` handed to `tool_events` share one shape,
+and each provider translates it:
+
+```
+{"role": "user", "text": str}
+{"role": "assistant", "text": str, "tool_calls": [{"id", "name", "input"}]}
+{"role": "tool", "id": str, "name": str, "result": <JSON-able>}
+```
+
+Within a turn an assistant message may also carry `raw`: Anthropic's own
+content blocks, thinking signatures included, tagged with provider and model.
+A tool-use continuation on claude-opus-5 must send them back unchanged. `raw`
+is **never stored**: `_finish` strips it before writing `brew_turn`.
+
+### Context over many turns
+
+The **state block** (THE BUILD SO FAR) is the long-term memory, sent in full on
+every turn. It holds:
+
+- the deck, format, Bo and status;
+- the seed, with any unresolved names;
+- the thesis and the three readings, the person's marked as leading;
+- every package with each card's cost, why and ✎;
+- the last 15 batches, with what was struck and refused;
+- the risks, then and now;
+- what changed since the last answer;
+- a compact `measure` reading: size, draft hold, archetype, lands, curve,
+  sources, the spells under 90% castable, roles against bands, themes,
+  wildcards, up to 10 findings, and where the bands come from (flagged when
+  unreliable).
+
+The **conversation** goes in as words only: the last `HISTORY_TURNS = 20`
+**messages** (about ten exchanges, the cut moved forward to start on a
+person's message). Earlier turns' lookups and their results are dropped. Each
+lookup was asked for that turn's question, any of them can be asked again for
+the cost of a call, and what they settled is already in the state block. Kept,
+they would grow every turn: one `reach` or `archetype` result is a page of
+numbers. Dropping them also means no past `tool_use` ever reaches a provider
+without its result. Older turns are dropped, not summarised, because a summary
+would cost a model call and the structured state already carries what
+mattered.
+
+## The engine behind the lookups
+
+### Reach and search (`reach.py`)
+
+**Cards like it** share at least two of the seed's roles (all of them, when it
+has fewer), sit within one mana value, share a colour, and aren't lands. One
+shared role was a list of the format's blue decks; two is where the job shows.
+A deck is in a colour when it runs **a playset's worth of pips** in it (4+
+copies of spells needing that colour), not by colour identity, which puts a deck
+in a colour for one shock land. Measured on Modern: Esper Belcher reads
+mono-blue, and Yore Blink reads Esper because its red is only in the lands.
+
+An archetype is a **home** when four things hold:
+
+- it is a named archetype, not a colour fallback;
+- it has `MIN_DECKS` (25) or more decks;
+- at least half its decks run cards like it;
+- its median mana casts the card on time at `mana.TARGET` (0.9).
+
+The job test and the mana test are separate filters: Esper Belcher passes on
+mana and fails on job. A two- or three-colour combination holding the card's
+colours is **open** when no home holds it and at least `MIN_CARD_DECKS` (8)
+field decks in those colours or more already reach the sources the card
+needs. More colours is harder, so a WUBG deck at 20 blue sources is evidence a
+WUB one can get there. Only a home closes a spot; a fallback bucket never
+does, and is named in the `why` as the nearest thing to an occupant.
+
+Theorist in Modern, 15,409 decks (P3a, 2026-10-08):
+
+- **Homes:** Azorius Control (median 20 blue sources, 91.6% on time), Temur
+  Cutter and Footfalls.
+- **Short on blue:** Yore Blink (13 sources, 70%) and Domain Zoo (15, 78%).
+  94% of Yore Blink's 529 decks run Teferi, Time Raveler, and that still
+  isn't enough.
+- **Not a home:** Grixis Frog. Only 2 of its 421 decks run a card like it,
+  and its median 15 blue sources reproduce the discussion's 78%.
+- **Open:** Esper (WUB) and Dimir (UB).
+
+Cold, a reach costs 2.2 s (3.0 s with the name index cold too); warm, 0.05 s.
+`web/app.py` warms the role, field and land caches at startup.
+
+**The 1v1 reading of `removal_mass`: confirmed by Chris 2026-10-08.** The roles
+were annotated for a four-player Commander table, where removing one permanent
+*per opponent* is a sweep. Theorist's −2 is one of those. At a two-player
+table it's a single bounce. In every 60-card format, `reach` and `search` read
+a `removal_mass` card as `removal_spot` when its text matches a per-opponent
+pattern and contains no sweep wording. That's **125 of the 1,205**
+`removal_mass` cards legal in a 60-card format. They aren't obscure: Sheoldred's
+Edict runs in 750 Modern decks and Pick Your Poison in 276. For Theorist it
+moves "cards like it" from 106 Modern-legal cards (14 played) to 207 (25
+played): Jace, the Mind Sculptor, Brazen Borrower and Fire // Ice come in, and
+mass bounces nobody plays go out. The annotations are untouched, every result
+that re-reads a card says so (`roles_note`), and the switch is one line
+(`_two_player`). Chris kept it on 2026-10-08: in a 1v1 game, "one per
+opponent" means one.
+
+**Search** orders by how many field decks run a card (EDHREC rank where the
+format has no field), but keeps `SEARCH_UNPLAYED_SHARE` (40%) of the slots for
+cards the field has never run. Those are the cards a metagame-only builder can
+never reach, and D14 says they're the point. `gives`/`wants` filters match
+only cards the engine has read. The result says so, because a newer card can
+still do the thing.
+
+### Measure (`measure.py`)
+
+`measure` returns the numbers the deck page already shows, read through the
+same functions: `audit.deck_stats`, `stat_baselines`, `mana.castability`,
+`role_budget`, `mechanics.themes`, `audit.audit`. A second implementation is
+how the model and the page would come to disagree about one deck. Its top-level
+keys are a contract, because `brew_risk.metric` stores dotted paths into it:
+`deck, size, lands, curve, sources, castability, roles, themes, wildcards,
+findings, population, population_label, reliable, archetype, draft`. Every role
+the deck holds is listed, banded or not, so `counterspell`, which has no band
+anywhere, still has a number a risk can be recorded against.
+
+- **Findings are fresh, never persisted.** A read tool must not write, and a
+  draft changes every turn. Warm, the audit costs 0.06–0.4 s.
+- **Castability is computed at the target size** (60) while the draft is
+  short of it (`target_library`). A 16-card core is not a 16-card library.
+  At 60 the number only rises as sources are added, which is what D13's
+  re-raise needs. Theorist's figures reproduce exactly: 13 blue sources give
+  69.6%, 20 give 91.6%, and 20 is what the 0.9 bar needs.
+- **`metric(result, path)`** addresses list items by name, not position
+  (`castability.Counterspell.p`, `themes.tokens.payoffs`), because positions
+  move when a list re-sorts. It matches without case, and a name holding dots
+  is matched on the longest run of segments.
+- **A version is measured in a throwaway in-memory member database**
+  (`measure_cards`), with the corpus attached read-only. Not a SAVEPOINT: any
+  `commit()` among the dozen engine modules under `_measure` would make the
+  temporary deck permanent. Deck 194's list measured this way is identical to
+  `measure(194)`.
+
+### Mana base (`manabase.py`)
+
+**Sources:** the maximum over the spells, not an average, of
+`mana.sources_needed` for each spell's pips at its mana value, against the
+library the deck is being built to. The mana has to cast the hardest card: one
+UU four-drop needs 20 blue sources however many one-pip spells sit beside it.
+The figure isn't capped, unlike `manafix`.
+
+**Land count:** the archetype's median when one is known with 30+ decks;
+otherwise the median of field decks whose average cost is within ±0.25 of this
+one's. It is not a fitted line, because the line isn't there: R² is 0.06 over
+Modern's 15,409 decks and 0.23 over Standard's 6,615. Modern's free spells sit
+at the top of its curve. A format with too few such decks borrows the other
+fields and says so. The count is held to 18–26.
+
+**Candidates:** legal lands that make a needed colour and no unneeded one.
+Any-colour lands and fetches are kept. They are ranked by play in the first
+population with 30+ decks: exact colours here, these colours and more,
+then the same two across every field, then whole fields. On 3,927 Modern decks
+that cast white and blue, Flooded Strand is in 84% and Hallowed Fountain in
+72%, where format-wide they trail every Boros land.
+
+### The draft-aware audit (`audit.DRAFT_HELD`)
+
+While `brew.status = 'draft'` and the main deck is under the format's size,
+six findings are held back. They are exactly the ones computed from the deck's
+size or its lands, because on a draft both are unfinished by definition:
+
+| Code | Why it is held |
+|---|---|
+| `DECK_SIZE` | the size itself ("16 cards; Historic requires at least 60 (−44)") |
+| `MANA_SOURCES_LOW` | lands plus ramp against the field band |
+| `CURVE_VS_MANA` | the same sources, against the curve |
+| `MANA_UNCASTABLE`, `MANA_STRAINED` | odds over a library that is not the deck yet |
+| `MANA_PLAN` | "fill the empty slots with 44 lands"; `manabase` answers this |
+
+In their place is one `BREW_DRAFT` info finding listing what is waiting, so an
+empty mana section doesn't read as "the mana is fine". Everything else is
+reported as usual, role bands included: a draft below its removal band is
+being told what's still to do. The hold lifts when the main deck reaches size
+or the build is marked finished, and marking it finished re-audits.
+
+### Versions and compare (`versions.py`, `compare.py`)
+
+A version is `[{oracle_id, zone, quantity}]`. It's saved in three cases
+(D25), and not on every single-card edit, which would bury the versions that
+matter:
+
+- `replace`: before `edit.replace_from_text` overwrites the list. It goes
+  inside the same commit, so a failed replace leaves no version describing a
+  change that never happened. Not when the paste changes nothing or the deck
+  was empty.
+- `checkpoint`: when the model calls `checkpoint`.
+- `manual`: "Save this version" on the deck page.
+
+History holds the past and the deck is always the present: a replace saves the
+list it is about to overwrite.
+
+`compare(a, b)` measures each side, a version through `measure_cards`, and
+returns `cards: {in, out}` in copies per zone, plus `measures`: every numeric
+leaf of both results, `size` through `wildcards`, as `{metric, a, b, delta}`.
+The direction is a to b. Each `metric` is a path `measure.metric` reads, so a
+risk recorded against `sources.U` reads the same number on the compare page.
+The model's tool and the page call the same function. Only the tool accepts
+`"draft"`.
+
+### Wildcards (`wildcards.py`)
+
+On Arena a deck costs wildcards by rarity, not dollars. The cost is shown for
+**Historic only**; every other format shows the paper price. The rarity is the
+cheapest **regular Arena printing** (`printing.games`, migration 014): 366
+cards have more than one Arena rarity, and promo printings alone would have
+cheapened 4. A card costs one wildcard per copy, at most four, with main and
+sideboard counted together. Basics, Snow-Covered ones included, cost nothing.
+An `A-` rebalance costs what its original costs: Scryfall dropped every
+rebalance from its bulk dumps between 2026-09-22 and 09-24, and through the
+original, 216 of the 216 Historic-legal ones get a rarity. `unknown` counts
+copies with no Arena printing on record, never guessed. The median AC12 deck
+costs 12 mythic, 38 rare, 15 uncommon and 5 common wildcards.
+
+### The Historic field (`magicgg.py`)
+
+Arena has no other source (see `docs/SOURCES.md`). magic.gg had 122 decklist
+articles in the 12 months before the 2026-10-08 probe, and exactly two are
+Historic: Arena Championship 12's two halves, 2026-05-23, **109 decks**, every
+name resolved. Weekly Historic ranked lists ended 2022-10-17, and Qualifier
+Weekends publish none. The largest archetype is Azorius High Noon with **15
+decks**, so **no Historic archetype is reliable** against `MIN_DECKS = 25`.
+Every lookup says so, and the preamble tells the model the field is "a sketch
+of what strong players brought, not a metagame". It's also Bo3 only: no Bo1
+list exists anywhere.
+
+The archetype is WotC's own `subtitle`, stored as `archetype_kind =
+'archetype'`. The plan said `'wotc'`, but every per-archetype reader selects
+`'archetype'`, and with `'wotc'` no Historic deck would ever get archetype
+bands. `meta classify historic` is refused, because it would wipe WotC's
+labels. Events older than 12 months are pruned on each run. The command is
+`decksmith meta ingest historic`, on Sundays at 05:50.
+
+## Routes
+
+All Brew routes are plain `def` (an `async def` route runs on the event loop,
+and every one reads SQLite) and answer **503** without a provider
+(`_brew_gate`). Versions and compare do **not**: versions are saved on
+re-import with no model involved, and the compare page works without the AI
+(D26).
+
+| Route | Does |
+|---|---|
+| `GET /api/brew` | `{brews: BrewSummary[]}`, newest first |
+| `POST /api/brew` | `{seed, format, bo?, effort?, name?}` → `{deck_id}`. Absent `bo`/`effort` are left to `brew.create`, so the route can't override `DECKSMITH_BREW_EFFORT` |
+| `GET /api/brew/{id}` | `BrewState` (`_base()` plus `brew.state`) |
+| `PATCH /api/brew/{id}` | `{bo?, effort?, status?, thesis?}` → `BrewState`; a status change re-audits |
+| `POST /api/brew/{id}/turn` | `{message}` → SSE; usage logged under route `brew` |
+| `POST /api/brew/{id}/strike` | `{batch_id, oracle_id, zone}` → `BrewState`; re-audits |
+| `POST /api/brew/{id}/reopen` | `{batch_id}` → `BrewState`; no re-audit |
+| `GET /api/deck/{id}/versions` | `{versions: DeckVersion[]}`, newest first |
+| `POST /api/deck/{id}/versions` | `{label?}` (body optional) → the `DeckVersion` as listed |
+| `GET /api/compare?a=&b=` | `Comparison`; a ref is `deck:<id>` or `version:<id>`. One that doesn't parse is 400, one this member doesn't hold is 404 |
+
+A batch id is checked to belong to **this** brew (404 otherwise), and another
+member's brew is a 404 like any deck. `state` runs `measure` only when a risk
+needs its `now`, because it is the answer to every strike and most drafts have
+no risk.
+
+The turn route builds the provider **before** `turn_setup`, at the brew's own
+effort, so a 503 leaves the pencilled batches pencilled.
+
+## Tables
+
+In the member's own database (`sql/user_schema.sql`, `db._USER_TABLES`,
+kept byte-identical by a test):
+
+| Table | Holds |
+|---|---|
+| `brew` | `deck_id` PK, `bo`, `effort`, `seed` JSON, `thesis` JSON, `status` draft or done, timestamps. No `format` column: `deck.format` is the truth |
+| `brew_turn` | One row per transcript message (user, assistant, tool), `content` JSON, `raw` stripped |
+| `brew_batch` | `cards` `{add, remove, refused}` (each add and remove also keeps `was`, the note it replaced), `struck` `[{oracle_id, zone}]`, `status` pencilled, kept or reopened |
+| `deck_card_note` | PK `(deck_id, oracle_id, zone)`: `package`, `kind`, `why`, `batch_id`. Removed with the card |
+| `brew_risk` | `note`, `metric`, `value`, `worse_if`, `raised_at`, `overruled_at`, `reraised_at` |
+| `deck_version` | `reason` replace, checkpoint or manual, `label` (120 characters), `cards` JSON. For any deck |
+
+In the corpus: `printing.games` (`sql/014_printing_games.sql`), and magic.gg's
+events under `meta_event.source = 'magic.gg'`, with wins and losses NULL.
+
+## Configuration
+
+| Variable | Effect |
+|---|---|
+| `DECKSMITH_BREW_EFFORT` | The default effort for a new brew: `low`, `medium` or `high`, default `high`. An unknown value is ignored rather than sent to fail every turn |
+
+Effort is per build after that, and changed on the page. Only Anthropic reads
+it (`output_config.effort`). The OpenAI dialect's `reasoning_effort` is a 400
+on some models, so it isn't sent. Everything else is the provider
+configuration in `docs/ask-and-builder.md`.
+
+## Measured on the first live brew
+
+The deployed app's first brew (2026-10-08, deck 216, Historic Bo3, effort
+high) is read here from the member file, read-only:
+
+- 3 turns, 25 model calls, all logged `ok`;
+- 40 lookups: `card` 17, `search` 6, `archetype` 5, `manabase` 2, `field`,
+  `reach` and `measure` one each;
+- 4 batches, one card struck, a 60-card main deck, and one checkpoint version
+  ("Main 60 complete: Dimir Theorist");
+- 24,127 output tokens, and 388,806 tokens read from cache against 50
+  uncached input tokens.
+
+Turns 1 to 3 took 7, 12 and 6 calls. 22 of the 25 calls were continuations
+after a `tool_use`, each sending the previous call's own content blocks back
+through `raw`, so the round trip P4 could only test offline is accepted by
+the real API. **Turn 2 used all 12 of
+`MAX_STEPS` and answered on the twelfth.** The model spent five of those steps
+calling write tools one per call (`propose`, `manabase`, `propose`, `thesis`,
+`checkpoint`), so the cap was tighter than its comment assumed; it was raised
+to 20 the same day.
+
+## Limits and known gaps
+
+Read from the code on 2026-10-08. None of these has been reproduced live
+except where it says so.
+
+Fixed at integration on 2026-10-08, kept here so the record is whole: the 1v1
+`removal_mass` reading was confirmed by Chris; `MAX_STEPS` went 12 → 20;
+`DECKSMITH_BREW_EFFORT` is in `compose.yaml` and `.env.example`; Admin has a
+`brew` column; Compare labels a deck side "as it is now" (`at` is None);
+a nonland card counts as a colour source only if the face you cast makes mana
+(`mana._casts_as_source`; Tamiyo had read as a 5-colour source in 1,878 field
+decks); and cards Scryfall removed are RETIRED (`card.retired_at`, sql/015) --
+Arena reverted all 216 `A-` rebalances on 2026-09-22, and a retired `A-X` now
+resolves to `X`.
+
+Still open (most are queued in `plans/brew-polish.md`):
+
+- **`classify_deck` has no Historic definitions**, so a member's Historic deck
+  is never matched to an archetype automatically. A declared archetype
+  (`deck.archetype`) still works.
+- **`metagame.staleness()` only knows MTGO**: it reports the newest event and
+  the upstream commit of MTGODecklistCache, nothing about magic.gg.
+- **The three-way job reading is wired for card seeds only.** An idea, list or
+  archetype seed has no seed card, so `job.engine` is never filled. (Polish
+  item 1 has the model mark the seed card from free text.)
+- **A failed or stopped turn saves nothing of itself.** Its message is gone
+  after a reload. The batches it found pencilled stay **kept**, because
+  `turn_setup` marked them before the model ran -- consistent with D11
+  (sending a message keeps them).
+- **Switching a Bo3 brew to Bo1 keeps its sideboard.** Only new sideboard
+  proposals are refused.
+- **A pasted-list seed has no UI.** The engine takes `seed.text` for a list;
+  the page offers only "One of my decks".
+- **Mana symbols in the model's prose render as text** (`{2}{U}{U}`).
+- **Compare's measure rows are raw metric paths** (`sources.U`,
+  `castability.Counterspell.p`), with only underscores turned into spaces.
+- **Cards printed after the last reading pass have no mechanic facts** until
+  `scripts/mechanics_read.py run --submit`, `collect` and `import` run again;
+  `card` says so (`mechanics.read: false`). The 2026-10-08 pass covered 531
+  cards (all of FRA and FRC, plus 247 older cards magic.db never read) for
+  $1.71.
+- **Corpus caches rebuild without a content change.** `db.corpus_epoch` keys on
+  the size and mtime of the corpus WAL; SQLite removes and recreates that file
+  as the last connection closes and the next opens, so every corpus-keyed cache
+  (the name index ~1.3 s per Brew turn, and the audit baselines, role budget
+  and play rates) can rebuild between requests with nothing changed.
+- **Colour pips show Commander colour identity on 60-card decks.** Tamiyo,
+  Inquisitive Student's identity is `["G","U"]` (her flipped side), so a Dimir
+  brew shows a green pip; a constructed deck should show the colours it casts.
+- **Usage for an aborted call is likely not logged**, as for Ask: a provider
+  appends its usage row only when the stream finishes.
+
+## Code and tests
+
+Test counts are test functions; parametrised tests run more cases.
+
+| Where | What |
+|---|---|
+| `decksmith/brew.py` | create, state, update, strike, reopen, the turn (setup, attempt, finish), context assembly, `BREW_PREAMBLE` |
+| `decksmith/tools.py` | the registry, `call`, both providers' schema renderings, the transcript contract |
+| `decksmith/advisor.py` | `tool_events` on both providers, `FallbackProvider.whole`, `whole_turn`, `default_provider(effort=)`, `tool_schemas`; D22's `BRIEF_PREAMBLE`, `brief_context` |
+| `decksmith/reach.py`, `measure.py`, `manabase.py` | reach, search, card, field, archetype; measure, metric, measure_cards, my_decks, deck; the mana base |
+| `decksmith/compare.py`, `versions.py`, `wildcards.py`, `magicgg.py` | D26, D25, D16, D15 |
+| `decksmith/audit.py`, `findings.py`, `edit.py` | `DRAFT_HELD`, `draft_under_size`, `BREW_DRAFT`; the replace snapshot |
+| `web/app.py` | the routes above, `_brew_gate`, `_pinned`, `_opener`, startup warming |
+| `webapp/src/pages/Brew.svelte`, `Compare.svelte`, `components/brew/*`, `components/DeckVersions.svelte`, `lib/brew.ts` | the two panes, the start form, packages with ✎ and strike, batches with reopen, the job readings, risks, settings; compare; versions |
+| `tests/test_brew.py` (26), `test_advisor_tools.py` (21), `test_brew_contracts.py` (7) | the loop, retry, context, batch apply and strike; both tool dialects over recorded streams; the contracts |
+| `tests/test_reach.py` (21), `test_measure.py` (16), `test_manabase.py` (8), `test_draft_audit.py` (8) | reach on Theorist, the 1v1 reading; measure and metric; the mana base; the six held codes |
+| `tests/test_compare.py` (8), `test_versions.py` (9), `test_wildcards.py` (12), `test_magicgg.py` (23) | diffs and paths; snapshots; wildcards; the magic.gg parser and ingest |
+| `tests/test_web_brew.py` (24), `test_web.py` | routes, 503s, tenancy, pinning under 4 concurrent turns; Build's D22 400 |
+| `tests/test_brew_integration.py` (4) | seams found at integration: the Historic field, `winning_decks: None`, colour sources from the face you cast |
+
+Design record: `plans/brew.md` (local, untracked). Related:
+`docs/ask-and-builder.md` (the seam, the SSE contract, the guardrails),
+`docs/mechanics.md` (draw and the reading pass), `docs/SOURCES.md` (magic.gg).

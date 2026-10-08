@@ -12,6 +12,10 @@
     decksmith annotate [estimate|decks|corpus|collect <id>|validate]
     decksmith meta [ingest YYYY MM [format] | staples [main|side] | archetypes
                     | classify | verify | status]
+    decksmith meta ingest historic [YYYY-MM-DD]
+                                             Historic from magic.gg (default:
+                                             the last 12 months); a date also
+                                             walks the older event pages
     decksmith user [list | add <name>]        one database per person
     decksmith user passwd <name>             set or reset a web password
     decksmith user admin <name> [off]        the web usage page (admins only)
@@ -110,6 +114,14 @@ def _ingest(args):
     if what in ("oracle", "all"):
         p, u = scryfall.download("oracle_cards")
         run("oracle", lambda: scryfall.ingest_oracle(conn, p), "oracle_cards", u)
+        # A card the run retired leaves the name index, so tournament rows
+        # that named it repoint to what replaced it -- the 53 AC12 slots on a
+        # reverted `A-` card, 2026-10-08. Idempotent; costs ~1s when nothing moved.
+        from . import metagame
+        r = metagame.reresolve(conn)
+        if r.get("names_fixed") or r.get("names_repointed"):
+            print(f"    reresolved: {r['names_fixed']} names fixed, "
+                  f"{r['names_repointed']} repointed")
     if what in ("printings", "all"):
         p, u = scryfall.download("default_cards")
         run("printings", lambda: scryfall.ingest_printings(conn, p), "default_cards", u)
@@ -288,6 +300,16 @@ def _corpus(args):
     print(f"  {'predicates in corpus':<22}{preds:,}   (incl. rule:v1 families)")
     print(f"  {'magnitudes':<22}{one('SELECT COUNT(*) FROM card_magnitude') if _has(conn, 'card_magnitude') else 0:,}")
     print(f"  {'mechanic facts':<22}{one('SELECT COUNT(*) FROM card_mechanic WHERE side<>?', '_read') if _has(conn, 'card_mechanic') else 0:,}")
+    cols = {d[0] for d in conn.execute("SELECT * FROM card LIMIT 0").description}
+    if "retired_at" in cols:
+        print(f"  {'retired cards':<22}{one('SELECT COUNT(*) FROM card WHERE retired_at IS NOT NULL'):,}"
+              "   (no longer on Scryfall; kept for old lists)")
+    from .corpus import name_collisions
+    clash = name_collisions(conn)
+    print(f"  {'name collisions':<22}{len(clash):,}"
+          + ("   (should be 0: " + "; ".join(f"{c['name']} in {c['format']}"
+                                            for c in clash[:3])
+             + (" ...)" if len(clash) > 3 else ")") if clash else ""))
 
     print("metagame")
     rows = conn.execute("""SELECT e.format, COUNT(DISTINCT e.id), COUNT(DISTINCT d.id),
@@ -412,10 +434,59 @@ def _upgrade(args):
     return 0
 
 
+def _meta_historic(args):
+    """`meta ingest historic [YYYY-MM-DD]`: the Historic field, from magic.gg.
+
+    The same verb as every other format's field on purpose. The crontab line
+    and `ingest_log` source (`metagame:historic`) then read exactly like
+    Modern's, so `corpus.cron_health`, the Corpus page and the test that holds
+    the crontab against `corpus.SCHEDULED` all count it without knowing
+    magic.gg exists. Only the source differs: MTGODecklistCache holds no Arena
+    event, so the month form would fetch nothing, and is refused.
+
+    Opens the corpus directly, like `ingest`: no user is needed to write it.
+    """
+    from . import magicgg
+    rest = [a for a in args if a != "historic"]
+    if args[0] != "historic" or len(rest) > 1:
+        print("usage: decksmith meta ingest historic [YYYY-MM-DD]\n"
+              "  magic.gg publishes events, not months: the date is how far back"
+              " to read (default: 12 months)")
+        return 1
+    since = rest[0] if rest else None
+    st = magicgg.ingest(db.connect_corpus(), since=since)
+    how = (f"walked {len(st['events_read'])} event pages" if st["walked"]
+           else "index only")
+    print(f"[historic, magic.gg since {st['since']}]  {st['pages']} decklist pages, {how}")
+    print(f"  {st['events']} events, {st['decks']} decks written, "
+          f"{st['unmatched']} unmatched cards, {st['pruned']} events pruned")
+    print(f"  field now {st['held']} decks, newest event {st['newest'] or '-'}")
+    if st["unmatched_names"]:
+        print(f"  unmatched: {', '.join(st['unmatched_names'])}")
+    if st["pages_failed"]:
+        print(f"  pages that failed: {', '.join(st['pages_failed'])}")
+    if st["kept"]:
+        print(f"  left as held (a page on record could not be read): "
+              f"{', '.join(st['kept'])}")
+    return 0
+
+
 def _meta(args):
     from . import metagame
-    conn = db.connect()
     sub = args[0] if args else "status"
+    # Before `db.connect()`, which needs a user: a corpus ingest belongs to
+    # nobody, and the cron must not depend on how many user files exist.
+    if sub == "ingest" and "historic" in args[1:]:
+        return _meta_historic(args[1:])
+    if sub == "classify" and args[1:2] == ["historic"]:
+        # `classify_all` rewrites EVERY deck of the format, and with no
+        # MTGOFormatData definitions for Historic each one would become
+        # `unmatched` with no name -- 109 WotC archetype labels gone.
+        print("  historic is not classified: each magic.gg deck carries "
+              "WotC's own archetype\n  (its `subtitle`), and MTGOFormatData "
+              "has no Historic definitions to match against")
+        return 1
+    conn = db.connect()
 
     if sub == "ingest":
         # `meta ingest <fmt>` with no date means the CURRENT month, so a
@@ -486,11 +557,17 @@ def _meta(args):
     if sub == "archetypes":
         from . import archetypes as A
         fmt = args[1] if len(args) > 1 else DEFAULT_FMT
+        # magic.gg publishes no results, so a Historic deck's wins are NULL,
+        # not zero; "0%" down the column would read as every archetype losing.
+        scored = conn.execute("""SELECT COUNT(*) FROM meta_deck d
+            JOIN meta_event e ON e.id = d.event_id
+            WHERE e.format = ? AND d.wins IS NOT NULL""", (fmt,)).fetchone()[0]
         print(f"  {'share':>6} {'decks':>6} {'win%':>6}  archetype")
         for r in A.breakdown(conn, fmt, limit=20):
-            wr = r["winning"] / r["decks"] if r["decks"] else 0
-            mark = {"archetype": " ", "fallback": "~", "unmatched": "?"}[r["kind"]]
-            print(f"  {r['share']:6.1%} {r['decks']:>6} {wr:6.0%} {mark} {r['archetype'][:42]}")
+            wr = (f"{r['winning'] / r['decks']:6.0%}" if scored and r["decks"]
+                  else f"{'-':>6}")
+            print(f"  {r['share']:6.1%} {r['decks']:>6} {wr} {MARK.get(r['kind'], ' ')}"
+                  f" {r['archetype'][:42]}")
         print("\n  ~ colour fallback (similarity bucket)   ? unclassified")
         return 0
 

@@ -43,15 +43,24 @@
 
   let { bare = false }: { bare?: boolean } = $props()
 
-  // Only `user` and `admin` are read here, which is exactly `Me` -- so the
-  // guide's `/api/auth/me` and every other page's `/api/meta` fill one slot.
-  let meta = $state<Me | null>(null)
+  // `user` and `admin` are exactly `Me` -- so the guide's `/api/auth/me` and
+  // every other page's `/api/meta` fill one slot. `llm` rides only on
+  // `/api/meta` (`_base()`), and decides whether Brew is offered at all:
+  // graceful absence means zero AI affordances without a provider.
+  let meta = $state<(Me & { llm?: boolean }) | null>(null)
   let out = $state(false)
   const guide = $derived(route.path === '/guide')
   $effect(() => {
     if (bare || meta) return
     if (guide) {
-      get('/api/auth/me').then((m: Me) => { meta = m; out = false }).catch(() => (out = true))
+      // Signed in is established first, by the one route that answers a
+      // stranger with a plain 401; only then is `/api/meta` safe to ask, for
+      // `llm`, so the guide's nav offers the same links as every other page.
+      get('/api/auth/me').then((m: Me) => {
+        meta = m
+        out = false
+        get('/api/meta').then(b => { if (meta) meta.llm = !!b.llm }).catch(() => {})
+      }).catch(() => (out = true))
     } else {
       get('/api/meta').then(m => (meta = m)).catch(() => {})
     }
@@ -151,6 +160,12 @@
         <a class="mark" href="/" use:link>Whetstone</a>
         <a class="navlink" href="/" use:link aria-current={here('/') ? 'page' : undefined}>Decks</a>
         <a class="navlink" href="/build" use:link aria-current={here('/build') || here('/import') ? 'page' : undefined}>Build</a>
+        <!-- Beside Build, because it is the other way to make a deck: Build
+             for Commander, Brew for 60 cards (plans/brew.md D22). Only with
+             an AI provider -- without one every Brew route answers 503. -->
+        {#if meta?.llm}
+          <a class="navlink" href="/brew" use:link aria-current={here('/brew') ? 'page' : undefined}>Brew</a>
+        {/if}
         <a class="navlink" href="/command-zone" use:link aria-current={here('/command-zone') ? 'page' : undefined}>Command Zone</a>
         <a class="navlink" href="/sideboard" use:link aria-current={here('/sideboard') ? 'page' : undefined}>Sideboard</a>
         <!-- `Card data`, not `Corpus` (first-look D3): a software word on every

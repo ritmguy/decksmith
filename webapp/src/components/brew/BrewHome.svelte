@@ -1,0 +1,95 @@
+<!--
+  BrewHome -- `/brew`: the brews in progress, and the way to start another.
+
+  The list comes first when there is one. A brew runs over days (D21), so
+  "pick up where I left off" is the visit this page gets most; starting a new
+  one is the second thing on it, never hidden.
+
+  Graceful absence: with no AI provider every Brew route answers 503 and the
+  nav carries no Brew link, so arriving here at all means a typed address or
+  an old bookmark. It says so in a sentence and points at what still works.
+-->
+<script lang="ts">
+  import { ApiError, brews, formats, get } from '../../lib/api'
+  import { link } from '../../lib/router.svelte'
+  import { ago, plural, titleCase } from '../../lib/util'
+  import State from '../State.svelte'
+  import BrewStart from './BrewStart.svelte'
+  import type { BrewSummary } from '../../lib/types'
+
+  let llm = $state<boolean | null>(null)
+  let list = $state<BrewSummary[] | null>(null)
+  let error = $state('')
+  let names = $state<Record<string, string>>({})
+
+  async function load() {
+    error = ''
+    try {
+      const m = await get('/api/meta')
+      llm = !!m.llm
+      if (!llm) return
+      list = (await brews()).brews
+    } catch (e: any) {
+      // 503 is the server's "no provider can use tools" -- the same absence
+      // as `llm: false`, said by the route instead of by `/api/meta`.
+      if (e instanceof ApiError && e.status === 503) llm = false
+      else error = String(e.message ?? e)
+    }
+  }
+
+  $effect(() => {
+    document.title = 'brew · Whetstone'
+    load()
+    formats().then(fs => (names = Object.fromEntries(fs.map(f => [f.key, f.name]))))
+             .catch(() => (names = {}))
+  })
+</script>
+
+<header class="pagehead">
+  <p class="eyebrow"><span>brew</span></p>
+  <h1 class="title plain">Brew a deck</h1>
+  <p class="meta">Build a 60-card deck together with the AI. It suggests cards and
+    measures them against the format; you decide what stays. Start from a card,
+    an idea, one of your decks, or a deck people already play.</p>
+</header>
+
+{#if llm === false}
+  <State kind="empty" text="Brewing needs the AI, and it isn't switched on for this Whetstone."
+         action={{ label: 'Your decks', href: '/' }}>
+    <p class="note">Everything else still works: pasting a deck in, checking it,
+      upgrades and the sideboard guide.</p>
+  </State>
+{:else if error}
+  <State kind="failed" text="Couldn't reach Whetstone." action={{ label: 'Try again', onclick: load }}>
+    <p class="note">{error}</p>
+  </State>
+{:else if llm === null}
+  <State kind="loading" text="Opening your brews…" />
+{:else}
+  {#if list?.length}
+    <div class="layerhead">
+      <h2>Your brews</h2><span class="line"></span>
+      <span class="n">{plural(list.length, 'brew')}</span>
+    </div>
+    <ul class="brewlist">
+      {#each list as b (b.deck_id)}
+        <li>
+          <a class="brewrow" href="/brew/{b.deck_id}" use:link>
+            <span class="brewrname">{titleCase(b.name)}</span>
+            <span class="brewrmeta">
+              <span>{names[b.format] ?? titleCase(b.format)}</span><span class="dot">·</span>
+              <span>main {b.main}</span><span class="dot">·</span>
+              <span class:brewdone={b.status === 'done'}>{b.status === 'done' ? 'finished' : 'draft'}</span>
+              <span class="dot">·</span><span>{ago(b.updated_at)}</span>
+            </span>
+          </a>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  <div class="layerhead" class:brewstarthead={!!list?.length}>
+    <h2>Start a brew</h2><span class="line"></span>
+  </div>
+  <BrewStart />
+{/if}

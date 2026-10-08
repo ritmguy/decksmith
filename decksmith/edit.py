@@ -77,7 +77,9 @@ def search(conn: sqlite3.Connection, q: str, limit: int = 20,
     next to it. Measured 2026-09-12: "sol ring" returned 2 rows, the second
     being the Jumpstart divider `Sol Ring // Sol Ring`, type_line `Card // Card`
     -- no mana cost, no legality, no price. Same for "lightning bolt" and
-    "forest". 1,369 such rows sit in `card`.
+    "forest". 1,369 such rows sit in `card`. Retired cards are left out too
+    (sql/015): offering `A-Orcish Bowmasters` after Arena reverted it would be
+    the same mistake with a newer card.
     """
     q = (q or "").strip()
     if len(q) < 2:
@@ -86,7 +88,7 @@ def search(conn: sqlite3.Connection, q: str, limit: int = 20,
     rows = conn.execute(
         f"""SELECT oracle_id, name, mana_cost, type_line, color_identity
            FROM card WHERE name LIKE ? COLLATE NOCASE
-             AND layout NOT IN ({_NP_Q})
+             AND layout NOT IN ({_NP_Q}){names._retired_clause(conn)}
            ORDER BY CASE WHEN name LIKE ? COLLATE NOCASE THEN 0 ELSE 1 END,
                     length(name), name
            LIMIT ?""", (like, *_NOT_PLAYABLE, f"{q}%", limit)).fetchall()
@@ -283,6 +285,12 @@ def replace_from_text(conn: sqlite3.Connection, deck_id: int, text: str) -> dict
 
     One commit, so no reader ever sees the deck half-replaced, and one audit
     afterwards from the caller rather than per card.
+
+    The list being overwritten is kept as a version first (plans/brew.md D25),
+    inside that same commit: a replace is the one edit that used to destroy a
+    deck's past outright. Not when the paste changes nothing -- a version
+    identical to the deck is a row that says nothing -- and not when the deck
+    was empty, which has no past to keep.
     """
     deck = _deck(conn, deck_id)
     want, unresolved = _wanted(conn, text, deck["format"])
@@ -295,6 +303,9 @@ def replace_from_text(conn: sqlite3.Connection, deck_id: int, text: str) -> dict
     for oid, _ in want:
         _card(conn, oid)            # refuse the whole paste, not part of it
     applied = diff_text(conn, deck_id, text)
+    if applied["changes"] and applied["was_cards"]:
+        from . import versions
+        versions.snapshot(conn, deck_id, "replace")
     conn.execute("DELETE FROM deck_card WHERE deck_id=?", (deck_id,))
     conn.executemany(
         "INSERT INTO deck_card (deck_id, oracle_id, zone, quantity) VALUES (?,?,?,?)",

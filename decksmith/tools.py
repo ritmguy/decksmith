@@ -1,0 +1,299 @@
+"""What the model can look up, and propose, during a Brew build.
+
+**Why tools at all** (plans/brew.md D10). Ask and the one-shot builder decide
+what the model needs BEFORE it reads a word, and put that in the prompt. A Brew
+build runs for many turns, and nobody knows on turn one what turn eight will
+need: reach for a card named in passing, the field's typical Azorius Control
+list, whether 15 blue sources can cast UU on turn 4. So the model asks.
+
+**Read tools** are plain functions over the engine. They never write, which is
+what makes a failed turn safe to retry on the next provider in the chain: the
+retry re-asks questions, it does not repeat edits. `call()` dispatches them.
+
+**Write tools** (`propose`, `thesis`, `risk`, `checkpoint`) are only SCHEMAS
+here. `brew.py` collects them during a turn and applies them at the END of the
+turn, after checking, so a turn that fails halfway has written nothing. The
+model never writes the deck directly: Chris keeps or strikes what it pencils in
+(D11).
+
+**The provider-neutral transcript.** `brew_turn.content` and the `messages`
+handed to a provider's tool seam use one shape, and each provider translates:
+
+    {"role": "user", "text": str}
+    {"role": "assistant", "text": str,
+     "tool_calls": [{"id": str, "name": str, "input": dict}]}
+    {"role": "tool", "id": str, "name": str, "result": <JSON-able>}
+
+**The provider seam for tools** (owned by P4, lives in `advisor.py`): an
+optional method beside `stream_events`,
+
+    tool_events(system, messages, tools, max_tokens) -> Iterator[dict]
+
+yielding `{"type": "text"|"thinking", "text"}`, `{"type": "tool_call", "id",
+"name", "input"}` (once the call's arguments are complete), `{"type":
+"truncated"}`, and finally `{"type": "stop", "reason": "end_turn"|"tool_use"|
+"max_tokens"}`. `tools` is `anthropic_tools()` or `openai_tools()` as the
+provider needs. Reasoning never rides on text, same rule as everywhere else.
+
+Every read tool takes a `Ctx` and keyword arguments matching its schema, and
+returns compact JSON-able data. Where a population is involved the result
+carries `reliable` (and the population's size), because the engine refuses to
+report noise and the model must be able to see when it is being told "too few
+decks to say".
+"""
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from typing import Any, Callable
+
+
+class ToolError(Exception):
+    """A problem the MODEL caused and can fix: an unknown card name, an
+    archetype that does not exist in this format. `call()` hands the message
+    back as the tool's result so the model can correct itself. Anything else a
+    tool raises is a bug and propagates."""
+
+
+@dataclass
+class Ctx:
+    """What every tool runs against. `conn` is a member's database with the
+    corpus attached (`db.connect(user)`), opened on the thread the tool runs
+    on -- the turn's streaming thread, never the request thread (guardrail 10).
+    """
+    conn: sqlite3.Connection
+    deck_id: int          # the Brew draft
+    fmt: str              # formats.py key, from deck.format
+    bo: int = 3           # 1 or 3 (D8)
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    params: dict          # JSON schema for the arguments, type "object"
+    writes: bool = False
+    fn: Callable[..., Any] | None = None
+
+
+def _obj(props: dict, required: tuple[str, ...] = ()) -> dict:
+    return {"type": "object", "properties": props, "required": list(required),
+            "additionalProperties": False}
+
+
+_STR = {"type": "string"}
+_INT = {"type": "integer"}
+_STRS = {"type": "array", "items": {"type": "string"}}
+_REF = {"type": "string",
+        "description": "\"draft\" (this build), \"deck:<id>\" or \"version:<id>\""}
+
+# The role vocabulary of the annotations (card_predicate), as of 2026-10-08.
+# Written out because the model has no other way to learn it; an unknown role
+# comes back as a ToolError listing the real ones.
+_ROLES = ("card_advantage, removal_spot, removal_flexible, removal_mass, "
+          "counterspell, neutralise, protection, recursion, ramp, fixing, tutor, "
+          "token_maker, lifegain, evasion_grant, sac_outlet, stax, anthem, "
+          "graveyard_hate, theft")
+
+
+# --------------------------------------------------------------- read tools
+#
+# Thin wires into the engine modules, so this file has no owner during the
+# parallel build: reach.py (P3a), measure.py, manabase.py, compare.py (P3b).
+# Each docstring is the return-shape contract for the function it calls.
+
+def card(ctx: Ctx, name: str) -> dict:
+    """One card, resolved through the same name index as every decklist.
+    {name, oracle_id, mana_cost, mana_value, type_line, text (faces filled in),
+     roles: [str], mechanics: {read: bool, wants: [..], gives: [..],
+     hostile: [..]}, legal: str (status in ctx.fmt), rarity, price, arena: bool}
+    `mechanics.read` False means the engine has not read this card: the model
+    must work from `text` and say so."""
+    from . import reach as _m
+    return _m.card_info(ctx.conn, ctx.fmt, name)
+
+
+def search(ctx: Ctx, colours: str, roles: list[str] | None = None,
+           gives: list[str] | None = None, wants: list[str] | None = None,
+           mv_min: int | None = None, mv_max: int | None = None,
+           types: list[str] | None = None, text: str | None = None,
+           limit: int = 20) -> dict:
+    """Capability search: cards legal in ctx.fmt and obtainable there (Arena-
+    only cards count in Historic), inside `colours`, matching every filter
+    given. Ordered by how much the format plays them, with unplayed cards kept
+    (they are the point: D14). {cards: [{name, mana_cost, roles, why}], total}"""
+    from . import reach as _m
+    return _m.search(ctx.conn, ctx.fmt, colours, roles=roles, gives=gives, wants=wants,
+                    mv_min=mv_min, mv_max=mv_max, types=types, text=text,
+                    limit=limit)
+
+
+def reach(ctx: Ctx, card: str) -> dict:
+    """The engine's reading of a card's job, and where it can live (D14).
+    {card, cost, pips, like_it: [{name, roles}], played_by: [{archetype, share,
+     per_deck, castable: p(on time), sources_median}], open: [{colours, why}],
+     reliable, population}"""
+    from . import reach as _m
+    return _m.reach(ctx.conn, ctx.fmt, card)
+
+
+def field(ctx: Ctx) -> dict:
+    """The format's field: {archetypes: [{name, share, decks}], decks, since,
+    until, source, reliable}. Historic's comes from magic.gg and is dated."""
+    from . import reach as _m
+    return _m.field(ctx.conn, ctx.fmt)
+
+
+def archetype(ctx: Ctx, name: str) -> dict:
+    """One archetype's typical list: {name, decks, cards: [{name, play_rate,
+    avg_copies, zone}], reliable}."""
+    from . import reach as _m
+    return _m.archetype(ctx.conn, ctx.fmt, name)
+
+
+def measure(ctx: Ctx) -> dict:
+    """The current draft, measured. Top-level keys are a CONTRACT, because
+    `brew_risk.metric` stores dotted paths into this result (D13):
+    {size: {main, side, target}, curve: {buckets, avg}, sources: {W,U,B,R,G},
+     castability: [{card, pips, p}], roles: {<role>: {n, band: [lo, hi]|null}},
+     themes: [..], wildcards: {mythic, rare, uncommon, common},
+     findings: [{code, severity, claim}], population, reliable}"""
+    from . import measure as _m
+    return _m.measure(ctx.conn, ctx.deck_id)
+
+
+def manabase(ctx: Ctx, lands: int | None = None) -> dict:
+    """The land base the draft's own spells ask for (maths, not judgment):
+    {lands, sources: {colour: need}, candidates: [{name, produces, play_rate}],
+     note}. `lands` overrides the computed count ("what if 24?")."""
+    from . import manabase as _m
+    return _m.manabase(ctx.conn, ctx.deck_id, lands=lands)
+
+
+def my_decks(ctx: Ctx) -> dict:
+    """The member's library (D23): {decks: [{id, name, format, archetype,
+    cards, updated_at, brew: bool}]}."""
+    from . import measure as _m
+    return _m.my_decks(ctx.conn)
+
+
+def deck(ctx: Ctx, id: int) -> dict:
+    """One of the member's decks: its list and `measure`-shaped numbers."""
+    from . import measure as _m
+    return _m.deck(ctx.conn, id)
+
+
+def compare(ctx: Ctx, a: str, b: str) -> dict:
+    """D26's diff, through `compare.compare`."""
+    from . import compare as _m
+    return _m.compare(ctx.conn, a, b, draft=ctx.deck_id)
+
+
+TOOLS: dict[str, Tool] = {t.name: t for t in (
+    Tool("card", "Look up one card by exact name: rules text, cost, roles, what "
+         "it wants and gives, legality here, rarity. Use it before arguing for a "
+         "card you are unsure of, and for ANY card printed after your training.",
+         _obj({"name": _STR}, ("name",)), fn=card),
+    Tool("search", "Find real cards by what they DO. colours is the colours "
+         "allowed, e.g. \"UW\". roles: " + _ROLES + ". gives/wants: a mechanic "
+         "(graveyard, death, sacrifice, lifegain, landfall, spellcast, tokens, "
+         "counters, etb, discard, attack, draw) or a card type/subtype "
+         "(artifact, Equipment, Wizard). Unplayed cards are included on purpose.",
+         _obj({"colours": _STR, "roles": _STRS, "gives": _STRS, "wants": _STRS,
+               "mv_min": _INT, "mv_max": _INT, "types": _STRS, "text": _STR,
+               "limit": _INT}, ("colours",)), fn=search),
+    Tool("reach", "Where a card can live: cards like it and the decks that play "
+         "them, whether each deck's mana can cast it on time, and colour "
+         "combinations that could play it but nobody does.",
+         _obj({"card": _STR}, ("card",)), fn=reach),
+    Tool("field", "This format's field: archetypes and their shares, with dates "
+         "and whether there are enough decks to trust.", _obj({}), fn=field),
+    Tool("archetype", "One archetype's typical list, with how often each card "
+         "is played.", _obj({"name": _STR}, ("name",)), fn=archetype),
+    Tool("measure", "Measure the current draft: size, curve, colour sources, "
+         "castability, roles against the archetype's range, themes, wildcard "
+         "cost, findings.", _obj({}), fn=measure),
+    Tool("manabase", "The land base this draft's spells need: land count, "
+         "sources per colour, and legal lands ranked by play. Use it; do not "
+         "guess a mana base.", _obj({"lands": _INT}), fn=manabase),
+    Tool("my_decks", "The person's own decks, all formats.", _obj({}), fn=my_decks),
+    Tool("deck", "One of the person's decks: its list and measurements.",
+         _obj({"id": _INT}, ("id",)), fn=deck),
+    Tool("compare", "Compare two decks or versions: cards in and out, and how "
+         "every measurement moved.", _obj({"a": _REF, "b": _REF}, ("a", "b")),
+         fn=compare),
+
+    # ----------------------------------------------------------- write tools
+    # Applied by brew.py at the end of the turn. See the module docstring.
+    Tool("propose", "Pencil cards into the draft (and out of it). Every card "
+         "needs a package, a kind and a one-line why. The person keeps or "
+         "strikes them; do not ask permission card by card.",
+         _obj({"add": {"type": "array", "items": _obj({
+                   "card": _STR, "qty": _INT,
+                   "zone": {"type": "string", "enum": ["main", "side"]},
+                   "package": _STR,
+                   "kind": {"type": "string", "enum": [
+                       "wincon", "engine", "interaction", "cardflow", "mana",
+                       "other"]},
+                   "why": _STR}, ("card", "qty", "zone", "package", "kind", "why"))},
+               "remove": {"type": "array", "items": _obj({
+                   "card": _STR, "qty": _INT,
+                   "zone": {"type": "string", "enum": ["main", "side"]},
+                   "why": _STR}, ("card", "qty", "zone", "why"))}}),
+         writes=True),
+    Tool("thesis", "Update the deck's thesis: what it is trying to do and how "
+         "it wins. Only the fields given change. job_model is YOUR reading of "
+         "the seed card's job; the person's own reading is theirs to write.",
+         _obj({"intent": _STR, "win_cons": _STRS, "colours": _STR,
+               "field": _STR, "job_model": _STR, "notes": _STR}),
+         writes=True),
+    Tool("risk", "Record a concern the person overruled, with the measurement "
+         "behind it: metric is a dotted path into measure (e.g. \"sources.U\"), "
+         "value its number now, worse_if lower|higher. It will be raised again "
+         "only if that number gets worse.",
+         _obj({"note": _STR, "metric": _STR, "value": {"type": "number"},
+               "worse_if": {"type": "string", "enum": ["lower", "higher"]}},
+              ("note", "metric", "value", "worse_if")), writes=True),
+    Tool("checkpoint", "Mark a natural decision point and save a version of "
+         "the deck. Call it when something is settled, not on a schedule.",
+         _obj({"label": _STR}, ("label",)), writes=True),
+)}
+
+
+def call(ctx: Ctx, name: str, args: dict) -> Any:
+    """Run one READ tool. A ToolError, a write tool or an unknown name comes
+    back as {"error": ...} for the model to read; it is not an exception,
+    because the model asked for something it can ask for differently."""
+    t = TOOLS.get(name)
+    if t is None:
+        return {"error": f"no tool called {name!r}"}
+    if t.writes or t.fn is None:
+        return {"error": f"{name} is applied by the build, not called"}
+    args = args or {}
+    # Checked against the schema rather than by catching TypeError, which
+    # would also swallow a real bug inside the tool and blame the model.
+    known = set(t.params["properties"])
+    extra = sorted(set(args) - known)
+    missing = sorted(set(t.params["required"]) - set(args))
+    if extra or missing:
+        return {"error": f"bad arguments for {name}: "
+                + "; ".join(([f"unknown {extra}"] if extra else [])
+                            + ([f"missing {missing}"] if missing else []))}
+    try:
+        return t.fn(ctx, **args)
+    except ToolError as e:
+        return {"error": str(e)}
+
+
+def anthropic_tools() -> list[dict]:
+    """The registry in the Anthropic Messages API's `tools` shape."""
+    return [{"name": t.name, "description": t.description,
+             "input_schema": t.params} for t in TOOLS.values()]
+
+
+def openai_tools() -> list[dict]:
+    """The registry in the OpenAI chat-completions `tools` shape, which all
+    nine OPENAI_COMPAT providers speak."""
+    return [{"type": "function", "function": {
+        "name": t.name, "description": t.description, "parameters": t.params}}
+        for t in TOOLS.values()]

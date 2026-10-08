@@ -25,9 +25,14 @@ def _legal_count(conn, oid):
 
 
 def _playable(conn):
+    """Cards a decklist can mean: playable layouts that Scryfall still carries.
+    A RETIRED card (sql/015) left the index on purpose -- the 216 Arena
+    rebalances reverted 2026-09-22 resolve to their originals now -- so it is
+    not a card whose own name must resolve to itself."""
     return conn.execute(
         f"""SELECT name, oracle_id FROM card
-            WHERE layout NOT IN ({names._NP_Q})""", names._NOT_PLAYABLE).fetchall()
+            WHERE layout NOT IN ({names._NP_Q}){names._retired_clause(conn)}""",
+        names._NOT_PLAYABLE).fetchall()
 
 
 # ------------------------------------------------------------- the contract
@@ -166,3 +171,20 @@ def test_the_stamp_sees_a_write_a_fresh_connection_cannot(tmp_path, monkeypatch)
     assert names.corpus_stamp(fresh()) != before_stamp
     assert db.corpus_epoch(fresh()) != before_stamp
     w.close()
+
+
+def test_a_retired_rebalance_resolves_to_its_original():
+    """The other half of the narrowed contract above: a retired `A-` name is
+    not dropped, it means the card Arena reverted it to (2026-09-22). Faces
+    are stripped one by one -- 13 of the 216 were double-faced."""
+    conn = _conn()
+    retired = conn.execute("""SELECT name FROM card WHERE retired_at IS NOT NULL
+                              AND name LIKE 'A-%'""").fetchall()
+    assert retired, "no retired rebalances -- this test proves nothing"
+    for (name,) in retired:
+        orig = names.rebalance_original(name)
+        got = names.resolve(conn, name)
+        want = conn.execute("SELECT oracle_id FROM card WHERE name=? AND retired_at IS NULL",
+                            (orig,)).fetchone()
+        if want:                        # an original the corpus holds
+            assert got == want[0], name

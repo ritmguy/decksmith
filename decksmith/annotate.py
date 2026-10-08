@@ -217,7 +217,8 @@ def annotate_sync(conn: sqlite3.Connection, rows: list[sqlite3.Row],
 # ------------------------------------------------------------------ batch
 
 def _index_path(batch_id: str):
-    return ROOT / "data" / "raw" / f"batch-{batch_id}.json"
+    from .scryfall import RAW_DIR
+    return RAW_DIR / f"batch-{batch_id}.json"
 
 
 def submit_batch(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> str:

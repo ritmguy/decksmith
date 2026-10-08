@@ -1,3 +1,5 @@
+import type { BrewSeed, BrewState, BrewSummary, Comparison, DeckVersion, Thesis } from './types'
+
 // Thin fetch layer. Identity rides on the session cookie, which the server sets
 // HttpOnly and the browser sends by itself -- this file never names a user.
 // (Until 2026-09-15 every call carried `?user=` copied off the page's URL.)
@@ -64,6 +66,7 @@ async function req(method: string, path: string, body?: unknown) {
 
 export const get = (path: string) => req('GET', path)
 export const post = (path: string, body?: unknown) => req('POST', path, body)
+export const patch = (path: string, body?: unknown) => req('PATCH', path, body)
 export const del = (path: string) => req('DELETE', path)
 
 /** For the endpoints that answer in text rather than JSON -- the decklist
@@ -101,3 +104,50 @@ let _formats: Promise<Format[]> | null = null
 
 export const formats = (): Promise<Format[]> =>
   (_formats ??= get('/api/formats').catch((e) => { _formats = null; throw e }))
+
+// ----------------------------------------------------------------- brew
+//
+// plans/brew.md. One helper per route in `decksmith/brew.py`'s docstring, so
+// the route list lives in one place on this side too, and every caller gets
+// the contract's type rather than the `any` that `req` answers with. The turn
+// itself streams, so it goes through `readSse`, not here -- `brewTurnUrl` is
+// only its address.
+
+export type Effort = 'low' | 'medium' | 'high'
+
+/** What `POST /api/brew` takes. `name` is optional: the server names a brew
+    after its seed when none is given. */
+export type BrewStart = { seed: BrewSeed; format: string; bo: 1 | 3; effort: Effort; name?: string }
+
+/** What `/api/build` hands back, in its 400's `brew`, for a brief that is a
+    60-card deck (D22): the seed and format of a brew, without the settings,
+    which stay Brew's own defaults. */
+export type BrewHandoff = { format: string; seed: BrewSeed; name?: string | null }
+
+/** `PATCH /api/brew/{id}`. `thesis` is PARTIAL -- the person may write any one
+    field, `job.mine` included -- so nothing here has to resend the rest. */
+export type BrewPatch = { bo?: 1 | 3; effort?: Effort; status?: 'draft' | 'done'
+                          thesis?: Partial<Thesis> }
+
+export const brews = (): Promise<{ brews: BrewSummary[] }> => get('/api/brew')
+export const createBrew = (b: BrewStart): Promise<{ deck_id: number }> => post('/api/brew', b)
+export const brewState = (id: number): Promise<BrewState> => get(`/api/brew/${id}`)
+export const updateBrew = (id: number, p: BrewPatch): Promise<BrewState> =>
+  patch(`/api/brew/${id}`, p)
+/** Toggle one card of a pencilled (or reopened) batch. Striking an ADD takes
+    it out of the deck; striking a REMOVE puts the card back. Again undoes. */
+export const strikeCard = (id: number, c: { batch_id: number; oracle_id: string; zone: string }):
+  Promise<BrewState> => post(`/api/brew/${id}/strike`, c)
+/** Put a kept batch back under the pencil (D5: nothing committed is locked). */
+export const reopenBatch = (id: number, batch_id: number): Promise<BrewState> =>
+  post(`/api/brew/${id}/reopen`, { batch_id })
+export const brewTurnUrl = (id: number) => `/api/brew/${id}/turn`
+
+// Deck history (D25) and the diff (D26). For ANY deck, not only a brew.
+export const deckVersions = (deckId: number): Promise<{ versions: DeckVersion[] }> =>
+  get(`/api/deck/${deckId}/versions`)
+export const saveVersion = (deckId: number, label?: string): Promise<DeckVersion> =>
+  post(`/api/deck/${deckId}/versions`, label ? { label } : {})
+/** `a`/`b` are refs: `deck:<id>` (the list as it is now) or `version:<id>`. */
+export const compareRefs = (a: string, b: string): Promise<Comparison> =>
+  get(`/api/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`)

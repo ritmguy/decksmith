@@ -57,6 +57,13 @@ FORMATS: dict[str, Format] = {
     "legacy":     Format("Legacy", 60, False, 4, 15, 20, False, False, FIELD),
     "vintage":    Format("Vintage", 60, False, 4, 15, 20, False, False, FIELD),
     "pauper":     Format("Pauper", 60, False, 4, 15, 20, False, False, FIELD),
+    # Arena-only, and the format Chris builds most (plans/brew.md D2). 16,179
+    # cards are Historic-legal, 922 of them with no paper price at all -- the
+    # Arena-only and Alchemy cards -- so a paper-price filter is wrong here.
+    # Its field is magic.gg's dated event lists (D15), not MTGO's cache, and
+    # Bo1 vs Bo3 is a setting on a build (D8), not a second format: the deck
+    # rules are identical and only whether a sideboard exists differs.
+    "historic":   Format("Historic", 60, False, 4, 15, 20, False, False, FIELD),
 }
 
 
@@ -66,7 +73,15 @@ def ingest_hint(fmt: Format, key: str) -> str:
     A format with no ingested field is a gap in the DATA, not a fault in the
     deck, and the difference is worth spelling out: `formats.py` lists six
     constructed formats and only Modern and Standard have ever been ingested.
+
+    Historic is the exception, and the generic answer would be wrong twice
+    over: MTGODecklistCache holds no Arena event, so the month form fetches
+    nothing, and `classify` has no Historic definitions to run. Its field is
+    magic.gg's event lists, and WotC names each deck's archetype itself
+    (plans/brew.md D15).
     """
+    if key == "historic":
+        return "decksmith meta ingest historic  (magic.gg; WotC names the archetypes)"
     return (f"decksmith meta ingest <year> <month> {key}"
             f"  then  decksmith meta classify {key}")
 

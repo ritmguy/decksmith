@@ -15,6 +15,7 @@
   import PasteModal from '../components/PasteModal.svelte'
   import HelpDrawer from '../components/HelpDrawer.svelte'
   import HelpLink from '../components/HelpLink.svelte'
+  import DeckVersions from '../components/DeckVersions.svelte'
   import { DECK_TAB_SECTIONS } from '../lib/guide'
   import { askbus, scopeOf } from '../lib/askbus.svelte'
   import type { DeckBundle, Finding, Run } from '../lib/types'
@@ -194,6 +195,12 @@
   const runShown = $derived(bundle?.runs.find((r: Run) => r.run_id === bundle?.current))
   const olderLabels = $derived(whens((bundle?.runs ?? []).slice(1, 6).map((r: Run) => r.created_at)))
 
+  // Deck history (plans/brew.md D25). A word on the meta line opens it, the
+  // same weight as the archetype's `change`: the deck page is the pod's
+  // primary face, and history is something a few will look for, not
+  // something everyone should have to scroll past.
+  let showVersions = $state(false)
+
   // A clean archetype pass is a payload field, not a finding (D7/D13): the
   // work still gets credited without teaching every count to exclude it.
   const pass = $derived(bundle?.archetype?.pass ?? null)
@@ -288,7 +295,14 @@
             >{arch.kind === 'archetype' || arch.kind === 'declared' ? 'change' : 'set it'}</button>
         </span>
       {/if}
+      <span class="dot verdot">·</span>
+      <button class="archbtn" aria-expanded={showVersions}
+              onclick={() => (showVersions = !showVersions)}>versions</button>
     </p>
+
+    {#if showVersions}
+      <DeckVersions deckId={id} {stamp} onClose={() => (showVersions = false)} />
+    {/if}
 
     {#if pickingArch}
       <div class="archpick">

@@ -6,7 +6,7 @@ pages: /deck/*
 
 You can change a deck right on its page. Every change is saved at once and the deck is checked again on the spot, so the strip and the Findings badge move as you edit.
 
-> **There is no undo.** Before a big change, press **Export** and keep a copy of the list somewhere safe.
+> **There is no undo.** Before a big change, press **Save this version** under **versions**, or **Export** and keep a copy of the list somewhere safe. See [Versions and Compare](#versions-and-compare).
 
 ## One card at a time
 
@@ -59,7 +59,7 @@ How it works:
 5. If it warns that lines "matched no card and would be dropped", fix those spellings first. Otherwise those cards are cut.
 6. Press **Apply 4 changes to** your deck, or **Back** to keep editing.
 
-The deck keeps its name, format and check history. If the preview says "No change — that list is what this deck already is.", there's nothing to apply.
+The deck keeps its name, format and check history. The list as it was just before is kept as a version, so you can always see what an update changed. See [Versions and Compare](#versions-and-compare). If the preview says "No change — that list is what this deck already is.", there's nothing to apply.
 
 ## Export
 

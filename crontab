@@ -11,12 +11,20 @@
 #
 # Times are deliberately staggered: these all write the same SQLite corpus.
 #
-# PRICES are the reason `printings` runs daily. They come down with
-# default_cards and drive every dollar figure in the upgrade block.
-15 4 * * *   python -m decksmith ingest printings
+# LEGALITY is the reason `oracle` runs daily (plans/brew.md D28): it is the only
+# source of it, and weekly left a mid-week release reading `not_legal` for up
+# to seven days -- the missed 2026-10-04 run left all of Reality Fracture not
+# legal until it was run by hand on 10-08. It runs BEFORE printings because
+# `ingest_printings` skips every printing whose card `oracle` has not created
+# yet, so a card that is new tonight gets its rarity, price and Arena flag
+# tonight rather than tomorrow.
+15 4 * * *   python -m decksmith ingest oracle
 
-# Oracle text changes with errata and new sets; weekly is plenty.
-40 4 * * 0   python -m decksmith ingest oracle
+# PRICES are the reason `printings` runs daily. They come down with
+# default_cards and drive every dollar figure in the upgrade block, and they
+# carry `games`, which is how a Historic deck's wildcard cost finds its Arena
+# printing.
+40 4 * * *   python -m decksmith ingest printings
 
 # Tournament data lands continuously. `meta ingest` with no date means the
 # current month, so this line does not rot when the month rolls over.
@@ -26,6 +34,12 @@
 25 5 * * *   python -m decksmith meta ingest standard
 40 5 * * *   python -m decksmith meta classify modern
 45 5 * * *   python -m decksmith meta classify standard
+
+# Historic's field is magic.gg's event lists (plans/brew.md D15), which are
+# snapshots, not a feed: one Historic event in the twelve months to 2026-10-08.
+# Weekly, the morning after the Saturday WotC publishes an event's lists. Not
+# classified: each deck carries WotC's own archetype name.
+50 5 * * 0   python -m decksmith meta ingest historic
 
 # Combos come from Commander Spellbook and move slowly.
 0 6 * * 0    python -m decksmith ingest combos

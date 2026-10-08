@@ -226,11 +226,15 @@ def test_import_creates_audits_and_reports_typos():
 
 def test_decks_carry_their_provenance():
     """The tile marks decks the model drafted. Without `source` in the SELECT
-    the field is simply absent and the mark silently never renders."""
+    the field is simply absent and the mark silently never renders.
+
+    The allowed set is the set the tile knows how to mark: `brew` joined it
+    2026-10-08 with plans/brew.md, after the first live brew landed in the
+    data this suite copies and this assertion caught the tile not marking it."""
     r = client.get("/api/decks").json()
     for d in r["decks"]:
         assert "source" in d
-    assert {d["source"] for d in r["decks"]} <= {"web", "llm", "manabox", None}
+    assert {d["source"] for d in r["decks"]} <= {"web", "llm", "brew", "manabox", None}
 
 
 def test_command_zone_names_its_population_and_places_every_deck():
@@ -447,33 +451,41 @@ def test_brief_streams_prose_and_a_typed_spec(monkeypatch):
     contract, not a fenced block the page digs out of prose -- the deck builder
     already concatenates `delta` into a decklist, and a second in-band format
     would be that trap twice. The fence must not reach the client at all.
+
+    The brief is a Commander one since D22 (plans/brew.md): this used to be a
+    Standard "Jeskai Spice" brief, and a 60-card spec is now a handoff to
+    Brew rather than something /api/build drafts.
     """
     import json as _json
     from web import app as webapp
 
     class Brief:
         def stream(self, system, messages, max_tokens):
-            yield 'Jeskai Control is 8% of the field. Calling it "Jeskai Spice".\n'
-            yield '```json\n{"name": "Jeskai Spice", "format": "standard", '
-            yield '"commander": "", "theme": "off-meta control", "budget": null, '
-            yield '"bracket": null, "prefer_owned": true}\n```'
+            yield 'Meren decks recur a creature a turn. Calling it "Meren Recursion".\n'
+            yield '```json\n{"name": "Meren Recursion", "format": "commander", '
+            yield '"commander": "Meren of Clan Nel Toth", "theme": "graveyard recursion", '
+            yield '"budget": 50, "bracket": 2, "prefer_owned": true}\n```'
 
     monkeypatch.setattr(webapp.advisor, "available", lambda: True)
     monkeypatch.setattr(webapp.advisor, "default_provider", lambda: Brief())
     r = client.post("/api/build/brief",
-                    json={"messages": [{"role": "user", "content": "jeskai control, spicy"}]})
+                    json={"messages": [{"role": "user", "content": "meren, graveyard, cheap"}]})
     assert r.status_code == 200
     events = [_json.loads(l[6:]) for l in r.text.splitlines() if l.startswith("data: ")]
     text = "".join(e.get("delta", "") for e in events)
-    assert "Jeskai Spice" in text
+    assert "Meren Recursion" in text
     assert "```" not in text and "json" not in text, (
         "the fence leaked into the prose the page renders")
     spec = next(e["spec"] for e in events if "spec" in e)
-    assert spec["name"] == "Jeskai Spice" and spec["format"] == "standard"
+    assert spec["name"] == "Meren Recursion" and spec["format"] == "commander"
     assert spec.keys() >= {"name", "format", "commander", "theme",
                            "budget", "bracket", "prefer_owned"}
-    # ...and the spec is exactly what /api/build already reads.
     assert events[-1] == {"done": True}
+    # ...and the spec is exactly what /api/build reads: it streams, not 400s.
+    monkeypatch.setattr(webapp.advisor, "build_deck", lambda conn, s, provider=None: iter(
+        [{"stage": "done", "deck_id": 1, "name": s["name"], "cards": 100,
+          "unresolved": [], "commander": s["commander"]}]))
+    assert client.post("/api/build", json=spec).status_code == 200
 
 
 def test_a_brief_with_no_message_is_a_400_not_a_stream():
@@ -556,6 +568,39 @@ def test_build_streams_stages_and_validates_the_brief(monkeypatch):
     assert '"stage": "drafting"' in lines[0]
     assert '"deck_id": 1' in lines[-2]
     assert '"done": true' in lines[-1]
+
+
+def test_build_is_commander_only_and_hands_a_60_card_spec_to_brew(monkeypatch):
+    """D22 (plans/brew.md): the one-shot builder no longer drafts constructed.
+    Until 2026-10-08 a themed Standard or Modern spec streamed a 60-card draft
+    from this route; that intent -- "a 60-card request gets built" -- now
+    lives in Brew, so the same request is a cheap 400 that says where to go,
+    and carries a seed `POST /api/brew` reads so the page can hand it over
+    without the person retyping it. Nothing is drafted: `build_deck` is never
+    reached. Brawl keeps its place here, since it has a commander."""
+    from web import app as webapp
+
+    monkeypatch.setattr(webapp.advisor, "available", lambda: True)
+
+    def never(*a, **kw):
+        raise AssertionError("a constructed spec reached the drafter")
+    monkeypatch.setattr(webapp.advisor, "build_deck", never)
+    for fmt in ("standard", "modern", "historic", "pioneer"):
+        r = client.post("/api/build", json={
+            "theme": "punish opponents for drawing", "format": fmt,
+            "name": "Draw Punisher"})
+        assert r.status_code == 400, fmt
+        assert "Brew" in r.json()["detail"], r.json()
+        assert r.json()["brew"] == {
+            "format": fmt, "name": "Draw Punisher",
+            "seed": {"kind": "idea", "text": "punish opponents for drawing"}}
+    monkeypatch.setattr(webapp.advisor, "default_provider", lambda: object())
+    monkeypatch.setattr(webapp.advisor, "build_deck", lambda conn, spec, provider=None: iter(
+        [{"stage": "done", "deck_id": 1, "name": "B", "cards": 100,
+          "unresolved": [], "commander": "Someone"}]))
+    for fmt in ("commander", "brawl"):
+        r = client.post("/api/build", json={"commander": "Someone", "format": fmt})
+        assert r.status_code == 200, fmt
 
 
 # ----------------------------------------------------- session 5b contracts

@@ -1,7 +1,9 @@
 # Data sources
 
-Probed 2026-08-31; Arena re-probed 2026-09-04; `magic.db` added 2026-09-11.
-**Last verified against the code: 2026-09-15.**
+Probed 2026-08-31; Arena re-probed 2026-09-04; `magic.db` added 2026-09-11;
+magic.gg probed for discovery and ingested by code from 2026-10-08.
+**Last verified against the code: 2026-09-15** (the refresh table and C's
+magic.gg rows: 2026-10-08).
 
 Two pipelines: card metadata (solved) and metagame (fragile). A row's *Status*
 is what the URL returned on its probe date. Whether the code still **uses** the
@@ -17,13 +19,20 @@ Only the `cron` compose service refreshes anything on its own (supercronic, uid
 
 | Job | When (ET) | Source |
 |---|---|---|
-| `ingest printings` | daily 04:15 | Scryfall `default_cards` (prices) |
-| `ingest oracle` | Sun 04:40 | Scryfall `oracle_cards` |
+| `ingest oracle` | daily 04:15 | Scryfall `oracle_cards` (text, **legality**) |
+| `ingest printings` | daily 04:40 | Scryfall `default_cards` (prices, rarity, `games`) |
 | `meta ingest modern` / `standard` | daily 05:10 / 05:25 | MTGODecklistCache, current month |
 | `meta classify modern` / `standard` | daily 05:40 / 05:45 | MTGOFormatData, re-fetched every run |
+| `meta ingest historic` | Sun 05:50 | magic.gg event decklists, last 12 months (C) |
 | `ingest combos` | Sun 06:00 | Commander Spellbook local file (see B: broken until 2026-09-15). |
 | `annotations export` | Sun 06:30 | `card_predicate` → `data/db/backup/annotations-latest.json.gz` (G) |
 | `ingest precons` | 1st of month 07:00 | MTGJSON |
+
+`oracle` went daily on 2026-10-08 (plans/brew.md D28): legality comes from
+nowhere else, and weekly left a mid-week release reading `not_legal` for up to
+seven days. It runs before `printings` because `ingest_printings` skips every
+printing whose card does not exist yet; the old order gave a new card no
+rarity, price or Arena flag until the next night.
 
 Nothing else is scheduled. `magic.db` has no upstream (D), the Archidekt sample
 is frozen on purpose (E), and AtomicCards, the Scryfall catalogs and the
@@ -46,14 +55,25 @@ source by hand during an outage hides it for up to 36h. Deliberately NOT in
 | Endpoint | Status | Use |
 |---|---|---|
 | `api.scryfall.com/bulk-data` | 200 | Index of dumps. Read on every `ingest oracle` / `ingest printings`; the dump's `updated_at` goes to `ingest_log`. |
-| ↳ `oracle_cards` (25MB gz) | 200 | Gameplay entities + errata. **Ingested**, weekly. Also carries `game_changer` and `edhrec_rank`. |
-| ↳ `default_cards` (78MB gz) | 200 | Every print, set, rarity, prices. **Ingested**, daily. Also the source of `printed_name` (name-resolution pass 3), of the `image_normal` URLs the browser loads (F), and of `printing.released_at` — which is how `legality.unreleased` tells a previewed card from an illegal one. **It carries previews**: Reality Fracture was complete in the corpus on 2026-09-21, 11 days before release. |
+| ↳ `oracle_cards` (25MB gz) | 200 | Gameplay entities + errata. **Ingested**, daily since 2026-10-08 (it is the only source of legality). Also carries `game_changer` and `edhrec_rank`. |
+| ↳ `default_cards` (78MB gz) | 200 | Every print, set, rarity, prices. **Ingested**, daily. Also the source of `printed_name` (name-resolution pass 3), of `printing.games` (which platforms a printing exists on; migration 014, read by `wildcards.py` for a deck's Arena crafting cost — 21,374 of 118,601 printings were on Arena in the 2026-10-08 dump, 3,465 on Arena alone), of the `image_normal` URLs the browser loads (F), and of `printing.released_at` — which is how `legality.unreleased` tells a previewed card from an illegal one. **It carries previews**: Reality Fracture was complete in the corpus on 2026-09-21, 11 days before release. |
 | ↳ `rulings` | — | Judge rulings. **Not used.** |
 | ↳ `all_cards` | — | All languages. **Not used.** |
 | `api.scryfall.com/sets` | 200 | 1049 sets incl. **future** `released_at`, a possible new-print early warning. **Not used.** |
 | `api.scryfall.com/cards/search` | 200 | Targeted pulls (`set:xyz`) on release day. **Not used.** |
 | `api.scryfall.com/catalog/*` | 200 | Keyword abilities, creature types, land types, ability words. **Fetched by hand once** (2026-08-31) into `data/raw/catalog/`, and no command refreshes it. Only `decksmith/predicates.py` reads it (`creature-types.json`, for tutor classification), and today only the tests import that module. |
 | `mtgjson.com/api/v5/AtomicCards.json` | — | `card.salt` (`edhrecSaltiness`) and `card.leadership`, which Scryfall lacks (`sql/003_atomic.sql`). **Loaded once**, 2026-08-31, from `data/raw/AtomicCards.json.gz`. No code in the repo reads it now, so a card added since carries NULL salt and the audit's salt sum skips it. |
+
+**Alchemy rebalances left the bulk dumps between 2026-09-22 and 09-24.**
+Counted by top-level name in the cached files: `default_cards` held 222 `A-`
+printings of 217 cards on 09-22 and 1 (`A-Town`, a paper oddity) on 09-24;
+`oracle_cards` went from 217 to 1. The original Alchemy `y`-sets are still
+there (573 printings on 10-08). Upsert never deletes, so the 217 `A-` cards
+stay in the corpus as of their last dump: their names still resolve (AC12's 7
+did), but their text and legality are frozen at 2026-09-22, their `games` is
+never filled, and a rebalance published since will not arrive. `wildcards.py`
+prices a rebalance through its original, which is how Arena owns one. Whether
+Scryfall now serves them elsewhere (`all_cards`, a search flag) is not probed.
 
 MTGJSON's precon decklists are a population, not card metadata. They are in E.
 
@@ -128,9 +148,11 @@ row records the upstream commit in `meta_event.source_sha`, and `decksmith meta
 status` prints the newest event, the last ingest and the upstream head, so a
 stall is visible. What is still missing is a second live mirror to fail over to.
 
-### Arena formats — no viable metagame source (probed 2026-08-31 and 2026-09-04)
+### Arena formats — no metagame source but magic.gg (probed 2026-08-31 and 2026-09-04)
 
-Closed twice. `plans/INDEX.md` says not to re-open it without a new source.
+Closed twice for every aggregator; magic.gg, the one official source, is now
+ingested (next section). `plans/INDEX.md` says not to re-open the rest without
+a new source.
 
 - `MTGODecklistCache` has **zero** Arena events.
 - **Aetherhub**: the Historic metagame page is ~217 decks over 60 days and its
@@ -142,12 +164,58 @@ Closed twice. `plans/INDEX.md` says not to re-open it without a new source.
 - `MTGOFormatData` has no Historic, Alchemy, Timeless or Explorer definitions.
 - **`magic.gg` is the one good source.** It is official, its `robots.txt`
   disallows nothing, and its `<deck-list>` custom element parses without JS,
-  with a WotC-curated archetype name in `subtitle`. Arena Championship 12 (May
-  2026) parsed to 109 Historic decks, all 60/15, and every card name resolved
-  through the shared resolver (then `metagame._name_index()`, now `names.index()`). **Not ingested: no code reads it.**
-  Limits: Bo3 only, and **no Bo1 list exists anywhere**. The weekly Historic
-  ranked lists were discontinued after 2021, so Historic is event snapshots,
-  not a feed. magic.gg publishes no W/L.
+  with a WotC-curated archetype name in `subtitle`. **Ingested since
+  2026-10-08** by `decksmith/magicgg.py`; see the next section.
+  Limits: Bo3 only, and **no Bo1 list exists anywhere**. magic.gg publishes no
+  W/L.
+
+### magic.gg — the Historic field (probed 2026-10-08)
+
+`decksmith meta ingest historic [YYYY-MM-DD]`, weekly from cron (plans/brew.md
+D15). Writes `meta_event.source = 'magic.gg'`, `format = 'historic'`, one event
+per (name, date) however many pages it spans; `meta_deck.archetype` = the
+`subtitle`, `archetype_kind = 'archetype'` (the kind every per-archetype
+reader selects; the WotC origin is `meta_event.source`); `result`/`wins`/
+`losses` NULL; every event dated, an undated deck refused. Never
+classified: `meta classify historic` refuses, because `classify_all` would
+replace every WotC label with nothing. Logged in `ingest_log` as
+`metagame:historic`. Events older than 12 months are pruned on every run, so
+the field is D15's window for every reader; the pages stay cached.
+
+| Endpoint | Status | Use |
+|---|---|---|
+| `magic.gg/robots.txt` | 200 | `User-agent: *` / `Disallow:` — nothing disallowed. |
+| `magic.gg/sitemap.xml` | 200, but the app shell | **No sitemap.** The site is Nuxt over Contentful and answers any path with its HTML shell. |
+| `magic.gg/decklists` | 200, 768KB | **Read every run.** Server-renders the newest 20 decklist articles, which reached back to 2026-07-17 (~80 days) on the probe date; the busiest 7 days of the year before held 7. A slug containing `historic` is a candidate; all 144 Historic-titled articles since 2020 have one. |
+| `magic.gg/decklists/<slug>` | 200, ~285KB | **Ingested.** The `<deck-list>` elements. Each list is on the page twice, rendered and again escaped in the Nuxt state, so only the rendered copy is read. Cached once, forever, under `$DECKSMITH_RAW/magicgg/<slug>.html`. |
+| `magic.gg/events/event-archive` | 200, 3.2MB | **Read on a walk only** (first run, an explicit date, or no good run in 10 days): lists `/events/arena-championship-1` … `-12`. |
+| `magic.gg/events/arena-championship-<n>` | 200 (`-13`: 404) | **Read on a walk only**, newest first, ~one per 90 days of window plus one. Each links its own decklist pages. |
+| "Load More" / search on `/decklists` | — | **Not used.** The button asks Contentful's CDN (`cdn.contentful.com`, space `ryplwhabvmmk`) directly, with a delivery token from the page's bundle. The probe made two read-only queries through it, the same ones the page's own search box makes, to measure the population below; the code does not borrow the token. |
+
+**What it holds, measured 2026-10-08.** 122 decklist articles in the 12 months
+before: 51 weekly *Traditional Standard Ranked* lists (Arena Standard, Bo3),
+the rest paper events and Arena Championships, and **exactly two Historic
+pages**, Arena Championship 12's `-a-k` and `-l-z` (2026-05-23). They parse to
+109 decks, every main exactly 60 and every side exactly 15, 474 distinct names,
+**0 unresolved** through `names.index()` (7 `A-` Alchemy names among them),
+all Historic-legal. 24 archetypes; the largest, Azorius High Noon, is 15
+decks, under `MIN_DECKS = 25`, so **no Historic archetype is reliable**, and
+every per-archetype reading says so. The weekly Historic ranked lists ran
+from 2020-09-25 to **2022-10-17**; Qualifier Weekends publish no lists. The
+Arena Championships rotate format: AC9 (Aug 2025) and AC11 (Feb 2026)
+Standard, AC10 (Dec 2025) Timeless with no lists published, AC12 (May 2026)
+Historic.
+
+**WotC's CMS metadata is wrong often enough to matter, so only the
+`<deck-list>` attributes are trusted.** AC12's event page says `eventFormat:
+"Standard"` and its article says "Standard decklists"; AC11's start date reads
+2025-12-21 for a February 2026 event; AC9's format reads "Explorer". Every
+deck's own `format` and `event-date` were right.
+
+**Not ingested, and worth knowing:** the weekly Traditional Standard Ranked
+lists are the one Arena *feed* magic.gg still publishes. They would be an Arena
+Standard field; the corpus's `standard` field is MTGO paper, and mixing the two
+is a decision, not an ingest.
 
 ## D. Parsed card abilities — `magic.db`, and it has NO upstream
 

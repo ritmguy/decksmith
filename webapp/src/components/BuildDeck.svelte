@@ -12,6 +12,11 @@
     spec       the brief, exactly the dict `/api/build` and `verify_draft`
                already read (plan D2: the spec survives, the chat fills it)
     onresult   (event) => void, given the `done` event
+    onbrew     (handoff) => void, optional — the server refused to build
+               because the brief is a 60-card deck (D22: those are brewed),
+               and its 400 carried the ready-made `POST /api/brew` body. The
+               page normally never gets here (it offers "Open in Brew" for a
+               60-card brief), so this is the backstop, not the path.
     oncancel   () => void — the run was abandoned. SAFE by construction:
                `build_deck` creates no deck, mutates nothing and deletes
                nothing until the landing stage, so a build stopped before
@@ -20,11 +25,12 @@
 -->
 <script lang="ts">
   import { readSse } from '../lib/stream'
+  import { ApiError, type BrewHandoff } from '../lib/api'
   import type { LandingResult } from '../lib/types'
 
-  let { spec, onresult, oncancel }:
+  let { spec, onresult, oncancel, onbrew }:
     { spec: Record<string, unknown>; onresult: (r: LandingResult) => void
-      oncancel: () => void } = $props()
+      oncancel: () => void; onbrew?: (h: BrewHandoff) => void } = $props()
 
   let stage = $state('drafting')
   let problems = $state<string[]>([])
@@ -103,8 +109,10 @@
         if (d.stage === 'done') onresult(d as unknown as LandingResult)
       }, ctl.signal)
     } catch (err: any) {
+      const handoff = err instanceof ApiError && err.status === 400 ? err.body?.brew : null
+      if (handoff && onbrew) onbrew(handoff as BrewHandoff)
       // An abort is not a failure; it is the button working.
-      if (!stopped && err?.name !== 'AbortError') error = String(err.message ?? err)
+      else if (!stopped && err?.name !== 'AbortError') error = String(err.message ?? err)
     } finally {
       clearInterval(tick)
       busy = false; stage = ''; stageSince = 0
