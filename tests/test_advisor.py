@@ -1026,3 +1026,44 @@ def test_a_constructed_context_has_no_salt_or_bracket():
     ctx = advisor.deck_context(conn, row[0])
     stats = next(l for l in ctx.splitlines() if l.startswith("STATS"))
     assert "salt" not in stats and "bracket" not in ctx.splitlines()[0]
+
+
+def _unreleased_cards(conn, limit=25):
+    """Previewed cards, by query rather than by name -- see test_legality."""
+    return conn.execute(
+        """SELECT c.oracle_id, c.name, MIN(p.released_at)
+             FROM card c JOIN printing p ON p.oracle_id = c.oracle_id
+            WHERE c.layout NOT IN ('token','double_faced_token','emblem','front_card')
+              AND NOT EXISTS (SELECT 1 FROM printing q
+                               WHERE q.oracle_id = c.oracle_id
+                                 AND q.released_at <= date('now'))
+            GROUP BY c.oracle_id ORDER BY c.name LIMIT ?""", (limit,)).fetchall()
+
+
+def test_mentioned_cards_says_not_released_rather_than_not_legal():
+    """The header tells the model these lines override what it remembers.
+
+    That is what made the old rendering expensive rather than merely untidy:
+    a previewed card reads `not_legal` in every format until its set is out,
+    so the block asserted -- as a MEASUREMENT -- that a real card printed in
+    eleven days was not legal. Measured 2026-09-21: 468 cards read that way.
+    """
+    conn = db.connect()
+    rows = _unreleased_cards(conn)
+    if not rows:
+        pytest.skip("no previewed cards in the corpus right now")
+    for _oid, name, when in rows:
+        out = advisor.mentioned_cards(conn, f"is {name} worth playing?",
+                                      fmt="standard")
+        if name in out:
+            break
+    else:
+        pytest.skip("no previewed card's name resolves through the vocabulary")
+
+    assert f"not released until {when}" in out
+    assert "NOT LEGAL" not in out          # "NOT YET LEGAL in standard" is fine
+    # With no format settled, the date is said ONCE rather than as eight
+    # "not legal in ..." clauses across every format the app builds.
+    brief = advisor.mentioned_cards(conn, f"is {name} worth playing?")
+    assert f"not released until {when}" in brief
+    assert "NOT LEGAL" not in brief

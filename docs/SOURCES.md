@@ -47,7 +47,7 @@ source by hand during an outage hides it for up to 36h. Deliberately NOT in
 |---|---|---|
 | `api.scryfall.com/bulk-data` | 200 | Index of dumps. Read on every `ingest oracle` / `ingest printings`; the dump's `updated_at` goes to `ingest_log`. |
 | ↳ `oracle_cards` (25MB gz) | 200 | Gameplay entities + errata. **Ingested**, weekly. Also carries `game_changer` and `edhrec_rank`. |
-| ↳ `default_cards` (78MB gz) | 200 | Every print, set, rarity, prices. **Ingested**, daily. Also the source of `printed_name` (name-resolution pass 3) and of the `image_normal` URLs the browser loads (F). |
+| ↳ `default_cards` (78MB gz) | 200 | Every print, set, rarity, prices. **Ingested**, daily. Also the source of `printed_name` (name-resolution pass 3), of the `image_normal` URLs the browser loads (F), and of `printing.released_at` — which is how `legality.unreleased` tells a previewed card from an illegal one. **It carries previews**: Reality Fracture was complete in the corpus on 2026-09-21, 11 days before release. |
 | ↳ `rulings` | — | Judge rulings. **Not used.** |
 | ↳ `all_cards` | — | All languages. **Not used.** |
 | `api.scryfall.com/sets` | 200 | 1049 sets incl. **future** `released_at`, a possible new-print early warning. **Not used.** |
@@ -157,7 +157,7 @@ Closed twice. `plans/INDEX.md` says not to re-open it without a new source.
 
 **This is the most important row in this file, because it is the one that will
 be forgotten.** Every other source here can be re-fetched from a URL. This one
-cannot. If `data/db/magic.db` is lost, `card_magnitude` cannot be rebuilt and
+cannot. If `data/db/magic.db` is lost, `card_magnitude` and `card_mechanic` cannot be rebuilt and
 the only remedy is asking the co-worker again. It is gitignored (`data/db/`),
 and `data/db/backup/` holds no copy (checked 2026-09-15).
 
@@ -171,7 +171,13 @@ and `data/db/backup/` holds no copy (checked 2026-09-15).
   The file is still visible to every container through the `./data` bind mount,
   so `ingest all` (the compose `ingest` service) re-imports it. `cron` does
   not run it.
-- What is imported: quantities only, and only where nothing was assumed:
+- **A frozen snapshot (2026-09-18).** The co-worker has moved on from the
+  pipeline that produced it, so there will be no refreshed file in this shape.
+  Anything built on it reads a table decksmith owns, behind one adapter.
+- `decksmith ingest mechanics` reads the JSON readings (`card_reading`) into
+  `corpus.sqlite.card_mechanic`: what each card wants, gives and is hostile
+  to. See [`mechanics.md`](mechanics.md).
+- What `magnitude` imports: quantities only, and only where nothing was assumed:
   `ADD_MANA`, `DRAW`, `GAIN_LIFE`, `CREATE_TOKEN`, and (since 2026-09-12, for `anthem`) `BUFF`. See `decksmith/magnitude.py`.
 - What is **not** imported: its value model (`per_mana`, `per_horizon`,
   `per_gated`, `uses`, `toll`). It scores a card's own drawback as upside on

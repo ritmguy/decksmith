@@ -49,6 +49,7 @@ Whetstone audits Commander, Modern and Standard decks against measured reality �
 | [`docs/ask-and-builder.md`](docs/ask-and-builder.md) | operator, developer | Ask, Explain, the deck builder, providers, usage logging, guardrails |
 | [`docs/card-scanner.md`](docs/card-scanner.md) | operator, developer | the camera pipeline, its thresholds and why, running it |
 | [`docs/magnitude.md`](docs/magnitude.md) | developer | "how much" quantities from `magic.db`, and the disagreement queue |
+| [`docs/mechanics.md`](docs/mechanics.md) | developer | what a card wants, gives and is hostile to; a deck's themes and a card's fit |
 | [`docs/SOURCES.md`](docs/SOURCES.md) | operator | every external source, how it arrives, and its refresh schedule |
 | [`docs/ANNOTATION_RULINGS.md`](docs/ANNOTATION_RULINGS.md) | developer | how edge cases in the role taxonomy were ruled |
 | [`docs/doppler.md`](docs/doppler.md) | operator | optional secret injection at container start |
@@ -154,6 +155,8 @@ decksmith annotate decks                    # needs ANTHROPIC_API_KEY
 decksmith annotations export [file]         # back up what ingest cannot rebuild
                                             # default: data/db/backup/annotations-latest.json.gz
 decksmith magnitude                         # where magic.db and the annotations disagree
+decksmith mechanics <deck_id>               # what the deck wants and supplies; its themes
+decksmith mechanics fit <deck_id> "<card>"  # how well a card suits THIS deck
 ```
 
 `--user` can be left off while one member exists; after that the CLI refuses to guess whose decks you mean.
@@ -180,6 +183,7 @@ decksmith/            pure engine. MUST NOT import a web framework.
   annotation_agreement.py  LLM annotations against the rule baseline
   corpus.py           the annotations browsed for judging, plus source freshness
   magnitude.py        how MUCH a card does, from magic.db; unmeasured is unknown, not zero
+  mechanics.py        what a card WANTS and GIVES, from magic.db's JSON; themes need a population
   audit.py            diagnosis + measurement -> typed findings; per-format baselines
   findings.py         finding evidence normalised into four renderable shapes
   coherence.py        commander plan support; shroud anti-synergy
@@ -268,8 +272,8 @@ cannot rebuild the following, and deleting `corpus.sqlite` on the strength of
   snapshot, not a backup — check the versions it holds before restoring.
 - **`card.salt` and commander eligibility**, from MTGJSON AtomicCards, loaded
   once. No ingester for them is in the repo.
-- **`card_magnitude`**, which `ingest` rebuilds only from `data/db/magic.db` — a
-  file with no upstream. Lose it and the magnitudes go with it.
+- **`card_magnitude` and `card_mechanic`**, which `ingest` rebuilds only from
+  `data/db/magic.db` — a file with no upstream. Lose it and both go with it.
 - **The Archidekt player decks** Commander's curve, salt, tutor and role bands are
   drawn from, read by `scripts/ingest_archidekt.py` from a frozen cache, never the
   network: a re-fetch samples a different week and moves every band.

@@ -838,6 +838,7 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     probs = legality.problems(conn, fmt, legality.deck_entries(conn, deck_id))
     illegal = [p for p in probs if p["code"] == legality.ILLEGAL_CARD]
     over = [p for p in probs if p["code"] == legality.COPY_LIMIT]
+    pending = [p for p in probs if p["code"] == legality.UNRELEASED_CARD]
     if illegal:
         add("measurement", legality.ILLEGAL_CARD,
             f"{illegal[0]['name']} is {illegal[0]['detail']}" if len(illegal) == 1
@@ -850,6 +851,16 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
             else f"{len(over)} cards are over {rules.name}'s copy limit",
             "error", format=rules.name,
             cards=[{k: p[k] for k in ("name", "oracle_id", "detail")} for p in over])
+    # `warn`, not `error`: a deck built the week before a set drops is early,
+    # not broken, and the date is the entire answer. Reported separately from
+    # ILLEGAL_CARD so the one-line claim cannot say "12 cards aren't allowed in
+    # Standard" about twelve cards that will be allowed on 2026-10-02.
+    if pending:
+        add("measurement", legality.UNRELEASED_CARD,
+            f"{pending[0]['name']} is {pending[0]['detail']}" if len(pending) == 1
+            else f"{len(pending)} cards aren't released yet",
+            "warn", format=rules.name,
+            cards=[{k: p[k] for k in ("name", "oracle_id", "detail")} for p in pending])
 
     # Every comparison below needs a population. Without one, say so once
     # rather than measuring against zero.

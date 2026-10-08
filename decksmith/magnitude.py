@@ -97,6 +97,76 @@ def name_index(conn: sqlite3.Connection) -> dict[str, str]:
     return {n: o for n, o in seen.items() if o is not None}
 
 
+def from_reading(payload: str | dict) -> list[tuple[str, str, float | None, str | None]]:
+    """[(action, zone_from, units, unit)] for one card, from its JSON READING
+    rather than the flat index. `units` None is a held row: the ability is
+    there and its size is not knowable.
+
+    WHY. The index build stopped three runs early: 4,215 cards have a reading
+    and no index rows, ~2,400 of them with real effects -- 411 token makers,
+    231 draw, 153 mana. They were reported as "never parsed" and counted as
+    `unknown` under every role budget. They were parsed; they were never
+    flattened.
+
+    Only for cards the index does NOT cover. The index stays the source for
+    the rest, so nothing already on a page moves.
+
+    The mapping was read off the anchors and then MEASURED against every card
+    the index does cover (2026-09-18, `tests/test_magnitude.py`), because the
+    quantity lives in a different field per action and the index's own
+    `amount_kind` is degenerate on tokens:
+
+        ADD_MANA, DRAW, GAIN_LIFE   amount.value, when amount.kind is `fixed`
+        CREATE_TOKEN                count.value when count.kind is `fixed`;
+                                    "create a token" has no count and is 1
+        BUFF                        |power| + |toughness| of `stat`: +1/+1 is 2
+
+    Anything else -- `ref`, `x`, `all`, a multiplier, a measure -- is held,
+    which is this module's one rule: a guessed size is worse than none.
+    """
+    import json
+    d = json.loads(payload) if isinstance(payload, str) else payload
+    out: list[tuple[str, str, float | None, str | None]] = []
+    for a in d.get("abilities") or []:
+        for e in a.get("effects") or []:
+            action = e.get("action")
+            if action not in ACTIONS:
+                continue
+            amount, count = e.get("amount") or {}, e.get("count") or {}
+            zf = e.get("zone_from") or "none"
+            units: float | None = None
+            unit: str | None = None
+            if action == "CREATE_TOKEN":
+                tok = e.get("token") or {}
+                pw, tg = tok.get("power"), tok.get("toughness")
+                unit = (f"{pw}/{tg} tokens" if isinstance(pw, int) and isinstance(tg, int)
+                        else f"{tok.get('name')} tokens" if tok.get("name") else "tokens")
+                if count.get("kind") == "fixed" and isinstance(count.get("value"), (int, float)):
+                    units = float(count["value"])
+                elif count.get("kind") in (None, "none") and amount.get("kind") in (None, "none"):
+                    units = 1.0
+            elif action == "BUFF":
+                st = e.get("stat") or {}
+                pw, tg = st.get("power"), st.get("toughness")
+                unit = "stat points"
+                if amount.get("kind") in (None, "none", "fixed") \
+                        and all(isinstance(v, (int, float)) for v in (pw, tg) if v is not None) \
+                        and (pw is not None or tg is not None):
+                    units = float(abs(pw or 0) + abs(tg or 0))
+            else:
+                unit = {"ADD_MANA": "mana", "DRAW": "cards", "GAIN_LIFE": "life"}[action]
+                if amount.get("kind") == "fixed" and isinstance(amount.get("value"), (int, float)):
+                    units = float(amount["value"])
+            if amount.get("multiplier") or amount.get("scale") or count.get("scale"):
+                units = None
+            # One MODE of several is not something the card does every time:
+            # Kozilek's Command draws OR makes tokens.
+            if e.get("modal_group") is not None or e.get("either_group") is not None:
+                units = None
+            out.append((action, zf if action == "DRAW" else "none", units, unit))
+    return out
+
+
 def import_from(conn: sqlite3.Connection, path: str | Path) -> dict[str, int]:
     """Read `magic.db` into `card_magnitude`. Idempotent: replaces wholesale.
 
@@ -129,6 +199,16 @@ def import_from(conn: sqlite3.Connection, path: str | Path) -> dict[str, int]:
              GROUP BY card_name, action, zf""", ACTIONS).fetchall()
         covered = [r[0] for r in conn.execute(
             "SELECT DISTINCT card_name FROM mag.ability_index").fetchall()]
+        # Cards the index never reached but the source DID read. See
+        # `from_reading`. Absent table: an older or synthetic file, and the
+        # index alone is what there is.
+        try:
+            late = conn.execute(
+                "SELECT card_name, payload FROM mag.card_reading_current"
+                " WHERE card_name NOT IN (SELECT DISTINCT card_name FROM mag.ability_index)"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            late = []
     finally:
         conn.commit()
         conn.execute("DETACH DATABASE mag")
@@ -149,6 +229,29 @@ def import_from(conn: sqlite3.Connection, path: str | Path) -> dict[str, int]:
             rows.append((oid, INDEXED, "none", None, None, 0, 0, src))
             seen.add(oid)
 
+    # The same aggregation the SQL above does for the index, per (action, zone).
+    rsrc, recovered = f"{src}#reading", 0
+    for name, payload in late:
+        oid = idx.get(name)
+        if oid is None or oid in seen:
+            continue
+        acc: dict[tuple[str, str], list] = {}
+        for action, zf, units, unit in from_reading(payload):
+            a = acc.setdefault((action, zf), [None, 0, 0, None])
+            if units is None:
+                a[2] += 1
+            else:
+                a[0] = (a[0] or 0.0) + units
+                a[1] += 1
+                a[3] = unit if a[3] is None else min(a[3], unit)
+        rows.extend((oid, action, zf, u, unit, n, held, rsrc)
+                    for (action, zf), (u, n, held, unit) in acc.items())
+        # Read is read, with or without an ability of these kinds: this is what
+        # moves the card from `unknown` to `elsewhere` under a role budget.
+        rows.append((oid, INDEXED, "none", None, None, 0, 0, rsrc))
+        seen.add(oid)
+        recovered += 1
+
     conn.execute("DELETE FROM card_magnitude")
     conn.executemany(
         "INSERT OR REPLACE INTO card_magnitude"
@@ -156,7 +259,8 @@ def import_from(conn: sqlite3.Connection, path: str | Path) -> dict[str, int]:
         " VALUES (?,?,?,?,?,?,?,?)", rows)
     conn.commit()
     db.touch_corpus()   # DELETE-then-INSERT wholesale
-    return {"cards": len(seen), "rows": len(rows), "missing": 0}
+    return {"cards": len(seen), "rows": len(rows), "missing": 0,
+            "recovered": recovered}
 
 
 # A whole-deck `deck_totals()` lived here and was DELETED 2026-09-11 rather
@@ -183,9 +287,10 @@ def import_from(conn: sqlite3.Connection, path: str | Path) -> dict[str, int]:
 
 def unindexed(conn: sqlite3.Connection, deck_id: int, src: str = "",
               zones: tuple[str, ...] = ("main",)) -> int:
-    """Cards in the deck magic.db's ability parse never covered. Its build is
+    """Cards in the deck magic.db's ability INDEX never covered. Its build is
     truncated -- 4,237 text-bearing cards, Panharmonicon and Deflecting Swat
-    among them.
+    among them. (They were parsed: 4,215 have a JSON reading and no index rows,
+    which is why `mechanics.py` reads the JSON. See docs/magnitude.md.)
 
     KEPT, unwired, 2026-09-11. `role_magnitude` already folds "never parsed"
     into its per-role `unknown`, so nothing calls this today. It stays because

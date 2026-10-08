@@ -985,6 +985,33 @@ def test_deck_bundle_matches_the_typescript_contract():
         # has bothered to type, and typing a field nobody reads is busywork.
 
 
+def test_deck_bundle_carries_themes_read_against_the_decks_own_population():
+    """The page draws the list from `reliable`, and names the population."""
+    cmd = client.get(f"/api/deck/{_deck_in('commander')}").json()["themes"]
+    assert set(cmd) >= {"reliable", "population", "cards", "unread", "themes"}
+    for th in cmd["themes"]:
+        # `counted` may be None: "attacking" prints one number, not two.
+        assert th["payoffs"] >= 3 and th["label"] and len(th["payoff_words"]) == 2
+        assert len(th["payoff_cards"]) == th["payoffs"]      # singleton: one name a card
+    # A 60-card deck is read against its OWN format's field, by copies.
+    mod = client.get(f"/api/deck/{_deck_in('modern')}").json()["themes"]
+    assert mod["reliable"] and "Modern" in mod["population_label"]
+    assert mod["cards"] == 60 and mod["reads"]
+
+
+def test_upgrades_offer_cards_that_fit_the_decks_themes():
+    """`fits` rides beside `blocks`, in the same `card_list` shape, and never
+    offers a card the deck already runs."""
+    deck = _deck_in("commander")
+    got = client.get(f"/api/deck/{deck}/upgrade").json()
+    themes = client.get(f"/api/deck/{deck}").json()["themes"]["themes"]
+    assert bool(got["fits"]) == bool(themes)
+    have = {c["name"] for g in client.get(f"/api/deck/{deck}").json()["groups"] for c in g["cards"]}
+    for b in got["fits"]:
+        assert b["kind"] == "card_list" and b["title"] and b["cards"]
+        assert not have & {c["name"] for c in b["cards"]}
+
+
 def _declared(block: str) -> set[str]:
     """Top-level keys `types.ts` declares for one type. Read as TEXT: there is
     no node on the host, and a regex over one block is cheaper and more honest

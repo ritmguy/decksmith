@@ -61,6 +61,10 @@ KINDS = {
     # reason it is not allowed, so they draw as cards rather than a sentence.
     "ILLEGAL_CARD": CARD_LIST,
     "COPY_LIMIT": CARD_LIST,
+    # A previewed card is not an illegal one -- see `legality.unreleased`. It
+    # draws as a card list too, because the useful part is which cards and the
+    # date each one lands.
+    "UNRELEASED_CARD": CARD_LIST,
 }
 
 SEVERITY_ORDER = {"error": 0, "warn": 1, "info": 2}
@@ -117,7 +121,7 @@ def _card_list(code: str, ev: dict) -> dict:
     elif code == "COMMANDER_AMBIGUOUS":
         items = [_card(n) for n in ev.get("candidates", [])]
         note = "more than one card can command this deck"
-    elif code in ("ILLEGAL_CARD", "COPY_LIMIT"):
+    elif code in ("ILLEGAL_CARD", "COPY_LIMIT", "UNRELEASED_CARD"):
         items = [_card(c.get("name"), detail=c.get("detail"))
                  for c in ev.get("cards", [])]
     elif code == "ANTI_SYNERGY_SHROUD":
@@ -329,6 +333,80 @@ _YOUR_CALL = "cut: your call — none of your spells is hard to cast"
 # remarks about castability rather than one about the deck.
 _YOUR_CALL_NOTE = ("Whetstone names a cut only for a spell that's hard to cast, "
                    "and none of yours is — so each cut is your call.")
+
+
+# What a suggested card DOES for the theme, from the fact that qualified it
+# (`mechanics` D2: the relationship is named from where the word sat in the
+# parse). A reason a player can disagree with, like every other row on this tab.
+_FIT_GIVES = {
+    "graveyard": "fills your graveyard", "death": "a sacrifice outlet",
+    "sacrifice": "a sacrifice outlet", "lifegain": "gains you life",
+    "landfall": "puts extra lands into play", "counters": "puts +1/+1 counters on",
+    "etb": "has an enter effect to reuse", "discard": "a discard outlet",
+    "attack": "an extra combat", "tokens": "makes creature tokens",
+}
+_FIT_WANTS = {"trigger": "triggers on {x}", "scales": "grows with {x}",
+              "recursion": "gets {x} back", "tutor": "finds {x}",
+              "supports": "makes {x} better", "cost": "spends {x}",
+              "condition": "turns on with {x}", "keyword": "cares about {x}"}
+
+
+# "gets the graveyard back" is what the template makes of a zone.
+_FIT_WANTS_GRAVEYARD = {"recursion": "brings cards back from your graveyard",
+                        "scales": "grows with your graveyard",
+                        "keyword": "can be cast from your graveyard",
+                        "cost": "spends cards in your graveyard",
+                        "condition": "turns on with a full graveyard"}
+
+
+def _fit_why(payoffs: bool, c: dict, label: str) -> str:
+    if payoffs:
+        if c.get("via") == "etb":
+            return "reuses your enter effects"
+        if c.get("via") == "graveyard" and c["how"] in _FIT_WANTS_GRAVEYARD:
+            return _FIT_WANTS_GRAVEYARD[c["how"]]
+        return _FIT_WANTS.get(c["how"], "").format(x=label)
+    if c["how"] == "makes":
+        return f"makes {label}"
+    return _FIT_GIVES.get(c.get("via"), "")
+
+
+def fit_lists(suggestions: list[dict]) -> list[dict]:
+    """`mechanics.suggest` as `card_list` blocks, for the same renderer the
+    upgrade picks use. One block per list: "enablers for the graveyard"."""
+    out = []
+    for th in suggestions:
+        shown_in_theme: set[str] = set()
+        for l in th["lists"]:
+            payoffs = l["role"] == "payoffs"
+            # The deck page's words where they differ ("blink effects"), but
+            # not "attack payoffs for attacking".
+            if th["subject"] == "etb":
+                title = "blink effects" if payoffs else "cards with enter effects to blink"
+            else:
+                title = f"{'payoffs' if payoffs else 'enablers'} for {th['label']}"
+            cards = []
+            for c in l["cards"]:
+                # A card that both makes tokens and rewards them is offered
+                # once, in whichever list the deck needs first.
+                if c["name"] in shown_in_theme:
+                    continue
+                shown_in_theme.add(c["name"])
+                why = _fit_why(payoffs, c, th["label"])
+                if c.get("peers"):
+                    n = c["peers"]
+                    why += (f"{' · ' if why else ''}in {n:,} {th.get('archetype') or 'similar'}"
+                            f" deck{'' if n == 1 else 's'}")
+                cards.append(_card(c["name"], c["price"], c["owned"], None, why or None))
+            shown, of = len(cards), l["of"]
+            if not cards:
+                continue
+            out.append({
+                "title": title, "kind": CARD_LIST,
+                "note": (f"The {shown} most played of {of:,} that fit · {th['ranked_by']}."
+                         if of > shown else f"{th['ranked_by'].capitalize()}."),
+                "light": bool(th["underfed"] and not payoffs), "cards": cards})
+    return out
 
 
 def upgrade_lists(plan: dict) -> list[dict]:

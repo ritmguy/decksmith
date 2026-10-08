@@ -15,9 +15,26 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def _emitted_codes() -> set[str]:
-    """Codes the engine can actually emit, read from the `add(...)` calls."""
+    """Codes the engine can actually emit, read from the `add(...)` calls.
+
+    Two spellings, because the audit uses both: a bare literal, and a constant
+    borrowed from the module that owns it (`legality.ILLEGAL_CARD`). A
+    literals-only scan reported this contract satisfied while checking none of
+    the three legality codes -- found 2026-09-21, when UNRELEASED_CARD was
+    added and the test that exists to catch a missing KINDS entry did not.
+    """
+    import importlib
     src = (ROOT / "decksmith" / "audit.py").read_text()
-    return set(re.findall(r'add\(\s*"[a-z]+"\s*,\s*"([A-Z][A-Z0-9_]+)"', src))
+    codes = set(re.findall(r'add\(\s*"[a-z]+"\s*,\s*"([A-Z][A-Z0-9_]+)"', src))
+    for mod, attr in re.findall(
+            r'add\(\s*"[a-z]+"\s*,\s*(\w+)\.([A-Z][A-Z0-9_]+)', src):
+        try:
+            value = getattr(importlib.import_module(f"decksmith.{mod}"), attr, None)
+        except ModuleNotFoundError:
+            continue
+        if isinstance(value, str):
+            codes.add(value)
+    return codes
 
 
 def test_every_emitted_code_declares_a_kind():

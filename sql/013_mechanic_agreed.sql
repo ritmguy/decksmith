@@ -1,0 +1,14 @@
+-- Whether a SECOND annotator agrees with a fact. NULL: nobody checked.
+--
+-- The deck page may warn that a card sweeps what the deck is built on
+-- ("Rest in Peace exiles the graveyard this deck runs on"). Chris's decision,
+-- 2026-09-18: not before a second opinion exists, because a warning rests on
+-- ONE card's parse and symmetric effects are where magic.db's parse is
+-- weakest -- the first live run told a Meren deck that Living Death, its
+-- finisher, "sweeps your graveyard".
+--
+-- The second opinion is Forge's card scripts (`forge_card` in magic.db), which
+-- a rules engine executes: `DestroyAll | ValidCards$ Artifact` hits everyone,
+-- `Artifact.YouDontCtrl` does not. `mechanics.import_from` sets this for
+-- `hostile`/`sweeps` rows only; a warning is shown only where it is 1.
+ALTER TABLE card_mechanic ADD COLUMN agreed INTEGER;

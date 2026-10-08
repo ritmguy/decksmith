@@ -8,7 +8,7 @@ co-worker's parse of oracle text and prints them under the role-budget row:
 `ramp 13` over `9 mana from 6 · 7 another way`. The rule: **an unmeasured card
 is unknown, not zero.** A total without its remainder is a floor posing as one.
 
-Last verified against the code: 2026-09-15
+Last verified against the code: 2026-09-18
 
 ## The input: `data/db/magic.db`
 
@@ -64,8 +64,32 @@ list did. **A local fix to this family is a bug report about the global list.**
 
 Each card is in one of four states: a row with `units` (measured), a row with
 NULL `units` (held), only `_indexed` (parsed, no ability of that kind), or
-nothing (never parsed). The last covers 4,237 text-bearing cards (2026-09-11),
-Panharmonicon among them, because magic.db's ability build is truncated.
+nothing (never indexed). The last covers 4,237 text-bearing cards (2026-09-11),
+Panharmonicon among them. **Corrected 2026-09-18: they were parsed.** 4,215
+have a full JSON reading in `card_reading` and no `ability_index` rows. About
+1,800 carry only actions the index never stores (`OTHER`, keyword-only,
+`CHOOSE`); about 2,400 are the last three runs (b031–b033), which the index
+build never reached, and do carry real effects (411 `CREATE_TOKEN`, 231
+`DRAW`, 153 `ADD_MANA` cards). [`mechanics.md`](mechanics.md) reads the JSON
+for this reason.
+
+**Recovered 2026-09-18.** `magnitude.from_reading` reads those cards' JSON and
+`import_from` adds them after the index rows: **4,559 cards, 5,786 rows**,
+`source = magic.db:<file>#reading`, each with an `_indexed` marker (read is
+read). The index stays the source for every card it covers, so nothing already
+on a page moved. The field a quantity lives in differs per action (`amount.value`
+for mana, cards and life; `count.value` for tokens, 1 when there is no count;
+`|power|+|toughness|` for a buff), so the mapping was measured against every
+card both sources cover: `ADD_MANA` 99.2%, `BUFF` 98.4%, `DRAW` 97.3%,
+`GAIN_LIFE` 95.6%, `CREATE_TOKEN` 90.0%. The token gap is mostly the index
+holding a number the card states plainly (Deadly Dispute makes one Treasure),
+and some of the rest is the index counting a card's alternative costs twice
+(Mulldrifter reads 4 cards there, 2 here). On top of the mapping a **modal**
+effect is held, which the index sums: Kozilek's Command draws *or* makes tokens.
+
+Effect on Chris's five Commander decks: one line (deck 195 lifegain, 4 unknown
+to 2). The missing runs were a specific late batch, Mana Crypt among them (2
+mana, now measured), not a slice of every deck.
 
 **Idempotent:** delete all, re-insert, commit, `db.touch_corpus()`. **Re-run**
 after a migration that recreates the table, a change to `_NOT_PLAYABLE`, or a

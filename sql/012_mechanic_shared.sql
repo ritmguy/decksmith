@@ -1,0 +1,17 @@
+-- A want that accepts ALTERNATIVES is not a want for each of them.
+--
+-- Sram, Senior Edificer says "Aura, Equipment, or Vehicle". Stored as three
+-- plain wants, deck 193 -- an Aurelia Equipment deck running 14 Equipment and
+-- ONE Aura -- read as "built around Auras": five payoffs, four of them cards
+-- that say "Aura or Equipment" (Sram, Sigarda's Aid, Ardenn, Open the Armory).
+--
+-- `shared` marks a fact whose reference named two or more subjects as list
+-- alternatives. Such a want counts toward a subject only in a deck that
+-- actually contains that subject (`mechanics._tally`). It is NOT `broad`:
+-- broad is a list of GENERIC types and is weak everywhere; a shared list of
+-- subtypes is the narrowest sentence in the game and is strong for whichever
+-- of its subjects the deck runs.
+--
+-- ALTERed, not recreated: the key is unchanged and `mechanics.import_from`
+-- rewrites every row of its own.
+ALTER TABLE card_mechanic ADD COLUMN shared INTEGER NOT NULL DEFAULT 0;

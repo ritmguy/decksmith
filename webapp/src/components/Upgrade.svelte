@@ -158,4 +158,23 @@
            action={limited ? { label: 'Clear the limits', onclick: clearLimits }
                            : undefined} />
   {/each}
+  {#if data.fits?.length}
+    <!-- What FITS, under what FIXES (2026-09-18). The picks above mend the mana
+         and finish combos; these are cards for what the deck is already doing,
+         read off its own cards -- Consider over Ponder in a graveyard deck.
+         Below the picks on purpose: a colour the deck cannot cast its spells
+         without outranks a ninth death trigger. -->
+    <div class="fitshead">
+      <h3>Cards that fit what this deck is doing</h3>
+      <span class="what">from the themes on the deck page, most played first</span>
+      <HelpLink at="upgrades-cards-that-fit-what-the-deck-is-doing" />
+    </div>
+    {#each data.fits as b (b.title)}
+      <div class="upblock">
+        <h3>{b.title}{#if b.light}<span class="fitlight">your deck is light on these</span>{/if}</h3>
+        <CardListShape p={b} />
+        {#if b.note}<p class="note blocknote">{b.note}</p>{/if}
+      </div>
+    {/each}
+  {/if}
 {/if}

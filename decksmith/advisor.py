@@ -797,6 +797,7 @@ def mentioned_cards(conn: sqlite3.Connection, question: str, *,
     the threshold above leans generous rather than clever.
     """
     from . import cardtext as CT
+    from . import legality as LG
     from .annotate import SEEN, active_version
     from .scanner import normalise, vocabulary
 
@@ -835,6 +836,12 @@ def mentioned_cards(conn: sqlite3.Connection, question: str, *,
     have = set() if deck_id is None else {r[0] for r in conn.execute(
         f"""SELECT oracle_id FROM deck_card
             WHERE deck_id=? AND oracle_id IN ({marks})""", [deck_id, *oids])}
+
+    # A previewed card reads `not_legal` in every format until its set is out,
+    # and this block's own header tells the model these lines OVERRIDE what it
+    # remembers -- so the old rendering taught it that a real card, printed in
+    # eleven days, was not legal. 468 cards read that way on 2026-09-21.
+    future = LG.unreleased(conn, oids)
 
     # WITH NO FORMAT, EVERY FORMAT. The brief conversation has no deck and so
     # no format, and this used to run the single-format query with `fmt=""`:
@@ -881,7 +888,14 @@ def mentioned_cards(conn: sqlite3.Connection, question: str, *,
         if r["mana_cost"]:
             bits.append(r["mana_cost"])
         bits.append(r["type_line"] or "")
-        if fmt:
+        if r["oracle_id"] in future:
+            # Said once, not per format: "not legal in standard, pioneer,
+            # modern" about an unreleased card is eight wrong answers, and
+            # WHEN it lands is the only thing a legality lookup can honestly
+            # report about it.
+            bits.append(f"not released until {future[r['oracle_id']]}"
+                        + (f", so NOT YET LEGAL in {fmt}" if fmt else ""))
+        elif fmt:
             # A missing row is a gap in the corpus, not a ruling -- the same
             # posture `legality.problems` takes -- so it is never "NOT LEGAL".
             legal = r["legal"]
@@ -1616,6 +1630,11 @@ def verify_draft(conn: sqlite3.Connection, spec: dict, text: str) -> dict:
                if p["code"] == LG.ILLEGAL_CARD]
     over = [f"{p['name']} ({p['detail']})" for p in legal
             if p["code"] == LG.COPY_LIMIT]
+    # Still refused -- a list landing today cannot hold a card nobody can buy
+    # yet -- but with the real reason. Told "not legal in Commander", the
+    # revision pass would go looking for a ban that does not exist.
+    pending = [f"{p['name']} ({p['detail']})" for p in legal
+               if p["code"] == LG.UNRELEASED_CARD]
 
     price = 0.0
     if oids:
@@ -1648,6 +1667,11 @@ def verify_draft(conn: sqlite3.Connection, spec: dict, text: str) -> dict:
             f"{len(illegal)} card(s) are not legal in {fmt.name} and must be "
             f"replaced: {', '.join(illegal[:12])}"
             + (f" (+{len(illegal) - 12} more)" if len(illegal) > 12 else ""))
+    if pending:
+        problems.append(
+            f"{len(pending)} card(s) are not released yet and must be "
+            f"replaced: {', '.join(pending[:12])}"
+            + (f" (+{len(pending) - 12} more)" if len(pending) > 12 else ""))
     if over:
         problems.append(
             f"Over the copy limit: {', '.join(over[:12])}."

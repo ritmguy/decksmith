@@ -43,6 +43,23 @@ The sentence under the strip names it every time.
 
 > **above** and **below** aren't grades. Sixteen ramp against a precon's thirteen might be exactly the ramp deck you meant to build. The word tells you where you stand, so you can decide.
 
+## What this deck is doing
+
+Under the strip is a short list of what the deck is built around. Nobody picks it: Whetstone reads it off the cards.
+
+- Each line is a **theme**: something several of your cards care about, like **the graveyard**, **creatures dying**, **+1/+1 counters**, **creature tokens**, **attacking**, **Equipment** or **Angels**.
+- **payoffs** are your cards that get better the more of that thing you have. Blood Artist is a payoff for creatures dying. Emry is a payoff for artifacts, even though she isn't one.
+- The second number is what feeds them. For a mechanic it's **enablers**: a sacrifice outlet feeds creatures dying, and a card that mills you feeds the graveyard. For a card type it's how many of that type you run or make.
+- **blinking your permanents** counts the other way round, because that's how players say it: the first number is your **blink effects** (Ephemerate, Conjurer's Closet) and the second is the cards with enter effects they can reuse.
+- **more than 90% of decks** says how unusual your payoff count is. Commander decks are compared with 1,004 Commander decks. Modern and Standard decks are compared with every tournament deck in their format, not only their archetype, because a theme is what makes a deck different, and counts are in copies: four Considers are four. A theme only shows when you run at least three payoffs and at least as many as nine decks in ten.
+- **light on enablers** means decks built around the same thing usually run more of them than you do. It's a prompt to look, not a grade: Whetstone counts what it can read off the cards, and some enablers it can't see.
+- **1 card here sweeps it** means a card in your deck destroys or exiles that kind of thing for everyone, you included: Austere Command in an artifact deck, Rest in Peace in a graveyard deck. It's there so you know before you cast it. It only shows when two separate readings of the card agree.
+- Press a line to see which cards were counted.
+
+> A deck with no themes isn't a weak deck. It means nothing stands out among the things Whetstone reads so far, and the line says what those are. Energy, for one, isn't read yet, so a Boros Energy deck shows nothing.
+
+Cards printed after mid-September 2026 aren't read, and the list says how many of yours that is.
+
 ## Modern and Standard decks
 
 - The archetype on the line under the name, like **archetype: Boros Energy**, decides which tournament decks your role counts are compared with. If it's wrong, press **change** and pick the right one. Your choice is marked **you said**.

@@ -206,6 +206,49 @@ export type Changes = {
 }
 
 /** What `/api/deck/{id}` returns. `Deck.svelte` reads ~20 fields of it. */
+// What the deck is doing, read off its own cards (`mechanics.themes`). A theme
+// is a claim against a population, so `reliable: false` -- no population for
+// this format, or a corpus without `card_mechanic` -- means draw nothing.
+export type Theme = {
+  subject: string
+  /** As a player says it: "the graveyard", "Auras", "Angels". */
+  label: string
+  kind: 'mechanic' | 'type' | 'tribe'
+  /** What `enablers` counts: "enablers", or the label ("Equipment"). Null when
+   *  the second number would say nothing (attacking: every deck has creatures). */
+  counted: string | null
+  /** Its singular, for a count of one: "enabler", "Aura". */
+  counted_one: string | null
+  /** [one, many] for the first number. "payoffs" everywhere but blink, where
+   *  the cards that WANT enter triggers are what a player calls the enablers. */
+  payoff_words: [string, string]
+  payoffs: number
+  enablers: number
+  /** Share of the population with strictly fewer payoffs, 0..1. */
+  more_than: number | null
+  underfed: boolean
+  /** The middle deck built around the same thing; null when too few are. */
+  typical_enablers: number | null
+  theme_decks: number
+  payoff_cards: string[]
+  enabler_cards: string[]
+  /** Cards IN THE DECK that sweep this theme, the player's own included --
+   *  and only those Forge's scripts agree on (sql/013). Usually empty. */
+  sweepers: string[]
+}
+export type Themes = {
+  reliable: boolean
+  population: number
+  /** "Commander decks", "Modern tournament decks". */
+  population_label: string
+  /** What is looked for, so an empty list is not read as a verdict. */
+  reads: string[]
+  cards: number
+  /** Cards printed after the source stops: not read, which is not "no theme". */
+  unread: number
+  themes: Theme[]
+}
+
 export type DeckBundle = Base & {
   deck: Deck
   /** Read this, not `deck.detected_bracket`, which stays only for
@@ -225,6 +268,7 @@ export type DeckBundle = Base & {
   groups: Group[]
   curve: Curve
   cmdr: Card | null
+  themes: Themes
 }
 
 // --------------------------------------------------------------- /api/sideboard

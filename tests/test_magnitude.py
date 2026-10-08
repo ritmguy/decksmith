@@ -138,6 +138,68 @@ def test_unparsed_card_is_unknown_not_zero(corpus, magic_db):
         ("oid-Lightning Bolt", magnitude.INDEXED)).fetchone()[0] == 1
 
 
+# --- recovered from the JSON readings (2026-09-18) ---------------------------
+
+def _eff(action, **kw):
+    return {"action": action, "amount": {"kind": "none"}, "count": {"kind": "none"},
+            "zone_from": "none", **kw}
+
+
+def _reading(*effects):
+    import json
+    return json.dumps({"abilities": [{"kind": "spell", "effects": list(effects)}]})
+
+
+@pytest.mark.parametrize("effect,units,unit", [
+    (_eff("ADD_MANA", amount={"kind": "fixed", "value": 2}), 2.0, "mana"),          # Sol Ring
+    (_eff("DRAW", amount={"kind": "fixed", "value": 2}), 2.0, "cards"),             # Divination
+    (_eff("CREATE_TOKEN", count={"kind": "fixed", "value": 3},                        # Hordeling Outburst
+          token={"name": "Goblin", "power": 1, "toughness": 1}), 3.0, "1/1 tokens"),
+    (_eff("CREATE_TOKEN", token={"name": "Treasure"}), 1.0, "Treasure tokens"),      # "create a Treasure"
+    (_eff("BUFF", stat={"power": 1, "toughness": 1}), 2.0, "stat points"),          # Glorious Anthem
+    # Held, never guessed:
+    (_eff("CREATE_TOKEN", count={"kind": "ref", "value": 1},                          # Krenko: "create X"
+          token={"name": "Goblin", "power": 1, "toughness": 1}), None, "1/1 tokens"),
+    (_eff("ADD_MANA", amount={"kind": "ref", "value": 1}), None, "mana"),            # Selvala
+    (_eff("DRAW", amount={"kind": "x"}), None, "cards"),
+    (_eff("BUFF", amount={"kind": "ref"}, stat={"power": "X", "toughness": "X"}), None, "stat points"),
+    (_eff("DRAW", amount={"kind": "fixed", "value": 2}, modal_group=0), None, "cards"),   # one MODE of several
+])
+def test_a_reading_gives_the_same_quantity_the_index_would(effect, units, unit):
+    """The mapping was measured against every card BOTH sources cover,
+    2026-09-18, before the modal hold was added on top: ADD_MANA 99.2%, BUFF
+    98.4%, DRAW 97.3%, GAIN_LIFE 95.6%, CREATE_TOKEN 90.0% -- and the token
+    disagreements are mostly the index holding a number the card states
+    plainly (Deadly Dispute makes one Treasure)."""
+    ((_, _, got, got_unit),) = magnitude.from_reading(_reading(effect))
+    assert (got, got_unit) == (units, unit)
+
+
+def test_cards_the_index_never_reached_are_recovered_from_their_reading(corpus, magic_db):
+    """The index build stopped three runs early. 4,215 cards have a reading and
+    no index rows; they were reported "never parsed" and counted as unknown
+    under every role budget."""
+    c = sqlite3.connect(magic_db)
+    c.execute("CREATE TABLE card_reading_current (card_name TEXT, payload TEXT)")
+    c.executemany("INSERT INTO card_reading_current VALUES (?,?)", [
+        # Read, never indexed: recovered.
+        ("Panharmonicon", _reading(_eff("ADD_MANA", amount={"kind": "fixed", "value": 3}))),
+        # Indexed at 2 mana. Its reading says 9 and must NOT be read: the index
+        # stays the source for what it covers, so nothing on a page moves.
+        ("Sol Ring", _reading(_eff("ADD_MANA", amount={"kind": "fixed", "value": 9}))),
+    ])
+    c.commit(); c.close()
+    got = magnitude.import_from(corpus, magic_db)
+    assert got["recovered"] == 1
+    row = lambda oid: corpus.execute(
+        "SELECT units, source FROM card_magnitude WHERE oracle_id=? AND action='ADD_MANA'", (oid,)).fetchone()
+    assert row("oid-Panharmonicon") == (3.0, "magic.db:magic.db#reading")
+    assert row("oid-Sol Ring")[0] == 2.0
+    # ...and it is now "read", which is what moves it out of `unknown`.
+    assert corpus.execute("SELECT COUNT(*) FROM card_magnitude WHERE oracle_id='oid-Panharmonicon'"
+                          " AND action=?", (magnitude.INDEXED,)).fetchone()[0] == 1
+
+
 def test_name_index_drops_tokens_and_ambiguity(corpus):
     """Resolution happens once, at import. A token sharing a real card's name
     must not win, and a name with two playable cards is dropped, not guessed."""

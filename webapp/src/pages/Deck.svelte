@@ -10,6 +10,7 @@
   import AskDeck from '../components/AskDeck.svelte'
   import State from '../components/State.svelte'
   import StatCell from '../components/StatCell.svelte'
+  import Themes from '../components/Themes.svelte'
   import ExportModal from '../components/ExportModal.svelte'
   import PasteModal from '../components/PasteModal.svelte'
   import HelpDrawer from '../components/HelpDrawer.svelte'
@@ -342,6 +343,12 @@
         sideboard row has no population to be measured against.{' '}{/if}<HelpLink
         at="reading-a-deck-the-stat-strip" /></p>
     {/if}
+
+    <!-- Above the tabs with the strip, not inside one: like the strip it is about
+         the whole deck, and it is the Commander counterpart of the archetype
+         line a constructed deck carries in its header. Collapsed it is one
+         line per theme; a deck has one or two (median 1, 90th percentile 3). -->
+    <Themes t={bundle.themes} />
 
     <nav class="tabs">
       <button class="tab" class:active={tab === 'cards'} onclick={() => (tab = 'cards')}>

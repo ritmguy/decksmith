@@ -1,6 +1,7 @@
 """decksmith command line.
 
-    decksmith ingest [oracle|printings|precons|combos|all] [--force]
+    decksmith ingest [oracle|printings|precons|combos|magnitude|mechanics|all]
+                     [--force]
                                              --force: replace the precons even
                                              when the fetch came back thin
     decksmith import <manabox.csv>
@@ -22,6 +23,13 @@
                                              into prose, they rot
     decksmith magnitude [import]             how-much quantities from magic.db;
                                              bare, prints the disagreement queue
+    decksmith mechanics <deck_id>            what the deck wants and supplies,
+                                             and which of that is a theme
+    decksmith mechanics fit <deck_id> "<card>"...
+                                             how well each card suits THIS deck
+    decksmith mechanics import               rebuild card_mechanic from magic.db
+    decksmith mechanics crosscheck           where Forge's scripts and the parse
+                                             disagree about what a card sweeps
     decksmith sideboard [field | profile <archetype> | lift <archetype>
                         | matchups | demand | plan <colors>] [format]
 """
@@ -121,6 +129,13 @@ def _ingest(args):
         from . import magnitude
         run("magnitude", lambda: magnitude.import_from(conn, MAGIC_DB).get("cards"),
             "magic.db")
+    if what in ("mechanics", "all"):
+        # The same input read a second way: `magnitude` takes five quantities
+        # off the flat index, this takes what each card cares about off the
+        # JSON readings. Separate tables, so either can be rebuilt alone.
+        from . import mechanics
+        run("mechanics", lambda: mechanics.import_from(conn, MAGIC_DB).get("cards"),
+            "magic.db")
     return 1 if refused else 0
 
 
@@ -150,6 +165,82 @@ def _magnitude(args):
         print(f"  {pred:<16} vs {tag:<18} agree {both:>5}"
               f"  ds-only {ds:>5}  magic.db-only {mb:>5}"
               f"  {100.0*both/union if union else 0:>5.1f}%")
+    return 0
+
+
+def _mechanics(args):
+    """What a deck is doing, read off its cards rather than a declared archetype.
+
+    The least-used surface (the web UI is the primary face), so this prints
+    what the engine returns and adds nothing: it is here to check a reading by
+    eye before a number reaches the deck page.
+    """
+    from . import mechanics
+    if args and args[0] == "import":
+        conn = db.connect_corpus()
+        db.apply_migrations(conn)
+        print(f"  {mechanics.import_from(conn, MAGIC_DB)}")
+        return 0
+    if args and args[0] == "crosscheck":
+        # A review queue, like bare `decksmith magnitude`: counts, then the
+        # most played card on each side of a disagreement, to read by hand.
+        conn = db.connect_corpus()
+        got = mechanics.crosscheck(conn, MAGIC_DB)
+        rank = dict(conn.execute("SELECT name, edhrec_rank FROM card WHERE edhrec_rank IS NOT NULL"))
+        top = lambda ns: "; ".join(sorted(ns, key=lambda n: rank.get(n, 10 ** 9))[:5])
+        print(f"  {'sweeps':<14}{'both':>6}{'ours':>6}{'forge':>7}")
+        for sub, r in sorted(got.items(), key=lambda kv: -len(kv[1]["both"]))[:12]:
+            print(f"  {sub:<14}{len(r['both']):>6}{len(r['ours_only']):>6}{len(r['forge_only']):>7}")
+            for k in ("ours_only", "forge_only"):
+                if r[k]:
+                    print(f"      {k.replace('_', ' '):<11}{top(r[k])}")
+        return 0
+    want_fit = bool(args) and args[0] == "fit"
+    args = args[1:] if want_fit else args
+    if not args or not args[0].isdigit():
+        print('usage: decksmith mechanics <deck_id> | fit <deck_id> "<card>"...'
+              " | import"); return 1
+    conn = db.connect()
+    deck_id = int(args[0])
+    prof = mechanics.deck_profile(conn, deck_id)
+    if not prof["subjects"]:
+        print("no mechanic facts for this deck -- run `decksmith ingest mechanics`")
+        return 1
+    if not want_fit:
+        print(f"deck {deck_id} ({prof['format']}): {prof['read']} of {prof['cards']}"
+              f" cards read; population {prof['population']:,} decks"
+              + ("" if prof["reliable"] else "  -- NO POPULATION, counts only"))
+        print(f"themes: {', '.join(prof['themes']) or '(none clears the bar)'}")
+        print(f"  {'subject':<14}{'wants':>6}{'pct':>6}{'supply':>8}{'pct':>6}"
+              "     * theme   + unusually full of it")
+        for r in prof["subjects"]:
+            if not (r["theme"] or r["heavy"] or r["wants"] >= 2):
+                continue
+            pct = lambda v: f"{100 * v:>5.0f}%" if v is not None else f"{'-':>6}"
+            mark = "*" if r["theme"] else "+" if r["heavy"] else " "
+            print(f"{mark} {r['subject']:<14}{r['wants']:>6}"
+                  f"{pct(r['wants_pct'])}{r['supply']:>8}{pct(r['supply_pct'])}"
+                  f"   {'UNDERFED  ' if r['underfed'] else ''}"
+                  f"{'; '.join(r['want_cards'][:6])}")
+            if r["sweep_cards"] and (r["theme"] or r["heavy"]):
+                print(f"    sweeps your own: {'; '.join(r['sweep_cards'])}")
+        return 0
+    from .magnitude import name_index
+    idx = name_index(conn)
+    ids = {idx[n]: n for n in args[1:] if n in idx}
+    for n in args[1:]:
+        if n not in idx:
+            print(f"  ? {n}: no such card")
+    res = mechanics.fit(conn, deck_id, ids, profile=prof)
+    for oid, r in sorted(res.items(), key=lambda kv: -kv[1]["score"]):
+        why = ([f"feeds {x['subject']} ({x['how']}"
+                f"{', underfed' if x['underfed'] else ''})" for x in r["feeds"]]
+               + [f"shares {x['subject']} ({x['how']})" for x in r["shares"]]
+               + [f"fed by {x['supply']} {x['subject']} ({x['how']}"
+                  f"{', broad' if x['weak'] else ''})" for x in r["fed_by"]]
+               + [f"SWEEPS your {x['supply']} {x['subject']}" for x in r["against"]])
+        print(f"  {r['score']:>3}  {ids[oid]:<32}"
+              f"{'; '.join(why) or ('nothing to say' if r['read'] else 'never read')}")
     return 0
 
 
@@ -196,6 +287,7 @@ def _corpus(args):
     print(f"  {'LLM roles (taxonomy)':<22}{len(ROLES):,}")
     print(f"  {'predicates in corpus':<22}{preds:,}   (incl. rule:v1 families)")
     print(f"  {'magnitudes':<22}{one('SELECT COUNT(*) FROM card_magnitude') if _has(conn, 'card_magnitude') else 0:,}")
+    print(f"  {'mechanic facts':<22}{one('SELECT COUNT(*) FROM card_mechanic WHERE side<>?', '_read') if _has(conn, 'card_mechanic') else 0:,}")
 
     print("metagame")
     rows = conn.execute("""SELECT e.format, COUNT(DISTINCT e.id), COUNT(DISTINCT d.id),
@@ -738,7 +830,7 @@ COMMANDS = {"ingest": _ingest, "import": _import, "commander": _commander,
             "decks": _decks, "audit": _audit, "annotate": _annotate,
             "upgrade": _upgrade, "meta": _meta, "sideboard": _sideboard,
             "user": _user, "serve": _serve, "annotations": _annotations,
-            "magnitude": _magnitude, "corpus": _corpus}
+            "magnitude": _magnitude, "mechanics": _mechanics, "corpus": _corpus}
 
 
 def main(argv=None) -> int:

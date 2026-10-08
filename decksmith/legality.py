@@ -37,6 +37,13 @@ copies from that field today is illegal today.
   empty table is a gap in the corpus, and flagging all sixty cards illegal
   would be a confident wrong answer. A single card with no row is skipped for
   the same reason.
+* A card whose every printing is still in the FUTURE is `UNRELEASED_CARD`, not
+  `ILLEGAL_CARD`. Scryfall marks a previewed card `not_legal` in every format
+  until its set is out and `ingest printings` brings those rows in the day it
+  is spoiled, so "not legal in Standard" is a confident wrong answer with an
+  expiry date -- the same rows flip to `legal` on release day with no code
+  change. A `banned` status still wins: a card can be banned before it is ever
+  legal, and no unreleased card is banned today (measured below).
 """
 from __future__ import annotations
 
@@ -46,6 +53,7 @@ import sqlite3
 from . import formats as FM
 
 ILLEGAL_CARD, COPY_LIMIT = "ILLEGAL_CARD", "COPY_LIMIT"
+UNRELEASED_CARD = "UNRELEASED_CARD"
 
 _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
           "seven": 7, "eight": 8, "nine": 9, "ten": 10}
@@ -78,6 +86,42 @@ def copy_limit(type_line: str | None, oracle_text: str | None,
         if n:
             return n
     return max_copies
+
+
+def unreleased(conn: sqlite3.Connection, oracle_ids) -> dict[str, str]:
+    """`oracle_id` -> release date, for cards no printing has released yet.
+
+    **Measured 2026-09-21.** 468 cards in the corpus are wholly future-dated --
+    Reality Fracture 300 on 2026-10-02, Mystery Booster Commander 59 on 11-09,
+    Star Trek 109 on 11-13 -- and ALL 468 read `not_legal` in commander, while
+    0 read `banned` anywhere. So this is the whole population that the old
+    "NOT LEGAL" answer was wrong about, and the `banned` carve-out in
+    `problems` is defensive rather than load-bearing today.
+
+    A card is unreleased only when it has a printing dated in the FUTURE and
+    none dated in the past, so a gap in the corpus can never produce the
+    claim. Today every printing row has a `released_at` and every card has a
+    printing (0 and 0), but "positively in the future" is the test either way:
+    the failure mode to avoid is calling a card unreleased because its dates
+    are missing.
+
+    `printing` lives only in the corpus, so the bare name resolves whether the
+    caller opened a user file with the corpus ATTACHed or the corpus itself --
+    `corpus.printing` would break the second case.
+    """
+    oids = list(dict.fromkeys(oracle_ids))
+    if not oids:
+        return {}
+    marks = ",".join("?" * len(oids))
+    return {r[0]: r[1] for r in conn.execute(
+        f"""SELECT p.oracle_id, MIN(p.released_at)
+              FROM printing p
+             WHERE p.oracle_id IN ({marks})
+               AND p.released_at > date('now')
+             GROUP BY p.oracle_id
+            HAVING NOT EXISTS (SELECT 1 FROM printing q
+                                WHERE q.oracle_id = p.oracle_id
+                                  AND q.released_at <= date('now'))""", oids)}
 
 
 def _counted_zones(fmt: FM.Format) -> tuple[str, ...]:
@@ -121,6 +165,11 @@ def problems(conn: sqlite3.Connection, fmt: str,
     if not any(r[4] for r in info.values()):
         return []
 
+    # One query for the whole deck, not one per card, and only when something
+    # is actually flagged -- an audit runs this on every deck.
+    future = unreleased(conn, [oid for oid, r in info.items()
+                              if r[4] == "not_legal"])
+
     out: list[dict] = []
     for oid, n in copies.items():
         r = info.get(oid)
@@ -128,6 +177,11 @@ def problems(conn: sqlite3.Connection, fmt: str,
             continue
         name = names.get(oid) or r[1]
         status = r[4]
+        if status == "not_legal" and oid in future:
+            out.append({"code": UNRELEASED_CARD, "oracle_id": oid,
+                        "name": name,
+                        "detail": f"not released until {future[oid]}"})
+            continue
         if status in _STATUS_WORD:
             out.append({"code": ILLEGAL_CARD, "oracle_id": oid, "name": name,
                         "detail": f"{_STATUS_WORD[status]} in {rules.name}"})

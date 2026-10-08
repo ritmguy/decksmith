@@ -36,6 +36,20 @@ It reads like "your deck is full — for each card you add, take one out · $7.8
 
 A full deck shows the picks Whetstone could pair with a cut and the ones it couldn't in one list, so nothing is hidden from you. The ones it couldn't pair say **cut: your call**.
 
+## Cards that fit what the deck is doing
+
+Under the picks is a second set of lists. The picks fix what the deck lacks: mana, a combo one card short. These are cards for what the deck is already doing, from the themes on the deck page. See [Reading your deck page](#reading-a-deck).
+
+- Each theme gets up to two lists. **enablers** feed the theme: a sacrifice outlet for a deck built on creatures dying, a card that mills you for a graveyard deck. **payoffs** reward it: Blood Artist, Reanimate.
+- This is how Consider gets offered ahead of Ponder to a graveyard deck. Both draw a card; only one of them puts a card where the deck wants it.
+- A card is only offered if it's legal in your format, inside your colours, not already in the deck, and buyable in paper.
+- The order is how much the card is actually played, not its price. In Commander that's its EDHREC rank. In Modern and Standard it's how many tournament decks of **your archetype** run it, then the rest of the format.
+- **your deck is light on these** marks the list to read first: decks built around the same thing usually run more enablers than yours does.
+- A budget hides cards that cost more than it. It never changes the order.
+- Cards that are simply the right type aren't listed. Every artifact "fits" an artifact deck, and that list would be Sol Ring and seven mana rocks.
+
+> These fit the theme. Whether one is better than what you'd cut for it is your call, and Ask is a good place to argue it.
+
 ## Budget
 
 Type a dollar amount in **Budget**, the box with the **$**. It's the total for all the picks together. Leave it empty (it shows **any**) to see the best picks at any price.

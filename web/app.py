@@ -40,8 +40,8 @@ from fastapi.staticfiles import StaticFiles
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import (advisor, archetypes as AR, audit as A, auth,  # noqa: E402
                        upgrade as B, role_budget as BU, corpus as CO, db,
-                       edit as E, findings as F, formats as FM, metagame as MG,
-                       scanner as SC, sheet, sideboard as S, usage)
+                       edit as E, findings as F, formats as FM, mechanics as ME,
+                       metagame as MG, scanner as SC, sheet, sideboard as S, usage)
 
 
 def _warm_baselines() -> None:
@@ -64,6 +64,14 @@ def _warm_baselines() -> None:
     deploy, where nobody is watching -- ~6s, inside the healthcheck's
     `start_period: 15s`.
 
+    **~14-18s since 2026-09-18**, when the mechanics populations joined it
+    (in-container: Commander 1.2s, Standard 1.4s, Modern 3.9s over 14,854
+    decks, on top of the baselines' 5.1s; the first read after a rebuild is
+    colder still). That is PAST `start_period`, and harmless: the healthcheck's
+    first probe is at its 30s `interval`, by which time the app is up --
+    verified `healthy` after the deploy. If it grows again, cut Modern's
+    per-row Python before raising the period.
+
     Per format rather than one try around the loop: a format with no ingested
     population must not stop the others being warmed. Failures are printed and
     swallowed -- a cold cache is slow, but a warmer that raises would take the
@@ -84,6 +92,15 @@ def _warm_baselines() -> None:
         BU.effective_targets(conn)
     except Exception as e:
         print(f"[warm] targets: {e}", flush=True)
+    for fmt in FM.FORMATS:
+        try:
+            # What a deck's themes are unusual AGAINST, on every deck page since
+            # 2026-09-18. Cold: Commander 1.0s, Standard 1.1s, Modern 3.1s (14,854
+            # decks); a format with no field returns at once. Brawl shares
+            # Commander's and costs nothing the second time.
+            ME.population(conn, fmt)
+        except Exception as e:
+            print(f"[warm] mechanics {fmt}: {e}", flush=True)
     print(f"[warm] baselines ready in {time.perf_counter() - t0:.1f}s", flush=True)
 
 
@@ -412,6 +429,12 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
         "findings": findings,
         "groups": sheet.groups(cards), "curve": sheet.curve(cards),
         "cmdr": next((c for c in cards if c["zone"] == "commander"), None),
+        # What the deck is doing, read off its own cards (`mechanics.themes`).
+        # In the BUNDLE, not a route of its own: an edit returns this same
+        # payload, so a card added to a graveyard deck moves the count with it.
+        # `reliable: false` (no population for this format, or no
+        # `card_mechanic`) and the page draws nothing.
+        "themes": ME.themes(conn, deck_id),
     })
 
 
@@ -811,7 +834,11 @@ def api_upgrade(deck_id: int, user: str = Depends(_me),
         # hand-typed query still gets the ceiling it meant.
         bracket = max(bracket, 2)
     plan = B.plan(conn, deck_id, budget=budget, max_bracket=bracket)
+    # Cards that fit what the deck is DOING (`mechanics.suggest`), beside the
+    # picks that fix what it LACKS. The budget is a ceiling on them and never
+    # their order: Chris, choosing this, "budget is less a factor".
     return _j({"plan": plan, "blocks": F.upgrade_lists(plan),
+               "fits": F.fit_lists(ME.suggest(conn, deck_id, max_price=budget)),
                "budget": budget, "bracket": bracket})
 
 
