@@ -24,7 +24,7 @@ Whetstone reads a decklist and tells you how it measures up. It compares your de
 
 **Decks** is home. Every deck gets a tile with its commander's art, grouped by format, with the decks you changed most recently first.
 
-- The coloured pips are the deck's colours.
+- The coloured pips are the deck's colours. For Commander that's its colour identity. For a 60-card deck it's the colours its spells are cast with, so a card whose back face is green doesn't make a blue deck look green.
 - The small grey tag says how long ago you last changed the deck. **made with Build**, beside the commander's name, means the deck came from [Build](#build).
 - The badges on the bottom line say how the deck is doing: **3 to fix**, **3 worth a look**, **nothing broken** or **not checked yet**. A deck with both kinds shows both, so the tiles add up to the count in the page header. [Findings](#findings) explains each one.
 - The **Import a deck** tile at the bottom adds another deck. See [Adding a deck](#adding-a-deck).

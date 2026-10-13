@@ -12,18 +12,19 @@ If there's no **Brew** link in the menu, the AI isn't switched on for your Whets
 
 ## Start a brew
 
-Press **Brew** in the menu. Your brews come first, newest first: press one to pick up where you left off. A brew is saved as you go, so it can run over days and on any device.
+Press **Brew** in the menu. Your brews come first, newest first. Press one to open its deck page; press **continue →** at the end of its line to pick the build up where you left off. A brew is saved as you go, so it can run over days and on any device.
 
-Under **Start a brew**, pick where to start from:
+Under **Start a brew**, say in the box what you want to build, in your own words. The **ⓘ** beside it lists the four ways to start, with an example of each:
 
-- **A card**: "The Theorist, Jace Beleren". The card goes in as one copy, pencilled in, because how many copies the deck wants is the first thing to work out.
+- **A card**: "The Theorist, Jace Beleren". The AI looks it up and pencils it in, one copy, because how many the deck wants is the first thing to work out.
 - **An idea**: "Punish people for drawing cards".
-- **One of my decks**: its main deck and sideboard are copied in as your starting list. Your original deck isn't touched.
-- **A known archetype**: "Izzet Prowess". Under the box, **most played right now** offers the archetypes with the biggest share of their format. Tapping one sets the format too.
+- **One of your decks**: "My Dimir deck, but faster". The AI finds it among your decks and copies its main deck and sideboard in as your starting list. Your original deck isn't touched. If two of your decks could be the one you mean, it asks which.
+- **A known archetype**: "Izzet Prowess, made mine".
+
+You don't pick which kind it is. The AI works that out from what you wrote, and says which way it read you if it could have been two. Whatever else you write (what you see in the card, what should change) is part of the same first message.
 
 Then:
 
-- **anything else** — optional. Say what you see in the card, or what should change. It goes into your first message.
 - **format** — Historic is first. Any 60-card format works.
 - **games** — **Bo1** or **Bo3**. See [Best of one or best of three](#brew-best-of-one-or-best-of-three).
 - **effort** — **low**, **medium** or **high**. See [Effort and cost](#brew-effort-and-cost).
@@ -37,12 +38,18 @@ The conversation is on the left and the draft is on the right. On a phone they'r
 
 The line under the name shows the format, **Bo1** or **Bo3**, the effort, whether it's a **draft** or **finished**, and where it started. **Open the deck page** takes you to the full check, the export and the card list. A brew is a real deck in your account from its first message.
 
+On that deck page, beside **versions**, a small link says where the build stands and opens it again:
+
+- **✎ Brewing — 8 pencilled, waiting on you**: cards the AI pencilled in that you haven't kept or struck yet.
+- **⚠ Brewing — a risk came back**: a concern you overruled got worse, and the AI raised it again. It goes once you've answered.
+- **Brewing · draft** or **Brewed · finished** otherwise.
+
 ### The guide strip
 
-The line across the top says where the deck is, like "thesis ✓ · 2 win cons · core 14 in 3 packages · main 16/60 · no lands · side 0/15".
+The line across the top says where the deck is, like "thesis ✓ · 2 win cons (4 cards) · core 14 in 3 packages · main 16/60 · no lands · side 0/15".
 
 - **thesis ✓** appears once the deck's intent and a way to win are both written down.
-- **win cons** counts the cards filed as a win condition.
+- **2 win cons (4 cards)** counts the different cards the deck wins with, then their copies in the main deck. A card counts if the thesis says the deck wins with it, or if it's filed as a win condition. The thesis and the packages count the same way.
 - **core** counts the non-land cards and the packages they sit in.
 - **side** only shows for Bo3.
 
@@ -69,7 +76,7 @@ In the draft, each pencilled card has a button:
 
 **Your next message keeps the rest.** Whatever you didn't strike is in. The AI is told what you struck, so striking is also how you show it what you like without having to explain. Pressing **Send** is what keeps them, even if you stop the answer afterwards.
 
-Each strike re-checks the deck, which takes a couple of seconds ("checking…"). Edits to the draft wait while the AI is answering.
+Each strike re-checks the deck ("checking…"). That's usually instant, but can take a few seconds just after Whetstone's card data has updated. Edits to the draft wait while the AI is answering.
 
 ### Batches and reopening
 
@@ -84,6 +91,7 @@ The draft is grouped by what cards do for the deck, not by card type: a package 
 
 - Cards copied from a starting deck, or added on the deck page, sit in **Not in a package yet**.
 - A brew started from a card keeps it under **Starting card**.
+- **win con** beside a card means it's counted as one of the deck's win conditions: the thesis says the deck wins with it, or it's filed as a win condition. It shows whatever package the card is in, like a Psychic Frog under card flow.
 
 Under the packages is what the deck costs:
 
@@ -96,9 +104,13 @@ The **Thesis** is what the deck is for: **intent**, **wins with** (one per line)
 
 The two that matter most are what the deck is trying to do and how it wins. They often get settled early, but they don't have to, and they can change at any time. When something the AI proposes goes against the thesis, it says so and asks which should change.
 
+Under each line of **wins with** are the cards it rests on, and how many copies the main deck has. If one of them leaves the deck, it shows in amber with why, like "⚠ Kaito, Bane of Nightmares — struck in turn 1", and the AI is told every turn until the win con is rewritten or the card comes back.
+
+Under the list is the same count as the guide strip, and the chance of having seen at least one win con by turns 4, 6 and 8. That's the same maths as the mana checks. "2 win cons (4 cards)" with "a win con seen by turn 4: 53%" is a deck that has drawn none of them about half the time. How many is enough is your call. Before it saves a checkpoint at a full sixty, the AI says the number, and makes its case once if it thinks it's thin.
+
 ## Your read leads
 
-For a brew started from a card, **What … does here** shows three readings of that card's job side by side:
+For a brew built around a card, **What … does here** shows three readings of that card's job side by side:
 
 - **your read**, marked **leads**: yours to write, from your experience with the card.
 - **the engine's read**: Whetstone's measurement. Cards like it, which decks play them, and whether those decks' mana can cast it on time.
@@ -117,7 +129,7 @@ If you overrule it, it lets it go and writes the concern down under **Risks you 
 - **Bo1** has no sideboard. The main deck has to deal with everything other decks do on its own, so flexible answers beat narrow ones. Sideboard cards are refused.
 - **Bo3** builds a 15-card sideboard last, against the decks people play.
 
-Change it any time under **Settings**.
+Change it any time under **Settings**. Switching a Bo3 brew with a sideboard to **Bo1** asks first: "Bo1 has no sideboard. Clear the 15 sideboard cards?" **Clear the 15** saves a version of the deck first (see [Versions and Compare](#versions-and-compare)), then empties the sideboard. **Keep them** leaves the cards in the list, where they play no part in a best-of-one deck.
 
 ## Effort and cost
 

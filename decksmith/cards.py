@@ -83,3 +83,47 @@ def casts_as_spell(type_line: str | None) -> bool:
     complement of `land_sql` and cannot make a density exceed 100%.
     """
     return bool(type_line) and "Land" not in type_line.split("//")[0]
+
+
+# Layouts whose back face is never cast from the hand: it exists only after the
+# front has done something (transformed, melded). Every other layout casts
+# whichever half it likes, so the card's colours are all of its halves'.
+_BACK_NOT_CAST = frozenset({"transform", "meld"})
+
+
+def cast_colours(conn, deck_id: int) -> set[str]:
+    """The colours a deck CASTS: its nonland cards' castable faces, in the
+    deck's own zones (`formats.SIZE_ZONES`, so not the sideboard).
+
+    Colour identity is a Commander rule, and on a 60-card deck it lies.
+    Scryfall gives Tamiyo, Inquisitive Student identity `["G","U"]` because
+    her flipped side counts for Commander, so brew 216 -- Dimir, every spell
+    blue or black -- showed **U B G** pips (2026-10-08). Her front face is
+    blue, and the front is what is cast. Lands are skipped by their front
+    face: a Pathway is not a colour the deck casts, but Sink into Stupor, an
+    instant you may play as a land, is. Colourless cards add nothing.
+    """
+    import json
+    from .formats import SIZE_ZONES
+    marks = ",".join("?" * len(SIZE_ZONES))
+    rows = conn.execute(f"""
+        SELECT c.oracle_id, c.layout, c.colors, {_FRONT.format(a='c')} AS front,
+               (SELECT json_group_array(COALESCE(f.colors, '[]')) FROM
+                  (SELECT colors FROM card_face f WHERE f.oracle_id = c.oracle_id
+                    ORDER BY f.face_index) f) AS faces
+          FROM deck_card dc JOIN card c USING(oracle_id)
+         WHERE dc.deck_id = ? AND dc.zone IN ({marks})""",
+        (deck_id, *SIZE_ZONES)).fetchall()
+    out: set[str] = set()
+    for _, layout, colors, front, faces in rows:
+        if front and "Land" in front:
+            continue
+        per_face = [json.loads(f) for f in json.loads(faces or "[]")]
+        if per_face and layout in _BACK_NOT_CAST:
+            out |= set(per_face[0])
+        elif json.loads(colors or "[]"):
+            out |= set(json.loads(colors))
+        else:                       # a modal_dfc keeps its colours per face
+            for f in per_face:
+                out |= set(f)
+    return out & set("WUBRG")

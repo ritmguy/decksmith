@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from . import archetypes, audit, db, formats, mana, mechanics, role_budget, sheet
+from . import archetypes, audit, brew, db, formats, mana, mechanics, role_budget, sheet
 from .findings import SEVERITY_ORDER
 from .formats import SIZE_ZONES
 from .tools import ToolError
@@ -235,6 +235,10 @@ def _measure(conn: sqlite3.Connection, deck_id: int) -> dict:
         "roles": _roles(conn, deck_id, fmt, cls),
         "themes": _themes(conn, deck_id),
         "wildcards": _wildcards(conn, deck_id),
+        # How likely a win condition shows up, for a Brew build: brew 216
+        # banked on 4 copies of two cards, 52.8% to have seen one by turn 4.
+        # A path like any other, so a risk can be recorded on it (D13).
+        "wincons": brew.wincon_numbers(conn, deck_id),
         "findings": [{"code": f["code"], "severity": f["severity"],
                       "claim": f["claim"]} for f in findings],
         "population": n,
@@ -293,8 +297,17 @@ def measure_cards(conn: sqlite3.Connection, deck_id: int,
                       [(deck_id, o, z, q) for (o, z), q in merged.items() if q > 0])
         status = _brew_status(conn, deck_id)
         if status:
-            s.execute("INSERT INTO brew (deck_id, status, created_at, updated_at)"
-                      " VALUES (?,?,'','')", (deck_id, status))
+            # The thesis and each card's filing come too, so a version's
+            # `wincons` counts by today's thesis: "how many win-con copies
+            # did this list have", read the same way on both sides.
+            b = conn.execute("SELECT thesis FROM brew WHERE deck_id=?", (deck_id,)).fetchone()
+            s.execute("INSERT INTO brew (deck_id, status, thesis, created_at, updated_at)"
+                      " VALUES (?,?,?,'','')", (deck_id, status, b[0]))
+            s.executemany(
+                "INSERT INTO deck_card_note (deck_id, oracle_id, zone, package, kind, why)"
+                " VALUES (?,?,?,?,?,?)",
+                conn.execute("SELECT deck_id, oracle_id, zone, package, kind, why"
+                             " FROM deck_card_note WHERE deck_id=?", (deck_id,)).fetchall())
         s.executemany("INSERT INTO collection_item (oracle_id, quantity) VALUES (?,?)",
                       conn.execute("""SELECT oracle_id, SUM(quantity) FROM collection_item
                                       WHERE oracle_id IS NOT NULL GROUP BY oracle_id""").fetchall())

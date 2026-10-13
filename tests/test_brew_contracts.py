@@ -34,7 +34,7 @@ def test_every_tool_schema_is_well_formed():
         assert set(t.params["required"]) <= set(t.params["properties"]), name
         assert (t.fn is None) == t.writes, name
     writes = {n for n, t in tools.TOOLS.items() if t.writes}
-    assert writes == {"propose", "thesis", "risk", "checkpoint"}
+    assert writes == {"propose", "thesis", "risk", "checkpoint", "start_from"}
 
 
 def test_read_tool_signatures_match_their_schemas():

@@ -17,6 +17,7 @@
   import HelpLink from '../components/HelpLink.svelte'
   import DeckVersions from '../components/DeckVersions.svelte'
   import { DECK_TAB_SECTIONS } from '../lib/guide'
+  import { chipText } from '../lib/brew'
   import { askbus, scopeOf } from '../lib/askbus.svelte'
   import type { DeckBundle, Finding, Run } from '../lib/types'
 
@@ -298,6 +299,14 @@
       <span class="dot verdot">·</span>
       <button class="archbtn" aria-expanded={showVersions}
               onclick={() => (showVersions = !showVersions)}>versions</button>
+      <!-- Back into the build (brew-polish item 2): "Your brews" opens the
+           deck now, so the build is one tap from here, and the chip says
+           where it stands. Absent with no AI -- the workspace would be a 503. -->
+      {#if bundle.brew && bundle.llm}
+        {@const c = chipText(bundle.brew)}
+        <a class="brewchip {c.tone}" href="/brew/{id}" use:link
+           title="Open the build this deck came from">{c.text}</a>
+      {/if}
     </p>
 
     {#if showVersions}

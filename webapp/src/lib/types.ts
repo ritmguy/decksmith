@@ -269,6 +269,18 @@ export type DeckBundle = Base & {
   curve: Curve
   cmdr: Card | null
   themes: Themes
+  /** Where the deck's Brew build stands, for the chip beside `versions`
+   *  (brew-polish item 2). Null for a deck that is not a brew, and when no AI
+   *  provider is configured (the workspace would answer 503). */
+  brew: BrewChip | null
+}
+
+export type BrewChip = {
+  status: 'draft' | 'done'
+  /** Cards still pencilled in, waiting on the person to keep or strike. */
+  pencilled: number
+  /** Overruled risks the engine has brought back (D13) and no turn has answered. */
+  reraised: number
 }
 
 // --------------------------------------------------------------- /api/sideboard
@@ -532,6 +544,8 @@ export type BrewSeed = {
   text: string
   card?: string
   deck_id?: number
+  /** The name of the deck a build started from (the model's `start_from`). */
+  deck?: string
   archetype?: string
 }
 
@@ -545,9 +559,32 @@ export type JobReading = {
   mine: string | null
 }
 
+/** A card a win condition rests on (brew-polish item 5). `copies` counts the
+ *  main deck; `lost` is null while it is there, and otherwise says why it is
+ *  not -- "struck in turn 1", "cut in turn 3", "not in the deck". */
+export type WinConCard = { oracle_id: string; name: string; copies: number; lost: string | null }
+
+/** One way the deck wins, with the cards it names. A brew from before
+ *  2026-10-08 stored only the sentence; its cards are read from the names in
+ *  it, so an old thesis still counts. */
+export type WinCon = { text: string; cards: WinConCard[] }
+
+/** The ONE count of the deck's win conditions: cards a win con names, plus
+ *  cards filed as a win condition that none names (`filed`). The guide strip,
+ *  the thesis and the packages all read it. `p_by_turn` is the engine's
+ *  chance of having seen at least one by turns 4, 6 and 8, keyed "4"/"6"/"8". */
+export type WinCons = {
+  filed: { oracle_id: string; name: string; copies: number }[]
+  cards: number
+  copies: number
+  p_by_turn: Record<string, number>
+}
+
 export type Thesis = {
   intent: string | null
-  win_cons: string[]
+  /** In the PATCH body a person sends lines of text (`string[]`); a line
+   *  that comes back unchanged keeps its cards. */
+  win_cons: WinCon[]
   colours: string | null
   /** Where it sits in the field, or the empty spot it fills. */
   field: string | null
@@ -569,6 +606,8 @@ export type BrewCard = {
   /** In a batch that is still pencilled (or reopened): shown with ✎ and strikeable. */
   pencilled: boolean
   batch_id: number | null
+  /** Counted as a win condition (WinCons), whatever its package's kind. */
+  wincon: boolean
 }
 
 export type BrewPackage = { name: string; kind: PackageKind | null; n: number; cards: BrewCard[] }
@@ -621,7 +660,8 @@ export type BrewMessage = {
 /** The guide strip, read off the deck's own state; never a gate (D5). */
 export type BrewGuide = {
   thesis: boolean
-  win_cons: number
+  /** WinCons' count: distinct cards, and copies in the main deck. */
+  win_cons: { cards: number; copies: number }
   core: { cards: number; packages: number }
   main: number
   side: number
@@ -639,6 +679,7 @@ export type BrewState = Base & {
   status: 'draft' | 'done'
   seed: BrewSeed | null
   thesis: Thesis
+  wincons: WinCons
   packages: BrewPackage[]
   batches: BrewBatch[]
   risks: BrewRisk[]

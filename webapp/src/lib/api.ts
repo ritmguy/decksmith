@@ -126,8 +126,12 @@ export type BrewHandoff = { format: string; seed: BrewSeed; name?: string | null
 
 /** `PATCH /api/brew/{id}`. `thesis` is PARTIAL -- the person may write any one
     field, `job.mine` included -- so nothing here has to resend the rest. */
+/** `thesis.win_cons` goes up as lines of text: a line that comes back
+ *  unchanged keeps the cards it named. `clear_side` empties the sideboard,
+ *  sent with `bo: 1` only when the person said yes to clearing it (4d). */
+export type ThesisPatch = Partial<Omit<Thesis, 'win_cons'>> & { win_cons?: string[] }
 export type BrewPatch = { bo?: 1 | 3; effort?: Effort; status?: 'draft' | 'done'
-                          thesis?: Partial<Thesis> }
+                          thesis?: ThesisPatch; clear_side?: boolean }
 
 export const brews = (): Promise<{ brews: BrewSummary[] }> => get('/api/brew')
 export const createBrew = (b: BrewStart): Promise<{ deck_id: number }> => post('/api/brew', b)

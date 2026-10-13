@@ -18,8 +18,8 @@
 <script lang="ts">
   import { compareRefs, deckVersions, get } from '../lib/api'
   import { link, route, setParams } from '../lib/router.svelte'
-  import { nice, plural, titleCase, when } from '../lib/util'
-  import { num, signed } from '../lib/brew'
+  import { plural, titleCase, when } from '../lib/util'
+  import { measureDelta, measureLabel, measureSection, measureValue } from '../lib/measures'
   import State from '../components/State.svelte'
   import type { Comparison, DeckSummary, DeckVersion } from '../lib/types'
 
@@ -74,6 +74,26 @@
 
   const deckOf = (r: string) => (r.startsWith('deck:') ? Number(r.slice(5)) : null)
   const qty = (cs: { qty: number }[]) => cs.reduce((s, c) => s + c.qty, 0)
+
+  // The measures in their sections (colour sources, cast on time, roles...),
+  // each under a quiet heading: a Modern draft compares sixty-odd rows, and a
+  // flat list of them is a column to search rather than a table to read. The
+  // engine already orders them by section (compare._SECTIONS), so grouping is
+  // just cutting the list where the section changes.
+  type Row = Comparison['measures'][number]
+  const groups = $derived.by(() => {
+    const out: { section: string; rows: Row[] }[] = []
+    for (const m of cmp?.measures ?? []) {
+      const section = measureSection(m.metric)
+      const last = out[out.length - 1]
+      if (last?.section === section) last.rows.push(m)
+      else out.push({ section, rows: [m] })
+    }
+    return out
+  })
+  // "lands" over a single row called "lands" says it twice.
+  const heading = (g: { section: string; rows: Row[] }) =>
+    g.rows.length > 1 || measureLabel(g.rows[0].metric) !== g.section
 </script>
 
 {#snippet sidePick(s: Side, label: string)}
@@ -184,16 +204,21 @@
       <div class="tblwrap">
         <table class="difftable">
           <thead><tr><th>measure</th><th class="num">a</th><th class="num">b</th><th class="num">change</th></tr></thead>
-          <tbody>
-            {#each cmp.measures as m (m.metric)}
-              <tr class:still={m.delta === 0}>
-                <td>{nice(m.metric)}</td>
-                <td class="num">{num(m.a)}</td>
-                <td class="num">{num(m.b)}</td>
-                <td class="num">{signed(m.delta)}</td>
-              </tr>
-            {/each}
-          </tbody>
+          {#each groups as g (g.section)}
+            <tbody>
+              {#if heading(g)}
+                <tr><th class="diffgroup" colspan="4" scope="rowgroup">{g.section}</th></tr>
+              {/if}
+              {#each g.rows as m (m.metric)}
+                <tr class:still={m.delta === 0}>
+                  <td>{measureLabel(m.metric)}</td>
+                  <td class="num">{measureValue(m.metric, m.a)}</td>
+                  <td class="num">{measureValue(m.metric, m.b)}</td>
+                  <td class="num">{measureDelta(m.metric, m.delta)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          {/each}
         </table>
       </div>
     {:else}

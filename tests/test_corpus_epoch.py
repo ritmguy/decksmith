@@ -199,3 +199,76 @@ def test_epoch_reads_the_corpus_this_connection_is_attached_to(tmp_path):
     two = _corpus(other_dir)
     assert db.corpus_epoch(_attached(tmp_path, one)) != \
         db.corpus_epoch(_attached(other_dir, two))
+
+
+# ------------------------------------------------- the WAL, per request
+#
+# The corpus is in WAL mode, and SQLite DELETES the WAL when the last
+# connection closes after a write transaction anywhere on it -- a writable
+# ATTACH is enough, even when only the user's own file was written -- and the
+# next connection RECREATES it, empty, with a new mtime. Reproduced 2026-10-08
+# on a scratch WAL corpus in the web's shape: 3 of 8 simulated requests moved
+# the key with no corpus content changing, and every corpus cache rebuilt.
+
+def _wal_corpus(tmp_path):
+    p = tmp_path / "corpus.sqlite"
+    c = sqlite3.connect(p)
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("CREATE TABLE card (id INT)")
+    c.executemany("INSERT INTO card VALUES (?)", [(i,) for i in range(200)])
+    c.commit(); c.close()
+    u = sqlite3.connect(tmp_path / "user.sqlite")
+    u.execute("PRAGMA journal_mode=WAL")
+    u.execute("CREATE TABLE deck (id INT)")
+    u.commit(); u.close()
+    return p
+
+
+def _request(tmp_path, corpus, kind: str) -> tuple:
+    """One web request: the user file as main, the corpus attached read-only
+    for a GET and writable for a write route, closed at the end. A write
+    route writes the USER file only -- a strike, a rename."""
+    conn = db._tune(sqlite3.connect(tmp_path / "user.sqlite"))
+    target = f"file:{corpus}?mode=ro" if kind == "read" else str(corpus)
+    conn.execute("ATTACH DATABASE ? AS corpus", (target,))
+    conn.execute("SELECT COUNT(*) FROM corpus.card").fetchone()
+    key = db.corpus_epoch(conn)
+    if kind == "write":
+        conn.execute("INSERT INTO deck VALUES (1)")
+        conn.commit()
+    conn.close()
+    return key
+
+
+def test_requests_that_write_nothing_to_the_corpus_do_not_move_the_key(tmp_path):
+    corpus = _wal_corpus(tmp_path)
+    shapes = ["read", "read", "write", "read", "write", "write", "read", "read"]
+    keys = [_request(tmp_path, corpus, k) for k in shapes]
+    moved = [i for i in range(1, len(keys)) if keys[i] != keys[i - 1]]
+    assert moved == [], f"the key moved at requests {moved} with no corpus change"
+
+
+def test_a_cross_process_wal_commit_still_moves_the_key(tmp_path):
+    """The 2026-09-15 case, on a WAL corpus: a writer in another process
+    commits, and the next request sees it -- both while its frames sit in the
+    WAL (another connection held open) and after its close checkpointed them
+    into the main file and deleted the WAL."""
+    corpus = _wal_corpus(tmp_path)
+    before = _request(tmp_path, corpus, "read")
+
+    holder = sqlite3.connect(corpus)               # keeps the WAL from being deleted
+    holder.execute("SELECT 1 FROM card").fetchone()
+    writer = sqlite3.connect(corpus)               # cron, its own process
+    writer.execute("UPDATE card SET id = id + 1")
+    writer.commit(); writer.close()
+    in_wal = _request(tmp_path, corpus, "read")
+    assert in_wal != before, "a commit sitting in the WAL must move the key"
+
+    holder.close()                                 # checkpoint + delete the WAL
+    writer = sqlite3.connect(corpus)
+    writer.execute("UPDATE card SET id = id + 1")
+    writer.commit(); writer.close()
+    assert not (tmp_path / "corpus.sqlite-wal").exists() or \
+        (tmp_path / "corpus.sqlite-wal").stat().st_size == 0
+    assert _request(tmp_path, corpus, "read") != in_wal, \
+        "a commit checkpointed into the main file must move the key"

@@ -501,7 +501,9 @@ def test_the_model_writes_its_own_reading_never_the_persons(conn, engine):
     assert "unknown thesis fields" in script.seen[1]["messages"][-1]["result"]["error"]
     thesis = next(e["thesis"] for e in events if "thesis" in e)
     assert thesis["job"]["mine"] == "the control finisher"
-    assert thesis["job"]["model"] == "card advantage" and thesis["win_cons"] == ["ultimate"]
+    assert thesis["job"]["model"] == "card advantage"
+    # A bare sentence (the pre-2026-10-08 shape) is still understood.
+    assert thesis["win_cons"] == [{"text": "ultimate", "cards": []}]
 
 
 def test_a_checkpoint_saves_a_version_after_the_batch_lands(conn, engine, monkeypatch):
@@ -723,3 +725,264 @@ def test_text_resuming_after_a_lookup_streams_as_a_new_paragraph(conn, engine):
     assert "".join(deltas) == "Reading the card first.\n\n**Where it lives.** Dimir."
     shown = brew.state(conn, did)["messages"][-1]["text"]
     assert shown == "".join(deltas)
+
+
+# ------------------------------------------------- brew-polish (2026-10-08)
+
+SHEOLDRED = "Sheoldred, the Apocalypse"
+FROG = "Psychic Frog"
+KAITO = "Kaito, Bane of Nightmares"
+
+
+def _wincon_build(conn, engine):
+    """Brew 216's shape in miniature: a filed win condition, a card-flow card
+    the thesis says wins, and a win con on a card the person then strikes."""
+    did = _new(conn)
+    _turn(conn, did, "build it", Script("anthropic", [
+        call("propose", add=[add(SHEOLDRED, 2, package="Drain", kind="wincon"),
+                             add(FROG, 4, package="Threats", kind="cardflow"),
+                             add(KAITO, 2, package="Threats", kind="other")]),
+        call("thesis", intent="Dimir tempo",
+             win_cons=[{"text": "Frog grows and flies over", "cards": [FROG]},
+                       {"text": "Kaito attacks as a hexproof 3/4", "cards": [KAITO]}])],
+        [say("Pencilled.")]))
+    [batch] = brew.state(conn, did)["batches"]
+    brew.strike(conn, did, batch["id"], _oid(conn, KAITO), "main")
+    return did
+
+
+def test_a_win_con_names_its_cards_and_a_struck_one_is_flagged(conn, engine):
+    did = _wincon_build(conn, engine)
+    s = brew.state(conn, did)
+    frog, kaito = s["thesis"]["win_cons"]
+    assert frog["cards"] == [{"oracle_id": _oid(conn, FROG), "name": FROG,
+                              "copies": 4, "lost": None}]
+    assert kaito["cards"][0]["lost"] == "struck in turn 1"
+    assert kaito["cards"][0]["copies"] == 0
+    # ...and the model is told, every turn, rather than the thesis silently
+    # going on listing a card the deck no longer plays.
+    ctx = brew.turn_setup(conn, did, "next")["system"][1]["text"]
+    assert f"WIN CON LOST: {KAITO} (struck in turn 1)" in ctx
+
+
+def test_the_win_con_count_is_one_count_everywhere(conn, engine):
+    """The strip, the thesis summary and the packages agree: Frog counts
+    because the thesis names it, Sheoldred because it is filed as one, Kaito
+    not at all because it is gone. Brew 216 said 2, 4 and 'card flow'."""
+    did = _wincon_build(conn, engine)
+    s = brew.state(conn, did)
+    assert s["guide"]["win_cons"] == {"cards": 2, "copies": 6}
+    assert (s["wincons"]["cards"], s["wincons"]["copies"]) == (2, 6)
+    assert [c["name"] for c in s["wincons"]["filed"]] == [SHEOLDRED]
+    marked = {c["name"] for p in s["packages"] for c in p["cards"] if c["wincon"]}
+    assert marked == {SHEOLDRED, FROG}
+    ctx = brew.turn_setup(conn, did, "next")["system"][1]["text"]
+    assert "win-con coverage (measure: wincons): 2 cards, 6 copies" in ctx
+
+
+def test_win_con_odds_are_the_mana_checks_hypergeometric(conn, engine):
+    from decksmith import mana
+    did = _wincon_build(conn, engine)
+    p = brew.state(conn, did)["wincons"]["p_by_turn"]
+    assert set(p) == {"4", "6", "8"}
+    for t in (4, 6, 8):
+        assert p[str(t)] == round(mana.p_have(1, mana.cards_seen(t), 6, 60), 3)
+    # The plan's own figure for brew 216's four copies, so the numbers the
+    # pod reads are the ones the decision was argued from.
+    assert round(mana.p_have(1, mana.cards_seen(4), 4, 60), 3) == 0.528
+
+
+def test_a_win_con_naming_an_unknown_card_is_sent_back_unrecorded(conn, engine):
+    did = _new(conn)
+    script = Script("anthropic", [call("thesis", win_cons=[
+        {"text": "x", "cards": ["Not A Real Card Atall"]}])], [say("ok")])
+    events = _turn(conn, did, "go", script)
+    assert "Not A Real Card Atall" in script.seen[1]["messages"][-1]["result"]["error"]
+    assert not any("thesis" in e for e in events)
+    assert brew.state(conn, did)["thesis"]["win_cons"] == []
+
+
+def test_a_win_con_on_a_card_not_in_the_deck_is_said_back(conn, engine):
+    did = _new(conn)
+    script = Script("anthropic", [call("thesis", win_cons=[
+        {"text": "drain", "cards": [SHEOLDRED]}])], [say("ok")])
+    _turn(conn, did, "go", script)
+    res = script.seen[1]["messages"][-1]["result"]
+    assert res["ok"] and res["not_in_main_deck"] == [SHEOLDRED]
+    [w] = brew.state(conn, did)["thesis"]["win_cons"]
+    assert w["cards"][0]["lost"] == "not in the deck"
+
+
+def test_an_old_sentence_win_con_counts_the_cards_it_names(conn, engine):
+    """Brews before 2026-10-08 stored sentences. Brew 216's read
+    "Sheoldred draining 2 per opponent draw step": a short name, matched
+    against the cards the build has held -- and "Sheoldred's Edict" in the
+    same build must not be read as Sheoldred."""
+    import json
+    did = _new(conn)
+    _turn(conn, did, "go", Script("anthropic", [call("propose", add=[
+        add(SHEOLDRED, 2, kind="engine"), add("Sheoldred's Edict", 2, kind="interaction")])],
+        [say("ok")]))
+    conn.execute("UPDATE brew SET thesis=? WHERE deck_id=?", (json.dumps({
+        "intent": "x", "win_cons": ["Sheoldred draining 2 per opponent draw step",
+                                    "Sheoldred's Edict clears the way"]}), did))
+    conn.commit()
+    s = brew.state(conn, did)
+    drain, edict = s["thesis"]["win_cons"]
+    assert [c["name"] for c in drain["cards"]] == [SHEOLDRED]
+    assert [c["name"] for c in edict["cards"]] == ["Sheoldred's Edict"]
+    assert s["guide"]["win_cons"] == {"cards": 2, "copies": 4}
+
+
+def test_a_person_editing_win_cons_keeps_the_cards_of_unchanged_lines(conn, engine):
+    did = _wincon_build(conn, engine)
+    brew.update(conn, did, thesis={"win_cons": ["Frog grows and flies over",
+                                               "Sheoldred drains them out"]})
+    frog, drain = brew.state(conn, did)["thesis"]["win_cons"]
+    assert [c["name"] for c in frog["cards"]] == [FROG]          # kept as written
+    assert [c["name"] for c in drain["cards"]] == [SHEOLDRED]    # read from the words
+
+
+def test_measure_carries_wincons_for_a_brew_and_none_for_a_plain_deck(conn):
+    """A `measure` path, so a risk can be recorded on it (D13) and Compare
+    shows it; null on a deck that is not a brew, where zero would read as
+    'cannot win'. Real measure, no fakes."""
+    from decksmith import compare, measure
+    did = _new(conn, {"kind": "card", "text": "", "card": SHEOLDRED})
+    brew.update(conn, did, thesis={"win_cons": ["Sheoldred drains them out"]})
+    m = measure.measure(conn, did)
+    assert m["wincons"]["cards"] == 1 and m["wincons"]["copies"] == 1
+    assert measure.metric(m, "wincons.p_by_turn.6") == m["wincons"]["p_by_turn"]["6"]
+    assert "wincons.copies" in dict(compare.leaves(m))
+    plain = conn.execute("SELECT id FROM deck WHERE id NOT IN (SELECT deck_id FROM brew) "
+                         "AND format='modern' LIMIT 1").fetchone()
+    if plain:
+        assert measure.measure(conn, plain[0])["wincons"] is None
+
+
+# --------------------------------------------------------- the one start box
+
+def test_the_model_names_the_seed_card_out_of_free_text(conn, engine):
+    """The page sends an idea seed now (item 1). The model reads the card out
+    of the words and names it; the engine then knows the build's card, and
+    the three readings (D14) work as they did for a card seed -- including a
+    reach made in the SAME turn, before the card was named."""
+    did = _new(conn, {"kind": "idea", "text": f"Build around {THEORIST}"})
+    _turn(conn, did, f"Build around {THEORIST}", Script("anthropic", [
+        call("reach", card=THEORIST),
+        call("thesis", seed_card="the theorist, jace beleren", job_model="an engine")],
+        [say("ok")]))
+    s = brew.state(conn, did)
+    assert s["seed"]["card"] == THEORIST and s["seed"]["kind"] == "idea"
+    job = s["thesis"]["job"]
+    assert job["card"] == THEORIST and job["model"] == "an engine"
+    assert job["engine"] and "Memory Deluge" in job["engine"]
+    assert brew.turn_setup(conn, did, "next")["seed_oid"] == _oid(conn, THEORIST)
+
+
+def _a_modern_deck(conn):
+    src = conn.execute("""SELECT d.id, d.name FROM deck d WHERE d.format='modern'
+                           AND d.id NOT IN (SELECT deck_id FROM brew)
+                           AND (SELECT COUNT(*) FROM deck_card WHERE deck_id=d.id) > 5
+                         LIMIT 1""").fetchone()
+    if not src:
+        pytest.skip("no modern deck in the fixture database")
+    return src
+
+
+def test_start_from_copies_the_members_deck_in_kept(conn, engine):
+    src = _a_modern_deck(conn)
+    did = _new(conn, {"kind": "idea", "text": f"Start from my deck {src['name']}"},
+               fmt="modern")
+    first = conn.execute("""SELECT c.name, dc.quantity FROM deck_card dc
+                             JOIN card c USING(oracle_id) WHERE dc.deck_id=?
+                             AND dc.zone='main' ORDER BY c.name LIMIT 1""",
+                         (src["id"],)).fetchone()
+    script = Script("anthropic", [
+        call("start_from", deck_id=src["id"]),
+        # proposed on top of the deck being started from, in the same turn
+        call("propose", remove=[{"card": first["name"], "qty": 1, "zone": "main",
+                                 "why": "trim"}])], [say("Started.")])
+    events = _turn(conn, did, "go", script)
+    assert script.seen[1]["messages"][-2]["result"]["ok"]
+    assert script.seen[1]["messages"][-1]["result"]["removed"], "the copied card was seen"
+    want = conn.execute("""SELECT SUM(quantity) FROM deck_card WHERE deck_id=?
+                            AND zone IN ('main','side')""", (src["id"],)).fetchone()[0]
+    s = brew.state(conn, did)
+    assert s["guide"]["main"] + s["guide"]["side"] == want - 1
+    assert s["seed"]["kind"] == "list" and s["seed"]["deck"] == src["name"]
+    [batch] = s["batches"]                 # only the removal is pencilled
+    assert batch["add"] == [] and batch["remove"][0]["name"] == first["name"]
+    assert engine.audited == [did]
+    assert any(e.get("tool") == "start_from" and src["name"] in e["summary"] for e in events)
+
+
+def test_start_from_refuses_what_is_not_a_start(conn, engine):
+    src = _a_modern_deck(conn)
+    did = _new(conn, {"kind": "card", "text": "", "card": "Opt"}, fmt="modern")
+    script = Script("anthropic", [call("start_from", deck_id=999999),
+                                  call("start_from", deck_id=did),
+                                  call("start_from", deck_id=src["id"])], [say("ok")])
+    _turn(conn, did, "go", script)
+    errs = [m["result"]["error"] for m in script.seen[1]["messages"] if m["role"] == "tool"]
+    assert "no deck 999999" in errs[0]
+    assert "this draft itself" in errs[1]
+    assert "already has cards" in errs[2]       # Opt is pencilled in
+
+
+def test_the_preamble_says_how_to_read_the_start_and_hold_the_win_cons():
+    p = " ".join(brew.BREW_PREAMBLE.split())
+    for rule in ("Reading the start", "`start_from`", "seed_card",
+                 "If two of their decks could be meant, ask which",
+                 "Every win condition names the cards it rests on",
+                 "WIN CON LOST",
+                 "Before you call a checkpoint at the full sixty"):
+        assert rule in p, rule
+
+
+# ------------------------------------------------------- the deck page's chip
+
+def test_the_chip_counts_what_waits_on_the_person(conn, engine):
+    did = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+    assert brew.chip(conn, did) == {"status": "draft", "pencilled": 1, "reraised": 0}
+    [batch] = brew.state(conn, did)["batches"]
+    brew.strike(conn, did, batch["id"], _oid(conn, THEORIST), "main")
+    assert brew.chip(conn, did)["pencilled"] == 0, "a struck card waits on nobody"
+    plain = conn.execute("SELECT id FROM deck WHERE id NOT IN (SELECT deck_id FROM brew) "
+                         "LIMIT 1").fetchone()
+    if plain:
+        assert brew.chip(conn, plain[0]) is None
+
+
+def test_a_reraised_risk_shows_until_the_person_answers_it(conn, engine):
+    did = _new(conn)
+    t = "2026-10-08T12:00:00.000Z"
+    conn.execute("""INSERT INTO brew_risk (deck_id, note, metric, value, worse_if,
+                    raised_at, overruled_at, reraised_at) VALUES (?,?,?,?,?,?,?,?)""",
+                 (did, "blue is thin", "sources.U", 15, "lower", t, t, t))
+    conn.commit()
+    assert brew.chip(conn, did)["reraised"] == 1        # its turn failed: still news
+    for at in ("2026-10-08T12:01:00.000Z", "2026-10-08T12:05:00.000Z"):
+        conn.execute("INSERT INTO brew_turn (deck_id, at, role, content) VALUES (?,?,?,?)",
+                     (did, at, "user", '{"role": "user", "text": "x"}'))
+        conn.commit()
+        if at.endswith("01:00.000Z"):
+            assert brew.chip(conn, did)["reraised"] == 1, "argued in that turn's answer"
+    assert brew.chip(conn, did)["reraised"] == 0, "the person has answered it"
+
+
+# ---------------------------------------------------------------- Bo3 -> Bo1
+
+def test_bo1_keeps_the_sideboard_unless_the_person_says_clear_it(conn, engine):
+    from decksmith import versions
+    did = _new(conn, {"kind": "card", "text": "", "card": "Opt"})
+    conn.execute("INSERT INTO deck_card (deck_id, oracle_id, zone, quantity) VALUES (?,?,?,?)",
+                 (did, _oid(conn, "Negate"), "side", 3))
+    conn.commit()
+    assert brew.update(conn, did, bo=1) is False
+    assert _qty(conn, did, "Negate", "side") == 3, "switching never clears by itself"
+    assert brew.update(conn, did, bo=1, clear_side=True) is True
+    assert _qty(conn, did, "Negate", "side") == 0
+    [v] = versions.listing(conn, did)
+    assert v["reason"] == "replace" and "sideboard" in v["label"]
+    assert brew.update(conn, did, clear_side=True) is False, "nothing left to clear"

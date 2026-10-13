@@ -54,93 +54,150 @@ from decksmith import (advisor, archetypes as AR, audit as A, auth,  # noqa: E40
                        scanner as SC, sheet, sideboard as S, usage, versions)
 
 
-def _warm_baselines() -> None:
-    """Build the population baselines BEFORE the server accepts a request.
+def _warm_baselines(stop: threading.Event | None = None) -> None:
+    """Build the population caches a deck page and a Brew turn read, once,
+    at startup -- IN THE BACKGROUND since 2026-10-08.
 
     Measured 2026-09-12 on a freshly restarted container: the landing page came
     back in 0.12s and **the first deck view took 4.2s for Modern, 1.6s for
     Commander** -- almost all of it `audit.baselines()` filling its cache
     (2,549ms for Modern, which aggregates 13,534 tournament decks, against
     1,159ms for Commander's 1,004 precons and player decks). Neither cost is
-    deck-specific, which is why the SECOND deck came back in 0.2s. Chris
-    deploys after every code change, so in practice every session opened the
-    landing page, clicked a deck, and watched "Measuring this deck..." for four
-    seconds.
+    deck-specific, which is why the SECOND deck came back in 0.2s.
 
-    SYNCHRONOUS, and that is the point. A background thread was tried first and
-    made the race WORSE: a request arriving mid-warm recomputed the same
-    baselines alongside it and took **6.6s**, against 4.2s with no warmer at
-    all. Blocking startup moves the whole cost off the page and onto the
-    deploy, where nobody is watching -- ~6s, inside the healthcheck's
-    `start_period: 15s`.
+    It ran SYNCHRONOUSLY in `lifespan` until 2026-10-08, because a background
+    thread tried first made a request arriving mid-warm recompute the same
+    baselines alongside it (**6.6s**, against 4.2s with no warmer). That was
+    the right trade at ~6s of warm-up. It grew: ~14-18s once the mechanics
+    populations joined (2026-09-18), then the Brew caches, and **28.8s**
+    measured on 2026-10-08 (20.4s on that afternoon's deploy) -- half a
+    minute after every deploy in which the site refused connections
+    outright, a worse first impression than one slow deck page. So it runs on
+    a daemon thread now and the server accepts requests at once. A request
+    that lands mid-warm computes what it needs alongside the warmer, which
+    is the 6.6s case: slower than a warm page, far quicker than waiting out
+    the whole warm-up.
 
-    **~14-18s since 2026-09-18**, when the mechanics populations joined it
-    (in-container: Commander 1.2s, Standard 1.4s, Modern 3.9s over 14,854
-    decks, on top of the baselines' 5.1s; the first read after a rebuild is
-    colder still). That is PAST `start_period`, and harmless: the healthcheck's
-    first probe is at its 30s `interval`, by which time the app is up --
-    verified `healthy` after the deploy. If it grows again, cut Modern's
-    per-row Python before raising the period.
+    What made the background affordable is 4b of plans/brew-polish.md: the
+    caches used to go cold again between requests (`db.corpus_epoch` moved
+    whenever SQLite deleted and recreated an empty WAL), so a warmer only
+    ever bought the first few requests. Now a warm cache stays warm until the
+    corpus really changes.
+
+    Its OWN connection, opened and closed on the warm thread: sqlite
+    connections do not cross threads (CLAUDE.md). `stop` is checked between
+    steps, so a shutdown -- in production the process exit, in the test
+    suite a `with TestClient(app)` closing -- ends it within one step rather
+    than leaving it filling caches behind the next test.
 
     Per format rather than one try around the loop: a format with no ingested
     population must not stop the others being warmed. Failures are printed and
     swallowed -- a cold cache is slow, but a warmer that raises would take the
     whole app down for a performance optimisation.
     """
+    stop = stop or threading.Event()
     t0 = time.perf_counter()
     try:
         conn = db.connect_shared()                    # needs no user: see connect_shared
     except Exception as e:                            # never fatal
         print(f"[warm] skipped: {e}", flush=True)
         return
-    for fmt in FM.FORMATS:
-        try:
-            A.baselines(conn, fmt)
-        except Exception as e:
-            print(f"[warm] {fmt}: {e}", flush=True)
-    try:
-        BU.effective_targets(conn)
-    except Exception as e:
-        print(f"[warm] targets: {e}", flush=True)
-    for fmt in FM.FORMATS:
-        try:
-            # What a deck's themes are unusual AGAINST, on every deck page since
-            # 2026-09-18. Cold: Commander 1.0s, Standard 1.1s, Modern 3.1s (14,854
-            # decks); a format with no field returns at once. Brawl shares
-            # Commander's and costs nothing the second time.
-            ME.population(conn, fmt)
-        except Exception as e:
-            print(f"[warm] mechanics {fmt}: {e}", flush=True)
+    from decksmith import manabase as MB, reach as RE
+
+    def brew_field(fmt):
+        RE._field(conn, fmt)
+        MB._field_lands(conn, fmt)
+
+    # (label, thunk), in the order a first visit needs them: the deck page's
+    # baselines and role targets, then its themes, then Brew's lookups.
+    steps = [(fmt, lambda f=fmt: A.baselines(conn, f)) for fmt in FM.FORMATS]
+    steps.append(("targets", lambda: BU.effective_targets(conn)))
+    # What a deck's themes are unusual AGAINST, on every deck page since
+    # 2026-09-18. Cold: Commander 1.0s, Standard 1.1s, Modern 3.1s (14,854
+    # decks); a format with no field returns at once. Brawl shares
+    # Commander's and costs nothing the second time.
+    steps += [(f"mechanics {fmt}", lambda f=fmt: ME.population(conn, f))
+              for fmt in FM.FORMATS]
     # Brew's lookups (plans/brew.md). Cold, the first `reach` after a deploy
     # cost ~3.0s and the first `measure` on a Modern deck 6s (once 17.8s under
     # load), all of it these three caches; warm, 0.05s and 0.14s. A model
     # waiting on a tool is a person waiting on a turn, so pay it here.
-    from decksmith import manabase as MB, reach as RE
+    steps.append(("reach roles", lambda: RE._roles(conn)))
+    steps += [(f"brew {fmt}", lambda f=fmt: brew_field(f))
+              for fmt, rules in FM.FORMATS.items() if rules.population == FM.FIELD]
     try:
-        RE._roles(conn)
-    except Exception as e:
-        print(f"[warm] reach roles: {e}", flush=True)
-    for fmt, rules in FM.FORMATS.items():
-        if rules.population != FM.FIELD:
-            continue
-        try:
-            RE._field(conn, fmt)
-            MB._field_lands(conn, fmt)
-        except Exception as e:
-            print(f"[warm] brew {fmt}: {e}", flush=True)
+        for label, step in steps:
+            _Busy.wait_idle(stop)
+            if stop.is_set():
+                print(f"[warm] stopped before {label}", flush=True)
+                return
+            try:
+                step()
+            except Exception as e:
+                print(f"[warm] {label}: {e}", flush=True)
+    finally:
+        conn.close()
     print(f"[warm] baselines ready in {time.perf_counter() - t0:.1f}s", flush=True)
+
+
+class _Busy:
+    """Counts the API requests in flight, so the warm-up steps aside for them.
+
+    A request that lands mid-warm builds what it needs itself, and while the
+    warmer builds something else beside it the two share one GIL. Measured
+    2026-10-08 on a copy of the live data, Modern deck 194's page 1s into
+    the warm-up: **10.3s** with the warmer running on, **7.5s** when it
+    waits between steps while a request is in flight, against 6.2s with no
+    warmer at all. Whatever the request built, the warmer then finds cached.
+    It waits BETWEEN steps only -- a step already running finishes -- and a
+    long Brew stream holds it off for its length, which costs nothing: the
+    turn's own lookups fill the caches they use.
+
+    Pure ASGI, like `_SessionGate`, so a streaming response counts until its
+    last chunk is sent.
+    """
+    _n = 0
+    _idle = threading.Condition()
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith("/api/"):
+            await self.app(scope, receive, send)
+            return
+        with _Busy._idle:
+            _Busy._n += 1
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            with _Busy._idle:
+                _Busy._n -= 1
+                _Busy._idle.notify_all()
+
+    @classmethod
+    def wait_idle(cls, stop: threading.Event) -> None:
+        with cls._idle:
+            while cls._n and not stop.is_set():
+                cls._idle.wait(timeout=0.5)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """`lifespan`, not the deprecated `@app.on_event("startup")`.
-    Sync inside an async hook on purpose: nothing is being served yet,
-    so blocking the loop here is exactly the intent."""
-    _warm_baselines()
-    yield
+    """`lifespan`, not the deprecated `@app.on_event("startup")`. Starts the
+    warm-up on its own thread and yields at once (see `_warm_baselines`);
+    on shutdown it asks the warmer to stop after its current step."""
+    stop = threading.Event()
+    threading.Thread(target=_warm_baselines, args=(stop,), name="warm",
+                     daemon=True).start()
+    try:
+        yield
+    finally:
+        stop.set()
 
 
 app = FastAPI(title="whetstone (decksmith)", lifespan=lifespan)
+app.add_middleware(_Busy)
 
 COOKIE = "ws_session"
 _MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
@@ -289,8 +346,8 @@ def _decks(conn):
                GROUP BY f.deck_id, f.severity"""):
         sev.setdefault(did, {})[s] = n
     for d in decks:
-        d["identity"] = sorted(A.deck_identity(conn, d["id"]),
-                               key=lambda c: "WUBRG".index(c))
+        # Identity for Commander, cast colours for a 60-card deck (item 3).
+        d["identity"] = A.deck_colours(conn, d["id"], d["format"])
         counts = sev.get(d["id"], {})
         d["errors"] = counts.get("error", 0)
         d["warns"] = counts.get("warn", 0)
@@ -441,8 +498,9 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
     return _j(_base(user) | {
         "deck": dict(row), "archetype": arch, "sideboard": sideboard,
         "bracket": bracket,
-        "identity": sorted(A.deck_identity(conn, deck_id),
-                           key=lambda c: "WUBRG".index(c)),
+        # Commander's colour identity, or the colours a 60-card deck casts
+        # (brew-polish item 3: brew 216, Dimir, read U B G for one Tamiyo).
+        "identity": A.deck_colours(conn, deck_id, row["format"]),
         "stats": st, "strip": strip,
         # What the ghosted numbers are drawn from. `who` is per-cell in
         # `strip`, because Commander draws mana and curve from different
@@ -462,6 +520,10 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
         # `reliable: false` (no population for this format, or no
         # `card_mechanic`) and the page draws nothing.
         "themes": ME.themes(conn, deck_id),
+        # Where the deck's Brew build stands, for the chip beside `versions`
+        # (brew-polish item 2). Three reads by deck id, no audit. Null with no
+        # provider: the chip links to a workspace that would answer 503.
+        "brew": brew.chip(conn, deck_id) if advisor.available() else None,
     })
 
 
@@ -1368,7 +1430,17 @@ def _effort(v) -> str:
 def _reaudit(conn, deck_id: int) -> None:
     """What `_mutate` does after an edit, for the Brew writes that change the
     deck's cards or how it is judged: the deck page reads PERSISTED findings,
-    so without this its "full audit" link opens the deck as it was."""
+    so without this its "full audit" link opens the deck as it was.
+
+    Synchronous, and cheap once the caches are warm. "A strike takes ~2.5s"
+    (P5's figure) was this audit on COLD caches: re-measured 2026-10-08 on a
+    copy of the live data, warm 13ms for brew 216 (Historic), 68ms for
+    Modern deck 194, 108ms for Standard 211; cold, 93ms, 2,599ms and
+    1,316ms. The strike route end to end is ~28ms warm. Caches went cold
+    between requests because `db.corpus_epoch` moved whenever SQLite
+    recreated an empty WAL (4b, fixed there), so deferring the persisted
+    audit would have hidden that bug rather than removed the cost, and left
+    the deck page reading findings about a deck that no longer exists."""
     A.persist(conn, deck_id, A.audit(conn, deck_id))
 
 
@@ -1464,14 +1536,20 @@ def api_brew_update(deck_id: int, body: dict = Body(...),
         if not isinstance(body["thesis"], dict):
             raise HTTPException(400, "thesis is an object of the fields to change")
         fields["thesis"] = body["thesis"]
+    # 4d: Bo1 has no sideboard, but switching never clears it by itself --
+    # the page asks "clear the 15?" and sends this only on a yes.
+    if body.get("clear_side") is not None:
+        if not isinstance(body["clear_side"], bool):
+            raise HTTPException(400, "clear_side is true or false")
+        fields["clear_side"] = body["clear_side"]
     conn = _conn(user, readonly=False)
     _a_brew(conn, deck_id)
     if fields:
         try:
-            brew.update(conn, deck_id, **fields)
+            moved = brew.update(conn, deck_id, **fields)
         except ValueError as e:
             raise HTTPException(400, str(e))
-        if "status" in fields:
+        if "status" in fields or moved:
             _reaudit(conn, deck_id)
     return _brew_state(conn, user, deck_id)
 
@@ -1540,7 +1618,8 @@ def api_brew_strike(deck_id: int, body: dict = Body(...),
                     user: str = Depends(_me)):
     """Strike one pencilled card, or strike it again to undo (D11). Striking
     an add takes the card out of the deck and striking a remove puts it back,
-    so the deck's cards change and it is re-audited, as `_mutate` does."""
+    so the deck's cards change and it is re-audited, as `_mutate` does --
+    ~28ms end to end with warm caches (2026-10-08; see `_reaudit`)."""
     _brew_gate()
     oracle_id, zone = body.get("oracle_id"), body.get("zone")
     if not isinstance(oracle_id, str) or not oracle_id:

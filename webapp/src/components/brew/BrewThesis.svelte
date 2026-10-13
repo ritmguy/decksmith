@@ -9,20 +9,31 @@
   record: `PATCH {thesis: {<one field>}}`, partial by contract.
 
   Win conditions are a LIST; they are edited one per line, which is how a
-  player writes them on paper anyway.
+  player writes them on paper anyway. Each one shows the cards it rests on
+  (brew-polish item 5): brew 216's thesis went on listing Kaito after Kaito
+  was struck, so a named card that has left the main deck is flagged here,
+  in warn, with why -- the same words the AI is told every turn. Under the
+  list, the ONE count the guide strip also prints, and the engine's chance of
+  having drawn one: a number, never a verdict (D14: the person decides).
 -->
 <script lang="ts">
   import EditField from './EditField.svelte'
-  import type { Thesis } from '../../lib/types'
+  import { winconParts } from '../../lib/brew'
+  import type { ThesisPatch } from '../../lib/api'
+  import type { Thesis, WinCons } from '../../lib/types'
 
-  let { thesis, disabled, onsave }: {
+  let { thesis, wincons, disabled, onsave }: {
     thesis: Thesis
+    wincons: WinCons
     disabled: boolean
-    onsave: (patch: Partial<Thesis>) => Promise<boolean>
+    onsave: (patch: ThesisPatch) => Promise<boolean>
   } = $props()
 
   const lines = (v: string | null) =>
     (v ?? '').split('\n').map(l => l.replace(/^[-•*]\s*/, '').trim()).filter(Boolean)
+  const winText = $derived(thesis.win_cons.length ? thesis.win_cons.map(w => w.text).join('\n') : null)
+  const count = $derived(winconParts(wincons))
+  const pct = (p: number | undefined) => `${Math.round((p ?? 0) * 100)}%`
 </script>
 
 <section class="brewsec" aria-labelledby="bt-head">
@@ -33,10 +44,47 @@
                    empty="What is this deck trying to do?"
                    onsave={v => onsave({ intent: v })} /></dd>
     <dt>wins with</dt>
-    <dd><EditField value={thesis.win_cons.length ? thesis.win_cons.join('\n') : null}
-                   label="Win conditions, one per line" multiline {disabled}
-                   empty="How does it win? One per line."
-                   onsave={v => onsave({ win_cons: lines(v) })} /></dd>
+    <dd>
+      <EditField value={winText} label="Win conditions, one per line" multiline {disabled}
+                 empty="How does it win? One per line."
+                 onsave={v => onsave({ win_cons: lines(v) })}>
+        {#snippet shown()}
+          {#each thesis.win_cons as w, i (i)}
+            <span class="brewwin">
+              <span>{w.text}</span>
+              {#if w.cards.length}
+                <span class="brewwincards">
+                  {#each w.cards as c (c.oracle_id)}
+                    {#if c.lost}
+                      <!-- U+FE0E: the text glyph, not the colour emoji a
+                           fallback font draws for a bare ⚠. -->
+                      <span class="brewwincard lost">⚠&#xFE0E; {c.name} — {c.lost}</span>
+                    {:else}
+                      <span class="brewwincard"><span class="qty">{c.copies}</span> {c.name}</span>
+                    {/if}
+                  {/each}
+                </span>
+              {/if}
+            </span>
+          {/each}
+        {/snippet}
+      </EditField>
+      {#if wincons.filed.length}
+        <p class="brewwinsum">also filed as a win condition:
+          {#each wincons.filed as c, i (c.oracle_id)}{#if i}, {/if}<span
+            class="brewwincard"><span class="qty">{c.copies}</span> {c.name}</span>{/each}</p>
+      {/if}
+      {#if wincons.cards}
+        <!-- Two lines on purpose: run together they wrapped with a stray
+             leading dot (screenshot-caught). Compare's words for the same
+             paths (lib/measures.ts). -->
+        <p class="brewwinsum">
+          <span class="brewwincount">{count}</span>
+          <span>a win con seen by turn 4: {pct(wincons.p_by_turn['4'])} · turn 6:
+            {pct(wincons.p_by_turn['6'])} · turn 8: {pct(wincons.p_by_turn['8'])}</span>
+        </p>
+      {/if}
+    </dd>
     <dt>colours</dt>
     <dd><EditField value={thesis.colours} label="Colours" {disabled}
                    onsave={v => onsave({ colours: v })} /></dd>

@@ -14,6 +14,7 @@ A version is kept:
 
 - **before the list was replaced**: whenever you change the deck with **Update from list**, the list as it was just before is saved, so you can always see what an update changed;
 - at each **Brew checkpoint**, when the AI marks a natural point in a build. See [Brew](#brew);
+- **before clearing the sideboard**, when a brew switches to Bo1 and you choose to clear it;
 - **saved by hand**: type a label if you like ("before the new set") and press **Save this version**.
 
 A single **− 1 +** or **⇄ swap** doesn't save one. A version for every card would bury the ones that matter.
@@ -33,7 +34,7 @@ Open it from **compare with now** on a version, or go to [Compare](/compare) and
 Everything reads from **a** to **b**: what b has that a doesn't.
 
 - **Cards** lists what **came in** and what **went out**, in copies. Trimming a playset to two shows as 2 going out, not a changed line. Sideboard cards are tagged **side**. "The same cards." means nothing moved.
-- **Measures** is every number Whetstone measures on both, with **a**, **b** and the **change**: the deck size, lands, the curve, colour sources, the chance of casting each spell on time, the roles, the themes, and for Historic the wildcard cost. Rows are named the way Whetstone stores them. **sources.U** is blue sources, and **castability.Counterspell.p** is the chance of casting Counterspell on time.
+- **Measures** is every number Whetstone measures on both, with **a**, **b** and the **change**, grouped under headings: the deck size, lands, the curve, **colour sources** ("blue sources"), **cast on time** ("Counterspell cast on time"), for a brew its **win conditions** ("a win con seen by turn 4"), the roles, the themes, and for Historic the wildcard cost. Chances show as percentages, and a chance's change in points: 62% to 68% is **+6 pts**.
 
 The changes aren't coloured good or bad. Whether three more lands is better depends on the deck, and the deck page is where that gets judged. Here the sign only says which way it moved.
 

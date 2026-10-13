@@ -92,8 +92,8 @@ def card_moves(conn: sqlite3.Connection, a: list[dict], b: list[dict]) -> dict:
 # castability only the probability is a measurement of the CARD; its `have`
 # is `sources.<colour>` again, and `need`/`turn` are facts about the card that
 # do not move. `size.target` is the format's, and `band`s are the population's.
-_SECTIONS = ("size", "lands", "curve", "sources", "castability", "roles",
-             "themes", "wildcards")
+_SECTIONS = ("size", "lands", "curve", "sources", "castability", "wincons",
+             "roles", "themes", "wildcards")
 _SKIP = {"target", "band", "turn", "have", "need"}
 
 

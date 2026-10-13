@@ -152,6 +152,21 @@ def corpus_epoch(conn: sqlite3.Connection) -> tuple:
     A `stat` of the corpus file and its WAL costs microseconds, moves on every
     commit (a commit writes the WAL), and is stable across reads, which is the
     whole contract this key has to meet.
+
+    **An EMPTY WAL counts as no WAL** (2026-10-08). SQLite deletes the WAL
+    when the last connection closes after any write transaction on the
+    handle -- a writable ATTACH whose request wrote only the user's own file
+    is enough -- and the next connection recreates it at 0 bytes with a new
+    mtime. Reproduced on a scratch WAL corpus in the web's shape (a fresh
+    connection per request, write routes attaching the corpus writable): the
+    key moved on 3 of 8 requests with no corpus content changing, and each
+    move rebuilt every corpus cache -- the name index alone 0.75s cold
+    in-container, ~1.3s per Brew turn as first noted, and the audit
+    baselines behind it seconds more. An empty WAL holds no frames, so
+    nothing in it can be content; a commit writes frames (size > 0, or a new
+    mtime on a WAL already that size), and a checkpoint that empties it
+    rewrites the main file, whose stat is in the key either way. Both
+    halves are in `test_corpus_epoch`.
     """
     # `corpus` when the user's file is `main` and the corpus is ATTACHed
     # (`connect`), `main` when the corpus IS the database (`connect_corpus`).
@@ -167,9 +182,11 @@ def corpus_epoch(conn: sqlite3.Connection) -> tuple:
     for suffix in ("", "-wal"):
         try:
             st = os.stat(f"{path}{suffix}") if path else None
-            stamp.append((st.st_size, st.st_mtime_ns) if st else None)
         except OSError:
-            stamp.append(None)
+            st = None
+        if st is not None and suffix and st.st_size == 0:
+            st = None                   # an empty WAL is no WAL: see above
+        stamp.append((st.st_size, st.st_mtime_ns) if st else None)
     return (conn.execute(f"PRAGMA {schema}.data_version").fetchone()[0],
             _LOCAL_EPOCH, *stamp)
 

@@ -5,6 +5,11 @@
   "pick up where I left off" is the visit this page gets most; starting a new
   one is the second thing on it, never hidden.
 
+  A row opens the DECK, not the build (brew-polish item 2). Chris: "Clicking a
+  previous created deck should deep link to the deck page, not an explanation
+  of the build." The build is one quiet `continue →` at the row's right edge,
+  and the deck page carries a chip back to it.
+
   Graceful absence: with no AI provider every Brew route answers 503 and the
   nav carries no Brew link, so arriving here at all means a typed address or
   an old bookmark. It says so in a sentence and points at what still works.
@@ -73,8 +78,8 @@
     </div>
     <ul class="brewlist">
       {#each list as b (b.deck_id)}
-        <li>
-          <a class="brewrow" href="/brew/{b.deck_id}" use:link>
+        <li class="brewitem">
+          <a class="brewrow" href="/deck/{b.deck_id}" use:link>
             <span class="brewrname">{titleCase(b.name)}</span>
             <span class="brewrmeta">
               <span>{names[b.format] ?? titleCase(b.format)}</span><span class="dot">·</span>
@@ -83,6 +88,8 @@
               <span class="dot">·</span><span>{ago(b.updated_at)}</span>
             </span>
           </a>
+          <a class="brewcont" href="/brew/{b.deck_id}" use:link
+             aria-label={`Continue brewing ${titleCase(b.name)}`}>continue →</a>
         </li>
       {/each}
     </ul>

@@ -21,7 +21,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
   import { ApiError, brewState, brewTurnUrl, formats, reopenBatch, strikeCard,
-           updateBrew, type BrewPatch } from '../../lib/api'
+           updateBrew, type BrewPatch, type ThesisPatch } from '../../lib/api'
   import { readSse, type SseEvent } from '../../lib/stream'
   import { link } from '../../lib/router.svelte'
   import { titleCase } from '../../lib/util'
@@ -35,7 +35,7 @@
   import BrewBatches from './BrewBatches.svelte'
   import BrewRisks from './BrewRisks.svelte'
   import BrewSettings from './BrewSettings.svelte'
-  import type { BrewBatch, BrewRisk, BrewState, Thesis } from '../../lib/types'
+  import type { BrewBatch, BrewRisk, BrewState } from '../../lib/types'
 
   let { id }: { id: number } = $props()
 
@@ -49,9 +49,10 @@
   let busy = $state(false)
   // What draft edit is in flight -- `strike:<row>`, `reopen:<batch>`, or a
   // setting's name -- so the one control pressed can say so. A strike and a
-  // status change re-audit the deck on the server, about 2.5s for 60 cards
-  // (P5, measured): long enough that a button which looks idle gets pressed
-  // twice.
+  // status change re-audit the deck on the server: ~28ms end to end on warm
+  // caches since brew-polish 4b (2026-10-08), but ~2.5s cold before it -- and
+  // a cold cache after a corpus change still costs seconds, long enough that
+  // a button which looks idle gets pressed twice.
   let pending = $state('')
   const working = $derived(pending !== '')
   let draftError = $state('')
@@ -141,7 +142,7 @@
       }
       p.cards.push({ oracle_id: a.oracle_id, name: a.name, mana_cost: null, qty: a.qty,
                      zone: a.zone, package: a.package ?? null, kind: a.kind ?? null,
-                     why: a.why, pencilled: true, batch_id: b.id })
+                     why: a.why, pencilled: true, batch_id: b.id, wincon: a.kind === 'wincon' })
       p.n += a.qty
     }
     for (const r of b.remove) {
@@ -277,7 +278,7 @@
     }
   }
 
-  const saveThesis = (t: Partial<Thesis>) => mutate('thesis', () => updateBrew(id, { thesis: t }))
+  const saveThesis = (t: ThesisPatch) => mutate('thesis', () => updateBrew(id, { thesis: t }))
   const settings = (p: BrewPatch) => {
     mutate(Object.keys(p)[0] ?? 'settings', () => updateBrew(id, p))
   }
@@ -292,15 +293,16 @@
   const locked = $derived(busy || working)
 
   // The job readings belong to a CARD: shown once there is one to read --
-  // the seed card, or a reading the AI started on another.
-  const jobCard = $derived(st?.thesis.job?.card ?? (st?.seed?.kind === 'card' ? st.seed.card ?? null : null))
+  // the seed card (from the form's old card start, or named by the AI out of
+  // the one start box since brew-polish item 1), or a reading it began.
+  const jobCard = $derived(st?.thesis.job?.card ?? st?.seed?.card ?? null)
 
   const seedLabel = $derived.by(() => {
     const s = st?.seed
     if (!s) return ''
-    if (s.kind === 'card' && s.card) return s.card
+    if (s.card) return s.card
     if (s.kind === 'archetype' && s.archetype) return s.archetype
-    if (s.kind === 'list') return 'one of your decks'
+    if (s.kind === 'list') return s.deck ? `your deck ${titleCase(s.deck)}` : 'one of your decks'
     return 'an idea'
   })
 
@@ -368,7 +370,7 @@
       {#if busy}<p class="brewquiet brewwait">Edits wait until the AI has answered.</p>
       {:else if pending.startsWith('strike:') || pending.startsWith('reopen:') || pending === 'status'}
         <p class="brewquiet brewwait" role="status">Re-checking the draft…</p>{/if}
-      <BrewThesis thesis={st.thesis} disabled={locked} onsave={saveThesis} />
+      <BrewThesis thesis={st.thesis} wincons={st.wincons} disabled={locked} onsave={saveThesis} />
       {#if jobCard || st.thesis.job}
         <BrewJob job={st.thesis.job} card={jobCard} disabled={locked}
                  onsave={job => saveThesis({ job })} />
@@ -378,8 +380,8 @@
       {#if st.risks.length}<BrewRisks risks={st.risks} {fresh} />{/if}
       {#if st.batches.length}<BrewBatches batches={st.batches} disabled={locked} {pending}
                                           onreopen={reopen} />{/if}
-      <BrewSettings bo={st.bo} effort={st.effort} status={st.status} disabled={locked}
-                    {pending} onchange={settings} />
+      <BrewSettings bo={st.bo} effort={st.effort} status={st.status} side={st.guide.side}
+                    disabled={locked} {pending} onchange={settings} />
     </section>
   </div>
 {/if}

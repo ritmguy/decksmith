@@ -13,7 +13,7 @@ HTTP routes (P5), all behind the session, all 503 when no provider can do tools:
     GET    /api/brew                       -> {brews: BrewSummary[]}
     POST   /api/brew                       {seed, format, bo, effort, name?} -> {deck_id}
     GET    /api/brew/{deck_id}             -> BrewState
-    PATCH  /api/brew/{deck_id}             {bo?, effort?, status?, thesis?} -> BrewState
+    PATCH  /api/brew/{deck_id}             {bo?, effort?, status?, thesis?, clear_side?} -> BrewState
     POST   /api/brew/{deck_id}/turn        {message} -> SSE
     POST   /api/brew/{deck_id}/strike      {batch_id, oracle_id, zone} -> BrewState
     POST   /api/brew/{deck_id}/reopen      {batch_id} -> BrewState
@@ -86,6 +86,20 @@ engine MEASURES, the player DECIDES. The engine's numbers are authoritative --
 never contradict one, never invent one. Your part is the judgment between them:
 what the deck is for, which cards serve that, and what it costs to cast them.
 
+Reading the start. The player's first message says, in their own words, where
+the build starts, and they choose no category for it -- work out which of four
+it is:
+- A CARD to build around ("The Theorist, Jace Beleren", "something with
+  Psychic Frog"): look it up with `card`, propose it, and name it with `thesis`
+  (seed_card) so the engine knows the build's card.
+- One of THEIR DECKS ("my Dimir deck, but faster"): find it with `my_decks`,
+  then `start_from` it. If two of their decks could be meant, ask which.
+- A known ARCHETYPE ("Izzet Prowess, made mine"): read it with `archetype`.
+- An IDEA ("punish people for drawing cards"): no lookup is implied; start
+  from what it asks for.
+If the message could be two of these, take the likelier and say which reading
+you took, in one line.
+
 How a build goes:
 - Builders tend to move through a direction (what the starting card does and
   which decks it can live in), a thesis, the core packages, the full sixty with
@@ -97,6 +111,13 @@ How a build goes:
   wins. Keep the thesis current with `thesis`; it can change at any time. When
   a change goes against it, say so and ask which is wrong, the change or the
   thesis.
+- Every win condition names the cards it rests on. The engine counts them,
+  and when one leaves the deck THE BUILD SO FAR says "WIN CON LOST": rewrite
+  that win con, or argue once for putting the card back.
+- Before you call a checkpoint at the full sixty, read the win-con coverage
+  (`measure`: wincons, the chance of having seen one by turns 4, 6 and 8),
+  say the number, and if it looks thin for this deck, make the case once, as
+  below. How many is enough is the player's call; the number is the engine's.
 - Packages and copies follow the deck, not a template: two packages or five,
   one copy or a playset, as this deck's plan and mechanics call for.
 
@@ -189,12 +210,26 @@ def _brew(conn: sqlite3.Connection, deck_id: int) -> sqlite3.Row:
     return row
 
 
+def _wincon(raw) -> dict | None:
+    """One stored win condition as `{text, cards: [oracle_id]}`.
+
+    Brews before 2026-10-08 stored a bare sentence, and stay readable: a
+    sentence with no cards is matched against the cards it names when it is
+    read (`_wincons`), never rewritten in place."""
+    if isinstance(raw, dict):
+        text = str(raw.get("text") or "").strip()
+        cards = [str(c) for c in raw.get("cards") or [] if c]
+    else:
+        text, cards = str(raw or "").strip(), []
+    return {"text": text, "cards": list(dict.fromkeys(cards))} if text or cards else None
+
+
 def _thesis(raw) -> dict:
     """Any stored thesis as the full `Thesis` shape, with nothing missing."""
     t = raw if isinstance(raw, dict) else _loads(raw, {})
     job = t.get("job") if isinstance(t.get("job"), dict) else None
     return {"intent": t.get("intent") or None,
-            "win_cons": [str(w) for w in (t.get("win_cons") or []) if str(w).strip()],
+            "win_cons": [w for w in map(_wincon, t.get("win_cons") or []) if w],
             "colours": t.get("colours") or None,
             "field": t.get("field") or None,
             "job": ({k: job.get(k) or None for k in _JOB} if job else None),
@@ -203,13 +238,24 @@ def _thesis(raw) -> dict:
 
 def _merge_thesis(cur: dict, fields: dict, *, card: str | None = None) -> dict:
     """`fields` over `cur`. Keys absent from `fields` keep their value; a key
-    present with an empty value clears it. `job` merges per reading."""
+    present with an empty value clears it. `job` merges per reading.
+
+    `win_cons` is replaced whole. A person edits it as lines of text, so a
+    line that comes back unchanged keeps the cards it was written with; an
+    edited line is read for the cards it names, like any sentence."""
     out = _thesis(cur)
     for k in _THESIS_TEXT:
         if k in fields:
             out[k] = (str(fields[k]).strip() or None) if fields[k] is not None else None
     if "win_cons" in fields:
-        out["win_cons"] = [str(w).strip() for w in (fields["win_cons"] or []) if str(w).strip()]
+        had = {w["text"]: w["cards"] for w in out["win_cons"]}
+        new = []
+        for w in map(_wincon, fields["win_cons"] or []):
+            if w and not w["cards"] and w["text"] in had:
+                w["cards"] = had[w["text"]]
+            if w:
+                new.append(w)
+        out["win_cons"] = new
     job = fields.get("job")
     if isinstance(job, dict) and job:
         merged = dict(out["job"] or {k: None for k in _JOB})
@@ -223,7 +269,11 @@ def _merge_thesis(cur: dict, fields: dict, *, card: str | None = None) -> dict:
 
 
 def _seed_card(seed: dict) -> str | None:
-    return seed.get("card") if seed.get("kind") == "card" else None
+    """The card the build started from, by name. A `card` seed carries it
+    from creation; since the start became one box (brew-polish item 1) every
+    seed from the page is an `idea`, and the model names the card with
+    `thesis` (seed_card) on the turn it reads one out of the person's words."""
+    return seed.get("card") or None
 
 
 def _resolve(conn: sqlite3.Connection, name: str) -> str | None:
@@ -259,6 +309,167 @@ def _metric(m: dict | None, path: str | None) -> float | None:
     except NotImplementedError:
         return None
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+# ------------------------------------------------------------ win conditions
+#
+# D5 made "intent and how it wins" the one thing a build must settle, and
+# until brew-polish nothing measured it. Brew 216 (2026-10-08) said it three
+# ways that disagreed: the thesis listed 4 win cons, one of them Kaito, struck
+# in turn 1 and still listed; the guide strip said 2, the cards FILED as win
+# conditions; and Psychic Frog and Tamiyo, the thesis's "cheap resilient
+# clock", were filed as card flow. Below is the ONE count all three read.
+
+# Turns a win con is read at: when a midrange deck should be presenting one,
+# and two later checks. Not a threshold -- nothing here says "enough" (D14).
+WINCON_TURNS = (4, 6, 8)
+
+
+def _turn_numbers(conn, deck_id) -> dict[int, int]:
+    """brew_turn id of each person's message -> its turn number, from 1."""
+    return {r[0]: i for i, r in enumerate(conn.execute(
+        "SELECT id FROM brew_turn WHERE deck_id=? AND role='user' ORDER BY id",
+        (deck_id,)), start=1)}
+
+
+def _history_of(conn, deck_id) -> tuple[dict[str, str], dict[str, str]]:
+    """({oracle_id: name} of every card this build has held or been offered,
+    {oracle_id: how it last left}), read from the batches.
+
+    The first is what a win con's sentence is matched against: a short list
+    (brew 216: 41 cards), so "Sheoldred" or "Tamiyo" can name a card without
+    the whole corpus's namesakes. The second says why a named card is not in
+    the deck: "struck in turn 1" for a pencilled card the person struck,
+    "cut in turn 3" for a removal they kept."""
+    turns = _turn_numbers(conn, deck_id)
+    names: dict[str, str] = {}
+    left: dict[str, str] = {}
+    for r in conn.execute("SELECT * FROM brew_batch WHERE deck_id=? ORDER BY id", (deck_id,)):
+        b = _batch_out(r)
+        n = turns.get(r["turn_id"])
+        when = f"in turn {n}" if n else "at the start"
+        struck = {(s["oracle_id"], s["zone"]) for s in b["struck"]}
+        for e in b["add"]:
+            names[e["oracle_id"]] = e["name"]
+            if (e["oracle_id"], e["zone"]) in struck:
+                left[e["oracle_id"]] = f"struck {when}"
+            else:
+                left.pop(e["oracle_id"], None)
+        for e in b["remove"]:
+            names[e["oracle_id"]] = e["name"]
+            if (e["oracle_id"], e["zone"]) not in struck:
+                left[e["oracle_id"]] = f"cut {when}"
+    return names, left
+
+
+def _named(text: str, pool: dict[str, str]) -> list[str]:
+    """The cards of `pool` a sentence names, by full name, by either face, or
+    by the short name before a comma ("Kaito" for Kaito, Bane of Nightmares)
+    when no other card in the pool shares it. Whole words only, any case."""
+    import re
+    if not text:
+        return []
+    forms: dict[str, set[str]] = {}
+    for oid, name in pool.items():
+        for face in {name, *name.split(" // ")}:
+            forms.setdefault(face.casefold(), set()).add(oid)
+            short = face.split(",")[0].strip()
+            if short != face and len(short) >= 4:
+                forms.setdefault(short.casefold(), set()).add(oid)
+    low = text.casefold()
+    out: list[str] = []
+    # Longest first, and a match blanks its words out: "Sheoldred's Edict"
+    # must not also read as the short name of Sheoldred, the Apocalypse.
+    for form in sorted(forms, key=len, reverse=True):
+        oids = forms[form]
+        pat = re.compile(rf"(?<!\w){re.escape(form)}(?!\w)")
+        if not pat.search(low):
+            continue
+        low = pat.sub(lambda m: " " * len(m.group()), low)
+        if len(oids) == 1:
+            out += [o for o in oids if o not in out]
+    return out
+
+
+def _wincons(conn, deck_id: int, thesis: dict, cards: list[dict] | None = None) -> dict:
+    """The deck's win conditions, counted once for every place that shows
+    them: the thesis panel, the guide strip, the packages, the state block,
+    and `measure` (so a risk can be recorded on it, D13, and Compare reads it).
+
+    A card counts when a thesis win con names it -- whatever its package's
+    kind, so Psychic Frog counts if the thesis says it wins -- or when it is
+    filed as a win condition. Main deck only: a sideboard card is not how
+    game one is won. `p_by_turn` is the chance of having seen at least one by
+    each of WINCON_TURNS, on the play, with the same hypergeometric and the
+    same library size as every castability number (`measure.target_library`):
+    brew 216's 4 Sheoldred-and-Theorist copies read 52.8% by turn 4.
+
+    Returns {entries: [{text, cards: [{oracle_id, name, copies, lost}]}],
+    filed: [{oracle_id, name, copies}], cards, copies, p_by_turn}, where
+    `lost` is None for a card in the main deck and says why it is not."""
+    from . import formats as FM
+    from . import mana as MA
+    from . import measure as M
+    if cards is None:
+        cards = _cards(conn, deck_id)
+    main: dict[str, int] = {}
+    names = {c["oracle_id"]: c["name"] for c in cards}
+    for c in cards:
+        if c["zone"] == "main":
+            main[c["oracle_id"]] = main.get(c["oracle_id"], 0) + c["quantity"]
+    side = {c["oracle_id"] for c in cards if c["zone"] == "side"}
+    held, left = _history_of(conn, deck_id)
+    pool = held | names
+    missing = [o for w in thesis["win_cons"] for o in w["cards"] if o not in pool]
+    pool |= _card_names(conn, missing)
+
+    entries, counted = [], {}
+    for w in thesis["win_cons"]:
+        named = w["cards"] or _named(w["text"], pool)
+        row = []
+        for oid in named:
+            n = main.get(oid, 0)
+            lost = None if n else ("in the sideboard only" if oid in side
+                                   else left.get(oid, "not in the deck"))
+            row.append({"oracle_id": oid, "name": pool.get(oid, oid), "copies": n, "lost": lost})
+            if n:
+                counted[oid] = n
+        entries.append({"text": w["text"], "cards": row})
+    filed = []
+    for c in cards:
+        if c["zone"] == "main" and c["kind"] == "wincon" and c["oracle_id"] not in counted:
+            counted[c["oracle_id"]] = main[c["oracle_id"]]
+            filed.append({"oracle_id": c["oracle_id"], "name": c["name"],
+                          "copies": main[c["oracle_id"]]})
+    copies = sum(counted.values())
+    row = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()
+    lib = M.target_library(conn, deck_id, FM.get(row[0])) if row else 60
+    return {"entries": entries, "filed": filed, "ids": sorted(counted),
+            "cards": len(counted), "copies": copies,
+            "p_by_turn": {str(t): round(MA.p_have(1, MA.cards_seen(t), copies, lib), 3)
+                          for t in WINCON_TURNS}}
+
+
+def wincon_numbers(conn, deck_id: int) -> dict | None:
+    """`measure`'s `wincons`: {cards, copies, p_by_turn}, or None for a deck
+    that is not a Brew build -- with no thesis, a count of zero would read as
+    "this deck cannot win" on every deck the pod pasted in."""
+    try:
+        row = conn.execute("SELECT thesis FROM brew WHERE deck_id=?", (deck_id,)).fetchone()
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            raise
+        return None
+    if not row:
+        return None
+    w = _wincons(conn, deck_id, _thesis(row[0]))
+    return {"cards": w["cards"], "copies": w["copies"], "p_by_turn": w["p_by_turn"]}
+
+
+def _thesis_out(thesis: dict, wc: dict) -> dict:
+    """The Thesis the page reads: each win con with its cards by name and
+    copies, and why a named card is missing."""
+    return thesis | {"win_cons": wc["entries"]}
 
 
 # ------------------------------------------------------------------- notes
@@ -451,6 +662,47 @@ def listing(conn: sqlite3.Connection) -> list[dict]:
             for r in rows]
 
 
+def chip(conn: sqlite3.Connection, deck_id: int) -> dict | None:
+    """Where a deck's build stands, for the chip on the deck page's meta line
+    (brew-polish item 2): {status, pencilled, reraised}, or None for a deck
+    that is not a brew.
+
+    Three small reads by deck id and no audit: the deck page is the pod's
+    primary face, and this rides on every load of it.
+
+    `pencilled` is the copies an open batch still has waiting on the person
+    -- adds and removals they have not struck. `reraised` counts the risks
+    the engine brought back (D13) that the person has not answered: a risk is
+    re-raised as a turn starts and argued in that turn's answer, so it is
+    answered once a LATER message exists -- two of the person's messages
+    stamped after it. A turn that failed outright stored no message, so its
+    re-raised risk still shows."""
+    row = conn.execute("SELECT status FROM brew WHERE deck_id=?", (deck_id,)).fetchone()
+    if not row:
+        return None
+    waiting = 0
+    for r in conn.execute("""SELECT cards, struck FROM brew_batch WHERE deck_id=?
+                              AND status IN ('pencilled', 'reopened')""", (deck_id,)):
+        # Defensive about shape: this runs on every deck page load, and a
+        # malformed row must cost the chip a number, never the page.
+        cards = _loads(r["cards"], {})
+        if not isinstance(cards, dict):
+            continue
+        struck = {(s.get("oracle_id"), s.get("zone")) for s in _loads(r["struck"], [])
+                  if isinstance(s, dict)}
+        for e in (cards.get("add") or []) + (cards.get("remove") or []):
+            if isinstance(e, dict) and (e.get("oracle_id"), e.get("zone")) not in struck:
+                try:
+                    waiting += int(e.get("qty") or 0)
+                except (TypeError, ValueError):
+                    pass
+    reraised = conn.execute(
+        """SELECT COUNT(*) FROM brew_risk r WHERE r.deck_id=? AND r.reraised_at IS NOT NULL
+             AND (SELECT COUNT(*) FROM brew_turn t WHERE t.deck_id=r.deck_id
+                   AND t.role='user' AND t.at > r.reraised_at) < 2""", (deck_id,)).fetchone()[0]
+    return {"status": row["status"], "pencilled": waiting, "reraised": reraised}
+
+
 # -------------------------------------------------------------------- state
 
 def _batches(conn, deck_id) -> list[dict]:
@@ -494,10 +746,13 @@ def _cards(conn, deck_id) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def _packages(cards: list[dict], status: dict[int, str]) -> list[dict]:
+def _packages(cards: list[dict], status: dict[int, str],
+              wins: frozenset[str] = frozenset()) -> list[dict]:
     """Cards grouped by what they do for the thesis. Ordered by kind (win
     conditions first, then engine, interaction, card flow, mana and other),
-    then by when the package first arrived, with the unfiled cards at the end."""
+    then by when the package first arrived, with the unfiled cards at the end.
+    `wins` is `_wincons`'s count, so a card the thesis says wins is marked in
+    whatever package it was filed under."""
     groups: dict[str, dict] = {}
     for c in cards:
         name = c["package"] or UNSORTED
@@ -512,7 +767,8 @@ def _packages(cards: list[dict], status: dict[int, str]) -> list[dict]:
             "qty": c["quantity"], "zone": c["zone"],
             "package": c["package"], "kind": c["kind"], "why": c["why"],
             "pencilled": status.get(c["batch_id"]) in ("pencilled", "reopened"),
-            "batch_id": c["batch_id"]})
+            "batch_id": c["batch_id"],
+            "wincon": c["zone"] == "main" and c["oracle_id"] in wins})
     out = []
     for g in groups.values():
         kind = max(g["kinds"], key=g["kinds"].get) if g["kinds"] else None
@@ -605,18 +861,19 @@ def _history(conn, deck_id) -> list[dict]:
     return msgs
 
 
-def _guide(cards: list[dict], thesis: dict, fmt: str, bo: int) -> dict:
+def _guide(cards: list[dict], thesis: dict, fmt: str, bo: int, wc: dict) -> dict:
     """The strip above the draft, read off its own state (D5: never a gate).
-    `win_cons` counts the cards filed as a win condition, so it moves when the
-    deck does; the thesis tick needs both an intent and how it wins, the two
-    things D5 says must get worked out."""
+    `win_cons` is `_wincons`'s count, distinct cards and copies, so it moves
+    when the deck does and says what the thesis panel says; the thesis tick
+    needs both an intent and how it wins, the two things D5 says must get
+    worked out."""
     from . import formats as FM
     f = FM.get(fmt)
     main = [c for c in cards if c["zone"] == "main"]
     spells = [c for c in main if not c["is_land"]]
     return {
         "thesis": bool(thesis.get("intent")) and bool(thesis.get("win_cons")),
-        "win_cons": len({c["oracle_id"] for c in main if c["kind"] == "wincon"}),
+        "win_cons": {"cards": wc["cards"], "copies": wc["copies"]},
         "core": {"cards": sum(c["quantity"] for c in spells),
                  "packages": len({c["package"] for c in spells if c["package"]})},
         "main": sum(c["quantity"] for c in main),
@@ -666,17 +923,19 @@ def state(conn: sqlite3.Connection, deck_id: int) -> dict:
     # no overruled risk at all.
     has_risk = conn.execute("SELECT 1 FROM brew_risk WHERE deck_id=? AND metric IS NOT NULL",
                             (deck_id,)).fetchone()
+    wc = _wincons(conn, deck_id, thesis, cards)
     return {
         "deck": {"id": deck_id, "name": b["name"], "format": b["format"],
                  "archetype": b["archetype"]},
         "bo": b["bo"], "effort": b["effort"], "status": b["status"],
         "seed": _loads(b["seed"], None),
-        "thesis": thesis,
-        "packages": _packages(cards, status),
+        "thesis": _thesis_out(thesis, wc),
+        "wincons": {k: wc[k] for k in ("filed", "cards", "copies", "p_by_turn")},
+        "packages": _packages(cards, status, frozenset(wc["ids"])),
         "batches": batches,
         "risks": _risks(conn, deck_id, _measure(conn, deck_id) if has_risk else None),
         "messages": _messages(conn, deck_id),
-        "guide": _guide(cards, thesis, b["format"], b["bo"]),
+        "guide": _guide(cards, thesis, b["format"], b["bo"], wc),
         "wildcards": _wildcards(conn, deck_id) if arena else None,
         "price": None if arena else _price(conn, deck_id),
     }
@@ -684,12 +943,18 @@ def state(conn: sqlite3.Connection, deck_id: int) -> dict:
 
 # ------------------------------------------------------------------- update
 
-def update(conn: sqlite3.Connection, deck_id: int, **fields) -> None:
+def update(conn: sqlite3.Connection, deck_id: int, **fields) -> bool:
     """bo, effort, status (draft|done), thesis (a partial Thesis; the person may
-    write any field, including job.mine)."""
+    write any field, including job.mine), and clear_side.
+
+    `clear_side` empties the sideboard. Bo1 has none, but `bo` alone never
+    touches the cards: going Bo3 -> Bo1 with fifteen built is a question for
+    the person ("clear the 15?"), and the page asks it and sends this with
+    `bo: 1` only on a yes. Returns whether any card moved, so the caller
+    knows to re-audit."""
     b = _brew(conn, deck_id)
     sets: dict[str, object] = {}
-    unknown = sorted(set(fields) - {"bo", "effort", "status", "thesis"})
+    unknown = sorted(set(fields) - {"bo", "effort", "status", "thesis", "clear_side"})
     if unknown:
         raise ValueError(f"cannot change {', '.join(unknown)}")
     if fields.get("bo") is not None:
@@ -714,12 +979,23 @@ def update(conn: sqlite3.Connection, deck_id: int, **fields) -> None:
         seed = _loads(b["seed"], {})
         sets["thesis"] = json.dumps(_merge_thesis(_loads(b["thesis"], {}), fields["thesis"],
                                                   card=_seed_card(seed)))
-    if not sets:
-        return
+    moved = False
+    if fields.get("clear_side") and conn.execute(
+            "SELECT 1 FROM deck_card WHERE deck_id=? AND zone='side'", (deck_id,)).fetchone():
+        # There is no undo in this app, so the fifteen go into history first,
+        # the way a pasted replacement saves the list it replaces (D25).
+        from . import versions as V
+        V.snapshot(conn, deck_id, "replace", "before clearing the sideboard for Bo1")
+        conn.execute("DELETE FROM deck_card WHERE deck_id=? AND zone='side'", (deck_id,))
+        conn.execute("DELETE FROM deck_card_note WHERE deck_id=? AND zone='side'", (deck_id,))
+        moved = True
+    if not sets and not moved:
+        return False
     sets["updated_at"] = _now()
     conn.execute(f"UPDATE brew SET {', '.join(f'{k}=?' for k in sets)} WHERE deck_id=?",
                  (*sets.values(), deck_id))
     conn.commit()
+    return moved
 
 
 # ------------------------------------------------------- strike and reopen
@@ -916,6 +1192,15 @@ def _measure_text(m: dict | None) -> str:
             f"{t.get('label') or t.get('subject')} ({t.get('payoffs', 0)} payoffs, "
             f"{t.get('enablers', 0)} enablers{', underfed' if t.get('underfed') else ''})"
             for t in themes[:8]))
+    wins = d("wincons")
+    if wins:
+        p = wins.get("p_by_turn") if isinstance(wins.get("p_by_turn"), dict) else {}
+        out.append(f"- win cons: {wins.get('cards', '?')} cards, {wins.get('copies', '?')} copies"
+                   + ("; one seen by " + ", ".join(f"turn {t} {v * 100:.0f}%"
+                                                  for t, v in p.items()
+                                                  if isinstance(v, (int, float)))
+                      if p else "")
+                   + " (wincons.p_by_turn.<turn>)")
     wc = d("wildcards")
     if wc:
         out.append("- wildcards: " + " ".join(f"{_fmt_num(v)} {k}" for k, v in wc.items() if v))
@@ -953,7 +1238,8 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
            + (", no sideboard" if b["bo"] == 1 else f", {f.sideboard}-card sideboard")
            + f", status {b['status']}"]
     if seed:
-        what = seed.get("card") or seed.get("archetype") or ""
+        what = seed.get("card") or seed.get("archetype") or (
+            f"their deck {seed['deck']}" if seed.get("deck") else "")
         out.append(f"STARTED FROM ({seed.get('kind')}): "
                    + " — ".join(x for x in (what, seed.get("text") or "") if x))
         if seed.get("unresolved"):
@@ -963,7 +1249,26 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
     out.append("\nTHESIS" + ("" if thesis["intent"] and thesis["win_cons"]
                             else " (intent and how it wins are not both settled yet)") + ":")
     out.append(f"- intent: {thesis['intent'] or '(not set)'}")
-    out.append(f"- wins by: {'; '.join(thesis['win_cons']) or '(not set)'}")
+    wc = _wincons(conn, deck_id, thesis, cards)
+    out.append("- wins by:" + ("" if wc["entries"] else " (not set)"))
+    for w in wc["entries"]:
+        here = [f"{c['name']} {c['copies']}" for c in w["cards"] if not c["lost"]]
+        out.append(f"    {w['text']}" + (f" [{', '.join(here)}]" if here else "")
+                   + ("" if w["cards"] else " [names no card in this build]"))
+        # Told every turn until the thesis or the deck changes: a win con
+        # the deck no longer plays is the thesis being wrong, not a detail.
+        for c in w["cards"]:
+            if c["lost"]:
+                out.append(f"      WIN CON LOST: {c['name']} ({c['lost']}). Rewrite this "
+                           "win con, or argue for putting the card back.")
+    if wc["filed"]:
+        out.append("- also filed as win conditions: "
+                   + ", ".join(f"{c['name']} {c['copies']}" for c in wc["filed"]))
+    p = wc["p_by_turn"]
+    out.append(f"- win-con coverage (measure: wincons): {wc['cards']} cards, {wc['copies']} "
+               "copies in the main deck; at least one seen by "
+               + ", ".join(f"turn {t} {p[str(t)] * 100:.0f}%" for t in WINCON_TURNS)
+               + " (on the play)")
     for k, label in (("colours", "colours"), ("field", "place in the field"),
                      ("notes", "notes")):
         if thesis[k]:
@@ -975,8 +1280,8 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
         out.append(f"    your reading: {job.get('model') or '(not given)'}")
         out.append(f"    the engine's reading: {job.get('engine') or '(not looked up yet)'}")
 
-    pk = _packages(cards, status)
-    g = _guide(cards, thesis, b["format"], b["bo"])
+    pk = _packages(cards, status, frozenset(wc["ids"]))
+    g = _guide(cards, thesis, b["format"], b["bo"], wc)
     out.append(f"\nTHE DRAFT: {g['main']} main of {g['size']} ({g['lands']} lands)"
                + (f", {g['side']} side of {g['sideboard']}" if b["bo"] == 3 else "")
                + ". ✎ marks a card still pencilled in.")
@@ -987,6 +1292,7 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
             out.append(f"    {c['qty']}x {c['name']}"
                        + (f" {c['mana_cost']}" if c["mana_cost"] else "")
                        + (" (side)" if c["zone"] == "side" else "")
+                       + (" (win con)" if c["wincon"] else "")
                        + (f" — {c['why']}" if c["why"] else "")
                        + (" ✎" if c["pencilled"] else ""))
     if not pk:
@@ -1096,6 +1402,8 @@ def _summary(name: str, args: dict, conn=None, fmt: str = "") -> str:
         s = "working out the mana base" + (f" at {a['lands']} lands" if a.get("lands") else "")
     elif name == "my_decks":
         s = "looking through your decks"
+    elif name == "start_from":
+        s = "starting from your deck " + ref(f"deck:{a.get('deck_id')}")
     elif name == "deck":
         s = "reading your deck " + ref(f"deck:{a.get('id')}")
     elif name == "compare":
@@ -1168,8 +1476,11 @@ def _check_propose(conn, plan: dict, pending: dict, args: dict) -> dict:
     idx = N.index(conn)
     deck_id = plan["deck_id"]
     held: dict[tuple[str, str], int] = {}
-    for oid, zone, q in conn.execute(
-            "SELECT oracle_id, zone, quantity FROM deck_card WHERE deck_id=?", (deck_id,)):
+    rows = conn.execute("SELECT oracle_id, zone, quantity FROM deck_card WHERE deck_id=?",
+                        (deck_id,)).fetchall()
+    # A deck this turn starts from (`start_from`) counts as already in: the
+    # copy limit holds across it, and its cards can be proposed out.
+    for oid, zone, q in [tuple(r) for r in rows] + list(pending.get("base") or []):
         held[(oid, zone)] = held.get((oid, zone), 0) + q
     for e in pending["add"]:
         held[(e["oracle_id"], e["zone"])] = held.get((e["oracle_id"], e["zone"]), 0) + e["qty"]
@@ -1303,6 +1614,140 @@ def _apply_batch(conn, deck_id: int, turn_id: int | None, batch: dict) -> dict |
     return _batch_out(conn.execute("SELECT * FROM brew_batch WHERE id=?", (bid,)).fetchone())
 
 
+def _main_after(conn, plan: dict, pending: dict) -> dict[str, int]:
+    """Main-deck copies per card as the draft will stand when this turn ends:
+    the deck, a deck being started from, and this turn's proposals."""
+    held: dict[str, int] = {}
+    rows = conn.execute("SELECT oracle_id, zone, quantity FROM deck_card WHERE deck_id=?",
+                        (plan["deck_id"],)).fetchall()
+    for oid, zone, q in [tuple(r) for r in rows] + list(pending.get("base") or []):
+        if zone == "main":
+            held[oid] = held.get(oid, 0) + q
+    for e in pending["add"]:
+        if e["zone"] == "main":
+            held[e["oracle_id"]] = held.get(e["oracle_id"], 0) + e["qty"]
+    for e in pending["remove"]:
+        if e["zone"] == "main":
+            held[e["oracle_id"]] = held.get(e["oracle_id"], 0) - e["qty"]
+    return held
+
+
+def _check_thesis(conn, plan: dict, pending: dict, out: dict, args: dict) -> dict:
+    """Check one `thesis` call WITHOUT writing; it is applied at the end of
+    the turn like every write.
+
+    Each win con names the cards it rests on, BY NAME, resolved here through
+    the paste resolver: a typo comes back now, in the same turn, rather than
+    as a win con that silently counts nothing. A named card the draft will
+    not hold is allowed -- a thesis can lead the cards -- and said back, so
+    the model either proposes it or stops leaning on it.
+
+    `seed_card` is the card the build started from, when the person's
+    opening named one (brew-polish item 1: the start is one box now, so the
+    engine no longer knows from the form). It is what the three readings of
+    a card's job (D14) are readings OF."""
+    from . import names as N
+    known = {"intent", "win_cons", "colours", "field", "job_model", "notes", "seed_card"}
+    bad = sorted(set(args) - known)
+    if bad:
+        return {"error": f"unknown thesis fields {bad}"}
+    fields = {k: v for k, v in args.items() if k not in ("win_cons", "seed_card")}
+    idx = N.index(conn) if ("win_cons" in args or args.get("seed_card")) else None
+    outside: list[str] = []
+    if "win_cons" in args:
+        if not isinstance(args["win_cons"], list):
+            return {"error": "win_cons is a list of {text, cards}"}
+        wins, unknown = [], []
+        for w in args["win_cons"]:
+            if isinstance(w, str):      # the pre-2026-10-08 shape, still understood
+                w = {"text": w, "cards": []}
+            if not isinstance(w, dict):
+                continue
+            oids = []
+            for cname in w.get("cards") or []:
+                cname = str(cname or "").strip()
+                oid = N.resolve_in(idx, cname) if cname else None
+                if oid:
+                    oids.append(oid)
+                elif cname:
+                    unknown.append(cname)
+            e = _wincon({"text": w.get("text"), "cards": oids})
+            if e:
+                wins.append(e)
+        if unknown:
+            return {"error": "no card by that name exists in the corpus: "
+                             + ", ".join(unknown) + ". Nothing from this thesis call was "
+                             "recorded; send it again with the names fixed."}
+        main = _main_after(conn, plan, pending)
+        names = _card_names(conn, [o for w in wins for o in w["cards"]])
+        outside = [names.get(o, o) for w in wins for o in w["cards"] if main.get(o, 0) <= 0]
+        fields["win_cons"] = wins
+    if "seed_card" in args:
+        cname = str(args.get("seed_card") or "").strip()
+        oid = N.resolve_in(idx, cname) if cname else None
+        if cname and not oid:
+            return {"error": f"seed_card: no card called {cname!r}"}
+        fields["seed_card"] = _card_names(conn, [oid])[oid] if oid else None
+    out["thesis"].update(fields)
+    res: dict = {"ok": True, "note": "the thesis updates when this turn ends"}
+    if outside:
+        res["not_in_main_deck"] = list(dict.fromkeys(outside))
+        res["note"] += (". These win-con cards will not be in the main deck: propose "
+                        "them, or the thesis says the deck wins with cards it does not play.")
+    return res
+
+
+def _check_start(conn, plan: dict, out: dict, args: dict) -> dict:
+    """`start_from(deck_id)`, checked WITHOUT writing: the person's opening
+    said to start from one of their own decks (D6's third way in, read out of
+    one box since brew-polish item 1).
+
+    The deck must be the member's -- the connection IS their own file, so an
+    id it holds is theirs and another member's id names nothing, the same
+    tenancy-by-construction as every deck route. It must not be this draft,
+    and the draft must still be empty: this starts a build, it does not merge
+    two. Its cards come in KEPT at the end of the turn, as a `list` seed's
+    do from the form: they are the person's own list, not a proposal."""
+    from . import legality as LG
+    try:
+        did = int(args.get("deck_id"))
+    except (TypeError, ValueError):
+        return {"error": "deck_id is the number of one of the player's decks, from my_decks"}
+    if did == plan["deck_id"]:
+        return {"error": "that is this draft itself"}
+    row = conn.execute("SELECT id, name, format FROM deck WHERE id=?", (did,)).fetchone()
+    if not row:
+        return {"error": f"the player has no deck {did}; my_decks lists theirs"}
+    if out["start_from"] is not None:
+        return {"error": "this turn already starts from a deck"}
+    if conn.execute("SELECT 1 FROM deck_card WHERE deck_id=? LIMIT 1",
+                    (plan["deck_id"],)).fetchone() or out["batch"]["add"]:
+        return {"error": "the draft already has cards, so there is nothing to start: "
+                         "propose the changes instead"}
+    rows = [tuple(r) for r in conn.execute(
+        """SELECT oracle_id, zone, quantity FROM deck_card
+            WHERE deck_id=? AND zone IN ('main', 'side')""", (did,))]
+    dropped = sum(q for _, z, q in rows if z == "side") if plan["bo"] == 1 else 0
+    rows = [r for r in rows if r[1] == "main" or plan["bo"] == 3]
+    if not rows:
+        return {"error": f"{row['name']} has no main deck or sideboard cards to start from"}
+    probs = LG.problems(conn, plan["format"], [
+        {"oracle_id": o, "name": "", "quantity": q, "zone": z} for o, z, q in rows])
+    out["start_from"] = {"deck_id": did, "name": row["name"], "cards": rows}
+    out["batch"]["base"] = rows
+    res = {"ok": True, "deck": row["name"], "format": row["format"],
+           "main": sum(q for _, z, q in rows if z == "main"),
+           "side": sum(q for _, z, q in rows if z == "side"),
+           "note": "Its cards come into the draft when this turn ends, KEPT, not "
+                   "pencilled: they are the player's own list. Propose changes on "
+                   "top of it in this turn if they asked for any."}
+    if dropped:
+        res["side_left_out"] = f"{dropped} sideboard cards: this build is best-of-one"
+    if probs:
+        res["not_legal_here"] = [p["detail"] for p in probs][:20]
+    return res
+
+
 def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
     """ONE provider's run at the whole turn. Yields SSE dicts; RETURNS the
     turn's transcript and the writes it collected, none of them applied.
@@ -1326,8 +1771,9 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
     msgs = list(plan["history"]) + [user]
     new = [user]
     pending = {"add": [], "remove": [], "refused": []}
-    out = {"messages": new, "batch": pending, "thesis": {}, "engine": None,
-           "risks": [], "checkpoints": [], "capped": False, "truncated": False}
+    out = {"messages": new, "batch": pending, "thesis": {}, "reached": {},
+           "start_from": None, "risks": [], "checkpoints": [], "capped": False,
+           "truncated": False}
     measured: list = []
 
     def now_measure():
@@ -1354,14 +1800,9 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
                             + (" Replace what was refused in this turn." if checked["refused"]
                                else "")}
         if name == "thesis":
-            known = {"intent", "win_cons", "colours", "field", "job_model", "notes"}
-            bad = sorted(set(args) - known)
-            if bad:
-                return {"error": f"unknown thesis fields {bad}"}
-            if "win_cons" in args and not isinstance(args["win_cons"], list):
-                return {"error": "win_cons is a list of strings"}
-            out["thesis"].update(args)
-            return {"ok": True, "note": "the thesis updates when this turn ends"}
+            return _check_thesis(conn, plan, pending, out, args)
+        if name == "start_from":
+            return _check_start(conn, plan, out, args)
         if name == "risk":
             if args.get("worse_if") not in ("lower", "higher"):
                 return {"error": "worse_if is lower or higher"}
@@ -1384,10 +1825,15 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
             # A lookup whose engine module is still a stub is something the
             # model can work around; a turn that dies on it is not.
             return {"error": f"{name} is not available yet"}
-        if name == "reach" and plan.get("seed_oid") and isinstance(res, dict) \
-                and "error" not in res \
-                and _resolve(conn, str(args.get("card") or "")) == plan["seed_oid"]:
-            out["engine"] = _engine_line(res) or out["engine"]
+        if name == "reach" and isinstance(res, dict) and "error" not in res:
+            # Every card reached this turn, by oracle id: the seed card may be
+            # named by this same turn's `thesis` call, before or after this
+            # lookup, so which line is the engine's reading is settled at the
+            # end of the turn (`_finish`).
+            oid = _resolve(conn, str(args.get("card") or ""))
+            line = _engine_line(res)
+            if oid and line:
+                out["reached"][oid] = line
         return res
 
     spoke = False                   # any text yet, in any step of this turn
@@ -1445,10 +1891,11 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
 
 
 def _finish(conn, plan: dict, res: dict) -> Iterator[dict]:
-    """Apply a finished turn: transcript, batch, thesis, risks, checkpoints,
-    in that order -- the batch before the risks so a risk's number is the
-    engine's measurement of the draft the person is now looking at, and
-    before the checkpoint so the saved version holds it."""
+    """Apply a finished turn: transcript, a deck started from, batch, thesis,
+    risks, checkpoints, in that order -- the starting deck before the batch
+    the model proposed on top of it, the batch before the risks so a risk's
+    number is the engine's measurement of the draft the person is now looking
+    at, and before the checkpoint so the saved version holds it."""
     from . import versions as V
     deck_id = plan["deck_id"]
     at = _now()
@@ -1461,25 +1908,48 @@ def _finish(conn, plan: dict, res: dict) -> Iterator[dict]:
             turn_id = cur.lastrowid
     conn.commit()
 
+    started = res.get("start_from")
+    if started:
+        conn.executemany(
+            """INSERT INTO deck_card (deck_id, oracle_id, zone, quantity) VALUES (?,?,?,?)
+               ON CONFLICT(deck_id, oracle_id, zone) DO UPDATE
+               SET quantity = quantity + excluded.quantity""",
+            [(deck_id, o, z, q) for o, z, q in started["cards"]])
+        seed = _loads(_brew(conn, deck_id)["seed"], {}) or {}
+        seed |= {"kind": "list", "deck_id": started["deck_id"], "deck": started["name"]}
+        conn.execute("UPDATE brew SET seed=? WHERE deck_id=?", (json.dumps(seed), deck_id))
+        conn.commit()
+
     batch = _apply_batch(conn, deck_id, turn_id, _merge_batch(res["batch"]))
     conn.commit()
     if batch:
         yield {"batch": batch}
 
     b = _brew(conn, deck_id)
-    fields = {k: v for k, v in res["thesis"].items() if k != "job_model"}
+    fields = {k: v for k, v in res["thesis"].items() if k not in ("job_model", "seed_card")}
+    seed_card = plan.get("seed_card")
+    if res["thesis"].get("seed_card") and not seed_card:
+        # Named by the model this turn, out of the person's words: recorded on
+        # the seed, so every later turn knows it as the build's card (D14).
+        seed_card = res["thesis"]["seed_card"]
+        seed = _loads(b["seed"], {}) or {}
+        seed["card"] = seed_card
+        conn.execute("UPDATE brew SET seed=? WHERE deck_id=?", (json.dumps(seed), deck_id))
     job = {}
     if "job_model" in res["thesis"]:
         job["model"] = res["thesis"]["job_model"]      # never `mine`: that is the person's
-    if res["engine"]:
-        job["engine"] = res["engine"]
+    seed_oid = plan.get("seed_oid") or (_resolve(conn, seed_card) if seed_card else None)
+    if seed_oid and res["reached"].get(seed_oid):
+        job["engine"] = res["reached"][seed_oid]
+    if seed_card and seed_card != plan.get("seed_card"):
+        job.setdefault("card", seed_card)
     if job:
         fields["job"] = job
     if fields:
-        thesis = _merge_thesis(_loads(b["thesis"], {}), fields, card=plan.get("seed_card"))
+        thesis = _merge_thesis(_loads(b["thesis"], {}), fields, card=seed_card)
         conn.execute("UPDATE brew SET thesis=? WHERE deck_id=?", (json.dumps(thesis), deck_id))
         conn.commit()
-        yield {"thesis": thesis}
+        yield {"thesis": _thesis_out(thesis, _wincons(conn, deck_id, thesis))}
 
     if res["risks"]:
         m = _measure(conn, deck_id)
@@ -1509,10 +1979,11 @@ def _finish(conn, plan: dict, res: dict) -> Iterator[dict]:
     conn.execute("UPDATE brew SET updated_at=? WHERE deck_id=?", (_now(), deck_id))
     conn.commit()
 
-    if batch and (batch["add"] or batch["remove"]):
+    if started or (batch and (batch["add"] or batch["remove"])):
         # The deck page shows persisted findings, and they described a deck
-        # that no longer exists the moment a batch landed. 2.5s measured on a
-        # 60-card deck, against a turn that is tens of seconds of model time.
+        # that no longer exists the moment a batch landed. 13-108ms on warm
+        # caches (2026-10-08; ~2.5s cold before brew-polish 4b kept them
+        # warm), against a turn that is tens of seconds of model time.
         from . import audit as A
         try:
             A.persist(conn, deck_id, A.audit(conn, deck_id))

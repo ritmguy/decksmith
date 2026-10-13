@@ -89,8 +89,10 @@ def _state(deck_id: int) -> dict:
             "seed": {"kind": "card", "text": "", "card": THEORIST},
             "thesis": {"intent": None, "win_cons": [], "colours": None,
                        "field": None, "job": None, "notes": None},
+            "wincons": {"filed": [], "cards": 0, "copies": 0,
+                        "p_by_turn": {"4": 0.0, "6": 0.0, "8": 0.0}},
             "packages": [], "batches": [], "risks": [], "messages": [],
-            "guide": {"thesis": False, "win_cons": 0,
+            "guide": {"thesis": False, "win_cons": {"cards": 0, "copies": 0},
                       "core": {"cards": 0, "packages": 0}, "main": 0, "side": 0,
                       "lands": 0, "size": 60, "sideboard": 15},
             "wildcards": None, "price": None}
@@ -711,3 +713,50 @@ def test_brew_routes_run_on_the_threadpool():
                webapp.api_brew_strike, webapp.api_brew_reopen,
                webapp.api_versions, webapp.api_save_version, webapp.api_compare):
         assert not asyncio.iscoroutinefunction(fn), fn.__name__
+
+
+# ------------------------------------------------- brew-polish (2026-10-08)
+
+def test_the_deck_bundle_carries_the_brew_chip_and_drops_it_without_ai(pod, monkeypatch):
+    """Item 2: the deck page's chip back into a build. The real `brew.chip`
+    (three reads by deck id); null for a deck that is not a brew, and null
+    with no provider -- the chip would link to a workspace answering 503."""
+    did, _ = _brew()
+    chip = pod.me.get(f"/api/deck/{did}").json()["brew"]
+    assert chip == {"status": "draft", "pencilled": 0, "reraised": 0}
+    plain = _deck()
+    assert pod.me.get(f"/api/deck/{plain}").json()["brew"] is None
+    monkeypatch.setattr(webapp.advisor, "available", lambda: False)
+    assert pod.me.get(f"/api/deck/{did}").json()["brew"] is None
+
+
+def test_patch_clears_the_sideboard_only_when_asked_and_reaudits(pod):
+    """4d: `bo` alone never touches the cards; `clear_side` is the person's
+    yes to "clear the 15?", and a card that moved is a re-audit."""
+    did, _ = _brew()
+    pod.eng.allow(webapp.brew, "state", lambda conn, d: _state(d))
+    assert pod.me.patch(f"/api/brew/{did}", json={"clear_side": "yes"}).status_code == 400
+    pod.eng.allow(webapp.brew, "update", lambda conn, d, **kw: bool(kw.get("clear_side")))
+    assert pod.me.patch(f"/api/brew/{did}", json={"bo": 1}).status_code == 200
+    assert pod.audits == []
+    assert pod.me.patch(f"/api/brew/{did}", json={"bo": 1, "clear_side": True}).status_code == 200
+    assert pod.eng.named("update")[-1] == ("update", (did,), {"bo": 1, "clear_side": True})
+    assert pod.audits == [did]
+
+
+def test_a_60_card_deck_shows_the_colours_it_casts(pod):
+    """Item 3, on both payloads that draw pips: Tamiyo's identity is G U, and
+    her front face -- the one cast -- is blue."""
+    conn = db.connect("brewer")
+    did = E.create_deck(conn, "Dimir", "historic")
+    for name in ("Tamiyo, Inquisitive Student // Tamiyo, Seasoned Scholar",
+                 "Sheoldred, the Apocalypse"):
+        oid = conn.execute("SELECT oracle_id FROM card WHERE name=? AND layout <> 'art_series'",
+                           (name,)).fetchone()[0]
+        conn.execute("INSERT INTO deck_card (deck_id, oracle_id, zone, quantity) VALUES (?,?,?,4)",
+                     (did, oid, "main"))
+    conn.commit()
+    conn.close()
+    assert pod.me.get(f"/api/deck/{did}").json()["identity"] == ["U", "B"]
+    [tile] = [d for d in pod.me.get("/api/decks").json()["decks"] if d["id"] == did]
+    assert tile["identity"] == ["U", "B"]

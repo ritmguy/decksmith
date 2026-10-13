@@ -10,8 +10,8 @@ list, whether 15 blue sources can cast UU on turn 4. So the model asks.
 what makes a failed turn safe to retry on the next provider in the chain: the
 retry re-asks questions, it does not repeat edits. `call()` dispatches them.
 
-**Write tools** (`propose`, `thesis`, `risk`, `checkpoint`) are only SCHEMAS
-here. `brew.py` collects them during a turn and applies them at the END of the
+**Write tools** (`propose`, `thesis`, `risk`, `checkpoint`, `start_from`) are
+only SCHEMAS here. `brew.py` collects them during a turn and applies them at the END of the
 turn, after checking, so a turn that fails halfway has written nothing. The
 model never writes the deck directly: Chris keeps or strikes what it pencils in
 (D11).
@@ -157,7 +157,10 @@ def measure(ctx: Ctx) -> dict:
     {size: {main, side, target}, curve: {buckets, avg}, sources: {W,U,B,R,G},
      castability: [{card, pips, p}], roles: {<role>: {n, band: [lo, hi]|null}},
      themes: [..], wildcards: {mythic, rare, uncommon, common},
-     findings: [{code, severity, claim}], population, reliable}"""
+     wincons: {cards, copies, p_by_turn: {"4", "6", "8"}} | null,
+     findings: [{code, severity, claim}], population, reliable}
+    `wincons` is the thesis's win conditions and the cards filed as one,
+    counted once (brew.wincon_numbers); null for a deck that is not a brew."""
     from . import measure as _m
     return _m.measure(ctx.conn, ctx.deck_id)
 
@@ -242,10 +245,17 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
                    "why": _STR}, ("card", "qty", "zone", "why"))}}),
          writes=True),
     Tool("thesis", "Update the deck's thesis: what it is trying to do and how "
-         "it wins. Only the fields given change. job_model is YOUR reading of "
-         "the seed card's job; the person's own reading is theirs to write.",
-         _obj({"intent": _STR, "win_cons": _STRS, "colours": _STR,
-               "field": _STR, "job_model": _STR, "notes": _STR}),
+         "it wins. Only the fields given change; win_cons is replaced whole. "
+         "Each win con names the cards it rests on, by exact name, so the "
+         "engine can count them and notice when one leaves the deck. "
+         "job_model is YOUR reading of the seed card's job; the person's own "
+         "reading is theirs to write. seed_card: when the player's opening "
+         "names one card to build around, its exact name, once.",
+         _obj({"intent": _STR,
+               "win_cons": {"type": "array", "items": _obj(
+                   {"text": _STR, "cards": _STRS}, ("text", "cards"))},
+               "colours": _STR, "field": _STR, "job_model": _STR, "notes": _STR,
+               "seed_card": _STR}),
          writes=True),
     Tool("risk", "Record a concern the person overruled, with the measurement "
          "behind it: metric is a dotted path into measure (e.g. \"sources.U\"), "
@@ -257,6 +267,12 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
     Tool("checkpoint", "Mark a natural decision point and save a version of "
          "the deck. Call it when something is settled, not on a schedule.",
          _obj({"label": _STR}, ("label",)), writes=True),
+    Tool("start_from", "Start this build from one of the person's own decks: "
+         "its cards come into the empty draft, kept rather than pencilled. "
+         "Only when their opening says to start from a deck of theirs; find "
+         "its id with my_decks, and if more than one deck could be meant, ask "
+         "which instead of guessing.",
+         _obj({"deck_id": _INT}, ("deck_id",)), writes=True),
 )}
 
 

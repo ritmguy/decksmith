@@ -63,7 +63,7 @@
           const mark: Mark = pencil ? 'pencil' : kb !== undefined ? 'kept' : 'plain'
           return { key: `${k(c)}|${c.batch_id}`, oracle_id: c.oracle_id, name: c.name,
                    mana_cost: c.mana_cost, qty: c.qty, zone: c.zone, why: c.why, mark,
-                   batch: pencil ? c.batch_id : kb ?? null }
+                   batch: pencil ? c.batch_id : kb ?? null, wincon: c.wincon }
         }),
       })
     }
@@ -128,11 +128,17 @@
                     onclick={() => (opened = opened === r.key ? null : r.key)}>{r.name}</button>
             {#if r.mana_cost}<span class="brewcost"><Mana cost={r.mana_cost} /></span>{/if}
             {#if r.zone === 'side'}<span class="tag">side</span>{/if}
+            <!-- The thesis's count, on every card it counts and on no other,
+                 whatever the package's kind: Psychic Frog under card flow
+                 still wins games, and a "win condition" package can hold an
+                 engine (brew 216's Theorist; screenshot-caught). -->
+            {#if r.wincon}<span class="tag">win con</span>{/if}
             {#if r.mark === 'kept'}<span class="brewkept">kept</span>{/if}
             {#if r.batch !== null}
               {@const waiting = pending === `strike:${r.key}`}
-              <!-- Every strike re-audits the deck (~2.5s): the button pressed
-                   says it is working, and every other one waits with it. -->
+              <!-- Every strike re-audits the deck (fast when warm, seconds on
+                   a cold cache): the button pressed says it is working, and
+                   every other one waits with it. -->
               <button class="btn brewstrike" class:waiting type="button" {disabled}
                       aria-busy={waiting} onclick={() => onstrike(r)}
                 >{waiting ? 'checking…' : ACT[r.mark]}</button>

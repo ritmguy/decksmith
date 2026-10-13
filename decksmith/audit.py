@@ -34,8 +34,26 @@ from .combos import CHEAP_MV, STRONG, TAG_NAME, deck_identity
 import uuid
 from datetime import datetime, timezone
 
-from .cards import land_sql, nonland_sql
+from .cards import cast_colours, land_sql, nonland_sql
 from . import db
+
+
+def deck_colours(conn: sqlite3.Connection, deck_id: int, fmt: str) -> list[str]:
+    """The colours to SHOW for a deck, in WUBRG order: the pips on the deck
+    page and on the Decks tiles (brew-polish item 3).
+
+    Commander shows colour identity, which is its rule. Every other format
+    shows the colours it casts (`cards.cast_colours`): identity made brew 216,
+    a Dimir deck, read U B G for one Tamiyo. `deck_identity` itself is
+    unchanged -- the colour-identity check and every identity filter rely on
+    it -- and reach already reads a deck's colours off its spells, so this
+    agrees with what the Brew model is told."""
+    try:
+        commander = formats.get(fmt).has_commander
+    except ValueError:
+        commander = True            # an unknown format: the conservative rule
+    cols = deck_identity(conn, deck_id) if commander else cast_colours(conn, deck_id)
+    return sorted(cols, key="WUBRG".index)
 
 LAND = land_sql("c")
 NONLAND = nonland_sql("c")

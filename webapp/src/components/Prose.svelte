@@ -10,7 +10,15 @@
    *
    * Underscore italics are deliberately NOT supported: finding codes like
    * ANTI_SYNERGY_SHROUD would italicise their own middles.
+   *
+   * Mana costs (`{2}{U}{U}`) render as the same pips the card lists use. Brew
+   * argues in costs -- "15 blue sources cast {U}{U} on turn four 78% of the
+   * time" -- and braces are the one thing in an answer that reads as a
+   * database dump. Matched only for real symbols, so `{x}` in a sentence or an
+   * unclosed `{2` mid-stream stays text; `code` stays literal, as code should.
    */
+  import Mana from './Mana.svelte'
+
   let { text, cursor = false }: { text: string; cursor?: boolean } = $props()
 
   type Tok = { t: 'text' | 'b' | 'i' | 'code'; s: string }
@@ -19,6 +27,13 @@
     | { k: 'ul'; items: Tok[][] }
 
   const INLINE = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g
+  // One run of symbols, kept whole so `{2}{U}{U}` is one cost, not three.
+  // Generic, coloured, hybrid, Phyrexian, X, snow, tap: what Mana.svelte draws.
+  const SYM = String.raw`\{(?:[WUBRGCSXYZTQE]|\d{1,2}|[WUBRGC2]/[WUBRGP])\}`
+  const MANA = new RegExp(`((?:${SYM})+)`)
+  const WHOLE = new RegExp(`^(?:${SYM})+$`)
+  const words = (s: string) => s.split(MANA).filter(Boolean)
+  const isMana = (s: string) => WHOLE.test(s)
 
   function inline(s: string): Tok[] {
     return s.split(INLINE).filter(Boolean).map(part => {
@@ -62,12 +77,16 @@
   const blocks = $derived(parse(text))
 </script>
 
+{#snippet said(s: string)}
+  {#each words(s) as w}{#if isMana(w)}<Mana cost={w} />{:else}{w}{/if}{/each}
+{/snippet}
+
 {#snippet run(toks: Tok[])}
   {#each toks as tk}
-    {#if tk.t === 'b'}<strong>{tk.s}</strong>
-    {:else if tk.t === 'i'}<em>{tk.s}</em>
+    {#if tk.t === 'b'}<strong>{@render said(tk.s)}</strong>
+    {:else if tk.t === 'i'}<em>{@render said(tk.s)}</em>
     {:else if tk.t === 'code'}<code>{tk.s}</code>
-    {:else}{tk.s}{/if}
+    {:else}{@render said(tk.s)}{/if}
   {/each}
 {/snippet}
 

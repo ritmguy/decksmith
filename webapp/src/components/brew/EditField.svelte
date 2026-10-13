@@ -15,15 +15,21 @@
     disabled   while the AI is answering, or a save is in flight
     onsave     (next | null) => Promise<boolean>; false keeps the box open with
                the person's words still in it, so a failed save loses nothing
+    shown      optional: what the value reads as when not being edited, for a
+               value that is more than its text (the win conditions show the
+               cards each one names). Spans only -- it renders inside a button.
 -->
 <script lang="ts">
-  let { value, label, multiline = false, empty = 'not settled yet', disabled = false, onsave }: {
+  import type { Snippet } from 'svelte'
+
+  let { value, label, multiline = false, empty = 'not settled yet', disabled = false, onsave, shown }: {
     value: string | null
     label: string
     multiline?: boolean
     empty?: string
     disabled?: boolean
     onsave: (next: string | null) => Promise<boolean>
+    shown?: Snippet
   } = $props()
 
   let editing = $state(false)
@@ -69,7 +75,8 @@
 {:else}
   <button class="brewval" type="button" onclick={open} {disabled}
           aria-label={`${label}: ${value ?? empty}. Edit`}>
-    {#if value}<span class="brewvaltext">{value}</span>{:else}<span class="brewunset">{empty}</span>{/if}
+    {#if value && shown}<span class="brewvaltext">{@render shown()}</span>
+    {:else if value}<span class="brewvaltext">{value}</span>{:else}<span class="brewunset">{empty}</span>{/if}
     <span class="brewedithint" aria-hidden="true">edit</span>
   </button>
 {/if}

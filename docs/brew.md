@@ -75,18 +75,40 @@ about a brew, and the workspace links to the deck page for the full audit.
 sideboard for Bo3. The preamble names them as "guides, not gates" and tells the
 model to call `checkpoint` at a natural decision point, never on a schedule.
 Nothing on the page enforces a phase. The **guide strip** reads the deck's own
-state (`brew._guide`): `thesis ✓ · 2 win cons · core 14 in 3 packages · main
+state (`brew._guide`): `thesis ✓ · 2 win cons (4 cards) · core 14 in 3 packages · main
 16/60 · no lands · side 0/15`. The thesis tick needs both an intent and a win
-condition, the two things D5 says must get settled. "Win cons" counts the
-distinct main-deck cards filed as `wincon`, not the thesis's list, so it moves
-when the deck does. Bo1 drops the side count, since a zero there is nothing to
-work towards.
+condition, the two things D5 says must get settled. "2 win cons (4 cards)" is
+`brew._wincons`, the one count (below), in distinct cards and main-deck
+copies. Bo1 drops the side count, since a zero there is nothing to work
+towards.
 
 **The thesis** is `{intent, win_cons, colours, field, job, notes}`, editable by
 the person at any time (`PATCH /api/brew/{id}`, partial: an absent key keeps
 its value, an empty one clears it) and by the model through the `thesis` tool.
 The preamble tells the model to say so when a change goes against it, and to
 ask which is wrong.
+
+**Win conditions name their cards** (brew-polish item 5, 2026-10-08). Brew 216
+stated its win cons three ways that disagreed: the thesis listed 4, one of them
+Kaito, struck in turn 1; the strip said 2, the cards filed `wincon`; and the
+thesis's "cheap resilient clock" was filed as card flow. Now a win con is
+`{text, cards: [oracle_id]}`, written by the model with card NAMES that the
+`thesis` tool resolves (an unknown name is sent back, unrecorded). A sentence
+with no cards (every pre-2026-10-08 brew, or a line the person edits) is read
+for the cards it names, matched against the cards this build has held: full
+name, either face, or the short name before a comma when it is unique there,
+longest first so "Sheoldred's Edict" is not Sheoldred. A person's edit that
+keeps a line keeps that line's cards. `_wincons` is the ONE count every
+surface reads -- strip, thesis panel, packages (`BrewCard.wincon`), the state
+block and `measure`: a card counts if a win con names it (whatever its
+package's kind) or if it is filed `wincon`, main deck only. A named card no
+longer in the main deck carries `lost` ("struck in turn 1", "cut in turn 3",
+"not in the deck") and the state block says `WIN CON LOST` every turn until
+the thesis or the deck changes. `p_by_turn` is the chance of having seen one
+by turns 4, 6 and 8, on the play, with `mana.p_have` at the target library
+size: 4 copies in 60 is 52.8% by turn 4. No threshold says "enough" (D14); the
+preamble has the model read the number before a checkpoint at sixty and push
+back once with it.
 
 **Packages.** Every card the model proposes carries a package (a free label), a
 kind (`wincon | engine | interaction | cardflow | mana | other`) and a one-line
@@ -144,14 +166,27 @@ model, mine}`:
 - `mine` is the person's, and only a PATCH writes it.
 
 The context labels the person's reading "it LEADS". A disagreement is shown
-side by side, never settled. As built, only a **card** seed fills this in;
-other seeds have no seed card for `reach` to recognise.
+side by side, never settled. The seed card is a `card` seed's card, or since
+brew-polish item 1 the card the model names with `thesis` (`seed_card`) when
+the person's opening named one: it is written to `seed.card` and
+`thesis.job.card`, and every `reach` of the turn is kept by oracle id, so a
+reach made BEFORE the card was named still becomes `job.engine`.
 
 ## Starting a brew
 
 `brew.create` makes the deck and its row and **makes no model call**, so a
 build created and never talked to costs nothing. The page then sends the
-seed's words as the first turn. A reload never resends it: the words are
+seed's words as the first turn.
+
+**One box** (brew-polish item 1, 2026-10-08). Chris found the four start tabs
+"clonky": the start "should be a chat box, an obvious determination by the
+LLM from a prompt". The page now always sends `{kind: "idea", text}`, and the
+preamble's "Reading the start" tells the model which of D6's four ways the
+words mean and which tool each needs: a card is looked up, proposed and named
+(`seed_card`); one of the person's decks is found with `my_decks` and copied
+in with `start_from` (asking when two decks fit); an archetype is read with
+`archetype`. The other seed kinds below remain the engine's contract, and
+Build's "Open in Brew" still sends an idea seed. A reload never resends it: the words are
 parked in a module-level `firstTurn` map, not in the address, and a reload
 only pre-fills the box.
 
@@ -193,8 +228,8 @@ by `_pinned`):
    Read tools run when asked. Write tools are **checked when asked and
    collected**, and the model hears at once what was refused and why, so it can
    fix it in the same turn.
-4. `_finish` applies everything in a fixed order: transcript, batch, thesis,
-   risks, checkpoints, then a re-audit. The batch goes before the risks so a
+4. `_finish` applies everything in a fixed order: transcript, a deck started
+   from (`start_from`), batch, thesis, risks, checkpoints, then a re-audit. The batch goes before the risks so a
    risk's number describes the draft the person is now looking at, and before
    the checkpoint so the saved version holds it.
 
@@ -236,9 +271,10 @@ a tool raises is a bug and propagates.
 | `my_decks()` / `deck(id)` | read | The member's library (D23) / one deck, `measure`-shaped plus its list |
 | `compare(a, b)` | read | D26's diff; a ref is `"draft"`, `deck:<id>` or `version:<id>` |
 | `propose(add, remove)` | write | Checked against the draft as it will stand (name through the paste resolver, legality, copy limits across main and side, Bo1 sideboard), then pencilled in at end of turn. `qty 0` re-files a card already in the draft |
-| `thesis(fields)` | write | `intent, win_cons, colours, field, job_model, notes`; never `job.mine` |
+| `thesis(fields)` | write | `intent, win_cons: [{text, cards}], colours, field, job_model, notes, seed_card`; never `job.mine`. Card names are resolved when asked; one the draft won't hold is said back (`not_in_main_deck`) |
 | `risk(note, metric, value, worse_if)` | write | Recorded with the engine's number |
 | `checkpoint(label)` | write | Saves a `checkpoint` version at end of turn |
+| `start_from(deck_id)` | write | Copies one of the member's decks into the EMPTY draft, kept, at end of turn (main only for Bo1); the seed becomes `list` with the deck's name. Proposals in the same turn see its cards |
 
 ### The provider-neutral transcript
 
@@ -488,7 +524,7 @@ re-import with no model involved, and the compare page works without the AI
 | `GET /api/brew` | `{brews: BrewSummary[]}`, newest first |
 | `POST /api/brew` | `{seed, format, bo?, effort?, name?}` → `{deck_id}`. Absent `bo`/`effort` are left to `brew.create`, so the route can't override `DECKSMITH_BREW_EFFORT` |
 | `GET /api/brew/{id}` | `BrewState` (`_base()` plus `brew.state`) |
-| `PATCH /api/brew/{id}` | `{bo?, effort?, status?, thesis?}` → `BrewState`; a status change re-audits |
+| `PATCH /api/brew/{id}` | `{bo?, effort?, status?, thesis?, clear_side?}` → `BrewState`; a status change re-audits, and so does `clear_side` when it cleared anything (it saves a `replace` version first). `thesis.win_cons` arrives as lines of text |
 | `POST /api/brew/{id}/turn` | `{message}` → SSE; usage logged under route `brew` |
 | `POST /api/brew/{id}/strike` | `{batch_id, oracle_id, zone}` → `BrewState`; re-audits |
 | `POST /api/brew/{id}/reopen` | `{batch_id}` → `BrewState`; no re-audit |
@@ -557,7 +593,10 @@ to 20 the same day.
 ## Limits and known gaps
 
 Read from the code on 2026-10-08. None of these has been reproduced live
-except where it says so.
+except where it says so. Closed by brew-polish the same day: the job reading
+for non-card starts, Bo1 keeping the sideboard (it now asks), mana symbols in
+prose, Compare's raw paths, cache churn on an empty WAL, 60-card pips showing
+colour identity, and the ~29 s startup block.
 
 Fixed at integration on 2026-10-08, kept here so the record is whole: the 1v1
 `removal_mass` reading was confirmed by Chris; `MAX_STEPS` went 12 → 20;
@@ -576,33 +615,18 @@ Still open (most are queued in `plans/brew-polish.md`):
   (`deck.archetype`) still works.
 - **`metagame.staleness()` only knows MTGO**: it reports the newest event and
   the upstream commit of MTGODecklistCache, nothing about magic.gg.
-- **The three-way job reading is wired for card seeds only.** An idea, list or
-  archetype seed has no seed card, so `job.engine` is never filled. (Polish
-  item 1 has the model mark the seed card from free text.)
 - **A failed or stopped turn saves nothing of itself.** Its message is gone
   after a reload. The batches it found pencilled stay **kept**, because
   `turn_setup` marked them before the model ran -- consistent with D11
   (sending a message keeps them).
-- **Switching a Bo3 brew to Bo1 keeps its sideboard.** Only new sideboard
-  proposals are refused.
 - **A pasted-list seed has no UI.** The engine takes `seed.text` for a list;
-  the page offers only "One of my decks".
-- **Mana symbols in the model's prose render as text** (`{2}{U}{U}`).
-- **Compare's measure rows are raw metric paths** (`sources.U`,
-  `castability.Counterspell.p`), with only underscores turned into spaces.
+  the one start box sends an idea, and the model has no tool to paste a list
+  in. Pasting into a new deck and starting from it works.
 - **Cards printed after the last reading pass have no mechanic facts** until
   `scripts/mechanics_read.py run --submit`, `collect` and `import` run again;
   `card` says so (`mechanics.read: false`). The 2026-10-08 pass covered 531
   cards (all of FRA and FRC, plus 247 older cards magic.db never read) for
   $1.71.
-- **Corpus caches rebuild without a content change.** `db.corpus_epoch` keys on
-  the size and mtime of the corpus WAL; SQLite removes and recreates that file
-  as the last connection closes and the next opens, so every corpus-keyed cache
-  (the name index ~1.3 s per Brew turn, and the audit baselines, role budget
-  and play rates) can rebuild between requests with nothing changed.
-- **Colour pips show Commander colour identity on 60-card decks.** Tamiyo,
-  Inquisitive Student's identity is `["G","U"]` (her flipped side), so a Dimir
-  brew shows a green pip; a constructed deck should show the colours it casts.
 - **Usage for an aborted call is likely not logged**, as for Ask: a provider
   appends its usage row only when the stream finishes.
 
@@ -618,7 +642,7 @@ Test counts are test functions; parametrised tests run more cases.
 | `decksmith/reach.py`, `measure.py`, `manabase.py` | reach, search, card, field, archetype; measure, metric, measure_cards, my_decks, deck; the mana base |
 | `decksmith/compare.py`, `versions.py`, `wildcards.py`, `magicgg.py` | D26, D25, D16, D15 |
 | `decksmith/audit.py`, `findings.py`, `edit.py` | `DRAFT_HELD`, `draft_under_size`, `BREW_DRAFT`; the replace snapshot |
-| `web/app.py` | the routes above, `_brew_gate`, `_pinned`, `_opener`, startup warming |
+| `web/app.py` | the routes above, `_brew_gate`, `_pinned`, `_opener`, background startup warming (`_Busy`), the deck bundle's `brew` chip |
 | `webapp/src/pages/Brew.svelte`, `Compare.svelte`, `components/brew/*`, `components/DeckVersions.svelte`, `lib/brew.ts` | the two panes, the start form, packages with ✎ and strike, batches with reopen, the job readings, risks, settings; compare; versions |
 | `tests/test_brew.py` (26), `test_advisor_tools.py` (21), `test_brew_contracts.py` (7) | the loop, retry, context, batch apply and strike; both tool dialects over recorded streams; the contracts |
 | `tests/test_reach.py` (21), `test_measure.py` (16), `test_manabase.py` (8), `test_draft_audit.py` (8) | reach on Theorist, the 1v1 reading; measure and metric; the mana base; the six held codes |

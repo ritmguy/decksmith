@@ -1,12 +1,23 @@
 <!--
-  BrewStart -- the four ways into a brew (D6), and the three settings a build
+  BrewStart -- one box for where a brew starts, and the three settings a build
   carries from its first turn: the format, Bo1 or Bo3 (D8), and how hard the
   AI thinks (D12).
 
-  The seed is WORDS as well as a kind. `seed.text` is the first message the
-  workspace sends, so a card seed with nothing else typed still opens on a
-  real turn ("Build around The Theorist, Jace Beleren.") rather than on an
-  empty box. Whatever the person adds rides after it, in their own words.
+  ONE BOX, not four tabs (brew-polish item 1). Chris: "I see why you
+  separated out each 'start' into tabs ... but it's clonky for UX. That really
+  should be a chat box, an obvious determination by the LLM from a prompt."
+  D6's four ways in -- a card, an idea, one of your decks, a known archetype --
+  still exist; the AI reads which one is meant out of the words (BREW_PREAMBLE,
+  "Reading the start") and reaches for the tool each needs. So the page always
+  sends `seed: {kind: "idea", text}`, and the text is the first message.
+
+  Finding the four ways without a row of buttons: the empty box names them,
+  with one example, until a word is typed; and the ⓘ beside the label lists
+  them with an example each. It opens on a TAP as well as a hover -- a
+  hover-only tooltip never shows on the phone this is read on at a table.
+
+  Everything below the box is unchanged, on Chris's word: "Format was not in
+  the circle. I def did not want that line to change."
 
   Only 60-card formats are offered: Commander is the Build page's (D1, D22).
   The list comes from `/api/formats`, so Historic appears because the server
@@ -14,20 +25,12 @@
   which is D2's choice: Historic is where Chris builds.
 -->
 <script lang="ts">
-  import { createBrew, formats, get, type Effort, type Format } from '../../lib/api'
+  import { createBrew, formats, type Effort, type Format } from '../../lib/api'
   import { navigate } from '../../lib/router.svelte'
-  import { firstTurn, SEED_KINDS } from '../../lib/brew'
+  import { firstTurn } from '../../lib/brew'
   import { titleCase } from '../../lib/util'
-  import type { BrewSeed, DeckSummary } from '../../lib/types'
 
-  type Kind = BrewSeed['kind']
-
-  let kind = $state<Kind>('card')
-  let card = $state('')
-  let idea = $state('')
-  let deckId = $state<number | null>(null)
-  let archetype = $state('')
-  let note = $state('')
+  let what = $state('')
   let name = $state('')
   let fmt = $state('')
   let bo = $state<1 | 3>(3)
@@ -44,90 +47,42 @@
   })
   const fmtName = $derived(fmts.find(f => f.key === fmt)?.name ?? titleCase(fmt))
 
-  // "One of my decks": fetched the first time that kind is picked, not on
-  // every visit to a page most visits never need it on.
-  let decks = $state<DeckSummary[] | null>(null)
-  $effect(() => {
-    if (kind !== 'list' || decks) return
-    get('/api/decks').then(d => (decks = d.decks)).catch(() => (decks = []))
-  })
-  const sixty = $derived((decks ?? []).filter(d => fmts.some(f => f.key === d.format)))
-  const others = $derived((decks ?? []).filter(d => !fmts.some(f => f.key === d.format)))
-  const picked = $derived(decks?.find(d => d.id === deckId) ?? null)
-  // A deck you start from is usually a deck in the format you mean to brew in;
-  // a Commander list is the exception, and it leaves the format alone.
-  $effect(() => {
-    const f = picked?.format
-    if (f && fmts.some(x => x.key === f)) fmt = f
-  })
+  /** The four ways in (D6), each with the kind of thing a player types. */
+  const WAYS = [
+    { way: 'A card', eg: 'The Theorist, Jace Beleren' },
+    { way: 'An idea', eg: 'Punish people for drawing cards' },
+    { way: 'One of your decks', eg: 'My Dimir deck, but faster' },
+    { way: 'A known archetype', eg: 'Izzet Prowess, made mine' },
+  ]
 
-  // "A known archetype": the names the field actually uses, as suggestions
-  // under a free-text box -- the AI looks the archetype up itself, so a name
-  // the field has never seen is still a valid start. Cached per format for
-  // the life of the page; the Sideboard payload is the one place the field
-  // is listed, and it is not cheap.
-  const fields = new Map<string, Promise<string[]>>()
-  let suggestions = $state<string[]>([])
+  let tip = $state(false)
+  let tipEl = $state<HTMLElement | null>(null)
+  // A tapped-open tip closes on a tap anywhere else, or Escape -- the way a
+  // phone's own popovers behave.
   $effect(() => {
-    if (kind !== 'archetype' || !fmt) return
-    const f = fmt
-    if (!fields.has(f)) {
-      fields.set(f, get(`/api/sideboard?format=${encodeURIComponent(f)}`)
-        .then(p => (p.field ?? []).map((r: { archetype: string }) => r.archetype))
-        .catch(() => { fields.delete(f); return [] }))
+    if (!tip) return
+    const away = (e: PointerEvent) => { if (!tipEl?.contains(e.target as Node)) tip = false }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') tip = false }
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('pointerdown', away)
+      document.removeEventListener('keydown', esc)
     }
-    fields.get(f)!.then(a => { if (fmt === f) suggestions = a })
   })
 
-  // The archetypes people are actually registering, with their share -- the
-  // same measured openers the Build page used to offer, constructed ones only.
-  // Build is Commander-only now (D22), and these are exactly D6's fourth way
-  // in: "Izzet Prowess, made mine". One tap fills the archetype AND its
-  // format, because a share is a share of one format's field.
-  type Opener = { text: string; format: string; archetype: string | null; share: number | null }
-  let openers = $state<Opener[]>([])
-  $effect(() => {
-    get('/api/build/openers')
-      .then(r => (openers = (r.openers ?? []).filter((o: Opener) => o.archetype && o.share != null)))
-      .catch(() => (openers = []))
-  })
-  function takeOpener(o: Opener) {
-    archetype = o.archetype ?? ''
-    if (fmts.some(f => f.key === o.format)) fmt = o.format
-  }
-
-  const join = (lead: string, rest: string) => (rest ? `${lead} ${rest}` : lead)
-
-  function seed(): BrewSeed | null {
-    const n = note.trim()
-    if (kind === 'card') {
-      const c = card.trim()
-      return c ? { kind, card: c, text: join(`Build around ${c}.`, n) } : null
-    }
-    if (kind === 'idea') {
-      const t = idea.trim()
-      return t ? { kind, text: t } : null
-    }
-    if (kind === 'list') {
-      return picked ? { kind, deck_id: picked.id,
-                        text: join(`Start from my deck ${picked.name}.`, n) } : null
-    }
-    const a = archetype.trim()
-    return a ? { kind, archetype: a, text: join(`Start from ${a}, and make it mine.`, n) } : null
-  }
-  const ready = $derived(!!fmt && !busy && (
-    kind === 'card' ? !!card.trim() : kind === 'idea' ? !!idea.trim()
-    : kind === 'list' ? !!picked : !!archetype.trim()))
+  const ready = $derived(!!fmt && !busy && !!what.trim())
 
   async function start(e: SubmitEvent) {
     e.preventDefault()
-    const s = seed()
-    if (!s || !fmt || busy) return
+    const text = what.trim()
+    if (!text || !fmt || busy) return
     busy = true
     error = ''
     try {
-      const r = await createBrew({ seed: s, format: fmt, bo, effort, name: name.trim() || undefined })
-      firstTurn.set(r.deck_id, s.text)
+      const r = await createBrew({ seed: { kind: 'idea', text }, format: fmt, bo, effort,
+                                   name: name.trim() || undefined })
+      firstTurn.set(r.deck_id, text)
       navigate(`/brew/${r.deck_id}`)
     } catch (err: any) {
       error = String(err.message ?? err)
@@ -136,95 +91,38 @@
     }
   }
 
-  const EFFORTS: Effort[] = ['low', 'medium', 'high']
-
-  const PLACE: Record<Kind, string> = {
-    card: 'What do you see in it? (optional)',
-    idea: '',
-    list: 'What should change? (optional)',
-    archetype: 'How do you want to make it yours? (optional)',
+  // Ctrl/Cmd+Enter starts it, as it sends a message in the workspace's box.
+  function key(e: KeyboardEvent) {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault()
+      ;(e.currentTarget as HTMLTextAreaElement).form?.requestSubmit()
+    }
   }
+
+  const EFFORTS: Effort[] = ['low', 'medium', 'high']
 </script>
 
 <form class="brewstart" onsubmit={start}>
   <div class="brewfield">
-    <span class="brewlabel" id="bs-kind">start from</span>
-    <div class="segctl kinds" role="group" aria-labelledby="bs-kind">
-      {#each SEED_KINDS as k (k.key)}
-        <button type="button" aria-pressed={kind === k.key} disabled={busy}
-                onclick={() => (kind = k.key)}>{k.label}</button>
-      {/each}
-    </div>
-  </div>
-
-  {#if kind === 'card'}
-    <label class="brewfield">
-      <span class="brewlabel">the card</span>
-      <input bind:value={card} disabled={busy} autocomplete="off" spellcheck="false"
-             placeholder="The Theorist, Jace Beleren" />
-    </label>
-  {:else if kind === 'idea'}
-    <label class="brewfield">
-      <span class="brewlabel">the idea</span>
-      <textarea bind:value={idea} disabled={busy} rows="3"
-                placeholder="Punish people for drawing cards"></textarea>
-    </label>
-  {:else if kind === 'list'}
-    <label class="brewfield">
-      <span class="brewlabel">your deck</span>
-      {#if decks === null}
-        <span class="note brewinline">Reading your decks…</span>
-      {:else if !decks.length}
-        <span class="note brewinline">You have no decks yet. Paste one in from the
-          Build page and it will be here.</span>
-      {:else}
-        <select bind:value={deckId} disabled={busy}>
-          <option value={null}>Choose a deck</option>
-          {#if sixty.length}
-            <optgroup label="60-card decks">
-              {#each sixty as d (d.id)}<option value={d.id}>{titleCase(d.name)} — {d.format}</option>{/each}
-            </optgroup>
-          {/if}
-          {#if others.length}
-            <optgroup label="other formats">
-              {#each others as d (d.id)}<option value={d.id}>{titleCase(d.name)} — {d.format}</option>{/each}
-            </optgroup>
-          {/if}
-        </select>
-      {/if}
-    </label>
-  {:else}
-    <label class="brewfield">
-      <span class="brewlabel">the archetype</span>
-      <input bind:value={archetype} disabled={busy} autocomplete="off" list="bs-archetypes"
-             placeholder="Izzet Prowess" />
-      <datalist id="bs-archetypes">
-        {#each suggestions as a (a)}<option value={a}></option>{/each}
-      </datalist>
-    </label>
-    {#if openers.length}
-      <div class="brewfield">
-        <span class="brewlabel">most played right now</span>
-        <div class="brewopeners">
-          {#each openers as o (o.text)}
-            <button class="btn opener" type="button" disabled={busy}
-                    aria-pressed={archetype === o.archetype && fmt === o.format}
-                    onclick={() => takeOpener(o)}>
-              <span>{o.text}</span>
-              <span class="oshare">{((o.share ?? 0) * 100).toFixed(0)}% of the field</span>
-            </button>
+    <span class="brewwhathead">
+      <label class="brewlabel" for="bs-what">what do you want to build?</label>
+      <span class="brewtipwrap" bind:this={tipEl}>
+        <button type="button" class="brewtipbtn" aria-label="Ways to start a brew"
+                aria-expanded={tip} aria-controls="bs-tip" onclick={() => (tip = !tip)}>ⓘ</button>
+        <span class="brewtip" class:open={tip} id="bs-tip" role="tooltip">
+          <span class="brewtiphead">Start from any of these, in your own words:</span>
+          {#each WAYS as w (w.way)}
+            <span class="brewtipway"><span class="brewtipname">{w.way}</span>
+              <span class="brewtipeg">“{w.eg}”</span></span>
           {/each}
-        </div>
-      </div>
-    {/if}
-  {/if}
-
-  {#if kind !== 'idea'}
-    <label class="brewfield">
-      <span class="brewlabel">anything else</span>
-      <textarea bind:value={note} disabled={busy} rows="2" placeholder={PLACE[kind]}></textarea>
-    </label>
-  {/if}
+          <span class="brewtipfoot">The AI works out which one you mean.</span>
+        </span>
+      </span>
+    </span>
+    <textarea id="bs-what" bind:value={what} disabled={busy} rows="3" onkeydown={key}
+              placeholder={'A card, an idea, one of your decks, or an archetype people play.\nFor example: Build around The Theorist, Jace Beleren'}
+    ></textarea>
+  </div>
 
   <div class="brewsetrow">
     <label class="brewfield">

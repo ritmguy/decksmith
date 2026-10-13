@@ -1,6 +1,6 @@
 <!--
   BrewGuideStrip -- where the build is, read off the deck's own state:
-  "thesis ✓ · 2 win cons · core 14 in 3 packages · main 16/60 · no lands".
+  "thesis ✓ · 2 win cons (4 cards) · core 14 in 3 packages · main 16/60 · no lands".
 
   A guidestone, never a gate (D5: "The phases are great and should be
   guidestones, but not containers"). So it is one quiet line of data with no

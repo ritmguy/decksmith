@@ -2,7 +2,7 @@
 // its panes share. No fetching here -- that is `api.ts` -- and no state but
 // `firstTurn`, which exists precisely because it must outlive a component.
 
-import type { BrewBatch, BrewGuide, BrewRisk, PackageKind, Wildcards } from './types'
+import type { BrewBatch, BrewChip, BrewGuide, BrewRisk, PackageKind, Wildcards, WinCons } from './types'
 import { plural } from './util'
 
 /** The first turn of a brew that was just created, carried across the
@@ -23,21 +23,13 @@ export const KIND: Record<PackageKind, string> = {
   other: 'other',
 }
 
-/** The four ways in (D6), in the order a player reaches for them. */
-export const SEED_KINDS = [
-  { key: 'card', label: 'A card' },
-  { key: 'idea', label: 'An idea' },
-  { key: 'list', label: 'One of my decks' },
-  { key: 'archetype', label: 'A known archetype' },
-] as const
-
 /** The guide strip (D5): the deck's own state, read as one line. Every part
  *  is a statement, never a verdict -- "no lands" on a 16-card core is where a
  *  build is, not something wrong with it, so nothing here turns red. */
 export function guideParts(g: BrewGuide, bo: 1 | 3): string[] {
   const out = [
     g.thesis ? 'thesis ✓' : 'no thesis yet',
-    g.win_cons ? plural(g.win_cons, 'win con') : 'no win con yet',
+    winconParts(g.win_cons),
     g.core.cards ? `core ${g.core.cards} in ${plural(g.core.packages, 'package')}` : 'no core yet',
     `main ${g.main}/${g.size}`,
     g.lands ? plural(g.lands, 'land') : 'no lands',
@@ -45,6 +37,27 @@ export function guideParts(g: BrewGuide, bo: 1 | 3): string[] {
   // Bo1 has no sideboard phase at all (D8), so it gets no zero to stare at.
   if (bo === 3) out.push(`side ${g.side}/${g.sideboard}`)
   return out
+}
+
+/** The deck's win conditions as ONE phrase, the same in the guide strip and
+ *  under the thesis (brew-polish item 5): distinct cards, then copies --
+ *  "2 win cons (4 cards)". Brew 216's strip said 2 while its thesis listed 4.
+ *  Parentheses, not the plan's `·`: in a strip whose parts are split by `·`,
+ *  "4 cards" read as a stat of its own (screenshot-caught). */
+export function winconParts(w: Pick<WinCons, 'cards' | 'copies'>): string {
+  if (!w.cards) return 'no win con yet'
+  return `${plural(w.cards, 'win con')} (${plural(w.copies, 'card')})`
+}
+
+/** The deck page's chip for a deck that is a brew (brew-polish item 2): where
+ *  the build stands, in the order a returning player needs it. A risk the
+ *  engine brought back outranks pencilled cards, which outrank the status. */
+export function chipText(c: BrewChip): { text: string; tone: 'warn' | 'pencil' | 'plain' } {
+  if (c.reraised)
+    return { text: `⚠\uFE0E Brewing — ${c.reraised === 1 ? 'a risk came back' : `${c.reraised} risks came back`}`,
+             tone: 'warn' }
+  if (c.pencilled) return { text: `✎ Brewing — ${c.pencilled} pencilled, waiting on you`, tone: 'pencil' }
+  return { text: c.status === 'done' ? 'Brewed · finished' : 'Brewing · draft', tone: 'plain' }
 }
 
 /** `8M 16R 6U 12C`, as Arena players write a crafting bill (D16). Zeros are
@@ -92,6 +105,8 @@ export type Row = {
   mark: Mark
   /** The batch whose strike this row's button toggles; null for a settled card. */
   batch: number | null
+  /** Counted as a win condition (the thesis names it, or it is filed as one). */
+  wincon?: boolean
 }
 
 /** A turn sent from this page that the saved transcript does not hold yet:
