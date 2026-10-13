@@ -95,3 +95,125 @@ def test_the_deck_page_and_reach_count_the_same_sources():
                        ).fetchone()[0]
     c = cards[oid]
     assert sum(mana.count_sources([(4, c[6], c[7], c[4], c[8])]).values()) == 0
+
+
+# --- conditional producers (brew-polish 10a) ----------------------------------------
+
+@pytest.fixture
+def mana_deck():
+    """A throwaway member deck from a pasted list, deleted afterwards."""
+    conn = db.connect()
+    made = []
+
+    def make(text: str, fmt: str = "historic") -> int:
+        did = E.import_text(conn, "mana probe", fmt, text)["deck_id"]
+        made.append(did)
+        return did
+    yield conn, make
+    for did in made:
+        conn.execute("DELETE FROM deck WHERE id=?", (did,))
+    conn.commit()
+
+
+NONE5 = {"W": 0, "U": 0, "B": 0, "R": 0, "G": 0}
+
+
+@pytest.mark.parametrize("legends,want", [
+    ("", NONE5),                                            # no legend: no colour
+    ("4 Emry, Lurker of the Loch\n", {**NONE5, "U": 4}),
+    ("4 Mendicant Core, Guidelight\n", {**NONE5, "W": 4, "U": 4}),
+])
+def test_mox_amber_makes_only_its_legends_colours(mana_deck, legends, want):
+    """Scryfall lists Mox Amber as producing all five colours, so brew 218 --
+    Azorius, every spell white or blue -- read 3 black, red and green sources
+    (2026-10-13). It makes the colours of the legendary creatures and
+    planeswalkers you control, and nothing without one."""
+    from decksmith import mana
+    conn, make = mana_deck
+    did = make(f"4 Mox Amber\n{legends}4 Esper Sentinel\n4 Opt\n")
+    assert dict(mana.source_counts(conn, did)) == want
+
+
+def test_exotic_orchard_counts_only_the_colours_the_deck_casts(mana_deck):
+    """"Any color that a land an opponent controls could produce": what the
+    opponent plays is unknown, and the colours the deck casts are the only
+    ones that matter to it."""
+    from decksmith import mana
+    conn, make = mana_deck
+    did = make("4 Exotic Orchard\n4 Lightning Bolt\n", "modern")
+    src = mana.source_counts(conn, did)
+    assert dict(src) == {**NONE5, "R": 4}
+    assert src.conditional == {**NONE5, "R": 4}
+
+
+def test_a_conditional_producer_is_no_source_for_a_turn_one_cast(mana_deck):
+    """A Mox Amber with nothing in play makes nothing, and on turn 1 nothing
+    is in play: brew 218's Esper Sentinel read 18 white sources where its
+    lands are 15. From turn 2 the Mox counts."""
+    from decksmith import mana
+    conn, make = mana_deck
+    did = make("4 Mox Amber\n4 Mendicant Core, Guidelight\n4 Esper Sentinel\n"
+               "4 Adanto Vanguard\n12 Plains\n")
+    rows = {r["name"]: r for r in mana.castability(conn, did)}
+    assert (rows["Esper Sentinel"]["turn"], rows["Esper Sentinel"]["have"]) == (1, 12)
+    assert (rows["Adanto Vanguard"]["turn"], rows["Adanto Vanguard"]["have"]) == (2, 16)
+
+
+@pytest.mark.parametrize("name,cls", [
+    ("Mox Amber", "legendary"),
+    ("Plaza of Heroes", "legendary"),
+    ("Reflecting Pool", "deck"),
+    ("Exotic Orchard", "deck"),
+    ("Star Compass", "deck"),
+    ("Eye of Ojer Taq // Apex Observatory", None),   # "from among" is in its craft cost
+    ("Meeting of the Five", None),                   # "among" is about what it casts
+    ("Birds of Paradise", None),
+])
+def test_which_producers_are_conditional(name, cls):
+    from decksmith import mana
+    conn = db.connect()
+    text = conn.execute(f"SELECT {mana.FRONT_TEXT_SQL} FROM card c WHERE c.name = ?",
+                        (name,)).fetchone()[0]
+    assert mana.conditional(text) == cls, (name, text)
+
+
+def test_card_cast_colours_matches_the_deck_rule():
+    """`mana.card_cast_colours` is `cards.cast_colours` card by card, for
+    reach's field pass, which reads tournament decks that are not
+    `deck_card` decks. Checked over every deck the member file holds."""
+    from decksmith import cards as C, mana, reach
+    conn = db.connect()
+    cache = reach._cards(conn)
+    from decksmith.formats import SIZE_ZONES
+    marks = ",".join("?" * len(SIZE_ZONES))
+    for (did,) in conn.execute("SELECT id FROM deck").fetchall():
+        want = C.cast_colours(conn, did)
+        assert mana.deck_colours(conn, did)[0] == want, did
+        oids = [o for (o,) in conn.execute(
+            f"SELECT oracle_id FROM deck_card WHERE deck_id=? AND zone IN ({marks})",
+            (did, *SIZE_ZONES)) if o in cache]
+        assert set().union(*(cache[o][11] for o in oids)) == want, did
+
+
+def test_the_field_and_the_deck_page_read_a_conditional_producer_alike(historic_field):
+    """Reach's field pass counts each tournament deck's sources with the
+    deck's own colours and legends, as the deck page does: the same list,
+    as a member deck and as a field deck, must read the same."""
+    from decksmith import mana, reach
+    conn, made = historic_field
+    text = ("4 Mox Amber\n4 Emry, Lurker of the Loch\n4 Esper Sentinel\n"
+            "4 Hallowed Fountain\n4 Plains\n")
+    did = E.import_text(conn, "mox probe", "historic", text)["deck_id"]
+    made.append(did)
+    (mid,) = conn.execute("SELECT id FROM corpus.meta_deck WHERE event_id=?", (EVENT,)).fetchone()
+    conn.execute("DELETE FROM corpus.meta_deck_card WHERE deck_id=?", (mid,))
+    conn.execute("INSERT INTO corpus.meta_deck_card (deck_id, card_name, oracle_id, zone, count)"
+                 " SELECT ?, dc_name, oracle_id, 'main', quantity FROM (SELECT c.name AS dc_name,"
+                 " dc.oracle_id, dc.quantity FROM deck_card dc JOIN card c USING(oracle_id)"
+                 " WHERE dc.deck_id = ?)", (mid, did))
+    conn.commit()
+    page = mana.source_counts(conn, did)
+    field = reach._field(conn, "historic").deck[mid]
+    assert field[3] == tuple(page[k] for k in mana.COLORS)
+    assert field[5] == tuple(page.conditional[k] for k in mana.COLORS)
+    assert (page["W"], page["U"], page["B"]) == (8, 8, 0)    # Mox: U from Emry

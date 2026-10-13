@@ -23,7 +23,7 @@ measures, the person decides** (D3). No card lands without being resolved and
 checked for legality, and no number the model quotes comes from anywhere but a
 lookup.
 
-Last verified against the code: 2026-10-08
+Last verified against the code: 2026-10-13 (round 2)
 
 The full record of decisions and of what each build package changed is
 `plans/brew.md`, which is local and untracked like the rest of `plans/`.
@@ -241,6 +241,22 @@ repeats questions, never edits. That is simpler than Ask's rule of falling
 through only before the first text token, and it's why Stop on the page is
 safe.
 
+**A turn that says it changed the draft has changed it (D30, round 2).**
+Brew 218's turns 3 and 4 said "I took the Ornithopters" and "Field of Ruin is
+the easy cut ... That's 20 lands" and made no `propose` call. When an attempt
+ends with no write at all (no cards in or out, no thesis, risk, checkpoint or
+`start_from`) and `_claims_change` finds a past-tense, first-person claim in
+its text, the loop appends `ENGINE_CHECK` and continues, once: make the call
+for exactly what you described, or say plainly that nothing changed. The model
+reads it as a user message (neither provider renders a system turn
+mid-transcript); it is stored as role `engine`, which starts no turn, is never
+displayed and is never counted. If the attempt still writes nothing, the last
+assistant row is stored with `unwritten: true`, and the page shows "Nothing
+was pencilled" under the answer. `_claims_change` was read against every
+real turn of brews 216 and 218 (`tests/fixtures/brew_claims.json`): "I'd
+cut", "I would" and an act placed in an earlier turn do not fire. It costs one
+extra step, and only when it fires.
+
 **How a turn ends badly.** A `refusal` stop reason raises inside the attempt,
 so the next provider gets a try. A `max_tokens` stop ends the loop without
 running that call's tool inputs, since a cut-off call's arguments can't be
@@ -261,20 +277,46 @@ a tool raises is a bug and propagates.
 
 | Tool | Kind | Returns / does |
 |---|---|---|
-| `card(name)` | read | Text with faces filled in, cost, roles (`roles_read`), mechanic facts (`mechanics.read: false` means the engine hasn't read it), legality here, lowest rarity (the Arena printing's in Historic), price, `arena` |
-| `search(colours, roles?, gives?, wants?, mv_min?, mv_max?, types?, text?, limit?)` | read | Legal and obtainable cards matching every filter, by field play, with 40% of the slots kept for unplayed cards |
+| `card(name)` | read | Text with faces filled in, cost, roles (`roles_read`), mechanic facts (`mechanics.read: false` means the engine hasn't read it), legality here, lowest rarity (the Arena printing's in Historic), price, `arena`; its history: `printed` (first printing), `on_arena` (first Arena printing, Historic and Brawl), `newer_than_you` (after `CHAT_CUTOFF`) and a `rebalance` sentence |
+| `search(colours, roles?, gives?, wants?, mv_min?, mv_max?, types?, text?, set?, since?, limit?)` | read | Legal and obtainable cards matching every filter, by field play, with 40% of the slots kept for unplayed cards. `set` (a set code) and `since` (first printed on or after) find a new set's cards, all of them unplayed, so they fill the limit. A bare string is accepted where a list is expected |
 | `reach(card)` | read | `like_it`, `played_by` (with `home`), `open`; see below |
 | `field()` | read | Top 30 archetypes, shares, `last_seen`, dates, source, `window_days` for Historic |
 | `archetype(name)` | read | The typical list: cards in at least 10% of the lists and at least 8 decks (main capped at 45, side at 25), colours, median sources |
-| `measure()` | read | The draft measured now; see below |
-| `manabase(lands?)` | read | Land count, sources per colour, ranked candidates, a one-paragraph `note` |
+| `measure()` | read | The draft measured now; see below. In a turn that has pencilled anything, it measures the draft WITH those cards (`this_turn`) |
+| `manabase(lands?)` | read | Land count, sources per colour, ranked candidates, a one-paragraph `note`; pending-aware like `measure`. `estimates.nearest` names the closest field archetype by shared cards, shown beside the estimate and never used for it |
 | `my_decks()` / `deck(id)` | read | The member's library (D23) / one deck, `measure`-shaped plus its list |
 | `compare(a, b)` | read | D26's diff; a ref is `"draft"`, `deck:<id>` or `version:<id>` |
-| `propose(add, remove)` | write | Checked against the draft as it will stand (name through the paste resolver, legality, copy limits across main and side, Bo1 sideboard), then pencilled in at end of turn. `qty 0` re-files a card already in the draft |
+| `propose(add, remove)` | write | Checked against the draft as it will stand (name through the paste resolver, legality, copy limits across main and side, Bo1 sideboard), then pencilled in at end of turn. `qty 0` re-files a card already in the draft. The result says what the call did: `after` (each card's count before and after), `size`, `since_start` (drift from the baseline, with the measures that moved) and `pairings_lost` |
 | `thesis(fields)` | write | `intent, win_cons: [{text, cards}], colours, field, job_model, notes, seed_card`; never `job.mine`. Card names are resolved when asked; one the draft won't hold is said back (`not_in_main_deck`) |
 | `risk(note, metric, value, worse_if)` | write | Recorded with the engine's number |
 | `checkpoint(label)` | write | Saves a `checkpoint` version at end of turn |
 | `start_from(deck_id)` | write | Copies one of the member's decks into the EMPTY draft, kept, at end of turn (main only for Bo1); the seed becomes `list` with the deck's name. Proposals in the same turn see its cards |
+
+**Every proposal is checked before it lands (round 2).** Brew 218 took deck
+217's engine apart one locally reasonable cut at a time: by its third batch
+the zero-drops had gone 11 → 6 and card advantage 16 → 11, and the batch that
+cut all four Ornithopters left Retrofitter Foundry with nothing to sacrifice.
+No number said so, because nothing in a turn could measure the turn's own
+proposal. Now:
+
+- **Reads see the turn's pencilled cards.** `tools.Ctx.pending` is the
+  attempt's live pending dict. When it holds anything, `measure`, `manabase`
+  and `compare("draft", ...)` run on `measure.scratch_deck(conn, deck_id,
+  brew._draft_cards(...))`: the deck plus this turn's adds and filings minus
+  its removals, in an in-memory member DB, about 50 ms. The risk recorder
+  measures the same way, so a risk records the number the player is
+  overruling.
+- **The propose result carries its consequences.** `since_start` is drift from
+  the baseline (D31: the `start` version, else the latest checkpoint) with the
+  measures that moved most (size, lands, curve buckets, roles, theme payoffs
+  and enablers, win-con cards; small moves dropped, ten kept).
+  `pairings_lost` (`mechanics.pairings_lost`) names a subject a card still
+  wants whose supply from OTHER cards went to none, or halved to two or
+  fewer; broad wants count here, because losing one is rare and worth
+  saying. −4 Ornithopter from deck 217 reports Foundry's `thopter`.
+- **`measure.pairings`**: the non-theme wants and supplies the model never
+  saw, one line each under the themes (`thopter: Retrofitter Foundry ×2 ←
+  Ornithopter ×4`).
 
 ### The provider-neutral transcript
 
@@ -305,9 +347,17 @@ every turn. It holds:
 - the risks, then and now;
 - what changed since the last answer;
 - a compact `measure` reading: size, draft hold, archetype, lands, curve,
-  sources, the spells under 90% castable, roles against bands, themes,
-  wildcards, up to 10 findings, and where the bands come from (flagged when
-  unreliable).
+  sources, the spells under 90% castable, roles against bands, themes and
+  pairings, wildcards, up to 10 findings, and where the bands come from
+  (flagged when unreliable);
+- since round 2: THE DRAFT line's drift since the start ("15 cards changed
+  (+15 −15)"), a `THESIS NAMES` line with today's copies of every card the
+  thesis mentions, and the sets released after the model's knowledge
+  (`CHAT_CUTOFF`, default 2026-06-30) with a card legal here.
+
+Batches are numbered as the page numbers them, 1, 2, 3 in the order the build
+made them (`_batch_numbers`), never by database id: on 2026-10-13 the model
+and the page called the same batch 13 and 8.
 
 The **conversation** goes in as words only: the last `HISTORY_TURNS = 20`
 **messages** (about ten exchanges, the cut moved forward to start on a
@@ -412,6 +462,21 @@ anywhere, still has a number a risk can be recorded against.
   temporary deck permanent. Deck 194's list measured this way is identical to
   `measure(194)`.
 
+### Conditional mana (`mana.py`, round 2)
+
+Mox Amber counted as a source of all five colours, because Scryfall's
+`produced_mana` says it can make any of them. 42 producers are like it: the
+sentence that adds the mana says "among" or "could produce" (Mox Amber,
+Fellwar Stone, Exotic Orchard, Reflecting Pool, Plaza of Heroes, Star
+Compass). `mana.count_sources` now counts one only for the colours this deck
+can make it produce: for "legendary" text, the cast colours of the deck's
+legendary creatures and planeswalkers; otherwise the deck's own cast colours.
+It needs another permanent first, so `castability` leaves it out of a turn-1
+pip. Every caller (the deck page, `measure`, `manabase`, the audit,
+`manafix`, reach's field pass) goes through the one counter, so the page and
+the model still agree. On brew 218, B/R/G sources went 3 → 0; W and U still
+count the Moxen, through Emry, Mendicant Core and Tamiyo.
+
 ### Mana base (`manabase.py`)
 
 **Sources:** the maximum over the spells, not an average, of
@@ -466,6 +531,13 @@ matter:
   was empty.
 - `checkpoint`: when the model calls `checkpoint`.
 - `manual`: "Save this version" on the deck page.
+- `start` (D31, round 2): the list a deck or list start brought in, saved as
+  its cards come in (`start_from` in `_finish`, or `create` for a list seed),
+  labelled `start: <deck name>`. It is what drift reads from, and what the deck
+  page's Compare button opens against. Brews from before it got one from
+  `scripts/brew_start_backfill.py` (dry run by default), which also gives a
+  brew still carrying its truncated opening as a name the seed deck's
+  "(brew)" name.
 
 History holds the past and the deck is always the present: a replace saves the
 list it is about to overwrite.

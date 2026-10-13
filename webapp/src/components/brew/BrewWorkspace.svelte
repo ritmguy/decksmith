@@ -2,8 +2,10 @@
   BrewWorkspace -- `/brew/<id>`: one build in progress (D20).
 
   The conversation on the left, the draft on the right; on a phone they are
-  two tabs, local `$state` like the deck page's, not routes. A guide strip
-  across the top says where the build is (D5), and a link opens the deck page
+  two tabs, local `$state` like the deck page's, not routes. A status bar
+  pinned above both says where the build is (D5, D32) -- pinned on every
+  screen size, with the tabs, because brew 218's numbers were at the top of a
+  page Chris had scrolled a long way down -- and a link opens the deck page
   for the full audit -- a brew IS a real deck from its first turn, so
   everything the app can say about a deck it can already say about this one.
 
@@ -25,7 +27,7 @@
   import { readSse, type SseEvent } from '../../lib/stream'
   import { link } from '../../lib/router.svelte'
   import { titleCase } from '../../lib/util'
-  import { firstTurn, isOpen, type LocalTurn, type Row } from '../../lib/brew'
+  import { firstTurn, isOpen, offTarget, type LocalTurn, type Row } from '../../lib/brew'
   import State from '../State.svelte'
   import BrewConversation from './BrewConversation.svelte'
   import BrewGuideStrip from './BrewGuideStrip.svelte'
@@ -140,8 +142,10 @@
         st.packages.push({ name, kind: a.kind ?? null, n: 0, cards: [] })
         p = st.packages[st.packages.length - 1]
       }
+      // A batch card carries no land flag; until the reload, a pencilled
+      // land shows among the spells rather than every add among the lands.
       p.cards.push({ oracle_id: a.oracle_id, name: a.name, mana_cost: null, qty: a.qty,
-                     zone: a.zone, package: a.package ?? null, kind: a.kind ?? null,
+                     zone: a.zone, is_land: false, package: a.package ?? null, kind: a.kind ?? null,
                      why: a.why, pencilled: true, batch_id: b.id, wincon: a.kind === 'wincon' })
       p.n += a.qty
     }
@@ -290,6 +294,15 @@
   const reopen = (b: number) => { mutate(`reopen:${b}`, () => reopenBatch(id, b)) }
 
   const pencilled = $derived(!!st?.batches.some(isOpen))
+  const off = $derived(st ? offTarget(st.guide, st.bo) : false)
+  // The bar's height, so the draft pane's own sticky top and the scroll
+  // targets sit under it rather than behind it. Measured, not a constant: on
+  // a desktop it is one row, and with a chip's panel shut it never changes,
+  // but a long Bo3 size chip can wrap it to two at 56rem.
+  let barH = $state(0)
+  // Why a card is in the draft, for the card viewer the conversation opens.
+  const why = (oid: string) =>
+    st?.packages.flatMap(p => p.cards).find(c => c.oracle_id === oid)?.why ?? null
   const locked = $derived(busy || working)
 
   // The job readings belong to a CARD: shown once there is one to read --
@@ -347,20 +360,24 @@
       <span class="note">for the full audit, the export and the card list</span></p>
   </header>
 
-  <BrewGuideStrip guide={st.guide} bo={st.bo} />
+  <div class="brewws" style:--brewbar-h="{barH}px">
+  <div class="brewbar" bind:clientHeight={barH}>
+    <BrewGuideStrip {st} onseebatch={seeBatch} />
 
-  <nav class="tabs brewtabs" aria-label="Brew panes">
-    <button class="tab" class:active={tab === 'chat'} aria-pressed={tab === 'chat'}
-            onclick={() => (tab = 'chat')}>Conversation</button>
-    <button class="tab" class:active={tab === 'draft'} aria-pressed={tab === 'draft'}
-            onclick={() => (tab = 'draft')}>Draft <span class="tn">{st.guide.main}</span>
-      {#if pencilled}<span class="brewtabpen" role="img" aria-label="pencilled cards waiting">✎</span>{/if}</button>
-  </nav>
+    <nav class="tabs brewtabs" aria-label="Brew panes">
+      <button class="tab" class:active={tab === 'chat'} aria-pressed={tab === 'chat'}
+              onclick={() => (tab = 'chat')}>Conversation</button>
+      <button class="tab" class:active={tab === 'draft'} aria-pressed={tab === 'draft'}
+              onclick={() => (tab = 'draft')}>Draft <span class="tn" class:off
+          aria-label={`${st.guide.main} of ${st.guide.size} cards`}>{st.guide.main}/{st.guide.size}</span>
+        {#if pencilled}<span class="brewtabpen" role="img" aria-label="pencilled cards waiting">✎</span>{/if}</button>
+    </nav>
+  </div>
 
   <div class="brewpanes">
     <section class="brewpane brewchat" class:off={tab !== 'chat'} aria-label="Conversation">
       <BrewConversation messages={st.messages} {local} {busy} {waited} batches={st.batches}
-                        bind:draft {pencilled}
+                        bind:draft {pencilled} {why}
                         onsend={() => send()} onstop={stop} onseebatch={seeBatch} />
       <span bind:this={logEnd} class="brewend" aria-hidden="true"></span>
     </section>
@@ -383,5 +400,6 @@
       <BrewSettings bo={st.bo} effort={st.effort} status={st.status} side={st.guide.side}
                     disabled={locked} {pending} onchange={settings} />
     </section>
+  </div>
   </div>
 {/if}

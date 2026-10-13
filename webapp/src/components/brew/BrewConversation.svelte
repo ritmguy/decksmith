@@ -13,7 +13,14 @@
       turn restarted on the next one (D10) -- the half-written answer it
       replaces is DISCARDED by the parent, never left on screen to be
       mistaken for part of the real one;
-    - the batch a turn pencilled in, with a way to go and look at it.
+    - the batch a turn pencilled in, with a way to go and look at it;
+    - "Nothing was pencilled" under an answer that describes changes the turn
+      never made, even after the engine asked it again (D30) -- brew 218's
+      turns 3 and 4 said "I took the Ornithopters" and wrote nothing.
+  Card names in a saved answer are links (D35): a tap opens the card viewer
+  over every card that answer names, in the order it names them, with why
+  each is in the draft. A live answer gains its links when the turn is saved
+  and the page reloads the transcript.
   Reasoning never joins the answer: it sits in the feed above it while the
   answer is still empty, exactly as on the Ask tab.
 
@@ -26,15 +33,18 @@
     batches    to say what a turn's batch was
     draft      the box's text (bindable)
     pencilled  an open batch is waiting on the person
+    why        (oracle_id) => the draft's why for that card, or null
     onsend / onstop / onseebatch
 -->
 <script lang="ts">
   import Prose from '../Prose.svelte'
+  import CardModal from '../CardModal.svelte'
   import { when } from '../../lib/util'
+  import { matcher } from '../../lib/cardrefs'
   import type { LocalTurn } from '../../lib/brew'
-  import type { BrewBatch, BrewMessage } from '../../lib/types'
+  import type { BrewBatch, BrewCardRef, BrewMessage } from '../../lib/types'
 
-  let { messages, local, busy, waited, batches, draft = $bindable(), pencilled,
+  let { messages, local, busy, waited, batches, draft = $bindable(), pencilled, why,
         onsend, onstop, onseebatch }: {
     messages: BrewMessage[]
     local: LocalTurn[]
@@ -43,6 +53,7 @@
     batches: BrewBatch[]
     draft: string
     pencilled: boolean
+    why: (oracle_id: string) => string | null
     onsend: () => void
     onstop: () => void
     onseebatch: () => void
@@ -58,6 +69,25 @@
       .filter(Boolean).join(' ')
     return `batch ${order.get(id) ?? ''}${parts ? ` · ${parts}` : ''}`
       + (b.refused.length ? ` · ${b.refused.length} refused` : '')
+  }
+
+  // The card viewer, over ONE answer's linked cards: flipping through it is
+  // reading down what that answer talked about, not the whole transcript.
+  type Ref = BrewCardRef & { mana_cost: null }
+  let viewing = $state<{ cards: Ref[]; i: number; from: HTMLElement | null } | null>(null)
+  function openCard(m: BrewMessage, oid: string) {
+    const refs = matcher(m.cards)?.order(m.text) ?? []
+    const i = refs.findIndex(c => c.oracle_id === oid)
+    if (i < 0) return
+    viewing = { cards: refs.map(c => ({ ...c, mana_cost: null })), i,
+                from: document.activeElement as HTMLElement | null }
+  }
+  function closeCard() {
+    // Focus back to the name that was tapped, so a keyboard reader carries on
+    // down the answer from where they were.
+    const from = viewing?.from
+    viewing = null
+    from?.focus?.()
   }
 
   function key(e: KeyboardEvent) {
@@ -103,10 +133,16 @@
       {@render who(m.role === 'user' ? 'you' : 'AI', m.at)}
       {#if m.role === 'assistant'}
         {@render lookups(m.tools, false)}
-        <div class="brewprose"><Prose text={m.text} /></div>
+        <div class="brewprose"><Prose text={m.text} cards={m.cards}
+                                      oncard={oid => openCard(m, oid)} /></div>
         {#if m.batch_id !== null}
           <p class="brewbatchline">✎ {batchLine(m.batch_id)}
             <button class="archbtn" type="button" onclick={onseebatch}>see it in the draft</button></p>
+        {/if}
+        {#if m.unwritten}
+          <p class="brewquiet brewunwritten"><span aria-hidden="true">✎</span> Nothing was
+            pencilled. The answer above describes changes the AI didn't make; ask it to
+            pencil them.</p>
         {/if}
       {:else}
         <p class="brewsaid">{m.text}</p>
@@ -137,6 +173,12 @@
     </div>
   {/each}
 </div>
+
+{#if viewing}
+  <CardModal cards={viewing.cards} index={viewing.i} group="card" {why}
+             onIndex={i => viewing && (viewing = { ...viewing, i })}
+             onClose={closeCard} />
+{/if}
 
 <form class="brewcomposer" onsubmit={e => { e.preventDefault(); if (!busy) onsend() }}>
   {#if pencilled}

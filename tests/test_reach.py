@@ -141,6 +141,22 @@ def test_card_fills_faces(conn):
     assert "Atzal" in c["text"] and c["mana_cost"]
 
 
+def test_card_gives_each_faces_body(conn):
+    """Brew 218's model would not price Traxos without its power and
+    toughness (2026-10-13). A transform card reads face by face; a card with
+    no body says so with an empty list, not a missing key."""
+    def stats(name):
+        return tools.call(ctx(conn, "historic"), "card", {"name": name})["stats"]
+    assert stats("Traxos, Academy Guardian") == [
+        {"face": "Traxos, Academy Guardian", "power": "1", "toughness": "5"}]
+    assert stats("Tamiyo, Inquisitive Student") == [
+        {"face": "Tamiyo, Inquisitive Student", "power": "0", "toughness": "3"},
+        {"face": "Tamiyo, Seasoned Scholar", "loyalty": "2"}]
+    assert stats("Bonecrusher Giant") == [
+        {"face": "Bonecrusher Giant", "power": "4", "toughness": "3"}]
+    assert stats("Get Lost") == []
+
+
 def test_card_states_only_confirmed_sweeps(conn):
     """`agreed` is Forge's second opinion: Plaguecrafter's planeswalker sweep
     is ours alone (agreed 0) and is not stated; Farewell's is confirmed."""
@@ -216,6 +232,117 @@ def test_search_caps_its_limit_and_reads_guild_names(conn):
     out = tools.call(ctx(conn), "search", {"colours": "Esper", "limit": 500})
     assert len(out["cards"]) == reach.SEARCH_MAX
     assert reach._parse_colours("Esper") == {"W", "U", "B"}
+
+
+# --- card history (brew-polish item 8) ----------------------------------------------
+#
+# Brew 218's model invented Alchemy "reversions" and could not find Reality
+# Fracture by its set (2026-10-13). The engine holds both answers.
+
+def _new_in(conn, code, fmt="historic"):
+    """A card legal in `fmt` whose only printings are in set `code`."""
+    return conn.execute(
+        """SELECT c.name FROM card c JOIN legality l ON l.oracle_id = c.oracle_id
+           WHERE l.format = ? AND l.status = 'legal'
+             AND EXISTS (SELECT 1 FROM printing p WHERE p.oracle_id = c.oracle_id
+                         AND p.set_code = ?)
+             AND NOT EXISTS (SELECT 1 FROM printing p WHERE p.oracle_id = c.oracle_id
+                             AND p.set_code <> ?)
+           ORDER BY c.name LIMIT 1""", (fmt, code, code)).fetchone()[0]
+
+
+def test_card_says_when_it_was_printed_and_if_that_is_after_the_model(conn):
+    from decksmith.advisor import CHAT_CUTOFF
+    fra = tools.call(ctx(conn, "historic"), "card", {"name": _new_in(conn, "fra")})
+    assert fra["printed"]["set"] == "fra" and fra["printed"]["date"] > CHAT_CUTOFF
+    assert fra["newer_than_you"] is True
+    core = tools.call(ctx(conn, "historic"), "card", {"name": "Mendicant Core, Guidelight"})
+    assert core["printed"]["set"] == "dft" and core["printed"]["date"].startswith("2025")
+    assert core["newer_than_you"] is False
+
+
+def test_on_arena_is_the_first_arena_printing_not_the_first_printing(conn):
+    """Kappa Cannoneer: Neon Dynasty Commander in paper (2022), Modern
+    Horizons 3 on Arena (2024). Only an Arena format asks."""
+    k = tools.call(ctx(conn, "historic"), "card", {"name": "Kappa Cannoneer"})
+    assert (k["printed"]["set"], k["printed"]["date"][:4]) == ("nec", "2022")
+    assert (k["on_arena"]["set"], k["on_arena"]["date"][:4]) == ("mh3", "2024")
+    assert "on_arena" not in tools.call(ctx(conn), "card", {"name": "Kappa Cannoneer"})
+
+
+def test_card_says_whether_an_arena_rebalance_ever_existed(conn):
+    bow = tools.call(ctx(conn, "historic"), "card", {"name": "Orcish Bowmasters"})
+    assert "A-Orcish Bowmasters" in bow["rebalance"]
+    assert "reverted" in bow["rebalance"] and reach.REBALANCE_REVERTED in bow["rebalance"]
+    emry = tools.call(ctx(conn, "historic"), "card", {"name": "Emry, Lurker of the Loch"})
+    assert emry["rebalance"] == "No Arena rebalance of this card ever existed."
+    # A paper format has no Arena history to state.
+    assert "rebalance" not in tools.call(ctx(conn), "card", {"name": "Orcish Bowmasters"})
+
+
+def test_rebalances_are_the_retired_a_cards_split_ones_included(conn):
+    r = reach._rebalanced(conn)
+    assert len(r) == conn.execute("SELECT COUNT(*) FROM card WHERE name LIKE 'A-%'"
+                                  " AND retired_at IS NOT NULL").fetchone()[0]
+    assert any("//" in k for k in r)
+    assert "Town" not in r          # A-Town is a real card, never retired
+
+
+def test_search_by_set_finds_the_sets_own_cards_and_fills_its_limit(conn):
+    out = tools.call(ctx(conn, "historic"), "search",
+                     {"colours": "WUBRG", "set": "FRA", "limit": 20})
+    assert len(out["cards"]) == 20
+    assert {c["set"] for c in out["cards"]} == {"fra"}
+    names_ = [c["name"] for c in out["cards"]]
+    marks = ",".join("?" * len(names_))
+    in_fra = {n for (n,) in conn.execute(
+        f"""SELECT DISTINCT c.name FROM card c JOIN printing p USING(oracle_id)
+            WHERE p.set_code = 'fra' AND c.name IN ({marks})""", names_)}
+    assert in_fra == set(names_)
+
+
+def test_search_says_when_it_showed_fewer_than_matched(conn):
+    """40 of Reality Fracture's 102 WU cards came back and the model said it
+    had read all 102 (brew 218, 2026-10-13). A full answer says nothing."""
+    part = tools.call(ctx(conn, "historic"), "search",
+                      {"colours": "WU", "set": "fra", "limit": 10})
+    assert part["shown"] == 10 < part["total"]
+    assert part["note"].startswith(f"showing 10 of {part['total']}: the other "
+                                   f"{part['total'] - 10} were not returned")
+    whole = tools.call(ctx(conn, "historic"), "search",
+                       {"colours": "WU", "set": "fra", "types": "Artifact", "limit": 40})
+    assert whole["shown"] == whole["total"] == len(whole["cards"])
+    assert "showing" not in (whole["note"] or "")
+
+
+def test_search_since_keeps_cards_first_printed_on_or_after_it(conn):
+    out = tools.call(ctx(conn), "search",
+                     {"colours": "WUBRG", "since": "2026-07-01", "limit": 30})
+    assert len(out["cards"]) == 30
+    assert all(c["printed"] >= "2026-07-01" for c in out["cards"]), out["cards"]
+
+
+def test_a_list_filter_sent_as_one_string_is_a_list(conn):
+    """`types="Artifact"` used to be one LIKE per letter."""
+    def get(**kw):
+        return tools.call(ctx(conn), "search", {"colours": "UW", "limit": 10, **kw})
+    assert get(roles="removal_spot") == get(roles=["removal_spot"])
+    assert get(types="Artifact") == get(types=["Artifact"])
+    assert tools._as_list(" artifact, creature ,") == ["artifact", "creature"]
+    assert tools._as_list("") is None and tools._as_list(None) is None
+
+
+def test_sets_since_lists_new_sets_with_new_cards_here(conn):
+    got = reach.sets_since(conn, "historic", "2026-06-30", "2026-10-13")
+    codes = [s["code"] for s in got]
+    assert {"fra", "hob"} <= set(codes)
+    assert "sld" not in codes and "plst" not in codes   # older sets, or reprints only
+    assert [s["released"] for s in got] == sorted(s["released"] for s in got)
+    assert all("2026-06-30" < s["released"] <= "2026-10-13" for s in got)
+    fra = next(s for s in got if s["code"] == "fra")
+    assert fra == {"code": "fra", "name": "Reality Fracture", "released": "2026-10-02"}
+    assert "fra" not in [s["code"] for s in
+                         reach.sets_since(conn, "historic", "2026-06-30", "2026-09-01")]
 
 
 # --- field and archetype ----------------------------------------------------------

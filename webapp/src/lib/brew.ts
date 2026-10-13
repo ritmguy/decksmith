@@ -2,7 +2,7 @@
 // its panes share. No fetching here -- that is `api.ts` -- and no state but
 // `firstTurn`, which exists precisely because it must outlive a component.
 
-import type { BrewBatch, BrewChip, BrewGuide, BrewRisk, PackageKind, Wildcards, WinCons } from './types'
+import type { BrewBatch, BrewChip, BrewGuide, BrewRisk, PackageKind, Wildcards } from './types'
 import { plural } from './util'
 
 /** The first turn of a brew that was just created, carried across the
@@ -23,30 +23,75 @@ export const KIND: Record<PackageKind, string> = {
   other: 'other',
 }
 
-/** The guide strip (D5): the deck's own state, read as one line. Every part
- *  is a statement, never a verdict -- "no lands" on a 16-card core is where a
- *  build is, not something wrong with it, so nothing here turns red. */
-export function guideParts(g: BrewGuide, bo: 1 | 3): string[] {
-  const out = [
-    g.thesis ? 'thesis ✓' : 'no thesis yet',
-    winconParts(g.win_cons),
-    g.core.cards ? `core ${g.core.cards} in ${plural(g.core.packages, 'package')}` : 'no core yet',
-    `main ${g.main}/${g.size}`,
-    g.lands ? plural(g.lands, 'land') : 'no lands',
-  ]
+/** One chip of the status bar, by what its panel opens onto. */
+export type GuideKey = 'size' | 'lands' | 'wincons' | 'spells' | 'thesis' | 'drift' | 'waiting'
+export type GuidePart = { key: GuideKey; text: string; off?: boolean }
+
+/** Copies an open batch still has waiting on the person: adds and removals
+ *  alike, struck ones not -- the deck page chip's `pencilled`, counted here
+ *  from the batches the page already holds. */
+export function waiting(batches: BrewBatch[]): number {
+  let n = 0
+  for (const b of batches.filter(isOpen))
+    for (const c of [...b.add, ...b.remove]) if (!isStruck(b, c)) n += c.qty
+  return n
+}
+
+/** Is the main deck (or a Bo3 sideboard) not the size the format aims for?
+ *  D33: the ONE number on the bar that takes a colour. Over 60 is legal in
+ *  constructed -- the colour says "not what you aimed for", not "illegal". */
+export function offTarget(g: BrewGuide, bo: 1 | 3): boolean {
+  return g.main !== g.size || (bo === 3 && g.side !== g.sideboard)
+}
+
+/** The status bar (D5, D32): the deck's own state in plain words, one chip
+ *  each, in the order a returning player reads it -- how big, how many
+ *  lands, how it wins, what the spells are, whether the thesis is down, how
+ *  far it has moved, and what is waiting on them. Only the size is ever
+ *  coloured (D33); everything else is a statement, never a verdict -- "no
+ *  lands" on a 16-card core is where a build is, not something wrong with it.
+ *  Brew live test 2's strip said "core 45 in 9 packages", which Chris read
+ *  past: "45 spells in 9 packages" is the same count in a player's words. */
+export function guideParts(g: BrewGuide, bo: 1 | 3, intent: boolean, wins: boolean,
+                           pencil: number): GuidePart[] {
   // Bo1 has no sideboard phase at all (D8), so it gets no zero to stare at.
-  if (bo === 3) out.push(`side ${g.side}/${g.sideboard}`)
+  const side = bo === 3 ? ` · side ${g.side} of ${g.sideboard}` : ''
+  const out: GuidePart[] = [
+    { key: 'size', text: `${g.main} of ${g.size} cards${side}`, off: offTarget(g, bo) },
+    { key: 'lands', text: g.lands ? plural(g.lands, 'land') : 'no lands' },
+    { key: 'wincons', text: winconParts(g.win_cons) },
+    { key: 'spells', text: g.core.cards
+        ? `${plural(g.core.cards, 'spell')} in ${plural(g.core.packages, 'package')}`
+        : 'no spells yet' },
+    { key: 'thesis', text: intent && wins ? 'thesis set'
+        : !intent && !wins ? 'no thesis yet'
+        : !intent ? 'thesis: intent missing' : 'thesis: how it wins missing' },
+  ]
+  if (g.drift)
+    out.push({ key: 'drift', text: `${g.drift.changed} changed since ${
+      g.drift.from.startsWith('checkpoint') ? 'checkpoint' : 'start'}` })
+  if (pencil) out.push({ key: 'waiting', text: `✎ ${pencil} waiting` })
   return out
 }
 
-/** The deck's win conditions as ONE phrase, the same in the guide strip and
- *  under the thesis (brew-polish item 5): distinct cards, then copies --
- *  "2 win cons (4 cards)". Brew 216's strip said 2 while its thesis listed 4.
- *  Parentheses, not the plan's `·`: in a strip whose parts are split by `·`,
- *  "4 cards" read as a stat of its own (screenshot-caught). */
-export function winconParts(w: Pick<WinCons, 'cards' | 'copies'>): string {
-  if (!w.cards) return 'no win con yet'
-  return `${plural(w.cards, 'win con')} (${plural(w.copies, 'card')})`
+/** The deck's win conditions as ONE phrase, the same on the bar and under
+ *  the thesis: conditions, then the distinct cards they name -- "4 win cons ·
+ *  8 cards" (D34). Item 5's "2 win cons (4 cards)" counted CARDS as win cons,
+ *  and brew 218 read "8 win cons" beside four written conditions. The `·` is
+ *  safe now: each part of the bar is its own chip, not a run of text split
+ *  by dots, which is where "4 cards" once read as a stat of its own. */
+export function winconParts(w: { conditions: number; cards: number }): string {
+  if (!w.conditions && !w.cards) return 'no win con yet'
+  if (!w.conditions) return `no win con written · ${plural(w.cards, 'card')} filed`
+  return `${plural(w.conditions, 'win con')} · ${plural(w.cards, 'card')}`
+}
+
+/** Whether a draft card fills a land slot: the engine's own flag
+ *  (`land_sql`, which counts a modal spell//land as a land), so the lands
+ *  panel lists exactly what the bar's "19 lands" counted. Guessing from a
+ *  missing mana cost would miss a modal land, which carries its spell's cost. */
+export function isLand(c: { is_land: boolean }): boolean {
+  return c.is_land
 }
 
 /** The deck page's chip for a deck that is a brew (brew-polish item 2): where

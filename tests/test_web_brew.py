@@ -92,9 +92,10 @@ def _state(deck_id: int) -> dict:
             "wincons": {"filed": [], "cards": 0, "copies": 0,
                         "p_by_turn": {"4": 0.0, "6": 0.0, "8": 0.0}},
             "packages": [], "batches": [], "risks": [], "messages": [],
-            "guide": {"thesis": False, "win_cons": {"cards": 0, "copies": 0},
+            "guide": {"thesis": False,
+                      "win_cons": {"conditions": 0, "cards": 0, "copies": 0},
                       "core": {"cards": 0, "packages": 0}, "main": 0, "side": 0,
-                      "lands": 0, "size": 60, "sideboard": 15},
+                      "lands": 0, "size": 60, "sideboard": 15, "drift": None},
             "wildcards": None, "price": None}
 
 
@@ -728,6 +729,62 @@ def test_the_deck_bundle_carries_the_brew_chip_and_drops_it_without_ai(pod, monk
     assert pod.me.get(f"/api/deck/{plain}").json()["brew"] is None
     monkeypatch.setattr(webapp.advisor, "available", lambda: False)
     assert pod.me.get(f"/api/deck/{did}").json()["brew"] is None
+
+
+def _brew_from(seed_deck: int, created: str, user: str = "brewer") -> int:
+    """A brew whose seed is one of the member's decks, as `brew.create`
+    writes a list seed: `kind: list` with `deck_id`."""
+    did = _deck(user)
+    conn = db.connect(user)
+    conn.execute(
+        """INSERT INTO brew (deck_id, bo, effort, seed, thesis, status,
+                             created_at, updated_at)
+           VALUES (?, 1, 'high', ?, NULL, 'draft', ?, ?)""",
+        (did, json.dumps({"kind": "list", "text": "", "deck_id": seed_deck,
+                          "deck": "Affinity"}), created, created))
+    conn.commit()
+    conn.close()
+    return did
+
+
+def test_the_deck_bundle_presets_compare_to_the_obvious_pair(pod, monkeypatch):
+    """Round 2 item 13 (D36): the deck page's Compare button opens straight to
+    the comparison a person means. Live test 2 never found Compare at all."""
+    seed = _deck()
+    old = _brew_from(seed, "2026-10-01T12:00:00Z")
+    new = _brew_from(seed, "2026-10-13T15:55:07Z")
+    conn = db.connect("brewer")
+    # Written directly: the `start` reason is the engine's (D31), and this is
+    # the adapter's half -- which version it picks, not how one is made.
+    vid = conn.execute(
+        """INSERT INTO deck_version (deck_id, at, reason, label, cards)
+           VALUES (?, ?, 'start', 'start: Affinity', '[]')""", (new, NOW)).lastrowid
+    conn.execute(
+        """INSERT INTO deck_version (deck_id, at, reason, label, cards)
+           VALUES (?, ?, 'checkpoint', 'v2', '[]')""", (new, NOW))
+    conn.commit()
+    conn.close()
+
+    # A brew with a start version: its start against itself, not its checkpoint.
+    assert pod.me.get(f"/api/deck/{new}").json()["compare"] == {
+        "a": f"version:{vid}", "b": f"deck:{new}"}
+    # The deck a brew started from: itself against its NEWEST brew.
+    assert pod.me.get(f"/api/deck/{seed}").json()["compare"] == {
+        "a": f"deck:{seed}", "b": f"deck:{new}"}
+    # Anything else: b is this deck and the picker asks for a. A brew with no
+    # start version (a card or idea start) is "anything else".
+    plain = _deck()
+    assert pod.me.get(f"/api/deck/{plain}").json()["compare"] == {
+        "a": None, "b": f"deck:{plain}"}
+    assert pod.me.get(f"/api/deck/{old}").json()["compare"] == {
+        "a": None, "b": f"deck:{old}"}
+    # Compare has no AI on it, so the preset stays when the AI is off.
+    monkeypatch.setattr(webapp.advisor, "available", lambda: False)
+    assert pod.me.get(f"/api/deck/{seed}").json()["compare"]["b"] == f"deck:{new}"
+    # Another member's brews are in another file and seed nothing here.
+    theirs = _deck("stranger")
+    assert pod.other.get(f"/api/deck/{theirs}").json()["compare"] == {
+        "a": None, "b": f"deck:{theirs}"}
 
 
 def test_patch_clears_the_sideboard_only_when_asked_and_reaudits(pod):

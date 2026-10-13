@@ -200,6 +200,23 @@ def test_metric_answers_none_rather_than_guessing(m194):
     assert M.metric(m194, "size") is None, "a section is not a number"
 
 
+def test_metric_on_a_counted_section_reads_its_n(m194):
+    """Brew 218's turn 7 recorded a risk on `lands` and was told measure had
+    no number there (2026-10-13). A dict whose number is `n` IS that number;
+    one without an `n` (`size`) is still a section."""
+    assert M.metric(m194, "lands") == m194["lands"]["n"]
+    assert M.metric(m194, "roles.removal_spot") == m194["roles"]["removal_spot"]["n"]
+    assert M.metric({"lands": {"n": True}}, "lands") is None, "a bool is still not one"
+
+
+def test_measure_carries_the_pairings_and_skips_its_themes(m194):
+    themes = {t["subject"] for t in m194["themes"]}
+    assert isinstance(m194["pairings"], list)
+    for p in m194["pairings"]:
+        assert p["subject"] not in themes
+        assert p["wanted_by"] and p["fed_by"] and p["wants"] >= 1 and p["fed"] >= 1
+
+
 # ------------------------------------------------------------ my_decks / deck
 
 def test_my_decks_is_the_whole_library_with_the_brew_flag(conn, made):

@@ -2060,14 +2060,54 @@ p.brewunset{margin:0;font-size:14px}
 .brewaudit a:focus-visible{outline:2px solid var(--info);outline-offset:2px}
 .brewaudit .note{margin:0}
 
-/* The guide strip (D5): a guidestone, not a gate -- so data on a panel and
-   nothing else: no verdict colour, no step numbers, no button. */
-.brewguide{display:flex;flex-wrap:wrap;gap:.25rem .55rem;align-items:baseline;
-  margin:0 0 var(--s3);padding:.55rem .8rem;background:var(--panel);
-  border:1px solid var(--rule);border-radius:var(--radius);
+/* The status bar (D32): pinned above both panes on every screen size, with
+   the phone's tabs inside it, so the numbers stay in reach however far the
+   conversation has run -- brew 218's were at the top of a long page. The
+   tabs' own sticky is off in here: two sticky things at top:0 overlap. */
+.brewbar{position:sticky;top:0;z-index:5;background:var(--ground);
+  margin:0 0 var(--s3);padding:var(--s1) 0 0}
+.brewbar .tabs{position:static;margin:var(--s1) 0 0;padding-top:0}
+/* A guidestone, not a gate (D5): data on a panel, no step numbers, no next
+   button. Each part is a chip that opens what lies behind its number; the
+   faint border is what says it can be pressed. */
+.brewguide{position:relative}
+.brewgchips{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center;
+  padding:.35rem .4rem;background:var(--panel);border:1px solid var(--rule);
+  border-radius:var(--radius)}
+.brewgchip{flex:none;white-space:nowrap;cursor:pointer;
+  font:400 13px/1.35 "IBM Plex Mono",monospace;color:var(--ink-2);
+  background:none;border:1px solid var(--rule);border-radius:var(--radius);padding:.22rem .45rem}
+.brewgchip:hover{color:var(--ink);border-color:var(--rule-2)}
+.brewgchip:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+.brewgchip.on{color:var(--ink);border-color:var(--ink-3);background:var(--panel-2)}
+/* D33: the ONE coloured number -- the main deck off its target size, or a
+   Bo3 sideboard off 15. `--accent` is the deck's identity colour (grey for
+   colourless, near-black for mono-B), which cannot say anything, so the
+   accent here is warn's: "not what you aimed for", never error's "illegal". */
+.brewgchip.off{color:var(--warn);border-color:var(--warn);background:var(--warn-bg)}
+.brewgchip.off.on{border-width:1px;box-shadow:inset 0 0 0 1px var(--warn)}
+/* One panel, over the page rather than in it: opening a chip moves nothing
+   the reader is looking at. Under its chip where it fits (`--gp-left`). */
+.brewgpanel{position:absolute;z-index:6;top:calc(100% + .3rem);left:var(--gp-left,0);
+  width:min(28rem,100%);max-height:min(70vh,36rem);overflow-y:auto;
+  padding:var(--s2) var(--s3);background:var(--panel);border:1px solid var(--rule-2);
+  border-radius:var(--radius);box-shadow:0 3px 12px rgba(0,0,0,.14);
+  font:400 15px/1.45 "Alegreya Sans",sans-serif;color:var(--ink)}
+.brewgpanel p{margin:0 0 .45rem}
+.brewgpanel p:last-child,.brewgpanel ul:last-child{margin-bottom:0}
+.brewgpanel .brewgsub,.brewgpanel .brewgfrom{font-size:14px;color:var(--ink-2)}
+.brewgline{white-space:nowrap}
+.brewglist{list-style:none;margin:0 0 .45rem;padding:0;display:grid;gap:.1rem}
+.brewglist li{font:400 14px/1.4 "Alegreya Sans",sans-serif}
+.brewglist .qty{display:inline-block;min-width:1.9rem;
   font:400 13px/1.4 "IBM Plex Mono",monospace;color:var(--ink-2)}
-.brewguide .dot{color:var(--rule-2)}
-.brewgpart{white-space:nowrap}
+.brewglist.wins li+li{margin-top:.35rem}
+.brewgcards{display:block;font:400 13px/1.4 "IBM Plex Mono",monospace;color:var(--ink-3)}
+.brewgcards.lost{color:var(--warn)}
+.brewgdrift{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2)}
+.brewgdrift .brewlabel{margin:0 0 .2rem}
+/* The Draft tab's count is the size chip's number, and says it the same way. */
+.tab .tn.off{color:var(--warn)}
 
 .brewtabs .brewtabpen{font:500 13px/1 "IBM Plex Mono",monospace;color:var(--info)}
 /* Two panes from 56rem: below that each would be narrower than the 46rem the
@@ -2076,12 +2116,19 @@ p.brewunset{margin:0;font-size:14px}
    tablet. Tabs there, exactly as on a phone. */
 @media(min-width:56rem){
   .brewtabs{display:none}
+  /* A band of ground under the chips, so the conversation scrolls away
+     beneath an edge rather than touching the panel's border. On a phone the
+     tabs' rule is that edge. */
+  .brewbar{padding-bottom:var(--s1)}
   .brewpanes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
     gap:var(--s4);align-items:start}
   /* The draft stays in view while the conversation scrolls the page: the
      point of two panes is seeing a card land while reading why. Its own
      scroll, contained so reaching its end does not drag the page along. */
-  .brewdraft{position:sticky;top:var(--s2);max-height:calc(100dvh - 2 * var(--s2));
+  /* Offset by the pinned bar's measured height (`--brewbar-h`), or its top
+     edge slides under the bar. */
+  .brewdraft{position:sticky;top:calc(var(--brewbar-h,0px) + var(--s2));
+    max-height:calc(100dvh - var(--brewbar-h,0px) - 2 * var(--s2));
     overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
     border-left:1px solid var(--rule);padding:0 .35rem 0 var(--s3)}
 }
@@ -2263,14 +2310,14 @@ p.brewunset{margin:0;font-size:14px}
 .btn.brewstrike:hover,.btn.brewstrike:focus-visible{border-color:var(--rule-2);
   background:var(--panel);color:var(--ink)}
 .btn.brewstrike:disabled:hover{background:none}
-/* Why a card is in. A tap opens it under the row, everywhere; a pointer
-   that can hover also gets it as a floating note that moves nothing, so
-   running a mouse down the list does not make the list jump. */
+/* Why a card is in. A tap on the name opens the card viewer with the why
+   inside (D35); a pointer that can hover also gets it as a floating note
+   that moves nothing, so running a mouse down the list does not make the
+   list jump. */
 .brewwhy{display:none;flex-basis:100%;padding:.12rem 0 .2rem 1.7rem;
   font:400 13px/1.45 "Alegreya Sans",sans-serif;color:var(--ink-2)}
-.brewcard.open .brewwhy{display:block}
 @media(hover:hover){
-  .brewcard:hover:not(.open) .brewwhy{display:block;position:absolute;z-index:3;
+  .brewcard:hover .brewwhy{display:block;position:absolute;z-index:3;
     left:1.7rem;right:0;top:100%;padding:.4rem .6rem;background:var(--panel);
     border:1px solid var(--rule-2);border-radius:var(--radius);
     box-shadow:0 3px 12px rgba(0,0,0,.14)}
@@ -2438,8 +2485,7 @@ table.difftable th.diffgroup{padding-top:var(--s3)}
    again. On a phone the guide strip and the seed separate by space alone,
    and the seed takes a line of its own. */
 @media(max-width:40rem){
-  .brewguide{gap:.2rem 1rem}
-  .brewguide .dot,.brewtop .meta .seeddot{display:none}
+  .brewtop .meta .seeddot{display:none}
   .brewtop .meta .brewseed{flex-basis:100%}
 }
 /* The start form's format select and its two segmented controls stand in one
@@ -2451,3 +2497,39 @@ table.difftable th.diffgroup{padding-top:var(--s3)}
    send), the cost stays. Screenshot-caught: ~300px of an 844px screen. */
 @media(max-width:720px){.brewcomposer .keyhint{display:none}
   .brewcomposer{padding-top:var(--s1)}}
+
+/* ------------------------------------------- brew round 2: bar and links */
+/* The bar on a phone is ONE line that scrolls sideways, size first (D32):
+   pinned space is conversation hidden, and a wrapped bar was three lines of
+   an 844px screen. Its panel takes the full width. */
+@media(max-width:55.99rem){
+  .brewgchips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;
+    overscroll-behavior-x:contain}
+  .brewgchips::-webkit-scrollbar{display:none}
+  .brewgpanel{left:0;right:0;width:auto}
+  /* "see it in the draft" scrolls the packages to the top of the WINDOW,
+     which is under the bar now. On a desktop the draft scrolls inside its
+     own pane, whose top is already below the bar. */
+  .brewsec{scroll-margin-top:calc(var(--brewbar-h,0px) + var(--s2))}
+}
+@media(max-width:720px){.brewgchip{min-height:36px}}
+
+/* A card name in an answer (D35): the words stay the words -- same face,
+   same weight, bold and emphasis kept -- with a dotted rule under them in the
+   reading blue to say they open. Not a blue link: a paragraph of six card
+   names in link colour reads as a page of navigation. */
+.cardref{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;
+  cursor:pointer;text-align:inherit;text-decoration:underline dotted var(--info);
+  text-decoration-thickness:1px;text-underline-offset:3px}
+.cardref:hover{color:var(--info)}
+.cardref:focus-visible{outline:2px solid var(--info);outline-offset:1px;border-radius:2px}
+/* "Nothing was pencilled" (D30): quiet, as every line of machinery under an
+   answer is, but upright -- like a retry it is the one the person must not
+   read past. */
+.brewquiet.brewunwritten{margin-top:.5rem;font-style:normal;color:var(--ink-2)}
+.brewunwritten span{color:var(--info);font-family:"IBM Plex Mono",monospace}
+/* The card viewer's "why it's in this deck" (D35), on the reading-blue rule
+   the draft uses for what Brew proposed. */
+.cmwhy{flex:none;margin:0;padding:.1rem 0 .1rem .65rem;border-left:2px solid var(--info)}
+.cmwhy .brewlabel{margin:0 0 .2rem}
+.cmwhy p:last-child{margin:0;font:400 15px/1.5 "Alegreya Sans",sans-serif;color:var(--ink)}

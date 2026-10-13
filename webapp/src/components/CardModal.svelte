@@ -18,24 +18,34 @@
     onClose  (card) => void -- carries the card ON SCREEN when it closed, so
              the parent can return focus to THAT row rather than the row the
              player opened twenty cards ago
+    why      optional (oracle_id) => string | null -- why the card is in the
+             deck, shown first, above the scan (D35). Brew passes its draft's
+             whys, so tapping a name in the draft or the conversation is the
+             same viewer the deck sheet uses, with the reason inside.
+
+  A card needs only `{oracle_id, name, mana_cost}` to open: the scan, text and
+  roles are fetched. Brew's answers link names with no cost on hand, so the
+  header takes the cost from what was fetched when the row carries none.
 
   `<dialog>`.showModal() is doing real work here, not decoration: it traps Tab,
   it handles Esc, and it makes the rest of the page inert -- three behaviours
   that are easy to hand-roll wrongly and impossible to get wrong this way.
 -->
-<script lang="ts">
+<script lang="ts" generics="C extends Pick<Card, 'oracle_id' | 'name' | 'mana_cost'>">
   import { get } from '../lib/api'
   import Mana from './Mana.svelte'
   import State from './State.svelte'
   import { roleName } from '../lib/roles'
   import type { Card } from '../lib/types'
 
-  let { cards, index, group, onIndex, onClose }: {
-    cards: Card[]; index: number; group: string
-    onIndex: (i: number) => void; onClose: (card: Card) => void
+  let { cards, index, group, onIndex, onClose, why }: {
+    cards: C[]; index: number; group: string
+    onIndex: (i: number) => void; onClose: (card: C) => void
+    why?: (oracle_id: string) => string | null
   } = $props()
 
   const card = $derived(cards[index])
+  const reason = $derived(why?.(card.oracle_id) ?? null)
 
   // Module-scoped, so flipping back to a card already seen is instant and
   // costs no request. 89 scans is ~7 MB; the cache is the reason arrow-key
@@ -115,11 +125,22 @@
   <div class="cmpanel" bind:this={panel} tabindex="-1">
     <header class="cmhead">
       <h2 class="cmname" id="cm-name">{card.name}</h2>
-      {#if card.mana_cost}<span class="price"><Mana cost={card.mana_cost} /></span>{/if}
+      {#if card.mana_cost ?? body?.c?.mana_cost}<span class="price"><Mana
+        cost={card.mana_cost ?? body.c.mana_cost} /></span>{/if}
       <button class="btn cmx" type="button" onclick={shut} aria-label="Close">×</button>
     </header>
 
     <div class="cmbody">
+      <!-- First, above the scan: it is what a tap from Brew's draft is
+           asking. Under the rules text (the plan's place, above the set line)
+           it sat a phone screen below the scan, and on a desktop one line of
+           it showed above the fold (screenshot-caught). -->
+      {#if reason}
+        <div class="cmwhy">
+          <p class="brewlabel">Why it's in this deck</p>
+          <p>{reason}</p>
+        </div>
+      {/if}
       {#if body}
         {#if body.print?.image_normal}
           <img class="cmscan" src={body.print.image_normal} alt="Card scan of {body.c.name}"
@@ -133,6 +154,7 @@
           {#if body.roles.length}
             <p class="note">In this deck for: {body.roles.map(roleName).join(' · ')}</p>
           {/if}
+
           {#if body.print}
             <p class="note">
               {body.print.set_name} · #{body.print.collector_number} · {body.print.rarity}

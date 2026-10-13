@@ -13,7 +13,7 @@
   (brew-polish item 5): brew 216's thesis went on listing Kaito after Kaito
   was struck, so a named card that has left the main deck is flagged here,
   in warn, with why -- the same words the AI is told every turn. Under the
-  list, the ONE count the guide strip also prints, and the engine's chance of
+  list, the ONE count the status bar also prints, and the engine's chance of
   having drawn one: a number, never a verdict (D14: the person decides).
 -->
 <script lang="ts">
@@ -32,7 +32,8 @@
   const lines = (v: string | null) =>
     (v ?? '').split('\n').map(l => l.replace(/^[-•*]\s*/, '').trim()).filter(Boolean)
   const winText = $derived(thesis.win_cons.length ? thesis.win_cons.map(w => w.text).join('\n') : null)
-  const count = $derived(winconParts(wincons))
+  // The bar's phrase (D34): conditions written here, then the cards they name.
+  const count = $derived(winconParts({ conditions: thesis.win_cons.length, cards: wincons.cards }))
   const pct = (p: number | undefined) => `${Math.round((p ?? 0) * 100)}%`
 </script>
 

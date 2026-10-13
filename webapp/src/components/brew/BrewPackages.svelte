@@ -21,11 +21,15 @@
   not carry them; they are drawn from the batches as struck-through ghosts in
   the package they belonged to, so undoing one is a tap in the place it was.
 
-  Why a card is in shows on hover with a pointer, and on tap everywhere --
-  hover does not exist on the phone this is read on at a table.
+  Why a card is in shows on hover with a pointer. A tap on the name opens the
+  card viewer over that package's rows, with the why inside it (D35) -- hover
+  does not exist on the phone this is read on at a table, and brew 218's
+  suggested cards could not be read anywhere in the app. Ghost rows open too:
+  a struck add is the card the person is deciding whether to put back.
 -->
 <script lang="ts">
   import Mana from '../Mana.svelte'
+  import CardModal from '../CardModal.svelte'
   import { KIND, isOpen, isStruck, wildcardParts, type Mark, type Row } from '../../lib/brew'
   import type { BrewBatch, BrewPackage, PackageKind, Wildcards } from '../../lib/types'
 
@@ -95,8 +99,18 @@
     plain: '', pencil: 'pencilled in', struck: 'struck', out: 'taken out', kept: 'kept',
   }
 
-  // One open at a time: a second tap elsewhere is a new question.
-  let opened = $state<string | null>(null)
+  // The card viewer, over one package's rows in the order they are drawn.
+  let viewing = $state<{ rows: Row[]; i: number; from: HTMLElement | null } | null>(null)
+  function openCard(g: Group, r: Row, e: MouseEvent) {
+    viewing = { rows: g.rows, i: g.rows.findIndex(x => x.key === r.key),
+                from: e.currentTarget as HTMLElement }
+  }
+  function closeCard() {
+    const from = viewing?.from
+    viewing = null
+    from?.focus?.()
+  }
+  const whyOf = (rows: Row[]) => (oid: string) => rows.find(r => r.oracle_id === oid)?.why ?? null
 
   const wc = $derived(wildcards ? wildcardParts(wildcards) : [])
 </script>
@@ -117,15 +131,15 @@
       </div>
       <ul class="brewcards">
         {#each g.rows as r (r.key)}
-          <li class="brewcard {r.mark}" class:open={opened === r.key}>
+          <li class="brewcard {r.mark}">
             <span class="qty">{r.qty}</span>
             {#if r.mark === 'pencil' || r.mark === 'struck'}
               <span class="brewpen" role="img" title={SAYS[r.mark]} aria-label={SAYS[r.mark]}>✎</span>
             {:else if r.mark === 'out'}
               <span class="brewpen out" role="img" title={SAYS[r.mark]} aria-label={SAYS[r.mark]}>−</span>
             {/if}
-            <button class="brewcname" type="button" aria-expanded={r.why ? opened === r.key : undefined}
-                    onclick={() => (opened = opened === r.key ? null : r.key)}>{r.name}</button>
+            <button class="brewcname" type="button" aria-haspopup="dialog"
+                    onclick={e => openCard(g, r, e)}>{r.name}</button>
             {#if r.mana_cost}<span class="brewcost"><Mana cost={r.mana_cost} /></span>{/if}
             {#if r.zone === 'side'}<span class="tag">side</span>{/if}
             <!-- The thesis's count, on every card it counts and on no other,
@@ -143,12 +157,19 @@
                       aria-busy={waiting} onclick={() => onstrike(r)}
                 >{waiting ? 'checking…' : ACT[r.mark]}</button>
             {/if}
-            {#if r.why}<span class="brewwhy">{r.why}</span>{/if}
+            <!-- The hover note, for a pointer; a tap opens the viewer. -->
+            {#if r.why}<span class="brewwhy" aria-hidden="true">{r.why}</span>{/if}
           </li>
         {/each}
       </ul>
     </div>
   {/each}
+
+  {#if viewing}
+    <CardModal cards={viewing.rows} index={viewing.i} group="card" why={whyOf(viewing.rows)}
+               onIndex={i => viewing && (viewing = { ...viewing, i })}
+               onClose={closeCard} />
+  {/if}
 
   {#if wc.length || (wildcards && wildcards.unknown) || price !== null}
     <!-- The bill, under the list it pays for: wildcards on Arena (D16, no

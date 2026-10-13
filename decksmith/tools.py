@@ -65,6 +65,11 @@ class Ctx:
     deck_id: int          # the Brew draft
     fmt: str              # formats.py key, from deck.format
     bo: int = 3           # 1 or 3 (D8)
+    # The turn's own pencil, by reference (brew.py `_attempt`): {add, remove,
+    # refused, base?}. `measure`, `manabase` and `compare("draft", ...)` read
+    # the draft AS THIS TURN LEAVES IT -- brew 218's `start_from` turn
+    # measured an empty draft without it (2026-10-13).
+    pending: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -96,6 +101,19 @@ _ROLES = ("card_advantage, removal_spot, removal_flexible, removal_mass, "
           "graveyard_hate, theft")
 
 
+def _as_list(x) -> list[str] | None:
+    """A list argument the model may have sent as one string: `"artifact,
+    creature"` becomes `["artifact", "creature"]`, a list keeps its non-empty
+    stripped items, None and "" stay None. Brew 218 sent `types="Artifact"`,
+    and a string iterated as a list is one `LIKE` per LETTER -- the filter
+    matched nearly every card and said nothing about it (2026-10-13)."""
+    if x is None:
+        return None
+    items = x.split(",") if isinstance(x, str) else [str(i) for i in x]
+    out = [i.strip() for i in items if str(i).strip()]
+    return out or None
+
+
 # --------------------------------------------------------------- read tools
 #
 # Thin wires into the engine modules, so this file has no owner during the
@@ -106,9 +124,15 @@ def card(ctx: Ctx, name: str) -> dict:
     """One card, resolved through the same name index as every decklist.
     {name, oracle_id, mana_cost, mana_value, type_line, text (faces filled in),
      roles: [str], mechanics: {read: bool, wants: [..], gives: [..],
-     hostile: [..]}, legal: str (status in ctx.fmt), rarity, price, arena: bool}
+     hostile: [..]}, stats: [{face, power?, toughness?, loyalty?, defense?}]
+     (one per face with a body; [] for none), legal: str (status in ctx.fmt),
+     rarity, price, arena: bool,
+     printed: {set, set_name, date} (first printing), newer_than_you: bool,
+     and in Historic and Brawl on_arena: {set, set_name, date} | None and
+     rebalance: str}
     `mechanics.read` False means the engine has not read this card: the model
-    must work from `text` and say so."""
+    must work from `text` and say so. `newer_than_you` compares the printing
+    that made the card playable here with `advisor.CHAT_CUTOFF`."""
     from . import reach as _m
     return _m.card_info(ctx.conn, ctx.fmt, name)
 
@@ -117,15 +141,21 @@ def search(ctx: Ctx, colours: str, roles: list[str] | None = None,
            gives: list[str] | None = None, wants: list[str] | None = None,
            mv_min: int | None = None, mv_max: int | None = None,
            types: list[str] | None = None, text: str | None = None,
+           set: str | None = None, since: str | None = None,
            limit: int = 20) -> dict:
     """Capability search: cards legal in ctx.fmt and obtainable there (Arena-
     only cards count in Historic), inside `colours`, matching every filter
     given. Ordered by how much the format plays them, with unplayed cards kept
-    (they are the point: D14). {cards: [{name, mana_cost, roles, why}], total}"""
+    (they are the point: D14). `set` is a set code (any printing in it; the
+    set's own new cards first), `since` a date (first printed here on or
+    after it). {cards: [{name, mana_cost, roles, why, set, printed}], shown,
+    total, note}: `note` says so when fewer were shown than matched.
+    A list filter sent as one string is read as a comma-separated list."""
     from . import reach as _m
-    return _m.search(ctx.conn, ctx.fmt, colours, roles=roles, gives=gives, wants=wants,
-                    mv_min=mv_min, mv_max=mv_max, types=types, text=text,
-                    limit=limit)
+    return _m.search(ctx.conn, ctx.fmt, colours, roles=_as_list(roles),
+                     gives=_as_list(gives), wants=_as_list(wants),
+                     mv_min=mv_min, mv_max=mv_max, types=_as_list(types), text=text,
+                     set_code=set, since=since, limit=limit)
 
 
 def reach(ctx: Ctx, card: str) -> dict:
@@ -158,19 +188,31 @@ def measure(ctx: Ctx) -> dict:
      castability: [{card, pips, p}], roles: {<role>: {n, band: [lo, hi]|null}},
      themes: [..], wildcards: {mythic, rare, uncommon, common},
      wincons: {cards, copies, p_by_turn: {"4", "6", "8"}} | null,
+     pairings: [{subject, wanted_by, fed_by, wants, fed}],
      findings: [{code, severity, claim}], population, reliable}
     `wincons` is the thesis's win conditions and the cards filed as one,
-    counted once (brew.wincon_numbers); null for a deck that is not a brew."""
-    from . import measure as _m
-    return _m.measure(ctx.conn, ctx.deck_id)
+    counted once (brew.wincon_numbers); null for a deck that is not a brew.
+    Mid-turn it measures the draft with this turn's pencilled cards in, and
+    says so in `this_turn` (brew.measure_draft)."""
+    from . import brew as _b
+    return _b.measure_draft(ctx.conn, ctx.deck_id, ctx.pending)
 
 
 def manabase(ctx: Ctx, lands: int | None = None) -> dict:
     """The land base the draft's own spells ask for (maths, not judgment):
     {lands, sources: {colour: need}, candidates: [{name, produces, play_rate}],
-     note}. `lands` overrides the computed count ("what if 24?")."""
+     note}. `lands` overrides the computed count ("what if 24?"). Mid-turn
+    it reads the draft with this turn's pencilled cards in (`this_turn`)."""
+    from . import brew as _b
     from . import manabase as _m
-    return _m.manabase(ctx.conn, ctx.deck_id, lands=lands)
+    if not _b._has_pending(ctx.pending):
+        return _m.manabase(ctx.conn, ctx.deck_id, lands=lands)
+    from . import measure as M
+    with M.scratch_deck(ctx.conn, ctx.deck_id,
+                        _b._draft_cards(ctx.conn, ctx.deck_id, ctx.pending),
+                        _b._draft_notes(ctx.pending)) as s:
+        out = _m.manabase(s, ctx.deck_id, lands=lands)
+    return {**out, "this_turn": _b.THIS_TURN} if isinstance(out, dict) else out
 
 
 def my_decks(ctx: Ctx) -> dict:
@@ -187,24 +229,35 @@ def deck(ctx: Ctx, id: int) -> dict:
 
 
 def compare(ctx: Ctx, a: str, b: str) -> dict:
-    """D26's diff, through `compare.compare`."""
+    """D26's diff, through `compare.compare`. "draft" is this build as the
+    turn leaves it, pencilled cards included."""
     from . import compare as _m
-    return _m.compare(ctx.conn, a, b, draft=ctx.deck_id)
+    return _m.compare(ctx.conn, a, b, draft=ctx.deck_id, pending=ctx.pending)
 
 
 TOOLS: dict[str, Tool] = {t.name: t for t in (
-    Tool("card", "Look up one card by exact name: rules text, cost, roles, what "
-         "it wants and gives, legality here, rarity. Use it before arguing for a "
-         "card you are unsure of, and for ANY card printed after your training.",
+    Tool("card", "Look up one card by exact name: rules text, cost, power/"
+         "toughness/loyalty (`stats`, per face), roles, what "
+         "it wants and gives, legality here, rarity, and its history: the set "
+         "and date it was first printed (and first on Arena), whether that is "
+         "newer than your knowledge, and whether an Arena rebalance of it ever "
+         "existed. Use it before arguing for a card you are unsure of, for ANY "
+         "card printed after your training, and for anything about a card's "
+         "history.",
          _obj({"name": _STR}, ("name",)), fn=card),
     Tool("search", "Find real cards by what they DO. colours is the colours "
          "allowed, e.g. \"UW\". roles: " + _ROLES + ". gives/wants: a mechanic "
          "(graveyard, death, sacrifice, lifegain, landfall, spellcast, tokens, "
          "counters, etb, discard, attack, draw) or a card type/subtype "
-         "(artifact, Equipment, Wizard). Unplayed cards are included on purpose.",
+         "(artifact, Equipment, Wizard). set: a set code (\"fra\") to find that "
+         "set's cards, its new ones first; since: a date (\"2026-07-01\") for "
+         "cards first printed on or after it. Unplayed cards are included on "
+         "purpose. `shown` of `total` came back: at most 40 per search, so "
+         "narrow it to see the rest.",
          _obj({"colours": _STR, "roles": _STRS, "gives": _STRS, "wants": _STRS,
                "mv_min": _INT, "mv_max": _INT, "types": _STRS, "text": _STR,
-               "limit": _INT}, ("colours",)), fn=search),
+               "set": _STR, "since": _STR, "limit": _INT}, ("colours",)),
+         fn=search),
     Tool("reach", "Where a card can live: cards like it and the decks that play "
          "them, whether each deck's mana can cast it on time, and colour "
          "combinations that could play it but nobody does.",

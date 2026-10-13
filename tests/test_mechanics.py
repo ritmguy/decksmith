@@ -235,6 +235,31 @@ def test_the_duration_value_instant_is_not_a_card_type():
     assert facts(ring) == set() and facts(nested) == set()
 
 
+def test_a_timing_restriction_is_not_a_card_type():
+    """magic.db files "Activate only as a sorcery" as a `when.all` entry with
+    `asks: "timing"`. Read as a condition it was `wants sorcery`, which
+    `_CANON` reads as `spellcast`: 477 false wants (2026-10-13). A real
+    condition after "only if" is still read."""
+    def timed(text):
+        when = {"all": [{"asks": "timing", "measure": None, "not": False, "subject": None,
+                         "text": text, "toll": {"amount": 0, "kind": "free",
+                                                "text": "yours to choose", "unit": None}}],
+                "else": None}
+        return card(ab("activated", f"{{T}}: Untap target permanent. {text}.",
+                       effects=[eff("UNTAP", "Untap target permanent", when=when)]))
+    assert facts(timed("Activate only as a sorcery")) == set()
+    assert facts(timed("Activate only during your turn")) == set()
+    assert facts(timed("Activate only during your upkeep and only if you control "
+                       "three or more artifacts")) == {Fact(WANTS, "artifact", "condition")}
+    assert facts(timed("Activate only if you control an enchantment and only as a "
+                       "sorcery")) == {Fact(WANTS, "enchantment", "condition")}
+    # The same words as a real condition (`asks` not timing) are still read.
+    real_cond = card(ab("activated", "x", effects=[eff("DRAW", "x", when={"all": [
+        {"asks": "you_have", "text": "if you've cast an instant or sorcery spell this turn",
+         "measure": None, "not": False, "subject": None}], "else": None})]))
+    assert {f.subject for f in facts(real_cond)} >= {"instant", "sorcery"}
+
+
 def test_this_enchantment_is_the_card_itself():
     rip = card(ab("triggered", "When this enchantment enters, you gain 1 life.",
                   trigger=trig("enters", "self"), effects=[eff("GAIN_LIFE", "you gain 1 life")]))
@@ -1096,6 +1121,35 @@ def test_anchor(reading, name, expected):
 @pytest.mark.parametrize("name", ["Ponder", "Opt", "Sol Ring", "Mind Rot", "Megrim", "Swords to Plowshares"])
 def test_anchor_has_nothing_to_say(reading, name):
     assert reading(name) == set()
+
+
+@real
+def test_activate_only_as_a_sorcery_wants_nothing(reading):
+    """Brew 218's pairing read "spellcast: 7 wanted" with Drix Interlacer x4
+    among them, from its sacrifice ability's "Activate only as a sorcery"
+    (2026-10-13). Drix wants artifacts entering and nothing else."""
+    drix = reading("Drix Interlacer")
+    assert not {"sorcery", "instant", "spellcast"} & {f.subject for f in drix}
+    assert Fact(WANTS, "artifact", "trigger") in drix
+
+
+@real
+@pytest.mark.parametrize("name,expected", [
+    ("Kuldotha Phoenix", Fact(WANTS, "artifact", "condition")),     # "...and only if you control three or more artifacts"
+    ("Tomb Tyrant", Fact(WANTS, "zombie", "condition")),           # "...and only if there are at least three Zombie creature cards"
+    ("Heron-Blessed Geist", Fact(WANTS, "enchantment", "condition")),  # "only if you control an enchantment and only as a sorcery"
+])
+def test_a_condition_after_only_if_is_still_read(reading, name, expected):
+    assert expected in reading(name)
+
+
+@real
+def test_stopping_their_artifacts_is_not_wanting_artifacts(reading):
+    """Grand Abolisher's timing entry ("During your turn, your opponents can't
+    ... activate abilities of artifacts, creatures, enchantments") once read
+    as wanting artifacts and enchantments."""
+    subs = {f.subject for f in reading("Grand Abolisher") if f.side == WANTS}
+    assert not {"artifact", "enchantment"} & subs
 
 
 @real

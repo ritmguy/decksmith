@@ -58,6 +58,8 @@
     replace: 'before the list was replaced',
     checkpoint: 'Brew checkpoint',
     manual: 'saved by hand',
+    // D31: what Brew started from, kept so drift has something to read against.
+    start: 'what the brew started from',
   }
 </script>
 

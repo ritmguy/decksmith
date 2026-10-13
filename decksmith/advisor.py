@@ -229,6 +229,15 @@ def tool_schemas(provider) -> list[dict]:
     return T.anthropic_tools()
 
 
+# What the chat model knows, as a date: anything printed after it is a card the
+# model has never read. claude-opus-5's stated knowledge ends 2026-06-30. Until
+# 2026-10-13 nothing said so -- the prompts only said "after your training" --
+# and brew 218's model invented Alchemy "reversions" and could not find
+# Reality Fracture (fra, 2026-10-02) by its set. `reach.card_info` and
+# `reach.sets_since` read this. Override with the model, per deploy.
+CHAT_CUTOFF = os.environ.get("DECKSMITH_CHAT_CUTOFF", "2026-06-30")
+
+
 class AnthropicProvider:
     # Named, so a chain's failure reads "anthropic: overloaded_error" rather
     # than the class name, and so a Brew retry can say which provider it moved

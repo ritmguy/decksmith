@@ -26,7 +26,11 @@ from datetime import datetime, timezone
 
 from .formats import SIZE_ZONES
 
-REASONS = ("replace", "checkpoint", "manual")
+# `start` is the list a Brew build started from (D31): a deck or pasted list
+# start saves it the moment its cards come in, so "how far has this drifted"
+# has something to read against. Brew 218 started from deck 217 and went 15
+# cards away from it one locally reasonable cut at a time; nothing could say so.
+REASONS = ("replace", "checkpoint", "manual", "start")
 
 
 def _now() -> str:
@@ -42,7 +46,8 @@ def _list(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
 
 
 def snapshot(conn: sqlite3.Connection, deck_id: int, reason: str,
-             label: str | None = None) -> int:
+             label: str | None = None, *, cards: list[dict] | None = None,
+             at: str | None = None) -> int:
     """Write a version of the deck as it stands and return its id, WITHOUT
     committing.
 
@@ -50,15 +55,26 @@ def snapshot(conn: sqlite3.Connection, deck_id: int, reason: str,
     so no reader sees the deck half-replaced: the snapshot of the old list has
     to land in that same transaction, or a failed replace could leave a version
     describing a change that never happened.
+
+    `cards` and `at` are for a version written after the fact
+    (`scripts/brew_start_backfill.py`): brew 218 has no start version because
+    it predates them, and its start is deck 217's list as it stood when the
+    brew was created, dated then -- not the brew's own list, and not now.
     """
     if reason not in REASONS:
         raise ValueError(f"unknown version reason {reason!r}; one of {REASONS}")
     from .measure import _deck_row
     _deck_row(conn, deck_id)
     label = " ".join((label or "").split())[:120] or None
+    if cards is None:
+        cards = _list(conn, deck_id)
+    else:
+        cards = sorted(({"oracle_id": c["oracle_id"], "zone": c["zone"],
+                         "quantity": int(c["quantity"])} for c in cards),
+                       key=lambda c: (c["zone"], c["oracle_id"]))
     cur = conn.execute(
         "INSERT INTO deck_version (deck_id, at, reason, label, cards) VALUES (?,?,?,?,?)",
-        (deck_id, _now(), reason, label, json.dumps(_list(conn, deck_id))))
+        (deck_id, at or _now(), reason, label, json.dumps(cards)))
     return cur.lastrowid
 
 

@@ -16,6 +16,7 @@
   saved versions instead of how it is now.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { compareRefs, deckVersions, get } from '../lib/api'
   import { link, route, setParams } from '../lib/router.svelte'
   import { plural, titleCase, when } from '../lib/util'
@@ -63,6 +64,22 @@
     try { s.versions = (await deckVersions(id)).versions }
     catch { s.versions = [] }
   }
+  // A one-sided address -- the deck page's Compare on a deck with nothing
+  // to pair it with yet (D36) -- opens the picker with that side filled, so
+  // the person chooses one deck, not two. Version presets always arrive with
+  // both sides set, so only a lone `deck:N` needs seeding here.
+  // Once per address, and not `$state`: a person who then clears the side
+  // has chosen to, and must not have it filled back in under them.
+  let seeded = ''
+  $effect(() => {
+    if (!showPicker || !decks || seeded === `${a}|${b}`) return
+    seeded = `${a}|${b}`
+    for (const [side, r] of [[sa, a], [sb, b]] as const) {
+      const n = deckOf(r)
+      if (n !== null && decks.some(d => d.id === n)) untrack(() => pickDeck(side, n))
+    }
+  })
+
   const ref = (s: Side) => (s.ver !== null ? `version:${s.ver}` : s.deck !== null ? `deck:${s.deck}` : '')
   const ready = $derived(!!ref(sa) && !!ref(sb) && ref(sa) !== ref(sb))
   function go(e: SubmitEvent) {

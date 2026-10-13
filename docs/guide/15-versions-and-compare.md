@@ -12,6 +12,7 @@ On a deck page, press **versions** at the end of the line under the deck's name,
 
 A version is kept:
 
+- **what the brew started from**: when a brew starts from one of your decks or a pasted list, the list it started with is saved as soon as its cards come in. That's what the status bar's "changed since start" counts from. See [Brew](#brew);
 - **before the list was replaced**: whenever you change the deck with **Update from list**, the list as it was just before is saved, so you can always see what an update changed;
 - at each **Brew checkpoint**, when the AI marks a natural point in a build. See [Brew](#brew);
 - **before clearing the sideboard**, when a brew switches to Bo1 and you choose to clear it;
@@ -25,7 +26,13 @@ Each version shows when it was saved, its label or why it was kept, and how many
 
 ## Compare
 
-Open it from **compare with now** on a version, or go to [Compare](/compare) and pick two things:
+The quickest way in is the **Compare** button on a deck page, next to **Export**. It opens on the comparison you most likely want:
+
+- **a brew that started from one of your decks**: what it started from against how it is now, so you see everything the build changed;
+- **a deck you started a brew from**: the deck against that brew (the newest one, if there are several);
+- **any other deck**: the picker, with this deck already on **b**. Choose **a** and press **Compare**.
+
+You can also open it from **compare with now** on a version, or go to [Compare](/compare) and pick two things:
 
 1. A deck for **a**, and a deck for **b**.
 2. For each side, leave it on **as it is now**, or choose one of that deck's saved versions.
@@ -45,4 +52,4 @@ Press **compare something else** to pick again.
 - What changed since the last time you pasted a new list in from Moxfield or Arena.
 - A deck now against the same deck before a new set came out.
 - Two of your decks of the same archetype, to see where they really differ.
-- A brew against the deck it started from, or against the AI's last checkpoint. In Brew, the AI can make the same comparison itself.
+- A brew against the deck it started from (that's what its **Compare** button opens), or against the AI's last checkpoint. In Brew, the AI can make the same comparison itself.

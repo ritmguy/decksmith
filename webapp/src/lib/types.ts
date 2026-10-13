@@ -273,6 +273,11 @@ export type DeckBundle = Base & {
    *  (brew-polish item 2). Null for a deck that is not a brew, and when no AI
    *  provider is configured (the workspace would answer 503). */
   brew: BrewChip | null
+  /** The deck page's Compare preset (D36), as Compare's `a`/`b` refs
+   *  (`deck:N`, `version:N`). A brew with a start version: its start against
+   *  itself. A deck a brew started from: itself against its latest brew.
+   *  Any other deck: `a` null and `b` itself, so the picker opens with b set. */
+  compare: { a: string | null; b: string }
 }
 
 export type BrewChip = {
@@ -600,6 +605,8 @@ export type BrewCard = {
   mana_cost: string | null
   qty: number
   zone: 'main' | 'side'
+  /** The same test the guide's land count uses (`land_sql`). */
+  is_land: boolean
   package: string | null
   kind: PackageKind | null
   why: string | null
@@ -647,7 +654,12 @@ export type BrewRisk = {
   reraised_at: string | null
 }
 
-/** One message for display. Tool calls show as one-line summaries, never raw JSON. */
+/** A card an answer may name, for linking (brew-polish item 12, D35). */
+export type BrewCardRef = { oracle_id: string; name: string }
+
+/** One message for display. Tool calls show as one-line summaries, never raw JSON.
+ *  The engine's own re-ask (D30) is stored as a turn row but is never a
+ *  message: it does not appear here and does not start a turn. */
 export type BrewMessage = {
   id: number
   at: string
@@ -655,19 +667,41 @@ export type BrewMessage = {
   text: string
   tools: { name: string; summary: string }[]
   batch_id: number | null
+  /** The answer describes a change, but the turn made no write even after
+   *  the engine asked again (D30). Always false on a person's message. */
+  unwritten: boolean
+  /** The card names this answer may link (D35): what the turn looked up or
+   *  proposed, the current draft, and the win-con cards. Empty on a
+   *  person's message -- Brew-only links (D37) never touch what they typed. */
+  cards: BrewCardRef[]
+}
+
+/** How far the draft has moved from where it started (D31): its `start`
+ *  version (a deck or list start), else its latest checkpoint. Null for a
+ *  card or idea start before its first checkpoint. */
+export type BrewDrift = {
+  /** "start: Historic Azorious Affinity (13 Oct)" or "checkpoint: <label> (13 Oct)". */
+  from: string
+  /** The larger of copies in and copies out, main deck and sideboard: a
+   *  straight swap of 15 for 15 (+15 −15) is "15 changed", not 30. */
+  changed: number
+  in: { name: string; qty: number; zone: 'main' | 'side' }[]
+  out: { name: string; qty: number; zone: 'main' | 'side' }[]
 }
 
 /** The guide strip, read off the deck's own state; never a gate (D5). */
 export type BrewGuide = {
   thesis: boolean
-  /** WinCons' count: distinct cards, and copies in the main deck. */
-  win_cons: { cards: number; copies: number }
+  /** WinCons' count: conditions (D34), distinct cards, and copies in the
+   *  main deck -- "4 win cons · 8 cards" is `conditions` and `cards`. */
+  win_cons: { conditions: number; cards: number; copies: number }
   core: { cards: number; packages: number }
   main: number
   side: number
   lands: number
   size: number
   sideboard: number
+  drift: BrewDrift | null
 }
 
 export type Wildcards = { mythic: number; rare: number; uncommon: number; common: number; unknown: number }
@@ -702,7 +736,8 @@ export type BrewSummary = {
 export type DeckVersion = {
   id: number
   at: string
-  reason: 'replace' | 'checkpoint' | 'manual'
+  /** `start`: the cards a deck or list start brought in (D31). */
+  reason: 'replace' | 'checkpoint' | 'manual' | 'start'
   label: string | null
   cards: number
 }

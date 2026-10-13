@@ -9,6 +9,7 @@ replaced with small fakes, so these tests pin the LOOP and not their numbers;
 their own suites pin those.
 """
 import copy
+import json
 import sqlite3
 import threading
 
@@ -432,8 +433,11 @@ def test_strike_reopen_and_the_next_message_keeping_the_rest(conn, engine):
     # The next message keeps the batch, tells the model what was struck...
     plan = brew.turn_setup(conn, did, "looks good")
     ctx = plan["system"][1]["text"]
-    assert f"Batch #{bid} was pencilled in; this message keeps it, except what they " \
-           f"struck: -2 Island" in ctx
+    # ...by the number the page shows (batch 1 of this build), never the
+    # database id: Chris's "Striking batch 13" met a model reading DB ids.
+    assert "Batch 1 was pencilled in; this message keeps it, except what they " \
+           "struck: -2 Island" in ctx
+    assert f"#{bid}" not in ctx
     assert brew.state(conn, did)["batches"][-1]["status"] == "kept"
     with pytest.raises(ValueError, match="reopen"):
         brew.strike(conn, did, bid, opt, "main")
@@ -444,7 +448,7 @@ def test_strike_reopen_and_the_next_message_keeping_the_rest(conn, engine):
     brew.strike(conn, did, bid, _oid(conn, "Consider"), "main")
     assert _qty(conn, did, "Consider") == 0
     ctx = brew.turn_setup(conn, did, "one more change")["system"][1]["text"]
-    assert f"The player REOPENED batch #{bid}" in ctx and "+3 Consider" in ctx
+    assert "The player REOPENED batch 1" in ctx and "+3 Consider" in ctx
     brew.reopen(conn, did, bid)
     with pytest.raises(ValueError, match="not in batch"):
         brew.strike(conn, did, bid, _oid(conn, "Plains"), "main")
@@ -771,7 +775,8 @@ def test_the_win_con_count_is_one_count_everywhere(conn, engine):
     not at all because it is gone. Brew 216 said 2, 4 and 'card flow'."""
     did = _wincon_build(conn, engine)
     s = brew.state(conn, did)
-    assert s["guide"]["win_cons"] == {"cards": 2, "copies": 6}
+    # D34: two conditions written (Frog, Kaito) over two cards still counted.
+    assert s["guide"]["win_cons"] == {"conditions": 2, "cards": 2, "copies": 6}
     assert (s["wincons"]["cards"], s["wincons"]["copies"]) == (2, 6)
     assert [c["name"] for c in s["wincons"]["filed"]] == [SHEOLDRED]
     marked = {c["name"] for p in s["packages"] for c in p["cards"] if c["wincon"]}
@@ -831,7 +836,7 @@ def test_an_old_sentence_win_con_counts_the_cards_it_names(conn, engine):
     drain, edict = s["thesis"]["win_cons"]
     assert [c["name"] for c in drain["cards"]] == [SHEOLDRED]
     assert [c["name"] for c in edict["cards"]] == ["Sheoldred's Edict"]
-    assert s["guide"]["win_cons"] == {"cards": 2, "copies": 4}
+    assert s["guide"]["win_cons"] == {"conditions": 2, "cards": 2, "copies": 4}
 
 
 def test_a_person_editing_win_cons_keeps_the_cards_of_unchanged_lines(conn, engine):
@@ -986,3 +991,348 @@ def test_bo1_keeps_the_sideboard_unless_the_person_says_clear_it(conn, engine):
     [v] = versions.listing(conn, did)
     assert v["reason"] == "replace" and "sideboard" in v["label"]
     assert brew.update(conn, did, clear_side=True) is False, "nothing left to clear"
+
+
+# ------------------------------------------- brew-polish round 2 (2026-10-13)
+#
+# Live test 2 (brew 218, a deck start in best-of-one) found a turn that could
+# not measure its own proposal, prose that contradicted its batch, two turns
+# that described changes they never made, and a deck that drifted 15 cards
+# from where it started without a number saying so.
+
+def _result(script, step, name):
+    """The result the model was handed for its last `name` call, as seen at
+    the start of model call `step`."""
+    return next(m["result"] for m in reversed(script.seen[step]["messages"])
+                if m.get("role") == "tool" and m["name"] == name)
+
+
+def test_a_measure_after_a_propose_in_the_same_turn_sees_it(conn, engine):
+    """6a, 6b. Brew 218's reads went to `deck_card` only, so a turn could not
+    measure the draft it had just pencilled."""
+    did = _new(conn, {"kind": "list", "text": "4 Opt\n20 Island"})
+    script = Script("anthropic", [
+        call("propose", remove=[{"card": "Opt", "qty": 4, "zone": "main", "why": "x"}]),
+        call("measure")], [say("ok")])
+    _turn(conn, did, "cut the Opts", script)
+    m = _result(script, 1, "measure")
+    assert m["size"]["main"] == 20 and m["this_turn"] == brew.THIS_TURN
+    res = _result(script, 1, "propose")
+    assert res["after"] == [{"card": "Opt", "zone": "main", "before": 4, "after": 0}]
+    assert res["size"] == {"main": [24, 20], "target": 60, "side": [0, 0]}
+    # Nothing pencilled: the measure is the deck's own, with no note.
+    script = Script("anthropic", [call("measure")], [say("ok")])
+    _turn(conn, did, "and now?", script)
+    assert "this_turn" not in _result(script, 1, "measure")
+
+
+def test_start_from_then_measure_measures_the_started_deck(conn, engine):
+    src = _a_modern_deck(conn)
+    did = _new(conn, {"kind": "idea", "text": f"Start from my deck {src['name']}"},
+               fmt="modern")
+    want = conn.execute("SELECT SUM(quantity) FROM deck_card WHERE deck_id=? AND zone='main'",
+                        (src["id"],)).fetchone()[0]
+    script = Script("anthropic", [call("start_from", deck_id=src["id"]), call("measure"),
+                                  call("manabase"),
+                                  call("compare", a="draft", b=f"deck:{src['id']}")],
+                    [say("ok")])
+    _turn(conn, did, "go", script)
+    assert _result(script, 1, "measure")["size"]["main"] == want
+    lands = _result(script, 1, "manabase")
+    assert lands["this_turn"] == brew.THIS_TURN and "error" not in lands
+    cmp = _result(script, 1, "compare")
+    assert cmp["cards"] == {"in": [], "out": []}, "the draft IS the started deck"
+
+
+def test_a_propose_says_how_far_the_deck_has_moved_since_its_start(conn, engine):
+    """6c, D31. A list start saves a `start` version; every propose after it
+    reads against it."""
+    did = _new(conn, {"kind": "list", "text": "4 Opt\n4 Consider\n20 Island"})
+    from decksmith import versions
+    [v] = versions.listing(conn, did)
+    assert v["reason"] == "start" and v["label"] == "start: Pasted list"
+    script = Script("anthropic", [call("propose", remove=[
+        {"card": "Opt", "qty": 4, "zone": "main", "why": "x"}])], [say("ok")])
+    _turn(conn, did, "cut", script)
+    since = _result(script, 1, "propose")["since_start"]
+    assert since["from"].startswith("start: Pasted list (")
+    assert since["changed"] == "4 cards (+0 −4)"
+    assert {"metric": "size.main", "from": 28, "to": 24} in since["moved"]
+    # An idea start has nothing to drift from until its first checkpoint.
+    idea = _new(conn)
+    script = Script("anthropic", [call("propose", add=[add("Opt", 2)])], [say("ok")])
+    _turn(conn, idea, "go", script)
+    assert "since_start" not in _result(script, 1, "propose")
+
+
+def test_cutting_the_thopters_says_retrofitter_foundry_is_unfed(conn, engine):
+    """6c's case that must pass: deck 217's three Retrofitter Foundries are
+    fed by four Ornithopters; brew 218's batch 3 cut all four."""
+    if not conn.execute("SELECT 1 FROM deck WHERE id=217").fetchone():
+        pytest.skip("deck 217 is not in this database copy")
+    did = _new(conn, {"kind": "list", "text": "", "deck_id": 217}, bo=1)
+    script = Script("anthropic", [call("propose", remove=[
+        {"card": "Ornithopter", "qty": 4, "zone": "main", "why": "does nothing"}])],
+        [say("ok")])
+    _turn(conn, did, "cut the Ornithopters", script)
+    lost = _result(script, 1, "propose")["pairings_lost"]
+    thopter = next(x for x in lost if x["subject"] == "thopter")
+    assert thopter["fed_by_before"] == ["Ornithopter ×4"] and thopter["fed_by_after"] == []
+    assert thopter["wanted_by"][0].startswith("Retrofitter Foundry")
+
+
+def test_a_pairing_is_lost_at_none_or_at_half_down_to_two(conn):
+    from decksmith import mechanics as MX
+    from decksmith import names as N
+    foundry, orni = N.resolve(conn, "Retrofitter Foundry"), N.resolve(conn, "Ornithopter")
+    have = {foundry: 3, orni: 4}
+    subjects = lambda after: {x["subject"] for x in MX.pairings_lost(conn, have, after)}
+    assert "thopter" in subjects({foundry: 3})
+    assert "thopter" in subjects({foundry: 3, orni: 2})              # halved, to two
+    assert "thopter" not in subjects({foundry: 3, orni: 3})
+    assert "thopter" not in subjects({orni: 4}), "nobody wants it once Foundry goes"
+
+
+def test_measure_reports_pairings_and_the_state_block_prints_them(conn):
+    """Real measure, no fakes: the non-theme rows the model never saw."""
+    did = _new(conn, {"kind": "list", "text": "3 Retrofitter Foundry\n4 Ornithopter\n"
+                                              "4 Opt\n20 Island"})
+    from decksmith import measure
+    m = measure.measure(conn, did)
+    thopter = next(x for x in m["pairings"] if x["subject"] == "thopter")
+    assert thopter["wanted_by"] == ["Retrofitter Foundry ×3"]
+    assert thopter["fed_by"] == ["Ornithopter ×4"] and thopter["fed"] == 4
+    text = brew._measure_text(m)
+    assert "thopter: Retrofitter Foundry ×3 <- Ornithopter ×4" in text
+    assert "lands: 20" in text and "(lands.n)" in text
+
+
+def test_the_preamble_carries_round_two_rules():
+    p = " ".join(brew.BREW_PREAMBLE.split())
+    for rule in ("Every propose result says what moved",                    # 6d
+                 "Never from arithmetic in your head",                       # 6d
+                 "A win condition's cards are the cards that win the game",  # D34
+                 "Never describe a change as made unless you made the write call",  # D30
+                 "comes from `card`, never from memory",                     # 8
+                 "search with `set`",                                        # 8
+                 "Never call it best-of-one",                                # 9
+                 "IS field data, and the best you have for best-of-one",     # 9
+                 "unless they say \"instead\"",                              # 9
+                 "Check counts against THE DRAFT",                           # 9
+                 "If their words say they struck something that was kept"):  # 9
+        assert rule in p, rule
+
+
+# --------------------------------------------------------------------- D30
+
+def test_the_claim_detector_reads_the_real_turns_right():
+    """Every brew 216 and 218 answer that claimed a change it had not made
+    fires; every answer given before a turn's first write does not."""
+    import json
+    fx = json.loads((db.ROOT / "tests" / "fixtures" / "brew_claims.json").read_text())
+    assert len(fx["positives"]) == 3 and len(fx["negatives"]) >= 10
+    for x in fx["positives"]:
+        assert brew._claims_change(x["text"]), (x["brew"], x["turn"])
+    for x in fx["negatives"]:
+        assert not brew._claims_change(x["text"]), (x["brew"], x["turn"])
+    for words in ("I'd cut the Ornithopters.", "If you want, I would add two Get Lost.",
+                  "Say so and I'll pencil it.", "Nothing was pencilled.",
+                  "I cut it to 1 earlier.", "a Kappa counter, +1 Mendicant power."):
+        assert not brew._claims_change(words), words
+    for words in ("I took the Ornithopters.", "Pencilled: two Get Lost.",
+                  "- +2 Get Lost\n- −2 Ornithopter", "I've added a land."):
+        assert brew._claims_change(words), words
+
+
+def test_a_claimed_change_is_asked_for_again_and_made(conn, engine):
+    did = _new(conn, {"kind": "list", "text": "4 Opt\n20 Island"})
+
+    def after_the_check(messages):
+        assert messages[-1] == {"role": "user", "text": brew.ENGINE_CHECK}
+        return [call("propose", remove=[{"card": "Opt", "qty": 4, "zone": "main",
+                                         "why": "as described"}])]
+    script = Script("anthropic", [say("I took the Opts out.")], after_the_check,
+                    [say("Pencilled now.")])
+    events = _turn(conn, did, "cut the Opts", script)
+    assert len(script.seen) == 3
+    assert _qty(conn, did, "Opt") == 0 and any("batch" in e for e in events)
+    roles = [r[0] for r in conn.execute(
+        "SELECT role FROM brew_turn WHERE deck_id=? ORDER BY id", (did,))]
+    assert roles.count("engine") == 1 and roles.count("user") == 1
+    assert brew._turn_numbers(conn, did) == {conn.execute(
+        "SELECT id FROM brew_turn WHERE deck_id=? AND role='user'", (did,)).fetchone()[0]: 1}
+    msgs = brew.state(conn, did)["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant"]
+    assert msgs[1]["unwritten"] is False and brew.ENGINE_CHECK not in msgs[1]["text"]
+    # The next turn's model hears the check where it happened.
+    hist = brew.turn_setup(conn, did, "next")["history"]
+    assert [m["role"] for m in hist] == ["user", "assistant", "user", "assistant"]
+    assert hist[2]["text"] == brew.ENGINE_CHECK and "engine" not in hist[2]
+
+
+def test_still_no_write_after_the_check_is_flagged(conn, engine):
+    did = _new(conn)
+    script = Script("anthropic", [say("I took the Ornithopters.")],
+                    [say("You're right: nothing changed yet.")])
+    _turn(conn, did, "go", script)
+    assert len(script.seen) == 2
+    [_, answer] = brew.state(conn, did)["messages"]
+    assert answer["unwritten"] is True
+    assert answer["text"] == "I took the Ornithopters.\n\nYou're right: nothing changed yet."
+
+
+def test_a_discussion_turn_is_not_asked_again(conn, engine):
+    did = _new(conn)
+    script = Script("anthropic", [say("I'd cut the Ornithopters, if you want.")])
+    _turn(conn, did, "thoughts?", script)
+    assert len(script.seen) == 1
+    assert not conn.execute("SELECT 1 FROM brew_turn WHERE deck_id=? AND role='engine'",
+                            (did,)).fetchone()
+    assert brew.state(conn, did)["messages"][1]["unwritten"] is False
+
+
+# ----------------------------------------------------------- 9: the context
+
+def test_the_context_names_the_thesis_cards_drift_and_newer_sets(conn, engine):
+    did = _new(conn, {"kind": "list", "text": "2 Opt\n4 Consider\n20 Island"})
+    brew.update(conn, did, thesis={"intent": "cantrips", "notes": "Opt was cut entirely"})
+    _turn(conn, did, "cut", Script("anthropic", [call("propose", remove=[
+        {"card": "Consider", "qty": 4, "zone": "main", "why": "x"}])], [say("ok")]))
+    ctx = brew.turn_setup(conn, did, "next")["system"][1]["text"]
+    assert "THESIS NAMES (copies in the main deck now): Opt 2" in ctx
+    assert "since start: Pasted list (" in ctx and "4 cards (+0 −4) changed" in ctx
+    assert "- batch 1 kept: -4 Consider" in ctx
+    from decksmith import advisor, reach
+    if reach.sets_since(conn, "historic", advisor.CHAT_CUTOFF):
+        assert f"SETS NEWER THAN YOUR KNOWLEDGE (after {advisor.CHAT_CUTOFF})" in ctx
+
+
+# --------------------------------------------- 11 and 12: the page's payload
+
+def test_the_guide_counts_conditions_and_reads_drift_from_the_right_place(conn, engine):
+    from decksmith import versions
+    did = _new(conn)
+    names = ["Opt", "Consider", "Negate", "Counterspell", "Island", "Plains",
+             "Shock", "Duress"]
+    _turn(conn, did, "go", Script("anthropic", [
+        call("propose", add=[add(n, 1, kind="other") for n in names]),
+        call("thesis", win_cons=[{"text": f"wins {i}", "cards": names[2 * i:2 * i + 2]}
+                                 for i in range(4)])], [say("ok")]))
+    g = brew.state(conn, did)["guide"]
+    assert g["win_cons"]["conditions"] == 4 and g["win_cons"]["cards"] == 8
+    assert g["drift"] is None, "an idea start has no drift before its first checkpoint"
+    versions.snapshot(conn, did, "checkpoint", "core settled")
+    conn.commit()
+    brew.strike(conn, did, brew.state(conn, did)["batches"][-1]["id"], _oid(conn, "Opt"), "main")
+    d = brew.state(conn, did)["guide"]["drift"]
+    assert d["from"].startswith("checkpoint: core settled (")
+    assert d["changed"] == 1 and d["out"] == [{"name": "Opt", "qty": 1, "zone": "main"}]
+
+
+def test_a_deck_start_reads_drift_from_its_start_version(conn, engine):
+    src = _a_modern_deck(conn)
+    did = _new(conn, {"kind": "list", "text": "", "deck_id": src["id"]}, fmt="modern")
+    d = brew.state(conn, did)["guide"]["drift"]
+    assert d["from"].startswith(f"start: {src['name']} (")
+    assert (d["changed"], d["in"], d["out"]) == (0, [], [])
+
+
+def test_answers_carry_the_cards_they_may_link(conn, engine):
+    did = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+    _turn(conn, did, "go", Script("anthropic", [
+        {"type": "tool_call", "id": "toolu_card_1", "name": "card",
+         "input": {"name": "Memory Deluge"}},
+        call("propose", add=[add("Opt", 2)])],
+        [say("Opt, and Memory Deluge later.")]))
+    user, answer = brew.state(conn, did)["messages"]
+    assert user["cards"] == [] and user["unwritten"] is False
+    linked = {c["name"] for c in answer["cards"]}
+    assert {"Memory Deluge", "Opt", THEORIST} <= linked
+    assert len(answer["cards"]) == len({c["oracle_id"] for c in answer["cards"]})
+
+
+# ------------------------------------------------- 14: start version, name
+
+def test_start_from_saves_the_start_and_renames_the_placeholder(conn, engine):
+    from decksmith import versions
+    src = _a_modern_deck(conn)
+    did = _new(conn, {"kind": "idea", "text": "Start from my deck, the one with the lands"},
+               fmt="modern")
+    assert conn.execute("SELECT name FROM deck WHERE id=?", (did,)).fetchone()[0] == \
+        brew._idea_name("Start from my deck, the one with the lands")
+    first = conn.execute("""SELECT c.name FROM deck_card dc JOIN card c USING(oracle_id)
+                             WHERE dc.deck_id=? AND dc.zone='main' ORDER BY c.name LIMIT 1""",
+                         (src["id"],)).fetchone()[0]
+    script = Script("anthropic", [
+        call("start_from", deck_id=src["id"]),
+        call("propose", remove=[{"card": first, "qty": 1, "zone": "main", "why": "x"}])],
+        [say("Started.")])
+    _turn(conn, did, "go", script)
+    # The start is the deck being started from, even before its version is saved.
+    since = _result(script, 1, "propose")["since_start"]
+    assert since["from"].startswith(f"start: {src['name']}") and since["changed"].startswith("1 card ")
+    name = conn.execute("SELECT name FROM deck WHERE id=?", (did,)).fetchone()[0]
+    assert name.startswith(f"{src['name']} (brew)")
+    [v] = versions.listing(conn, did)
+    assert v["reason"] == "start" and v["label"] == f"start: {src['name']}"
+    held = conn.execute("""SELECT SUM(quantity) FROM deck_card WHERE deck_id=?
+                            AND zone IN ('main','side')""", (src["id"],)).fetchone()[0]
+    saved = versions.get(conn, v["id"])["cards"]
+    assert sum(c["quantity"] for c in saved) == held, \
+        "the start is the deck before this turn's own batch"
+    assert brew.state(conn, did)["guide"]["drift"]["changed"] == 1
+
+
+def test_a_named_brew_keeps_its_name_after_start_from(conn, engine):
+    src = _a_modern_deck(conn)
+    did = _new(conn, {"kind": "idea", "text": "from my deck"}, fmt="modern",
+               name="Mine, faster")
+    _turn(conn, did, "go", Script("anthropic", [call("start_from", deck_id=src["id"])],
+                                  [say("Started.")]))
+    assert conn.execute("SELECT name FROM deck WHERE id=?", (did,)).fetchone()[0] == "Mine, faster"
+
+
+def _backfill():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "brew_start_backfill", db.ROOT / "scripts" / "brew_start_backfill.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_backfill_gives_brew_218_its_start(conn):
+    """On this database's copy of brew 218: deck 217 was last changed at
+    15:53:34 and the brew created at 15:55:07, so 217 as it stands IS what the
+    brew started from. Rolled back after: nothing here is kept.
+
+    The live backfill ran on 2026-10-13, so the copy already holds 218's start
+    and its new name; the test puts back the state the script was written for
+    (no start version, the idea placeholder as its name) before running it."""
+    if not conn.execute("SELECT 1 FROM brew WHERE deck_id=218").fetchone():
+        pytest.skip("brew 218 is not in this database copy")
+    mod = _backfill()
+    try:
+        seed = json.loads(conn.execute("SELECT seed FROM brew WHERE deck_id=218")
+                          .fetchone()[0] or "{}")
+        conn.execute("DELETE FROM deck_version WHERE deck_id=218 AND reason='start'")
+        conn.execute("UPDATE deck SET name=? WHERE id=218",
+                     (brew._idea_name(seed.get("text") or ""),))
+        dry = mod.backfill(conn, apply=False)
+        assert any(line.startswith("brew 218 ") and "would save" in line
+                   and "would rename" in line for line in dry), dry
+        assert not conn.execute("SELECT 1 FROM deck_version WHERE deck_id=218"
+                                " AND reason='start'").fetchone()
+        mod.backfill(conn, apply=True, commit=False)
+        v = brew._baseline(conn, 218)
+        assert v["reason"] == "start" and v["label"] == "start: Historic Azorious Affinity"
+        created = conn.execute("SELECT created_at FROM brew WHERE deck_id=218").fetchone()[0]
+        assert v["at"] == created
+        main = conn.execute("SELECT SUM(quantity) FROM deck_card WHERE deck_id=217"
+                            " AND zone='main'").fetchone()[0]
+        assert sum(c["quantity"] for c in v["cards"]) == main     # Bo1: no sideboard
+        assert conn.execute("SELECT name FROM deck WHERE id=218").fetchone()[0] == \
+            "Historic Azorious Affinity (brew)"
+        assert not any(line.startswith("brew 218 ") for line in mod.backfill(conn))
+    finally:
+        conn.rollback()

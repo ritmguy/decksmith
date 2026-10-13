@@ -1,6 +1,6 @@
 ---
 title: Brew
-summary: Building a 60-card deck together with the AI — starting one, pencilled cards and striking, the thesis, why it pushes back, Bo1 or Bo3, effort, and what it costs.
+summary: Building a 60-card deck together with the AI — starting one, the status bar, pencilled cards and striking, the thesis, why it pushes back, Bo1 or Bo3, effort, and what it costs.
 pages: /brew /brew/*
 ---
 
@@ -34,7 +34,7 @@ Press **Start a Historic brew** (or whichever format). The brew opens and your f
 
 ## The page
 
-The conversation is on the left and the draft is on the right. On a phone they're two tabs, **Conversation** and **Draft**. A ✎ on the Draft tab means pencilled cards are waiting for you.
+The conversation is on the left and the draft is on the right. On a phone they're two tabs, **Conversation** and **Draft**. The Draft tab shows the deck's size, like **64/60**, in amber when it isn't the size you're aiming for, and a ✎ when pencilled cards are waiting for you.
 
 The line under the name shows the format, **Bo1** or **Bo3**, the effort, whether it's a **draft** or **finished**, and where it started. **Open the deck page** takes you to the full check, the export and the card list. A brew is a real deck in your account from its first message.
 
@@ -44,16 +44,25 @@ On that deck page, beside **versions**, a small link says where the build stands
 - **⚠ Brewing — a risk came back**: a concern you overruled got worse, and the AI raised it again. It goes once you've answered.
 - **Brewing · draft** or **Brewed · finished** otherwise.
 
-### The guide strip
+### The status bar
 
-The line across the top says where the deck is, like "thesis ✓ · 2 win cons (4 cards) · core 14 in 3 packages · main 16/60 · no lands · side 0/15".
+The bar across the top says where the deck is, in a row of short parts like:
 
-- **thesis ✓** appears once the deck's intent and a way to win are both written down.
-- **2 win cons (4 cards)** counts the different cards the deck wins with, then their copies in the main deck. A card counts if the thesis says the deck wins with it, or if it's filed as a win condition. The thesis and the packages count the same way.
-- **core** counts the non-land cards and the packages they sit in.
-- **side** only shows for Bo3.
+**64 of 60 cards** · **19 lands** · **4 win cons · 8 cards** · **45 spells in 9 packages** · **thesis set** · **15 changed since start** · **✎ 4 waiting**
 
-It's a signpost, not a checklist. Nothing on it is wrong and nothing on it blocks you. "No lands" on a 16-card start is just where the build is today.
+It stays at the top of the screen however far down the conversation you've read, on a phone too. On a phone it's one line; swipe it sideways to see the rest.
+
+- **64 of 60 cards** is the main deck against the size you're aiming for. In Bo3 it adds the sideboard, like **side 9 of 15**. It turns **amber** when either isn't on target. That's the only part that ever changes colour. More than 60 is legal; amber means "not what you aimed for", not "wrong".
+- **19 lands** counts the lands in the main deck.
+- **4 win cons · 8 cards** counts the ways the deck wins that the thesis writes down, then the different cards they name. A card filed as a win condition counts too. "no win con yet" means neither has been written.
+- **45 spells in 9 packages** counts the non-land cards in the main deck and the packages they sit in.
+- **thesis set** appears once the deck's intent and a way to win are both written down. Otherwise it says which is missing, like **thesis: how it wins missing**.
+- **15 changed since start** shows for a brew that started from one of your decks or a list: how many cards have changed since then. Otherwise it reads from the AI's last checkpoint, once there is one (**changed since checkpoint**).
+- **✎ 4 waiting** shows while pencilled cards are waiting for you.
+
+**Tap any part to see what's behind its number**: the batch that put the deck over 60, the lands with their copies, each win con with its cards and the chance of seeing one by turns 4, 6 and 8, the packages, what the thesis still needs, the cards that came in and went out since the start, or the cards waiting, with **see it in the draft**. One opens at a time; tap it again, tap anywhere else, or press Esc to close it.
+
+It's a signpost, not a checklist. Nothing on it blocks you, and "no lands" on a 16-card start is just where the build is today.
 
 ## Talking to it
 
@@ -63,7 +72,9 @@ Type in the box and press **Send**, or Enter. Shift+Enter starts a new line. Ans
 - You can write your next message while it works. It sends once this answer is finished.
 - **Stop** ends the turn, and the page says "stopped before the end of the turn, so nothing was pencilled in". The AI's cards only go into the deck once it has finished answering.
 - **retrying with …** means the AI service failed partway and the whole answer is starting again with the next one. What you'd seen so far is cleared, so nothing from the failed attempt mixes in.
-- When an answer adds cards, a line under it says so, like **✎ batch 2 · +8 −2**, with **see it in the draft**.
+- When an answer adds cards, a line under it says so, like **✎ batch 2 · +8 −2**, with **see it in the draft**. Batches are numbered 1, 2, 3 in the order this build made them, and the AI uses the same numbers, so "strike batch 3" means the one your screen calls batch 3.
+- **Card names in the AI's answers are links.** They have a dotted underline; tap one to see the card: its picture, its text and, if it's in your draft, why. The arrows (or ← →) step through every card that answer mentions, in order. Only the cards that answer could be talking about are links: the ones it looked up or pencilled in, your draft, and your win cons.
+- **✎ Nothing was pencilled.** Sometimes the AI writes as if it changed the deck ("I took the Ornithopters") without actually doing it. Whetstone notices, and asks it once more to make the change or say plainly that nothing changed. If it still hasn't, this line shows under the answer: "The answer above describes changes the AI didn't make; ask it to pencil them." Nothing in your deck moved. Ask it again, or make the change yourself.
 
 ## Pencilled cards and striking ✎
 
@@ -87,7 +98,7 @@ Each strike re-checks the deck ("checking…"). That's usually instant, but can 
 
 ## Packages
 
-The draft is grouped by what cards do for the deck, not by card type: a package like "Counter backup" or "Card draw engine", each marked with its job (**win condition**, **engine**, **interaction**, **card flow**, **mana** or **other**), in that order. Tap a card's name to read why it's in.
+The draft is grouped by what cards do for the deck, not by card type: a package like "Counter backup" or "Card draw engine", each marked with its job (**win condition**, **engine**, **interaction**, **card flow**, **mana** or **other**), in that order. Tap a card's name to open it: the card, its text and why it's in the deck, with arrows to step through the rest of that package. With a mouse, resting on a name shows why it's in without opening anything.
 
 - Cards copied from a starting deck, or added on the deck page, sit in **Not in a package yet**.
 - A brew started from a card keeps it under **Starting card**.
@@ -106,7 +117,7 @@ The two that matter most are what the deck is trying to do and how it wins. They
 
 Under each line of **wins with** are the cards it rests on, and how many copies the main deck has. If one of them leaves the deck, it shows in amber with why, like "⚠ Kaito, Bane of Nightmares — struck in turn 1", and the AI is told every turn until the win con is rewritten or the card comes back.
 
-Under the list is the same count as the guide strip, and the chance of having seen at least one win con by turns 4, 6 and 8. That's the same maths as the mana checks. "2 win cons (4 cards)" with "a win con seen by turn 4: 53%" is a deck that has drawn none of them about half the time. How many is enough is your call. Before it saves a checkpoint at a full sixty, the AI says the number, and makes its case once if it thinks it's thin.
+Under the list is the same count as the status bar, like **4 win cons · 8 cards**: four ways to win, naming eight different cards. Then the chance of having seen at least one of those cards by turns 4, 6 and 8. That's the same maths as the mana checks. "a win con seen by turn 4: 53%" is a deck that has drawn none of them about half the time. A win con names the cards that actually win, not the ones that help them, so a Mox or a removal spell doesn't make the chance look better than it is. How many is enough is your call. Before it saves a checkpoint at a full sixty, the AI says the number, and makes its case once if it thinks it's thin.
 
 ## Your read leads
 

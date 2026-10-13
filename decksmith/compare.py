@@ -31,12 +31,25 @@ def parse_ref(ref: str) -> tuple[str, int]:
     return kind, int(num)
 
 
-def _side(conn: sqlite3.Connection, ref: str, draft: int | None) -> tuple[dict, list, dict]:
+def _side(conn: sqlite3.Connection, ref: str, draft: int | None,
+          pending: dict | None = None) -> tuple[dict, list, dict]:
     """(header, cards, measurement) for one ref. Raises NotFound (a
-    ValueError) for an id this member's database does not hold."""
+    ValueError) for an id this member's database does not hold.
+
+    "draft" inside a Brew turn is the draft as the turn leaves it: the cards
+    it has pencilled and a deck it is starting from, which `deck_card` does
+    not hold until the turn ends (`brew.measure_draft`)."""
     if (ref or "").strip().lower() == "draft":
         if draft is None:
             raise M.NotFound("\"draft\" only means something inside a Brew build")
+        from . import brew
+        if brew._has_pending(pending):
+            row = M._deck_row(conn, draft)
+            head = {"ref": f"deck:{draft}", "name": row["name"], "at": None,
+                    "updated_at": row["updated_at"], "deck_id": draft,
+                    "label": None, "reason": None, "this_turn": brew.THIS_TURN}
+            return (head, brew._draft_cards(conn, draft, pending),
+                    brew.measure_draft(conn, draft, pending))
         ref = f"deck:{draft}"
     kind, n = parse_ref(ref)
     if kind == "deck":
@@ -151,7 +164,7 @@ def measure_moves(ma: dict, mb: dict) -> list[dict]:
 
 
 def compare(conn: sqlite3.Connection, a: str, b: str,
-            draft: int | None = None) -> dict:
+            draft: int | None = None, pending: dict | None = None) -> dict:
     """`a`/`b` are refs; "draft" means deck `draft` (the Brew tool's own
     build) and is a ValueError without one. Returns a Comparison:
     {a: {ref, name, at}, b: {...}, cards: {in: [{name, qty, zone}], out: [...]},
@@ -163,7 +176,7 @@ def compare(conn: sqlite3.Connection, a: str, b: str,
     `delta` is b minus a. Each side also carries `deck_id`, `label` and
     `reason` (None for a deck), which the page needs to say what a version is.
     """
-    ha, ca, ma = _side(conn, a, draft)
-    hb, cb, mb = _side(conn, b, draft)
+    ha, ca, ma = _side(conn, a, draft, pending)
+    hb, cb, mb = _side(conn, b, draft, pending)
     return {"a": ha, "b": hb, "cards": card_moves(conn, ca, cb),
             "measures": measure_moves(ma, mb)}

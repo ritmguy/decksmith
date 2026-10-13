@@ -168,9 +168,102 @@ def _curve_estimate(conn: sqlite3.Connection, fmt: str, avg: float
             f"{a} + {b} x average cost {avg:.2f}", False)
 
 
+# The nearest field archetype is said beside the land estimate only when its
+# lists share at least this much of the deck's nonland cards, by copies.
+NEAREST_MIN_OVERLAP = 0.25
+
+_CORE_CACHE: dict = {}
+
+
+def _archetype_cores(conn: sqlite3.Connection, fmt: str) -> dict[str, tuple]:
+    """{archetype: (decks, {oracle_id of a card in at least half its lists},
+    median lands of its complete lists)} for the named archetypes of one
+    format's field. Colour buckets and unmatched decks are not archetypes
+    (`audit.archetype_baselines`' rule). Cached on `corpus_epoch`."""
+    key = (fmt, db.corpus_epoch(conn))
+    if key in _CORE_CACHE:
+        return _CORE_CACHE[key]
+    decks: dict[int, list] = {}
+    for did, arch, oid, n, land in conn.execute(
+            f"""SELECT d.id, d.archetype, m.oracle_id, m.count, {LAND}
+                FROM meta_deck_card m JOIN meta_deck d ON d.id = m.deck_id
+                JOIN meta_event e ON e.id = d.event_id
+                JOIN card c ON c.oracle_id = m.oracle_id
+                WHERE e.format = ? AND m.zone = 'main'
+                  AND d.archetype IS NOT NULL AND d.archetype_kind = 'archetype'""",
+            (fmt,)):
+        d = decks.get(did)
+        if d is None:
+            d = decks[did] = [arch, 0, 0, set()]
+        d[2] += n or 0
+        if land:
+            d[1] += n or 0
+        else:
+            d[3].add(oid)
+    by_arch: dict[str, list] = {}
+    for arch, lands, size, cards in decks.values():
+        by_arch.setdefault(arch, []).append((lands, size, cards))
+    out: dict[str, tuple] = {}
+    for arch, rows in by_arch.items():
+        seen = Counter(o for _, _, cards in rows for o in cards)
+        core = frozenset(o for o, k in seen.items() if k * 2 >= len(rows))
+        # Complete lists only, as `audit._field_rows` counts them.
+        full = [lands for lands, size, _ in rows if size >= 55] or [r[0] for r in rows]
+        out[arch] = (len(rows), core, st.median(full))
+    for k in [k for k in _CORE_CACHE if k[0] == fmt]:
+        del _CORE_CACHE[k]
+    _CORE_CACHE[key] = out
+    return out
+
+
+def nearest_archetype(conn: sqlite3.Connection, deck_id: int, fmt: str) -> dict | None:
+    """{name, decks, lands, overlap, reliable}: the field archetype in the
+    deck's format, any colours, whose core -- the cards in at least half of
+    its lists -- holds the most of this deck's nonland copies; None under
+    `NEAREST_MIN_OVERLAP` or with no field.
+
+    Said BESIDE the land estimate, never used for it. Historic has no
+    archetype definitions, so every Historic deck classifies `unavailable`
+    and its land count falls to the pooled curve line: brew 218 got 21, from
+    3,158 Modern and Standard decks, where Historic's own Izzet Affinity --
+    the deck it was built from -- runs a median 18. Five decks is not a
+    population (`reliable` needs `role_budget.MIN_FIELD_N`), but it is the
+    nearest thing to one and the model should see it."""
+    cores = _archetype_cores(conn, fmt)
+    if not cores:
+        return None
+    marks = ",".join("?" * len(SIZE_ZONES))
+    mine = conn.execute(
+        f"""SELECT dc.oracle_id, SUM(dc.quantity) FROM deck_card dc
+            JOIN card c USING(oracle_id)
+            WHERE dc.deck_id = ? AND dc.zone IN ({marks}) AND {NONLAND}
+            GROUP BY dc.oracle_id""", (deck_id, *SIZE_ZONES)).fetchall()
+    total = sum(q for _, q in mine)
+    if not total:
+        return None
+    have = {o for o, _ in mine}
+    # Chosen by overlap times the share of the archetype's core the deck
+    # holds: overlap alone favours the archetype with the widest core. Deck
+    # 194 (Boros Energy, 461 decks) read 97% inside Mardu Energy's core --
+    # Mardu plays every Boros card and its black ones too -- and the black
+    # half it lacks is what the second factor sees.
+    scored = []
+    for arch, (n, core, lands) in cores.items():
+        overlap = sum(q for o, q in mine if o in core) / total
+        held = len(core & have) / len(core) if core else 0.0
+        scored.append((overlap * held, overlap, n, arch, lands))
+    best = max(scored, default=None)
+    if not best or best[1] < NEAREST_MIN_OVERLAP:
+        return None
+    _, overlap, n, arch, lands = best
+    return {"name": arch, "decks": n, "lands": int(round(lands)),
+            "overlap": round(overlap, 2), "reliable": n >= role_budget.MIN_FIELD_N}
+
+
 def land_count(conn: sqlite3.Connection, deck_id: int) -> dict:
-    """{lands, basis, estimates: {archetype, curve}, population, reliable,
-    why} -- how many lands, and which population said so."""
+    """{lands, basis, estimates: {archetype, curve, nearest}, population,
+    reliable, why} -- how many lands, and which population said so.
+    `nearest` (`nearest_archetype`) is shown, not used."""
     fmt = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0]
     rules = formats.get(fmt)
     s = audit.deck_stats(conn, deck_id, fmt=fmt)
@@ -181,7 +274,7 @@ def land_count(conn: sqlite3.Connection, deck_id: int) -> dict:
         # 2026-09-02), said as a default rather than as a population.
         lands = _clamp(b["lands"], rules) if n else 38
         return {"lands": lands, "basis": "precons" if n else "default",
-                "estimates": {"archetype": None, "curve": None},
+                "estimates": {"archetype": None, "curve": None, "nearest": None},
                 "population": n, "reliable": n >= audit.MIN_POPULATION,
                 "why": (f"the median of {audit._population(b, 'lands')}" if n
                         else "no Commander population loaded")}
@@ -213,9 +306,14 @@ def land_count(conn: sqlite3.Connection, deck_id: int) -> dict:
         why = (f"no spells yet, so the median of {base['label']}" if n
                else "no spells and no field yet, so the middle of 18-26")
         basis, reliable = "format", False
+    near = nearest_archetype(conn, deck_id, fmt) if has_spells else None
+    if near and not (arch and cls.get("archetype") == near["name"]):
+        why += (f"; the nearest field archetype, {near['name']} ({near['decks']} "
+                f"decks, {near['overlap']:.0%} overlap), runs {near['lands']}")
     return {"lands": _clamp(lands, rules), "basis": basis,
             "estimates": {"archetype": arch[0] if arch else None,
-                          "curve": curve[0] if curve else None},
+                          "curve": curve[0] if curve else None,
+                          "nearest": near},
             "population": n, "reliable": reliable, "why": why}
 
 

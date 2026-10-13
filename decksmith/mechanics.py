@@ -280,6 +280,12 @@ _LIST_SPLIT_CS = re.compile(r",|/|\bor\b|\band\b", re.I)
 # as an enchantress payoff and Animate Dead as caring about Auras.
 _SELF_REF = re.compile(r"\b(?:this|that)\s+[a-z]+\b", re.I)
 _CAP_WORD = re.compile(r"(?<![Nn]on-)\b[A-Z][a-z]+\b")
+# The condition a timing restriction carries, if any: "Activate only during
+# your upkeep and only if you control three or more artifacts" -> the clause
+# after "only if", up to the next "and only": Heron-Blessed Geist's "only if
+# you control an enchantment and only as a sorcery" is an enchantment, not
+# an enchantment-or-sorcery. See `read`'s `when.all` walk.
+_ONLY_IF = re.compile(r"\bonly if\b(.*?)(?:\band only\b|$)", re.I)
 
 
 def _type_refs(s: str, vocab: Vocab) -> tuple[set[str], bool, bool]:
@@ -558,10 +564,26 @@ def read(payload: str | dict, vocab: Vocab = Vocab()) -> set[Fact]:
             # "instant": left in, 9 cards in 10 read as wanting instants.
             itself = obj.get("how") == "self"
             for w in (e.get("when") or {}).get("all") or []:
+                if not isinstance(w, dict):
+                    continue
                 asks = w.get("asks")
                 # `event` repeats the trigger; `they_have` is about opponents.
-                if asks in ("event", "they_have") or not isinstance(w, dict):
+                if asks in ("event", "they_have"):
                     continue
+                # `timing` is WHEN an ability may be used, never what the
+                # deck holds: read as a condition, "Activate only as a
+                # sorcery" (770 of the file's 787 timing entries) became
+                # `wants sorcery`, and `_CANON` made it `spellcast` -- 477
+                # false wants, Drix Interlacer's among them, so brew 218's
+                # pairing read "spellcast: 7 wanted" (2026-10-13). A real
+                # condition can ride along after "only if" (Kuldotha
+                # Phoenix's three artifacts, Tomb Tyrant's Zombies,
+                # Heron-Blessed Geist's enchantment), so that part is read.
+                if asks == "timing":
+                    cond = _ONLY_IF.search(str(w.get("text") or ""))
+                    if not cond:
+                        continue
+                    w = {**w, "text": cond.group(1)}
                 for _, s in _strings({k: v for k, v in w.items() if k != "toll"}):
                     types(s, WANTS, "condition")
             for path, s in _strings({k: v for k, v in e.items() if k not in
@@ -863,13 +885,18 @@ _CANON = {"instant": "spellcast", "sorcery": "spellcast"}
 _ALSO_SUPPLIES = {"graveyard": ("death",)}
 
 # A theme is a claim, and a claim needs a population behind it. Measured over
-# the 1,004 corpus Commander decks, 2026-09-18 -- cards that WANT the subject,
-# at the median / 90th percentile / maximum:
+# the 1,004 corpus Commander decks -- cards that WANT the subject, at the
+# median / 90th percentile / maximum (2026-10-13; the tribe row is 2026-09-18's):
 #
-#     graveyard  4 / 12 / 49      artifact     0 /  6 / 34
+#     graveyard  4 / 12 / 49      artifact     0 /  7 / 34
 #     death      0 /  3 / 14      enchantment  0 /  1 / 29
-#     landfall   0 /  2 / 19      spellcast    1 /  4 / 20
-#     lifegain   0 /  0 / 11      any tribe    0 /  0 / ~25
+#     landfall   0 /  3 / 20      spellcast    1 /  8 / 29
+#     lifegain   0 /  0 / 12      any tribe    0 /  0 / ~25
+#
+# Spellcast was 1 / 4 / 20 on 2026-09-18, before `_CANON` folded `instant`
+# and `sorcery` into it, and 2 / 9 / 29 until 2026-10-13, when "Activate only
+# as a sorcery" stopped reading as a want (`read`'s `timing` rule). Modern's
+# field went 1 / 12 / 21 -> 0 / 12 / 20 and Historic's 1 / 9 / 15 -> 0 / 9 / 15.
 #
 # So the bar is the population's own 90th percentile, per subject: four
 # graveyard cards is every deck and four lifegain payoffs is a lifegain deck.
@@ -949,6 +976,24 @@ def _tally(cards: Iterable[tuple]) -> tuple[dict[str, dict[str, set[str]]], dict
     return out, qty
 
 
+def _facts(conn: sqlite3.Connection, ids: list[str]) -> dict[str, list]:
+    """{oracle_id: [(side, subject, how, broad, shared)]} for `ids`, or for
+    every card when there are too many to name in one query."""
+    scoped = len(ids) <= 500
+    marks = ",".join("?" * len(ids))
+    facts: dict[str, list] = {}
+    # An UNCONFIRMED sweep is not read as one. `agreed` is Forge's second
+    # opinion (sql/013): 160 of 309 sweeps are ours alone, and they are
+    # Plaguecrafter's edict and Stony Silence, not Austere Command.
+    for oid, side, sub, how, broad, shared in conn.execute(
+            "SELECT oracle_id, side, subject, how, broad, shared FROM card_mechanic"
+            " WHERE side <> ? AND NOT (how = 'sweeps' AND COALESCE(agreed, 0) = 0)"
+            + (f" AND oracle_id IN ({marks})" if scoped else ""),
+            (READ, *ids) if scoped else (READ,)):
+        facts.setdefault(oid, []).append((side, sub, how, broad, shared))
+    return facts
+
+
 def _deck_rows(conn: sqlite3.Connection, where: str, args: tuple, src: str,
                copies: bool = False, field: bool = False):
     """{deck_id: [(oracle_id, is_subjects, facts, copies)]}, read eagerly.
@@ -972,19 +1017,7 @@ def _deck_rows(conn: sqlite3.Connection, where: str, args: tuple, src: str,
     # One deck asks for its own hundred cards; the population wants the table.
     # The deck page calls this on every load, and 28,701 rows to read a hundred
     # cards' worth was most of its cost.
-    ids = sorted({r[1] for r in cards})
-    scoped = len(ids) <= 500
-    marks = ",".join("?" * len(ids))
-    facts: dict[str, list] = {}
-    # An UNCONFIRMED sweep is not read as one. `agreed` is Forge's second
-    # opinion (sql/013): 160 of 309 sweeps are ours alone, and they are
-    # Plaguecrafter's edict and Stony Silence, not Austere Command.
-    for oid, side, sub, how, broad, shared in conn.execute(
-            "SELECT oracle_id, side, subject, how, broad, shared FROM card_mechanic"
-            " WHERE side <> ? AND NOT (how = 'sweeps' AND COALESCE(agreed, 0) = 0)"
-            + (f" AND oracle_id IN ({marks})" if scoped else ""),
-            (READ, *ids) if scoped else (READ,)):
-        facts.setdefault(oid, []).append((side, sub, how, broad, shared))
+    facts = _facts(conn, sorted({r[1] for r in cards}))
     # `_is_subjects` parses three JSON columns; the field repeats the same few
     # thousand cards 344,026 times, so parse each card once.
     is_cache: dict[str, set[str]] = {}
@@ -1202,6 +1235,148 @@ def deck_profile(conn: sqlite3.Connection, deck_id: int, src: str = "") -> dict:
             "copies": copies, "cards": _n(in_deck, qty), "read": _n(read_ids, qty),
             "themes": [r["subject"] for r in subjects if r["theme"]],
             "subjects": subjects}
+
+
+# --- pairings: one card feeding another ----------------------------------------
+#
+# A theme is a deck-level claim; a PAIRING is two cards. Brew 218 kept a theme
+# reading of "artifacts" through every batch while it cut the four Ornithopters
+# that were the only Thopters its three Retrofitter Foundries could sacrifice,
+# and Mox Amber's legends one at a time: nothing the model read named either
+# pairing, so nothing told it what a cut cost. These read every want, BROAD
+# and shared ones too -- `_tally` skips a broad want because as an APPETITE it
+# fits any deck, but Mox Amber's whole want is "legendary" (broad, shared),
+# and losing what feeds it is exactly the thing to say.
+
+def _rows_for(conn: sqlite3.Connection, qty: dict[str, int]) -> list[tuple]:
+    """`_deck_rows`' row shape for ONE list given as {oracle_id: copies}, so a
+    list that is not a saved deck -- a draft as one `propose` would leave it
+    -- is read without building a database around it."""
+    ids = sorted(o for o, q in qty.items() if q > 0)
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    facts = _facts(conn, ids)
+    return [(oid, _is_subjects(t, st, sup), facts.get(oid, ()), qty[oid])
+            for oid, t, st, sup in conn.execute(
+                f"SELECT oracle_id, types, subtypes, supertypes FROM card"
+                f" WHERE oracle_id IN ({marks})", ids)]
+
+
+def _feeding(rows: list[tuple]) -> dict[str, dict[str, set[str]]]:
+    """{subject: {wants, fed}}: the cards that want a subject, broad and shared
+    wants included, and the OTHER cards that are it or make it. A card never
+    feeds its own want: Retrofitter Foundry makes Thopters and wants them, and
+    what it was fed by in deck 217 is Ornithopter. Land types and `creature`
+    are left out, as `_tally` leaves them out of `is` -- every deck has them,
+    so "nothing feeds it" would be a parse gap, not a lost pairing."""
+    out: dict[str, dict[str, set[str]]] = {}
+
+    def slot(sub: str) -> dict[str, set[str]]:
+        return out.setdefault(sub, {"wants": set(), "fed": set()})
+    for oid, is_subs, facts, *_ in rows:
+        for sub in is_subs - NOT_SUBJECTS:
+            slot(_CANON.get(sub, sub))["fed"].add(oid)
+        for side, sub, how, broad, shared in facts:
+            sub = _CANON.get(sub, sub)
+            if sub in NOT_SUBJECTS:
+                continue
+            if side == GIVES:
+                slot(sub)["fed"].add(oid)
+                for also, froms in _ALSO_SUPPLIES.items():
+                    if sub in froms:
+                        slot(also)["fed"].add(oid)
+            elif side == WANTS:
+                slot(sub)["wants"].add(oid)
+    for t in out.values():
+        t["fed"] -= t["wants"]
+    return {k: v for k, v in out.items() if v["wants"]}
+
+
+def _named_list(ids: set[str], qty: dict[str, int], names: dict[str, str]) -> list[str]:
+    """"Ornithopter ×4", most copies first: the count beside a pairing is the
+    point of it, and 4 Ornithopter against 1 is the difference between a
+    pairing and a hope."""
+    return [names.get(o, o) + (f" ×{qty[o]}" if qty.get(o, 1) > 1 else "")
+            for o in sorted(ids, key=lambda o: (-qty.get(o, 1), names.get(o, o)))]
+
+
+def _names_of(conn: sqlite3.Connection, ids) -> dict[str, str]:
+    ids = sorted(set(ids))
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    return dict(conn.execute(f"SELECT oracle_id, name FROM card WHERE oracle_id IN ({marks})",
+                             ids).fetchall())
+
+
+# A pairing list goes to a model every turn; past this many names a line is
+# a card list, and the deck page already has those.
+PAIRING_NAMES = 8
+MAX_PAIRINGS = 12
+
+
+def pairings(conn: sqlite3.Connection, deck_id: int, src: str = "",
+             skip: Iterable[str] = ()) -> list[dict]:
+    """The deck's pairings: [{subject, wanted_by, fed_by, wants, fed}] for
+    every subject at least one main-deck card wants and at least one OTHER
+    card feeds, broad wants included, at most MAX_PAIRINGS, the most-wanted
+    first. `skip` is the subjects already reported as themes (`measure`
+    passes them), so a pairing line never restates a theme line. `wants` and
+    `fed` are copies; the name lists stop at PAIRING_NAMES.
+
+    Deck 217: `thopter: Retrofitter Foundry ×3 <- Ornithopter ×4`."""
+    from .formats import SIZE_ZONES
+    zones = ",".join(f"'{z}'" for z in SIZE_ZONES)
+    qty: dict[str, int] = {}
+    for oid, q in conn.execute(f"SELECT oracle_id, quantity FROM {src}deck_card"
+                               f" WHERE deck_id = ? AND zone IN ({zones})", (deck_id,)):
+        qty[oid] = qty.get(oid, 0) + q
+    try:
+        feed = _feeding(_rows_for(conn, qty))
+    except sqlite3.OperationalError as e:
+        if "no such table: card_mechanic" not in str(e):
+            raise
+        return []
+    skip = set(skip)
+    names = _names_of(conn, qty)
+    rows = [{"subject": sub, "wanted_by": _named_list(t["wants"], qty, names)[:PAIRING_NAMES],
+             "fed_by": _named_list(t["fed"], qty, names)[:PAIRING_NAMES],
+             "wants": _n(t["wants"], qty), "fed": _n(t["fed"], qty)}
+            for sub, t in feed.items() if t["fed"] and sub not in skip]
+    rows.sort(key=lambda r: (-r["wants"], -r["fed"], r["subject"]))
+    return rows[:MAX_PAIRINGS]
+
+
+def pairings_lost(conn: sqlite3.Connection, before: dict[str, int],
+                  after: dict[str, int]) -> list[dict]:
+    """What a change of the main deck from `before` to `after` ({oracle_id:
+    copies}) leaves unfed: [{subject, wanted_by, fed_by_before, fed_by_after}].
+
+    A pairing is LOST when a card still wants the subject afterwards, and what
+    feeds it from other cards went from at least one copy to none, or halved to
+    two or fewer. "Halved" because 4 Ornithopter to 1 is the Foundry plan gone
+    in practice while still technically fed. Brew 218's batch 3 cut all four
+    Ornithopters; this says `thopter`, wanted by Retrofitter Foundry."""
+    try:
+        was = _feeding(_rows_for(conn, before))
+        now = _feeding(_rows_for(conn, after))
+    except sqlite3.OperationalError as e:
+        if "no such table: card_mechanic" not in str(e):
+            raise
+        return []
+    names = _names_of(conn, set(before) | set(after))
+    out = []
+    for sub, t in now.items():
+        b = was.get(sub, {"fed": set()})["fed"]
+        nb, na = _n(b, before), _n(t["fed"], after)
+        if nb >= 1 and na < nb and (na == 0 or (na <= 2 and na * 2 <= nb)):
+            out.append({"subject": sub,
+                        "wanted_by": _named_list(t["wants"], after, names)[:PAIRING_NAMES],
+                        "fed_by_before": _named_list(b, before, names)[:PAIRING_NAMES],
+                        "fed_by_after": _named_list(t["fed"], after, names)[:PAIRING_NAMES]})
+    out.sort(key=lambda r: r["subject"])
+    return out
 
 
 # --- what a page prints ------------------------------------------------------

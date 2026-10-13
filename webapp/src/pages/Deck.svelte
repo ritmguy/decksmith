@@ -56,6 +56,13 @@
   $effect(() => { if (askbus.pending) tab = 'ask' })
 
   function fresh(b: DeckBundle) { bundle = b; stamp += 1 }
+
+  // A lone `b` opens the picker with this deck already on that side.
+  const compareHref = $derived.by(() => {
+    const c = bundle?.compare
+    if (!c) return `/compare?b=deck:${id}`
+    return `/compare?${c.a ? `a=${c.a}&` : ''}b=${c.b}`
+  })
   async function recheck() { fresh(await post(`/api/deck/${id}/audit`)) }
 
   // Deleting is two clicks, never one: the confirm state is the guard, since
@@ -398,6 +405,11 @@
            row of text: a tab changes the view, these two do something. -->
       <span class="tabacts">
         <button class="btn" onclick={() => (exporting = true)}>Export</button>
+        <!-- D36: Compare, preset to the pair this deck means -- a brew against
+             its start, a deck against the brew made from it -- so it opens
+             straight to the answer. Live test 2 never found Compare: it was
+             only a link on a version row under `versions`. -->
+        <button class="btn" onclick={() => navigate(compareHref)}>Compare</button>
         <!-- Export's opposite number, and it sits next to it because they are
              the same thought in two directions. The list goes OUT here and
              comes back IN here; before this it could only come back as a

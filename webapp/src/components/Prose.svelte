@@ -16,10 +16,24 @@
    * time" -- and braces are the one thing in an answer that reads as a
    * database dump. Matched only for real symbols, so `{x}` in a sentence or an
    * unclosed `{2` mid-stream stays text; `code` stays literal, as code should.
+   *
+   * Card names can be links (brew-polish item 12, D35): given `cards` and
+   * `oncard`, every exact mention of one in the words -- bold and emphasis
+   * included, code spans and mana pips never -- is a button that opens the
+   * card. Brew passes them; Ask does not yet (D37), so it renders as before.
    */
   import Mana from './Mana.svelte'
+  import { matcher } from '../lib/cardrefs'
+  import type { BrewCardRef } from '../lib/types'
 
-  let { text, cursor = false }: { text: string; cursor?: boolean } = $props()
+  let { text, cursor = false, cards, oncard }: {
+    text: string
+    cursor?: boolean
+    cards?: BrewCardRef[]
+    oncard?: (oracle_id: string) => void
+  } = $props()
+
+  const names = $derived(oncard ? matcher(cards) : null)
 
   type Tok = { t: 'text' | 'b' | 'i' | 'code'; s: string }
   type Block =
@@ -78,7 +92,8 @@
 </script>
 
 {#snippet said(s: string)}
-  {#each words(s) as w}{#if isMana(w)}<Mana cost={w} />{:else}{w}{/if}{/each}
+  {#each words(s) as w}{#if isMana(w)}<Mana cost={w} />{:else if names}{#each names.split(w) as pc}{#if pc.ref}{@const r = pc.ref}<button
+    class="cardref" type="button" onclick={() => oncard?.(r.oracle_id)}>{pc.text}</button>{:else}{pc.text}{/if}{/each}{:else}{w}{/if}{/each}
 {/snippet}
 
 {#snippet run(toks: Tok[])}

@@ -524,7 +524,32 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
         # (brew-polish item 2). Three reads by deck id, no audit. Null with no
         # provider: the chip links to a workspace that would answer 503.
         "brew": brew.chip(conn, deck_id) if advisor.available() else None,
+        "compare": _compare_preset(conn, deck_id),
     })
+
+
+def _compare_preset(conn, deck_id: int) -> dict:
+    """The deck page's Compare button, preset to the obvious pair (D36).
+
+    Brew live test 2 never found Compare: it was reachable only from a
+    version row under `versions`. A person asking "what did the AI change?"
+    means one of three pairs, and the preset answers each in one tap:
+    a brew that came in from a deck reads from its `start` version (D31);
+    a deck a brew was started from reads against that brew, the newest if
+    there are several; anything else opens the picker with this deck on b.
+    No provider check: Compare has no AI on it, so it stays with the AI off."""
+    start = conn.execute(
+        """SELECT id FROM deck_version WHERE deck_id=? AND reason='start'
+           ORDER BY id LIMIT 1""", (deck_id,)).fetchone()       # brew._baseline's
+    if start:
+        return {"a": f"version:{start[0]}", "b": f"deck:{deck_id}"}
+    brewed = conn.execute(
+        """SELECT deck_id FROM brew WHERE json_extract(seed, '$.deck_id') = ?
+           AND deck_id <> ? ORDER BY created_at DESC, deck_id DESC LIMIT 1""",
+        (deck_id, deck_id)).fetchone()
+    if brewed:
+        return {"a": f"deck:{deck_id}", "b": f"deck:{brewed[0]}"}
+    return {"a": None, "b": f"deck:{deck_id}"}
 
 
 # --------------------------------------------------------------------- api

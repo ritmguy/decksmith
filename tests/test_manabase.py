@@ -147,3 +147,62 @@ def test_the_curve_estimate_comes_from_the_field_where_there_is_one(conn):
     lands, n, why, own = MB._curve_estimate(conn, "modern", 2.4)
     assert own is True and n >= 30 and "Modern" in why
     assert 20 <= lands <= 24
+
+
+# --- the nearest field archetype (brew-polish 10b) ----------------------------------
+
+PROBE_EVENT = "manabase-probe/nearest"
+
+
+@pytest.fixture
+def bear_field(conn):
+    """Two Historic lists of a made-up archetype, 'Probe Bears': 4 Grizzly
+    Bears, 4 Runeclaw Bear, 17 Islands. Nothing real plays either bear."""
+    conn.execute("INSERT INTO corpus.meta_event (id, source, format, name, date, deck_count)"
+                 " VALUES (?, 'magic.gg', 'historic', 'Probe Open', '2026-09-01', 2)",
+                 (PROBE_EVENT,))
+    for player in ("a", "b"):
+        cur = conn.execute("INSERT INTO corpus.meta_deck (event_id, player, archetype,"
+                           " archetype_kind) VALUES (?, ?, 'Probe Bears', 'archetype')",
+                           (PROBE_EVENT, player))
+        for name, n in (("Grizzly Bears", 4), ("Runeclaw Bear", 4), ("Island", 17)):
+            conn.execute("INSERT INTO corpus.meta_deck_card (deck_id, card_name, oracle_id,"
+                         " zone, count) SELECT ?, name, oracle_id, 'main', ? FROM corpus.card"
+                         " WHERE name = ?", (cur.lastrowid, n, name))
+    conn.commit()
+    yield
+    conn.execute("DELETE FROM corpus.meta_deck_card WHERE deck_id IN "
+                 "(SELECT id FROM corpus.meta_deck WHERE event_id=?)", (PROBE_EVENT,))
+    conn.execute("DELETE FROM corpus.meta_deck WHERE event_id=?", (PROBE_EVENT,))
+    conn.execute("DELETE FROM corpus.meta_event WHERE id=?", (PROBE_EVENT,))
+    conn.commit()
+
+
+def test_the_nearest_field_archetype_is_named_beside_the_estimate(conn, made, bear_field):
+    """Brew 218 got 21 lands from 3,158 Modern and Standard decks while
+    Historic's own Izzet Affinity, the deck it came from, runs 18. Two lists
+    are no population, so the estimate stands and the archetype is said."""
+    did = made("historic", "4 Grizzly Bears\n4 Runeclaw Bear\n4 Savannah Lions")
+    out = MB.land_count(conn, did)
+    near = out["estimates"]["nearest"]
+    assert near == {"name": "Probe Bears", "decks": 2, "lands": 17,
+                    "overlap": 0.67, "reliable": False}
+    assert out["basis"] != "archetype" and out["estimates"]["archetype"] is None  # shown, not used
+    assert "the nearest field archetype, Probe Bears (2 decks, 67% overlap), runs 17" in out["why"]
+
+
+def test_no_nearest_archetype_under_a_quarter_overlap(conn, made, bear_field):
+    did = made("historic", "4 Grizzly Bears\n4 Savannah Lions\n4 Balduvian Bears\n"
+                           "4 Elite Vanguard\n4 Llanowar Elves")
+    out = MB.land_count(conn, did)
+    assert out["estimates"]["nearest"] is None      # 4 of 20 copies: 20%
+    assert "nearest field archetype" not in out["why"]
+
+
+def test_a_deck_in_its_own_archetype_is_not_told_it_twice(conn):
+    """Deck 194 classifies as Boros Energy; its nearest is the same, and the
+    estimate already says so. Overlap alone would have named Mardu Energy,
+    whose core holds every Boros card and its black ones too."""
+    out = MB.land_count(conn, MODERN)
+    assert out["estimates"]["nearest"]["name"] == "Boros Energy"
+    assert "nearest field archetype" not in out["why"]

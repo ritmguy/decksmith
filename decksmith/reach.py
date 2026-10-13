@@ -42,7 +42,7 @@ from statistics import median
 from . import db, formats, mana, names
 from .annotate import active_version
 from .archetypes import GUILD, colour_name
-from .cards import is_land
+from .cards import _FRONT, is_land
 from .cardtext import cost_sql, fill_faces, text_sql
 from .names import _NOT_PLAYABLE, _NP_Q
 from .roles import ROLES
@@ -151,12 +151,17 @@ _FIELD_CACHE: dict = {}
 
 def _cards(conn: sqlite3.Connection) -> dict[str, tuple]:
     """oracle_id -> (name, cost, mv, identity, type_line, is_land, produced,
-    subtypes, land_text, pip_colours, edhrec_rank) for every playable card.
+    subtypes, source_text, pip_colours, edhrec_rank, cast_colours, legend,
+    conditional) for every playable card.
 
     One read of `card` (~0.4s) instead of a join per deck: the field pass looks
     up 489,473 Modern deck rows, and parsing a JSON column per row was most of
-    a 2.4s first draft. `land_text` is kept for lands that produce nothing,
-    which are the fetches `mana.fetch_types` reads.
+    a 2.4s first draft. `source_text` is kept for lands and producers: the
+    fetches `mana.fetch_types` reads, and the front faces `mana.count_sources`
+    reads. The last three are what a conditional producer (Mox Amber,
+    Reflecting Pool: `mana.conditional`) is read against -- the colours a deck
+    casts and the colours of its legends -- with its class, so the field
+    pass asks only of the decks holding one.
     """
     key = db.corpus_epoch(conn)
     hit = _CARD_CACHE.get("cards")
@@ -164,10 +169,18 @@ def _cards(conn: sqlite3.Connection) -> dict[str, tuple]:
         return hit[1]
     out: dict[str, tuple] = {}
     idents: dict[str, frozenset] = {}
-    for oid, nm, cost, mv, ci, tl, layout, prod, subs, text, rank in conn.execute(
+    for (oid, nm, cost, mv, ci, tl, layout, prod, subs, text, rank, colors, front,
+         faces) in conn.execute(
             f"""SELECT c.oracle_id, c.name, {cost_sql('c')}, c.mana_value,
                        c.color_identity, c.type_line, c.layout, c.produced_mana,
-                       c.subtypes, {mana.FRONT_TEXT_SQL}, c.edhrec_rank
+                       c.subtypes, {mana.FRONT_TEXT_SQL}, c.edhrec_rank, c.colors,
+                       {_FRONT.format(a='c')},
+                       -- the face colours `cards.cast_colours` reads: only
+                       -- for a back face never cast, or a card with no
+                       -- colours of its own (a modal_dfc keeps them per face)
+                       CASE WHEN c.layout IN ('transform', 'meld')
+                              OR COALESCE(c.colors, '[]') = '[]'
+                            THEN {mana.FACE_COLOURS_SQL} END
                 FROM card c WHERE c.layout NOT IN ({_NP_Q})""", _NOT_PLAYABLE):
         land = is_land(tl, layout)
         produced = (tuple(x for x in json.loads(prod) if x in mana.COLORS)
@@ -177,13 +190,17 @@ def _cards(conn: sqlite3.Connection) -> dict[str, tuple]:
         ident = idents.get(ci or "")
         if ident is None:
             ident = idents[ci or ""] = frozenset(json.loads(ci or "[]"))
+        cond = (mana.conditional(text) if produced and mana._is_conditional(produced, tl, text)
+                else None)
         out[oid] = (nm, cost, mv, ident, tl, land, produced,
                     tuple(json.loads(subs or "[]")) if (produced or land) else (),
-                    # A fetch's text, or a nonland producer's front face,
-                    # which `mana.count_sources` reads to tell a mana ability
-                    # from Tamiyo's flipped-side -3 (`mana._casts_as_source`).
-                    text if (land and not produced) or (produced and not land)
-                    else None, pips, rank)
+                    # A fetch's text, or a producer's front face, which
+                    # `mana.count_sources` reads to tell a mana ability from
+                    # Tamiyo's flipped-side -3 (`mana._casts_as_source`) and a
+                    # conditional producer from a free one.
+                    text if (land or produced) else None, pips, rank,
+                    mana.card_cast_colours(layout, colors, faces or "[]", front),
+                    mana.is_legend(tl), cond)
     _CARD_CACHE["cards"] = (key, out)
     return out
 
@@ -265,7 +282,12 @@ def _window(fmt: str) -> tuple[str, tuple]:
 
 class _Field:
     """One format's field, read once per corpus epoch: every deck's archetype,
-    colours and colour sources, and how many decks run each card."""
+    colours and colour sources, and how many decks run each card.
+
+    `deck[id]` is (archetype, kind, colours, sources, size, conditional):
+    `sources` per colour in `mana.COLORS` order, and `conditional` how many of
+    them are conditional producers (`mana.Sources.conditional`), which a
+    turn-1 cast leaves out."""
     __slots__ = ("fmt", "n", "deck", "arch", "played", "since", "until", "sources")
 
 
@@ -313,7 +335,7 @@ def _field(conn: sqlite3.Connection, fmt: str) -> _Field:
         lst = rows.get(did, ())
         for oid in {r[0] for r in lst}:
             played[oid] = played.get(oid, 0) + 1
-        base, need, size = [], {}, 0
+        base, need, size, cond = [], {}, 0, False
         for oid, n, zone in lst:
             if zone != "main":
                 continue
@@ -323,16 +345,28 @@ def _field(conn: sqlite3.Connection, fmt: str) -> _Field:
                 continue
             if c[6] or c[5]:                  # produces mana, or is a land
                 base.append((oid, n))
+                cond = cond or c[13] is not None
             for col in c[9]:
                 need[col] = need.get(col, 0) + n
         sig = tuple(sorted(base))
-        src = counted.get(sig)
-        if src is None:
+        if cond:
+            # A conditional producer reads this deck's colours, exactly as
+            # `mana.source_counts` reads a deck page's (`mana.deck_colours`);
+            # main only, the zones a field deck has besides its sideboard.
+            mains = [cards[o] for o, _, z in lst if z == "main" and o in cards]
+            sig = (sig, frozenset().union(*(c[11] for c in mains)),
+                   frozenset().union(*(c[11] for c in mains if c[12])))
+        hit = counted.get(sig)
+        if hit is None:
+            base_rows, allowed, legends = sig if cond else (sig, None, None)
             got = mana.count_sources(
-                (n, cards[o][6], cards[o][7], cards[o][4], cards[o][8]) for o, n in sig)
-            src = counted[sig] = tuple(got[k] for k in mana.COLORS)
+                ((n, cards[o][6], cards[o][7], cards[o][4], cards[o][8]) for o, n in base_rows),
+                allowed=allowed, legends=legends)
+            hit = counted[sig] = (tuple(got[k] for k in mana.COLORS),
+                                  tuple(got.conditional[k] for k in mana.COLORS))
+        src, csrc = hit
         cols = frozenset(k for k, v in need.items() if v >= COLOUR_COPIES)
-        f.deck[did] = (arch, kind, cols, src, size)
+        f.deck[did] = (arch, kind, cols, src, size, csrc)
     f.played = played
     for did, (arch, kind, *_rest) in f.deck.items():
         a = f.arch.setdefault(arch, [0, kind, ""])
@@ -455,13 +489,39 @@ def card_info(conn: sqlite3.Connection, fmt: str, name: str) -> dict:
            "roles_read": oid in annotated,
            "mechanics": {"read": read, **{k: sorted(v) for k, v in facts.items()}},
            "legal": status[0] if status else "unknown",
+           "stats": _stats(conn, oid, row["name"]),
            "rarity": _rarity(conn, oid, arena=fmt == "historic"),
-           "price": price, "arena": arena}
+           "price": price, "arena": arena, **_history(conn, fmt, oid, row["name"])}
     if reread:
         out["roles_note"] = _REREAD_NOTE
     if not out["roles_read"]:
         out["roles_note"] = ("the engine has not annotated this card's roles yet: "
                              "read its text and say so")
+    return out
+
+
+def _stats(conn: sqlite3.Connection, oid: str, name: str) -> list[dict]:
+    """[{face, power, toughness, loyalty, defense}] for each face that has a
+    body, keys present only when printed; [] for a card with none. Brew 218's
+    model would not price Traxos, Academy Guardian (2026-10-13) because `card`
+    gave no power or toughness -- right not to guess, and the engine held
+    1/5 all along. A card with faces reads them face by face, because the
+    card row is blank for most of them (Tamiyo is 0/3 front, loyalty 2 back,
+    and NULL on the card)."""
+    faces = conn.execute("SELECT name, power, toughness, loyalty FROM card_face"
+                         " WHERE oracle_id = ? ORDER BY face_index", (oid,)).fetchall()
+    card = conn.execute("SELECT power, toughness, loyalty, defense FROM card"
+                        " WHERE oracle_id = ?", (oid,)).fetchone()
+    rows = ([(f[0], f[1], f[2], f[3], None) for f in faces] if faces
+            else [(name, *card)])
+    if faces and card[3] is not None:       # a battle's defense is on the card
+        rows[0] = (*rows[0][:4], card[3])
+    out = []
+    for face, *vals in rows:
+        got = {k: v for k, v in zip(("power", "toughness", "loyalty", "defense"), vals)
+               if v is not None}
+        if got:
+            out.append({"face": face, **got})
     return out
 
 
@@ -481,6 +541,150 @@ def _rarity(conn: sqlite3.Connection, oid: str, arena: bool) -> str | None:
     rs = [r for (r,) in conn.execute(
         f"SELECT DISTINCT rarity FROM printing WHERE oracle_id = ?{clause}", (oid,)) if r]
     return min(rs, key=lambda r: _RARITY_ORDER.get(r, 9)) if rs else None
+
+
+# --- card history ---------------------------------------------------------------------
+#
+# Brew 218's model invented Alchemy "reversions" for cards that never had a
+# rebalance, and could not find Reality Fracture's cards by their set
+# (2026-10-13): what a card's history is -- when and where it was printed,
+# whether Arena ever rebalanced it -- the engine holds and the model does not.
+
+_PRINT_CACHE: dict = {}
+
+# Arena reverted every `A-` rebalance on this date and Scryfall deleted them;
+# `ingest oracle` retires such a card (`card.retired_at`, sql/015).
+REBALANCE_REVERTED = "2026-09-22"
+
+
+def _arena(fmt: str) -> bool:
+    from .mechanics import ARENA_FORMATS
+    return (fmt or "").lower() in ARENA_FORMATS
+
+
+def _firsts(conn: sqlite3.Connection) -> tuple[dict, dict, dict]:
+    """({oracle_id: (set_code, set_name, date)} for each card's first
+    printing; the same for its first ARENA printing; {set_code: (set_name,
+    first date)}), read once per corpus epoch -- 118,795 printings, one scan.
+
+    "First" orders by date, then non-promo before promo, then set code: the
+    rule a `ROW_NUMBER() OVER (PARTITION BY oracle_id ...)` would give, kept in
+    Python so one pass fills all three. Kappa Cannoneer is the case that
+    needs two: Neon Dynasty Commander (nec, 2022-02-18) in paper, Modern
+    Horizons 3 (2024) on Arena. Before `printing.games` (sql/014) there is
+    no Arena reading and the second map is empty."""
+    key = db.corpus_epoch(conn)
+    hit = _PRINT_CACHE.get("firsts")
+    if hit and hit[0] == key:
+        return hit[1]
+    try:
+        rows = conn.execute("SELECT oracle_id, set_code, set_name, released_at, is_promo,"
+                            " games FROM printing").fetchall()
+    except sqlite3.OperationalError:          # no `games` column yet
+        rows = [(*r, None) for r in conn.execute(
+            "SELECT oracle_id, set_code, set_name, released_at, is_promo FROM printing")]
+    first: dict[str, tuple] = {}
+    on_arena: dict[str, tuple] = {}
+    sets: dict[str, list] = {}
+    best: dict[str, tuple] = {}
+    best_arena: dict[str, tuple] = {}
+    for oid, code, sname, date, promo, games in rows:
+        if not code:
+            continue
+        rank = (date or "9999", promo or 0, code)
+        val = (code, sname, date)
+        if oid not in best or rank < best[oid]:
+            best[oid], first[oid] = rank, val
+        if games and "arena" in games and (oid not in best_arena or rank < best_arena[oid]):
+            best_arena[oid], on_arena[oid] = rank, val
+        s = sets.get(code)
+        if s is None:
+            sets[code] = [sname, date]
+        elif date and (not s[1] or date < s[1]):
+            s[1] = date
+    val3 = (first, on_arena, {k: tuple(v) for k, v in sets.items()})
+    _PRINT_CACHE["firsts"] = (key, val3)
+    return val3
+
+
+def _relevant_first(conn: sqlite3.Connection, fmt: str, oid: str) -> tuple | None:
+    """The printing that made the card playable HERE: its first Arena
+    printing in an Arena format, its first printing anywhere else."""
+    first, on_arena, _ = _firsts(conn)
+    return (on_arena if _arena(fmt) else first).get(oid)
+
+
+def _rebalanced(conn: sqlite3.Connection) -> dict[str, str]:
+    """{original name: retired `A-` name}. 216 rebalances were retired on
+    2026-09-22, 13 of them split or double-faced (`A-Front // A-Back`, which
+    the `replace` folds to `Front // Back`); every one of the 216 originals
+    is a live card (measured 2026-10-13). `A-Town` is a real card, not a
+    rebalance: its `retired_at` is NULL."""
+    key = db.corpus_epoch(conn)
+    hit = _PRINT_CACHE.get("rebalanced")
+    if hit and hit[0] == key:
+        return hit[1]
+    out = {orig: a for a, orig in conn.execute(
+        "SELECT name, replace(name, 'A-', '') FROM card"
+        " WHERE name LIKE 'A-%' AND retired_at IS NOT NULL")}
+    _PRINT_CACHE["rebalanced"] = (key, out)
+    return out
+
+
+def _history(conn: sqlite3.Connection, fmt: str, oid: str, name: str) -> dict:
+    """`card_info`'s history fields: `printed` (the first printing),
+    `on_arena` (the first Arena one, Arena formats only), `newer_than_you`
+    (the printing that made it playable here is after `CHAT_CUTOFF`) and, in
+    an Arena format, `rebalance`: a sentence, always present, because the
+    model's own memory of Alchemy is exactly what went wrong."""
+    from .advisor import CHAT_CUTOFF
+    first, on_arena, _ = _firsts(conn)
+    p = first.get(oid)
+    out: dict = {"printed": {"set": p[0], "set_name": p[1], "date": p[2]} if p else None}
+    rel = p
+    if _arena(fmt):
+        a = on_arena.get(oid)
+        out["on_arena"] = {"set": a[0], "set_name": a[1], "date": a[2]} if a else None
+        rel = a or p
+        was = _rebalanced(conn).get(name)
+        out["rebalance"] = (
+            f"An Arena rebalance ({was}) existed and is retired: Arena reverted "
+            f"every rebalance on {REBALANCE_REVERTED}, so this original is the live card."
+            if was else "No Arena rebalance of this card ever existed.")
+    out["newer_than_you"] = bool(rel and rel[2] and rel[2] > CHAT_CUTOFF)
+    return out
+
+
+_SETS_CACHE: dict = {}
+
+
+def sets_since(conn: sqlite3.Connection, fmt: str, cutoff: str,
+               today: str | None = None) -> list[dict]:
+    """[{code, name, released}]: the sets first released after `cutoff` and on
+    or before `today`, oldest first, that brought at least one card NEW to
+    this format -- a card legal in `fmt` whose first printing (its first
+    Arena printing, in an Arena format) is in that set.
+
+    "New cards in it", not "any card legal": on 2026-10-13, 40 set codes
+    started after 2026-06-30, most of them promo and Secret Lair runs of old
+    cards. Four carry a new card legal in Historic: The Hobbit, The Hobbit
+    Eternal, Reality Fracture and Reality Fracture Commander. Cached per
+    corpus epoch and day: the per-turn context asks every turn."""
+    from datetime import date
+    today = today or date.today().isoformat()
+    key = (fmt, cutoff, today, db.corpus_epoch(conn))
+    hit = _SETS_CACHE.get(fmt)
+    if hit and hit[0] == key:
+        return hit[1]
+    first, on_arena, sets = _firsts(conn)
+    rel = on_arena if _arena(fmt) else first
+    legal = _legal(conn, fmt)
+    fresh = {code for code, (_, d) in sets.items() if d and cutoff < d <= today}
+    have = {rel[o][0] for o in legal if o in rel and rel[o][0] in fresh}
+    out = [{"code": code, "name": sets[code][0], "released": sets[code][1]}
+           for code in sorted(have, key=lambda c: (sets[c][1], c))]
+    _SETS_CACHE[fmt] = (key, out)
+    return out
 
 
 # --- search -------------------------------------------------------------------------
@@ -519,7 +723,8 @@ def _subject(conn: sqlite3.Connection, s: str) -> tuple[str, ...]:
 
 def search(conn: sqlite3.Connection, fmt: str, colours: str, *,
            roles=None, gives=None, wants=None, mv_min=None, mv_max=None,
-           types=None, text=None, limit: int = 20) -> dict:
+           types=None, text=None, set_code: str | None = None,
+           since: str | None = None, limit: int = 20) -> dict:
     """Capability search. See `tools.search` for the shape.
 
     Ordered by how many of the format's field decks run the card (EDHREC rank
@@ -527,7 +732,16 @@ def search(conn: sqlite3.Connection, fmt: str, colours: str, *,
     for cards the field has never run, by EDHREC rank. Those are the cards a
     metagame-only builder can never reach (Theorist itself had 0 decks the day
     it was asked about), and D14 says they are the point.
+
+    `set_code` keeps cards with any printing in that set; `since` (a date)
+    keeps cards whose printing that made them playable here -- the first
+    Arena one in an Arena format, as `card`'s `newer_than_you` reads it -- is
+    on or after it. Brew 218's model could not find Reality Fracture by its
+    set (2026-10-13). A new set's cards are unplayed, and fill the limit.
+    Each result says its `set` and `printed` date, by that same printing.
     """
+    from .tools import _as_list
+    roles, gives, wants, types = (_as_list(x) for x in (roles, gives, wants, types))
     allowed = _parse_colours(colours)
     want_roles = [r.strip().lower() for r in roles or [] if r and r.strip()]
     bad = [r for r in want_roles if r not in ROLES]
@@ -555,6 +769,12 @@ def search(conn: sqlite3.Connection, fmt: str, colours: str, *,
     if text and text.strip():
         where.append(f"({text_sql('c')} LIKE ? COLLATE NOCASE)")
         args.append(f"%{text.strip()}%")
+    code = (set_code or "").strip().lower()
+    if code:
+        where.append("EXISTS (SELECT 1 FROM printing p WHERE p.oracle_id = c.oracle_id"
+                     " AND lower(p.set_code) = ?)")
+        args.append(code)
+    since = (since or "").strip() or None
     # Broad wants ("artifact or creature") never qualify, as in
     # `mechanics.suggest`: a search for artifact payoffs that offers Deadly
     # Dispute is the text search this layer exists to beat.
@@ -574,10 +794,14 @@ def search(conn: sqlite3.Connection, fmt: str, colours: str, *,
     _, annotated, _ = _roles(conn)
     field = _field(conn, fmt)
     played = field.played if field.n else {}
+    first, on_arena, _ = _firsts(conn)
+    rel = on_arena if _arena(fmt) else first
     hits = []
     for oid, nm, cost, tl, rank in rows:
         r, reread = read(oid)
         if not set(want_roles) <= r:
+            continue
+        if since and not (rel.get(oid) and (rel[oid][2] or "") >= since):
             continue
         hits.append((oid, nm, cost, tl, rank, r, reread, played.get(oid, 0)))
     ranked_by = (f"decks in the {formats.get(fmt).name} field ({field.n})"
@@ -585,11 +809,28 @@ def search(conn: sqlite3.Connection, fmt: str, colours: str, *,
 
     def by_rank(h):
         return (h[4] is None, h[4] or 0, h[1])
-    on = sorted((h for h in hits if h[7]), key=lambda h: (-h[7], *by_rank(h)))
-    off = sorted((h for h in hits if not h[7]), key=by_rank)
-    keep_off = min(len(off), max(1, round(limit * SEARCH_UNPLAYED_SHARE))) if field.n else len(off)
-    picks = on[:limit - keep_off]
-    picks += off[:limit - len(picks)]
+
+    def pick(group: list, n: int) -> list:
+        # The share RESERVES slots for unplayed cards and never caps them:
+        # when too few played cards match -- every new set, under `set` or
+        # `since` -- the unplayed fill the rest of the limit.
+        on_ = sorted((h for h in group if h[7]), key=lambda h: (-h[7], *by_rank(h)))
+        off_ = sorted((h for h in group if not h[7]), key=by_rank)
+        keep = min(len(off_), max(1, round(n * SEARCH_UNPLAYED_SHARE))) if field.n else len(off_)
+        got = on_[:n - keep]
+        return got + off_[:n - len(got)]
+    on = [h for h in hits if h[7]]
+    off = [h for h in hits if not h[7]]
+    if code:
+        # A set's own cards before its reprints: asked for Reality Fracture,
+        # the 268 cards new in it come before the Islands and Opts it also
+        # prints, which led a plain ranking (Island, 49 Historic decks).
+        new = [h for h in hits if (rel.get(h[0]) or ("",))[0].lower() == code]
+        again = [h for h in hits if (rel.get(h[0]) or ("",))[0].lower() != code]
+        picks = pick(new, limit)
+        picks += pick(again, limit - len(picks)) if len(picks) < limit else []
+    else:
+        picks = pick(hits, limit)
     out = []
     for oid, nm, cost, tl, rank, r, reread, n in picks:
         why = [", ".join(sorted(set(want_roles) or r))
@@ -598,9 +839,19 @@ def search(conn: sqlite3.Connection, fmt: str, colours: str, *,
             why.append(f"in {n} of {field.n} field decks" if n else "unplayed in the field")
         if reread:
             why.append("removal_mass read as removal_spot (one per opponent)")
+        p = rel.get(oid) or first.get(oid)
         out.append({"name": nm, "mana_cost": cost, "type_line": tl,
-                    "roles": sorted(r), "decks": n, "why": "; ".join(why)})
+                    "roles": sorted(r), "decks": n, "why": "; ".join(why),
+                    "set": p[0] if p else None, "printed": p[2] if p else None})
     notes = []
+    # `total` alone was not enough: brew 218's model asked for 40 of Reality
+    # Fracture's 102 WU cards, got 40, and told the player "I read all 102"
+    # (2026-10-13). What it did NOT see is said in words, first.
+    if len(out) < len(hits):
+        notes.append(f"showing {len(out)} of {len(hits)}: the other "
+                     f"{len(hits) - len(out)} were not returned (at most {SEARCH_MAX} "
+                     "per search); narrow with types, roles, mv_min/mv_max or text "
+                     "to see them")
     if field.n and off:
         notes.append(f"{len(off)} of the {len(hits)} matches have never been "
                      "played in this field; some are kept on purpose")
@@ -611,7 +862,7 @@ def search(conn: sqlite3.Connection, fmt: str, colours: str, *,
         # same as not doing the thing.
         notes.append("gives/wants only find cards the engine has read; a newer "
                      "card can still do it -- look it up with `card`")
-    return {"cards": out, "total": len(hits),
+    return {"cards": out, "shown": len(out), "total": len(hits),
             "played": len(on), "unplayed": len(off), "ranked_by": ranked_by,
             "note": "; ".join(notes) or None}
 
@@ -732,7 +983,9 @@ def reach(conn: sqlite3.Connection, fmt: str, card: str) -> dict:
         decks = [field.deck[d] for d in dids]
         cols = frozenset(c for c in mana.COLORS
                          if sum(c in d[2] for d in decks) * 2 >= len(decks))
-        med = {c: median(d[3][mana.COLORS.index(c)] for d in decks) for c in pips}
+        # Turn 1 leaves out conditional producers, as `mana.castability` does.
+        med = {c: median(d[3][i] - (d[5][i] if turn == 1 else 0) for d in decks)
+               for c in pips for i in (mana.COLORS.index(c),)}
         pop = int(median(d[4] for d in decks)) or rules.deck_size
         p = _p_on_time(pips, turn, med, pop)
         playing = len(dids) / n_arch

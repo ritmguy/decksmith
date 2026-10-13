@@ -37,6 +37,8 @@ it is not the member's database.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
+from typing import Iterator
 
 from . import archetypes, audit, brew, db, formats, mana, mechanics, role_budget, sheet
 from .findings import SEVERITY_ORDER
@@ -155,6 +157,15 @@ def _themes(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
             for t in mechanics.themes(conn, deck_id)["themes"]]
 
 
+def _pairings(conn: sqlite3.Connection, deck_id: int, themes: list[dict]) -> list[dict]:
+    """`mechanics.pairings`, minus the subjects `themes` already reports: what
+    one card wants and which others feed it. The model saw themes only, and
+    lost how cards coordinate -- brew 218 cut every Thopter its three
+    Retrofitter Foundries could sacrifice, and Mox Amber's legends one at a
+    time, with a theme reading of "artifacts" in front of it the whole way."""
+    return mechanics.pairings(conn, deck_id, skip={t["subject"] for t in themes})
+
+
 def _wildcards(conn: sqlite3.Connection, deck_id: int) -> dict | None:
     """The Arena cost (D16), or None until `wildcards.deck_cost` exists.
 
@@ -224,6 +235,7 @@ def _measure(conn: sqlite3.Connection, deck_id: int) -> dict:
 
     findings = sorted(audit.audit(conn, deck_id),
                       key=lambda f: (SEVERITY_ORDER.get(f["severity"], 9), f["code"]))
+    themes = _themes(conn, deck_id)
     return {
         "deck": {"id": row["id"], "name": row["name"], "format": fmt},
         "size": {"main": s["size"], "side": side, "target": rules.deck_size},
@@ -233,7 +245,8 @@ def _measure(conn: sqlite3.Connection, deck_id: int) -> dict:
         "sources": mana.source_counts(conn, deck_id),
         "castability": _castability(conn, deck_id, target_library(conn, deck_id, rules)),
         "roles": _roles(conn, deck_id, fmt, cls),
-        "themes": _themes(conn, deck_id),
+        "themes": themes,
+        "pairings": _pairings(conn, deck_id, themes),
         "wildcards": _wildcards(conn, deck_id),
         # How likely a win condition shows up, for a Brew build: brew 216
         # banked on 4 copies of two cards, 52.8% to have seen one by turn 4.
@@ -272,13 +285,25 @@ def _scratch(conn: sqlite3.Connection) -> sqlite3.Connection:
     return s
 
 
-def measure_cards(conn: sqlite3.Connection, deck_id: int,
-                  cards: list[dict]) -> dict:
-    """Deck `deck_id` measured as if `cards` ([{oracle_id, zone, quantity}])
-    were its list: a saved version (D25) measured exactly as the deck itself
-    would be. The deck lends what is not a card -- its name, format, declared
-    archetype and Brew status -- and the member's collection comes along, so
-    a land plan's "owned" reads the same either way.
+@contextmanager
+def scratch_deck(conn: sqlite3.Connection, deck_id: int, cards: list[dict],
+                 notes: list[dict] | None = None) -> Iterator[sqlite3.Connection]:
+    """A throwaway member database in which deck `deck_id` holds `cards`
+    ([{oracle_id, zone, quantity}]) and nothing else changed: any engine read
+    run on the connection it yields sees the deck "as if".
+
+    The deck lends what is not a card -- its name, format, declared
+    archetype and Brew status, thesis and each card's filing -- and the
+    member's collection comes along, so a land plan's "owned" reads the same
+    either way. `notes` ({oracle_id, zone, package, kind, why}) are laid over
+    the deck's own filings: a Brew turn's pencilled adds are filed as they
+    were proposed, so a card filed `wincon` this turn counts in `wincons`
+    before the turn has written anything (brew-polish item 6a).
+
+    Built for versions (D25), and since 2026-10-13 for a Brew turn's own
+    proposal too: brew 218's `start_from` turn measured an EMPTY draft,
+    because every read went to `deck_card` and the started deck was not in it
+    until the turn ended. ~50ms, closed on exit, never the member's file.
     """
     row = _deck_row(conn, deck_id)
     merged: dict[tuple[str, str], int] = {}
@@ -308,13 +333,30 @@ def measure_cards(conn: sqlite3.Connection, deck_id: int,
                 " VALUES (?,?,?,?,?,?)",
                 conn.execute("SELECT deck_id, oracle_id, zone, package, kind, why"
                              " FROM deck_card_note WHERE deck_id=?", (deck_id,)).fetchall())
+        for n in notes or []:
+            s.execute(
+                """INSERT INTO deck_card_note (deck_id, oracle_id, zone, package, kind, why)
+                   VALUES (?,?,?,?,?,?)
+                   ON CONFLICT(deck_id, oracle_id, zone) DO UPDATE SET
+                     package=excluded.package, kind=excluded.kind, why=excluded.why""",
+                (deck_id, n["oracle_id"], n.get("zone") or "main", n.get("package"),
+                 n.get("kind"), n.get("why")))
         s.executemany("INSERT INTO collection_item (oracle_id, quantity) VALUES (?,?)",
                       conn.execute("""SELECT oracle_id, SUM(quantity) FROM collection_item
                                       WHERE oracle_id IS NOT NULL GROUP BY oracle_id""").fetchall())
         s.commit()
-        return _measure(s, deck_id)
+        yield s
     finally:
         s.close()
+
+
+def measure_cards(conn: sqlite3.Connection, deck_id: int,
+                  cards: list[dict]) -> dict:
+    """Deck `deck_id` measured as if `cards` ([{oracle_id, zone, quantity}])
+    were its list: a saved version (D25) measured exactly as the deck itself
+    would be (`scratch_deck`)."""
+    with scratch_deck(conn, deck_id, cards) as s:
+        return _measure(s, deck_id)
 
 
 def metric(result: dict, path: str) -> float | None:
@@ -331,6 +373,11 @@ def metric(result: dict, path: str) -> float | None:
     Matching ignores case, because the path is written by a model.
 
     A bool is not a measurement, so it reads None rather than 1.0.
+
+    A path that ends on a dict with a numeric `n` reads that `n`: "lands" is
+    `lands.n`, "roles.removal_spot" its count. Brew 218's turn 7 tried to
+    record a risk on `lands` and was told measure had no number there, when
+    the number the person was overruling was right under it (2026-10-13).
     """
     parts = (path or "").split(".")
     node, i = result, 0
@@ -361,6 +408,8 @@ def metric(result: dict, path: str) -> float | None:
         if nxt is None:
             return None
         node = nxt
+    if isinstance(node, dict) and isinstance(node.get("n"), (int, float)):
+        node = node["n"]
     if isinstance(node, bool) or not isinstance(node, (int, float)):
         return None
     return float(node)
