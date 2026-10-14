@@ -277,6 +277,11 @@ export type DeckBundle = Base & {
    *  (brew-polish item 2). Null for a deck that is not a brew, and when no AI
    *  provider is configured (the workspace would answer 503). */
   brew: BrewChip | null
+  /** The brews started from this deck, newest change first (brew-apply
+   *  D43): they are off the Decks list, so the meta line's "N brews" is where
+   *  they are found, and the open one is what "Continue brew" opens (D42).
+   *  Empty for a deck no brew started from. Present with the AI off. */
+  brews: BrewOf[]
   /** The deck page's Compare preset (D36), as Compare's `a`/`b` refs
    *  (`deck:N`, `version:N`). A brew with a start version: its start against
    *  itself. A deck a brew started from: itself against its latest brew.
@@ -290,6 +295,19 @@ export type BrewChip = {
   pencilled: number
   /** Overruled risks the engine has brought back (D13) and no turn has answered. */
   reraised: number
+  /** The deck this brew was started from, while it exists: what Apply
+   *  writes to (brew-apply D38). Null for a card or idea start. */
+  original: DeckRef | null
+}
+
+export type DeckRef = { id: number; name: string }
+
+/** One brew of a deck, on its original's page (brew-apply D43). */
+export type BrewOf = {
+  deck_id: number
+  name: string
+  status: 'draft' | 'done'
+  updated_at: string
 }
 
 // --------------------------------------------------------------- /api/sideboard
@@ -389,6 +407,9 @@ export type DeckSummary = {
   /** The commander's scan, or null -- every constructed deck, and a Commander
    *  deck whose commander has no printing on file. */
   art: string | null
+  /** The deck this one is a brew of (brew-apply D43), or null. The Decks
+   *  page leaves these out; Compare's picker lists them after the main decks. */
+  brew_of: number | null
 }
 
 export type DecksPayload = Base & {
@@ -684,8 +705,12 @@ export type BrewMessage = {
  *  version (a deck or list start), else its latest checkpoint. Null for a
  *  card or idea start before its first checkpoint. */
 export type BrewDrift = {
-  /** "start: Historic Azorious Affinity (13 Oct)" or "checkpoint: <label> (13 Oct)". */
+  /** "start: Historic Azorious Affinity (13 Oct)", "checkpoint: <label> (13
+   *  Oct)", or "list applied to Historic Azorious Affinity (14 Oct)". */
   from: string
+  /** What `from` is: once a brew is applied, drift reads from the list it
+   *  applied (brew-apply D41), and the chip says "since you applied". */
+  kind: 'start' | 'applied' | 'checkpoint'
   /** The larger of copies in and copies out, main deck and sideboard: a
    *  straight swap of 15 for 15 (+15 −15) is "15 changed", not 30. */
   changed: number
@@ -712,6 +737,8 @@ export type Wildcards = { mythic: number; rare: number; uncommon: number; common
 
 export type BrewState = Base & {
   deck: { id: number; name: string; format: string; archetype: string | null }
+  /** The deck this brew came from, while it exists: Apply's target (D38). */
+  original: DeckRef | null
   bo: 1 | 3
   effort: 'low' | 'medium' | 'high'
   status: 'draft' | 'done'
@@ -740,13 +767,35 @@ export type BrewSummary = {
 export type DeckVersion = {
   id: number
   at: string
-  /** `start`: the cards a deck or list start brought in (D31). */
-  reason: 'replace' | 'checkpoint' | 'manual' | 'start'
+  /** `start`: the cards a deck or list start brought in (D31). `applied`: a
+   *  brew's own list as Apply sent it to its original (brew-apply D41); the
+   *  original keeps what Apply overwrote as a `replace`. */
+  reason: 'replace' | 'checkpoint' | 'manual' | 'start' | 'applied'
   label: string | null
   cards: number
 }
 
 export type CompareCard = { name: string; qty: number; zone: string }
+
+/** What Apply would do, or did (brew-apply D38-D41): `GET /api/brew/{id}/apply`,
+ *  and `apply` on the POST's BrewState. */
+export type BrewApply = {
+  original: DeckRef
+  bo: 1 | 3
+  applied: boolean
+  /** The original now against the brew, in the zones Apply writes: main and
+   *  side for Bo3, main only for Bo1 (D40). */
+  changes: { in: CompareCard[]; out: CompareCard[] }
+  /** Slots that change: the larger of copies in and copies out. */
+  changed: number
+  /** Copies still pencilled. Apply keeps them (D39, changed 2026-10-14). */
+  pencilled: number
+  waiting: { sign: '+' | '-'; name: string; qty: number; zone: 'main' | 'side' }[]
+  /** Set when the original moved since the brew last matched it: `in`/`out`
+   *  are what moved THERE, which Apply would undo. `from` is null when the
+   *  brew has no base to check against. */
+  conflict: { from: string | null; in: CompareCard[]; out: CompareCard[] } | null
+}
 
 /** D26. `measures` walks the same keys as the engine's `measure`, so a risk's metric means the same here. */
 export type Comparison = {

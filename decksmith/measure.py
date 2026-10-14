@@ -432,8 +432,16 @@ def my_decks(conn: sqlite3.Connection) -> dict:
     declaration, else the matcher's when it is sure -- and None for a colour
     bucket, which is not an archetype (`archetypes.classify_deck`). Commander
     decks have no archetype; their commander says what they are.
+
+    Main decks only (brew-apply.md D43): a brew OF a deck is left out. Decks
+    217 and 218 both answered "my Affinity deck", which sent the model to
+    "if two of their decks could be meant, ask which" over a copy the person
+    never meant. A brew with no original (216, The Theorist) IS a deck and
+    stays, flagged `brew`.
     """
+    from . import brew as B
     brews = _brew_ids(conn)
+    copies = set(B.originals(conn))
     zones = ",".join("?" * len(SIZE_ZONES))
     out = []
     for r in conn.execute(f"""
@@ -447,6 +455,8 @@ def my_decks(conn: sqlite3.Connection) -> dict:
                      WHERE dc.deck_id=d.id AND dc.zone='commander') commander
             FROM deck d ORDER BY d.updated_at DESC, d.id DESC""",
             SIZE_ZONES).fetchall():
+        if r["id"] in copies:
+            continue
         arch = None
         try:
             rules = formats.get(r["format"])

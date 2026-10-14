@@ -17,6 +17,8 @@ HTTP routes (P5), all behind the session, all 503 when no provider can do tools:
     POST   /api/brew/{deck_id}/turn        {message} -> SSE
     POST   /api/brew/{deck_id}/strike      {batch_id, oracle_id, zone} -> BrewState
     POST   /api/brew/{deck_id}/reopen      {batch_id} -> BrewState
+    GET    /api/brew/{deck_id}/apply       -> BrewApply  (what Apply would do)
+    POST   /api/brew/{deck_id}/apply       {force?} -> BrewState & {apply: BrewApply}
     GET    /api/deck/{deck_id}/versions    -> {versions: DeckVersion[]}
     POST   /api/deck/{deck_id}/versions    {label?} -> DeckVersion
     GET    /api/compare?a=<ref>&b=<ref>    -> Comparison   (ref: deck:<id>|version:<id>)
@@ -94,7 +96,9 @@ it is:
   Psychic Frog"): look it up with `card`, propose it, and name it with `thesis`
   (seed_card) so the engine knows the build's card.
 - One of THEIR DECKS ("my Dimir deck, but faster"): find it with `my_decks`,
-  then `start_from` it. If two of their decks could be meant, ask which.
+  then `start_from` it. If two of their decks could be meant, ask which. If
+  they already have an open brew of that deck, `start_from` says so instead
+  of starting: tell them, and start a separate build only if they ask for one.
 - A known ARCHETYPE ("Izzet Prowess, made mine"): read it with `archetype`.
 - An IDEA ("punish people for drawing cards"): no lookup is implied; start
   from what it asks for.
@@ -630,6 +634,9 @@ def create(conn: sqlite3.Connection, seed: dict, fmt: str, bo: int = 3,
                                (seed["deck_id"],)).fetchone()
             if not src:
                 raise ValueError(f"no deck {seed['deck_id']} to start from")
+            # Stored as the id the deck has, so `originals`' JSON join and
+            # `_compare_preset` match it whatever type the request sent.
+            seed["deck_id"], seed["deck"] = src["id"], src["name"]
             for oid, zone, q in conn.execute(
                     """SELECT oracle_id, zone, quantity FROM deck_card
                         WHERE deck_id=? AND zone IN ('main', 'side')""", (src["id"],)):
@@ -750,7 +757,221 @@ def chip(conn: sqlite3.Connection, deck_id: int) -> dict | None:
         """SELECT COUNT(*) FROM brew_risk r WHERE r.deck_id=? AND r.reraised_at IS NOT NULL
              AND (SELECT COUNT(*) FROM brew_turn t WHERE t.deck_id=r.deck_id
                    AND t.role='user' AND t.at > r.reraised_at) < 2""", (deck_id,)).fetchone()[0]
-    return {"status": row["status"], "pencilled": waiting, "reraised": reraised}
+    return {"status": row["status"], "pencilled": waiting, "reraised": reraised,
+            "original": _original_ref(conn, deck_id)}
+
+
+# ------------------------------------------- the deck a brew came from
+#
+# brew-apply.md. Every start from a deck was a copy and nothing went back:
+# "I can foresee multiple conversations from 1 imported "Main" list deck and
+# Brew making 10 copies" (Chris, 2026-10-14). A brew OF a deck is a `list`
+# seed whose `deck_id` names a deck that still exists. A card or idea start
+# has no original: brew 216 IS The Theorist deck, not a copy of one.
+
+_ORIGINALS = """SELECT b.deck_id AS brew, o.id AS original, o.name AS name
+                  FROM brew b JOIN deck o ON o.id = json_extract(b.seed, '$.deck_id')
+                 WHERE json_extract(b.seed, '$.kind') = 'list' AND o.id <> b.deck_id"""
+
+
+def originals(conn: sqlite3.Connection) -> dict[int, int]:
+    """{brew's deck id: its original's deck id}, for every brew of a deck.
+    One read for the Decks list and the model's library, which hide these
+    brews (D43); a deleted original drops out, and its brews come back."""
+    try:
+        return {r["brew"]: r["original"] for r in conn.execute(_ORIGINALS)}
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            raise
+        return {}
+
+
+def original(conn: sqlite3.Connection, deck_id: int) -> int | None:
+    """The deck this brew was started from, while it exists; else None."""
+    ref = _original_ref(conn, deck_id)
+    return ref["id"] if ref else None
+
+
+def _original_ref(conn, deck_id: int) -> dict | None:
+    row = conn.execute(_ORIGINALS + " AND b.deck_id = ?", (deck_id,)).fetchone()
+    return {"id": row["original"], "name": row["name"]} if row else None
+
+
+def brews_of(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
+    """The brews started from this deck, newest change first:
+    [{deck_id, name, status, updated_at}]. "Updated" as `listing` reads it."""
+    try:
+        rows = conn.execute(
+            f"""SELECT b.deck_id, d.name, b.status,
+                       MAX(b.updated_at, COALESCE(d.updated_at, '')) AS updated_at
+                  FROM ({_ORIGINALS}) x JOIN brew b ON b.deck_id = x.brew
+                  JOIN deck d ON d.id = b.deck_id
+                 WHERE x.original = ?
+                 ORDER BY updated_at DESC, b.deck_id DESC""", (deck_id,)).fetchall()
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            raise
+        return []
+    return [dict(r) for r in rows]
+
+
+def open_brews(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
+    """The `draft` brews of this deck (D42): what "Continue brew" opens, and
+    what `start_from` names before it makes another copy."""
+    return [b for b in brews_of(conn, deck_id) if b["status"] == "draft"]
+
+
+# ----------------------------------------------------- apply (D38-D41)
+
+def _base(conn, deck_id: int) -> dict | None:
+    """The brew's base (D41): its latest `start` or `applied` version -- the
+    list it last shared with its original. Apply's guard reads the original
+    against it, and drift reads from it. {id, at, reason, label, cards}."""
+    try:
+        row = conn.execute("""SELECT * FROM deck_version WHERE deck_id=?
+                               AND reason IN ('start', 'applied')
+                               ORDER BY id DESC LIMIT 1""", (deck_id,)).fetchone()
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            raise
+        return None
+    if not row:
+        return None
+    return {"id": row["id"], "at": row["at"], "reason": row["reason"],
+            "label": row["label"], "cards": _loads(row["cards"], [])}
+
+
+def _zones(bo: int) -> tuple[str, ...]:
+    """What Apply writes (D40): a Bo3 brew its main deck and sideboard, a Bo1
+    brew its main deck only. A Bo1 build has no sideboard to offer, so wiping
+    the original's would be a loss nobody asked for."""
+    return ("main",) if bo == 1 else ("main", "side")
+
+
+def _rows(conn, deck_id: int) -> list[dict]:
+    return [{"oracle_id": o, "zone": z, "quantity": q} for o, z, q in conn.execute(
+        "SELECT oracle_id, zone, quantity FROM deck_card WHERE deck_id=?", (deck_id,))]
+
+
+def _keyed(cards: list[dict], zones: tuple[str, ...]) -> dict[tuple[str, str], int]:
+    out: dict[tuple[str, str], int] = {}
+    for c in cards:
+        if c.get("zone") in zones:
+            k = (c["oracle_id"], c["zone"])
+            out[k] = out.get(k, 0) + int(c["quantity"])
+    return out
+
+
+def preview(conn: sqlite3.Connection, deck_id: int) -> dict:
+    """What Apply would do, changing nothing (BrewApply, `applied: false`).
+
+    `changes` is the original now against the brew, in the zones Apply writes
+    -- what the original's list would become. `conflict` is set when the
+    original has moved since the brew's base (an "Update from list", or
+    another brew applied first): its `in`/`out` are what moved THERE, which
+    is what an Apply would undo. Without the guard, two brews off one deck
+    silently undo each other. A brew with no base cannot show the original
+    hasn't moved, so that is a conflict too, with no lines.
+
+    `pencilled` is the copies still under the pencil: Apply keeps them, since
+    the draft the page shows is the one that goes (D39, changed 2026-10-14).
+    """
+    from . import compare as C
+    b = _brew(conn, deck_id)
+    ref = _original_ref(conn, deck_id)
+    if not ref:
+        raise ValueError("this brew did not start from one of your decks, so there "
+                         "is nothing to apply it to")
+    zones = _zones(b["bo"])
+    mine, theirs = _rows(conn, deck_id), _rows(conn, ref["id"])
+    keep = lambda cards: [c for c in cards if c["zone"] in zones]
+    moves = C.card_moves(conn, keep(theirs), keep(mine))
+    base = _base(conn, deck_id)
+    conflict = None
+    if base is None:
+        conflict = {"from": None, "in": [], "out": []}
+    elif _keyed(base["cards"], zones) != _keyed(theirs, zones):
+        moved = C.card_moves(conn, keep(base["cards"]), keep(theirs))
+        conflict = {"from": _baseline_from(base), "in": moved["in"], "out": moved["out"]}
+    # What is still under the pencil, named: Apply keeps it, so the page says
+    # what it is keeping before the press, not after.
+    waiting = []
+    for r in conn.execute("""SELECT * FROM brew_batch WHERE deck_id=?
+                              AND status IN ('pencilled', 'reopened') ORDER BY id""",
+                          (deck_id,)):
+        x = _batch_out(r)
+        struck = {(s.get("oracle_id"), s.get("zone")) for s in x["struck"]
+                  if isinstance(s, dict)}
+        waiting += [{"sign": sign, "name": e["name"], "qty": e["qty"], "zone": e["zone"]}
+                    for sign, key in (("+", "add"), ("-", "remove")) for e in x[key]
+                    if (e["oracle_id"], e["zone"]) not in struck]
+    return {"original": ref, "bo": b["bo"], "applied": False,
+            "changes": {"in": moves["in"], "out": moves["out"]},
+            "changed": max(sum(c["qty"] for c in moves["in"]),
+                           sum(c["qty"] for c in moves["out"])),
+            "pencilled": sum(int(w["qty"] or 0) for w in waiting),
+            "waiting": waiting, "conflict": conflict}
+
+
+def apply(conn: sqlite3.Connection, deck_id: int, force: bool = False) -> dict:
+    """Make the original's list this brew's list (D38), in one commit:
+
+    1. the original's old list, as a `replace` version labelled with the
+       brew's name, so it is undone from `versions` like any replace;
+    2. the original's cards, in the zones the brew's Bo writes (D40);
+    3. the brew's own list as an `applied` version: its new base (D41), so
+       drift reads "since you applied" and the next Apply is not a conflict;
+    4. every pencilled or reopened batch kept (D39): what went is what the
+       page showed.
+
+    Then the original is audited, as "Update from list" does. A moved
+    original (`preview`'s conflict) is not overwritten unless `force`: the
+    answer is the preview, `applied: false`, for the page to ask. The brew
+    stays a draft: updating a deck is a running thing, and the person marks
+    it done when they are.
+    """
+    from . import edit as E
+    from . import versions as V
+    out = preview(conn, deck_id)
+    if out["conflict"] and not force:
+        return out
+    b = _brew(conn, deck_id)
+    orig, zones = out["original"]["id"], _zones(b["bo"])
+    mine = _rows(conn, deck_id)
+    moved = E.replace_from_cards(conn, orig, mine, zones,
+                                 f"before applying {b['name']}", commit=False)
+    base = _base(conn, deck_id)
+    now = _now()
+    if base is None or _keyed(base["cards"], ("main", "side")) != _keyed(mine, ("main", "side")):
+        V.snapshot(conn, deck_id, "applied", f"applied to {out['original']['name']}", at=now)
+    conn.execute("""UPDATE brew_batch SET status='kept' WHERE deck_id=?
+                     AND status IN ('pencilled', 'reopened')""", (deck_id,))
+    conn.execute("UPDATE brew SET updated_at=? WHERE deck_id=?", (now, deck_id))
+    conn.commit()
+    if moved:
+        from . import audit as A
+        try:
+            A.persist(conn, orig, A.audit(conn, orig))
+        except Exception as e:      # the apply landed; its audit must not undo the answer
+            print(f"[brew] audit after applying {deck_id} to {orig} failed: {e}", flush=True)
+    return out | {"applied": True, "conflict": None}
+
+
+def _applied_since(conn, deck_id: int) -> list[str]:
+    """The SINCE YOUR LAST ANSWER line for an Apply made after the last turn:
+    the model should know the person's own deck now holds this list, and
+    that what was pencilled was kept by the Apply, not by a message."""
+    v = conn.execute("""SELECT at, label FROM deck_version WHERE deck_id=?
+                         AND reason='applied' ORDER BY id DESC LIMIT 1""",
+                     (deck_id,)).fetchone()
+    if not v:
+        return []
+    last = conn.execute("SELECT MAX(at) FROM brew_turn WHERE deck_id=?", (deck_id,)).fetchone()[0]
+    if last and last >= v["at"]:
+        return []
+    return [f"The player APPLIED this draft ({v['label'] or 'applied'}, {_day(v['at'])}): "
+            "their own deck now holds this list, and drift is measured from it. "
+            "Whatever was pencilled then was kept by that."]
 
 
 # -------------------------------------------------------------------- state
@@ -1057,6 +1278,9 @@ def state(conn: sqlite3.Connection, deck_id: int) -> dict:
     return {
         "deck": {"id": deck_id, "name": b["name"], "format": b["format"],
                  "archetype": b["archetype"]},
+        # The deck this brew came from, while it exists: what Apply writes to
+        # (D38). Null for a card or idea start, and once the original is gone.
+        "original": _original_ref(conn, deck_id),
         "bo": b["bo"], "effort": b["effort"], "status": b["status"],
         "seed": _loads(b["seed"], None),
         "thesis": _thesis_out(thesis, wc),
@@ -1536,7 +1760,7 @@ def turn_setup(conn: sqlite3.Connection, deck_id: int, message: str) -> dict:
         raise ValueError("say something to the build")
     b = _brew(conn, deck_id)
     seed = _loads(b["seed"], {}) or {}
-    since = _since(conn, deck_id)
+    since = _applied_since(conn, deck_id) + _since(conn, deck_id)
     conn.execute("""UPDATE brew_batch SET status='kept' WHERE deck_id=?
                      AND status IN ('pencilled', 'reopened')""", (deck_id,))
     m = _measure(conn, deck_id)
@@ -1740,14 +1964,18 @@ def _main_of(cards: list[dict]) -> dict[str, int]:
 # until its first checkpoint, and then reads against the latest one.
 
 def _baseline(conn, deck_id: int) -> dict | None:
-    """The version drift is read against: the `start`, else the latest
-    checkpoint, else None. {id, at, reason, label, cards}."""
+    """The version drift is read against: the base (`_base`: the latest
+    `start` or `applied`), else the latest checkpoint, else None. Once a
+    brew is applied, "how far from my main deck" means from what the main
+    deck now holds (D41), not from where the build began.
+    {id, at, reason, label, cards}."""
+    base = _base(conn, deck_id)
+    if base:
+        return base
     try:
-        row = (conn.execute("SELECT * FROM deck_version WHERE deck_id=? AND reason='start'"
-                            " ORDER BY id LIMIT 1", (deck_id,)).fetchone()
-               or conn.execute("SELECT * FROM deck_version WHERE deck_id=? AND"
-                               " reason='checkpoint' ORDER BY id DESC LIMIT 1",
-                               (deck_id,)).fetchone())
+        row = conn.execute("SELECT * FROM deck_version WHERE deck_id=? AND"
+                           " reason='checkpoint' ORDER BY id DESC LIMIT 1",
+                           (deck_id,)).fetchone()
     except sqlite3.OperationalError as e:
         if "no such table" not in str(e):
             raise
@@ -1768,10 +1996,13 @@ def _day(at: str | None) -> str:
 
 
 def _baseline_from(v: dict) -> str:
-    """"start: Historic Azorious Affinity (13 Oct)", "checkpoint: <label> (13 Oct)"."""
+    """"start: Historic Azorious Affinity (13 Oct)", "checkpoint: <label> (13
+    Oct)", "list applied to Historic Azorious Affinity (14 Oct)"."""
     day = _day(v["at"])
     if v["reason"] == "start":
         head = v["label"] or "start"
+    elif v["reason"] == "applied":
+        head = f"list {v['label'] or 'applied'}"
     else:
         head = f"checkpoint: {v['label'] or 'unnamed'}"
     return f"{head} ({day})" if day else head
@@ -1779,8 +2010,10 @@ def _baseline_from(v: dict) -> str:
 
 def _drift(conn, deck_id: int, now: list[dict] | None = None,
            base: dict | None = None) -> dict | None:
-    """BrewDrift: {from, changed, in: [{name, qty, zone}], out: [...]}, main
-    deck and sideboard, from the baseline to `now` (the deck when omitted).
+    """BrewDrift: {from, kind, changed, in: [{name, qty, zone}], out: [...]},
+    main deck and sideboard, from the baseline to `now` (the deck when
+    omitted). `kind` is the baseline's reason -- start, applied, checkpoint --
+    so the page words the chip without parsing `from`.
 
     `changed` is the larger of copies in and copies out -- the slots that
     changed. Brew 218 against deck 217 is +15 -15, and the plan's words for
@@ -1796,7 +2029,7 @@ def _drift(conn, deck_id: int, now: list[dict] | None = None,
     keep = lambda cards: [c for c in cards if c.get("zone") in ("main", "side")]
     moves = C.card_moves(conn, keep(base["cards"]), keep(now))
     ins, outs = (sum(c["qty"] for c in moves[k]) for k in ("in", "out"))
-    return {"from": _baseline_from(base), "changed": max(ins, outs),
+    return {"from": _baseline_from(base), "kind": base["reason"], "changed": max(ins, outs),
             "in": moves["in"], "out": moves["out"]}
 
 
@@ -2087,6 +2320,22 @@ def _check_start(conn, plan: dict, out: dict, args: dict) -> dict:
         return {"error": f"the player has no deck {did}; my_decks lists theirs"}
     if out["start_from"] is not None:
         return {"error": "this turn already starts from a deck"}
+    # D42(b): continue rather than copy. "My Affinity deck, but faster" typed
+    # on the Brew page made a second copy of deck 217 beside brew 218, its
+    # open build. The model hears about the open one and starts a separate
+    # build only when the person asked for one.
+    others = [x for x in open_brews(conn, did) if x["deck_id"] != plan["deck_id"]]
+    if others and not args.get("separate"):
+        o = others[0]
+        return {"not_started": True,
+                "open_brew": {"name": o["name"], "last_changed": _day(o["updated_at"]),
+                              "open_brews_of_this_deck": len(others)},
+                "note": f"Not started. The player already has an open brew of "
+                        f"{row['name']}: \"{o['name']}\", last changed "
+                        f"{_day(o['updated_at'])}. Tell them, and that they can carry "
+                        "on with it from Your brews or from the deck's page. Call "
+                        "start_from again with separate: true only if they have said "
+                        "they want a separate build."}
     if conn.execute("SELECT 1 FROM deck_card WHERE deck_id=? LIMIT 1",
                     (plan["deck_id"],)).fetchone() or out["batch"]["add"]:
         return {"error": "the draft already has cards, so there is nothing to start: "

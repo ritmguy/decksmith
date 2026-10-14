@@ -219,11 +219,14 @@ def test_measure_carries_the_pairings_and_skips_its_themes(m194):
 
 # ------------------------------------------------------------ my_decks / deck
 
-def test_my_decks_is_the_whole_library_with_the_brew_flag(conn, made):
+def test_my_decks_is_the_library_of_main_decks_with_the_brew_flag(conn, made):
+    """Every deck but a brew OF one (brew-apply D43): on this copy, 218 is
+    a brew of 217 and is the one left out."""
+    from decksmith import brew as B
     did = made("historic", "4 Counterspell\n20 Island", status="draft")
     lib = M.my_decks(conn)["decks"]
     ids = {d["id"] for d in lib}
-    assert ids == {r[0] for r in conn.execute("SELECT id FROM deck")}
+    assert ids == {r[0] for r in conn.execute("SELECT id FROM deck")} - set(B.originals(conn))
     mine = next(d for d in lib if d["id"] == did)
     assert mine["brew"] is True and mine["cards"] == 24 and mine["format"] == "historic"
     boros = next(d for d in lib if d["id"] == MODERN)

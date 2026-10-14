@@ -292,6 +292,11 @@
       mutate(`strike:${r.key}`, () => strikeCard(id, { batch_id, oracle_id: r.oracle_id, zone: r.zone }))
   }
   const reopen = (b: number) => { mutate(`reopen:${b}`, () => reopenBatch(id, b)) }
+  // Apply answers with the whole new state too (its batches kept, its drift
+  // now read from what it applied), taken in as `mutate` takes one.
+  const applied = (s: BrewState) => {
+    st = { ...s, messages: local.length ? (st?.messages ?? s.messages) : s.messages }
+  }
 
   const pencilled = $derived(!!st?.batches.some(isOpen))
   const off = $derived(st ? offTarget(st.guide, st.bo) : false)
@@ -362,7 +367,7 @@
 
   <div class="brewws" style:--brewbar-h="{barH}px">
   <div class="brewbar" bind:clientHeight={barH}>
-    <BrewGuideStrip {st} onseebatch={seeBatch} />
+    <BrewGuideStrip {st} onseebatch={seeBatch} {locked} onstate={applied} />
 
     <nav class="tabs brewtabs" aria-label="Brew panes">
       <button class="tab" class:active={tab === 'chat'} aria-pressed={tab === 'chat'}

@@ -30,7 +30,14 @@ from .formats import SIZE_ZONES
 # start saves it the moment its cards come in, so "how far has this drifted"
 # has something to read against. Brew 218 started from deck 217 and went 15
 # cards away from it one locally reasonable cut at a time; nothing could say so.
-REASONS = ("replace", "checkpoint", "manual", "start")
+#
+# `applied` is a brew's own list as Apply sent it to the deck it came from
+# (brew-apply.md D41). It is the brew's new base: drift reads from it, and
+# the next Apply checks the original against it. The ORIGINAL keeps what
+# Apply overwrote as an ordinary `replace`, labelled with the brew's name --
+# it is exactly what a replace is, and keeping `applied` to the brew's side
+# means a base is never a list some other deck's Apply wrote.
+REASONS = ("replace", "checkpoint", "manual", "start", "applied")
 
 
 def _now() -> str:

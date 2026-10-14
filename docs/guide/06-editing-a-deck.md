@@ -73,7 +73,7 @@ Press **rename** beside the deck name, type the new name, and press Enter. Tappi
 
 ## Delete
 
-Press **Delete deck**. Whetstone asks "Delete … and its 100 cards? This cannot be undone." Press **Yes, delete it**, or **Keep it** to back out.
+Press **Delete deck**. Whetstone asks "Delete … and its 100 cards? This cannot be undone." Press **Yes, delete it**, or **Keep it** to back out. If you started brews from the deck, it adds that they stay, as decks of their own: they come back into your deck list. See [Brew](#brew-where-brews-of-your-decks-live).
 
 ## What you can't change
 

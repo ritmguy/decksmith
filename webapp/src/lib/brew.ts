@@ -67,9 +67,11 @@ export function guideParts(g: BrewGuide, bo: 1 | 3, intent: boolean, wins: boole
         : !intent && !wins ? 'no thesis yet'
         : !intent ? 'thesis: intent missing' : 'thesis: how it wins missing' },
   ]
+  // Once applied, "how far from my main deck" is from what the main deck now
+  // holds (brew-apply D41), and the chip says which baseline it reads.
   if (g.drift)
     out.push({ key: 'drift', text: `${g.drift.changed} changed since ${
-      g.drift.from.startsWith('checkpoint') ? 'checkpoint' : 'start'}` })
+      g.drift.kind === 'applied' ? 'you applied' : g.drift.kind}` })
   if (pencil) out.push({ key: 'waiting', text: `✎ ${pencil} waiting` })
   return out
 }

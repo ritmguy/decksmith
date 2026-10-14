@@ -324,8 +324,11 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          "its cards come into the empty draft, kept rather than pencilled. "
          "Only when their opening says to start from a deck of theirs; find "
          "its id with my_decks, and if more than one deck could be meant, ask "
-         "which instead of guessing.",
-         _obj({"deck_id": _INT}, ("deck_id",)), writes=True),
+         "which instead of guessing. If the person already has an open brew "
+         "of that deck it does not start, and says so; separate: true starts "
+         "anyway, only once they have said they want a separate build.",
+         _obj({"deck_id": _INT, "separate": {"type": "boolean"}}, ("deck_id",)),
+         writes=True),
 )}
 
 

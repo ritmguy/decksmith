@@ -303,15 +303,66 @@ def replace_from_text(conn: sqlite3.Connection, deck_id: int, text: str) -> dict
     for oid, _ in want:
         _card(conn, oid)            # refuse the whole paste, not part of it
     applied = diff_text(conn, deck_id, text)
-    if applied["changes"] and applied["was_cards"]:
+    _write_list(conn, deck_id, want)
+    conn.commit()
+    return applied | {"unresolved": unresolved}
+
+
+def _write_list(conn: sqlite3.Connection, deck_id: int,
+                want: dict[tuple[str, str], int], zones: tuple[str, ...] | None = None,
+                label: str | None = None) -> bool:
+    """Make the deck's cards in `zones` (every zone when None) BE `want`,
+    saving the list it overwrites as a `replace` version first. Does NOT
+    commit: both callers promise one commit around it. Returns whether any
+    card moved.
+
+    No version when nothing changes -- a version identical to the deck is a
+    row that says nothing -- and none for a deck that was empty, which has no
+    past to keep. The version is the whole deck even when only some zones are
+    written: it is what the deck WAS, and undoing from it is a paste of it.
+    """
+    held = _held(conn, deck_id)
+    have = {k: q for k, q in held.items() if zones is None or k[1] in zones}
+    if have == want:
+        return False
+    if held:
         from . import versions
-        versions.snapshot(conn, deck_id, "replace")
-    conn.execute("DELETE FROM deck_card WHERE deck_id=?", (deck_id,))
+        versions.snapshot(conn, deck_id, "replace", label)
+    if zones is None:
+        conn.execute("DELETE FROM deck_card WHERE deck_id=?", (deck_id,))
+    else:
+        conn.execute(f"DELETE FROM deck_card WHERE deck_id=? AND zone IN "
+                     f"({','.join('?' * len(zones))})", (deck_id, *zones))
     conn.executemany(
         "INSERT INTO deck_card (deck_id, oracle_id, zone, quantity) VALUES (?,?,?,?)",
         [(deck_id, o, z, q) for (o, z), q in want.items()])
-    conn.commit()
-    return applied | {"unresolved": unresolved}
+    return True
+
+
+def replace_from_cards(conn: sqlite3.Connection, deck_id: int, cards: list[dict],
+                       zones: tuple[str, ...], label: str | None = None,
+                       *, commit: bool = True) -> bool:
+    """`replace_from_text` for a list that is already oracle ids
+    ([{oracle_id, zone, quantity}]), written into `zones` only: the other
+    zones are left as they are.
+
+    Brew's Apply (brew-apply.md D38) is the caller. A brew's cards are ids
+    already, so a round trip through text would re-resolve names that need
+    no resolving, and a Bo1 brew writes only the main deck (D40): its
+    original's sideboard is not the brew's to wipe. `commit=False` lets Apply
+    land the brew's own version and kept batches in the same commit.
+    """
+    _deck(conn, deck_id)
+    want: dict[tuple[str, str], int] = {}
+    for c in cards:
+        if c["zone"] not in zones:
+            continue
+        key = (c["oracle_id"], c["zone"])
+        want[key] = want.get(key, 0) + int(c["quantity"])
+    moved = _write_list(conn, deck_id, want, zones, label)
+    if commit:
+        conn.commit()
+    return moved
 
 
 def reresolve_deck_cards(conn: sqlite3.Connection) -> list[dict]:

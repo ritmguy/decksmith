@@ -1,6 +1,6 @@
 ---
 title: Brew
-summary: Building a 60-card deck together with the AI — starting one, the status bar, pencilled cards and striking, the thesis, why it pushes back, Bo1 or Bo3, effort, and what it costs.
+summary: Building a 60-card deck together with the AI — starting one, the status bar, pencilled cards and striking, the thesis, why it pushes back, Bo1 or Bo3, effort, what it costs, and applying a brew to the deck it came from.
 pages: /brew /brew/*
 ---
 
@@ -18,7 +18,7 @@ Under **Start a brew**, say in the box what you want to build, in your own words
 
 - **A card**: "The Theorist, Jace Beleren". The AI looks it up and pencils it in, one copy, because how many the deck wants is the first thing to work out.
 - **An idea**: "Punish people for drawing cards".
-- **One of your decks**: "My Dimir deck, but faster". The AI finds it among your decks and copies its main deck and sideboard in as your starting list. Your original deck isn't touched. If two of your decks could be the one you mean, it asks which.
+- **One of your decks**: "My Dimir deck, but faster". The AI finds it among your decks and copies its main deck and sideboard in as your starting list. Your original deck isn't touched until you [apply the brew to it](#brew-apply-to-your-deck). If two of your decks could be the one you mean, it asks which. If you already have a brew of that deck open, it tells you, and starts a second one only if you say you want a separate build.
 - **A known archetype**: "Izzet Prowess, made mine".
 
 You don't pick which kind it is. The AI works that out from what you wrote, and says which way it read you if it could have been two. Whatever else you write (what you see in the card, what should change) is part of the same first message.
@@ -32,6 +32,8 @@ Then:
 
 Press **Start a Historic brew** (or whichever format). The brew opens and your first message is sent straight away.
 
+**From a deck's page.** On a 60-card deck's page, the line under the name has **Brew this deck**. It starts a brew from that deck at once, with its cards in, and waits for your first message: say what you want to change. If the deck already has a brew open, the button reads **Continue brew** and opens that one instead, with **start a separate one** beside it. Brews of a deck are kept off your deck list; see [Where brews of your decks live](#brew-where-brews-of-your-decks-live).
+
 ## The page
 
 The conversation is on the left and the draft is on the right. On a phone they're two tabs, **Conversation** and **Draft**. The Draft tab shows the deck's size, like **64/60**, in amber when it isn't the size you're aiming for, and a ✎ when pencilled cards are waiting for you.
@@ -44,6 +46,8 @@ On that deck page, beside **versions**, a small link says where the build stands
 - **⚠ Brewing — a risk came back**: a concern you overruled got worse, and the AI raised it again. It goes once you've answered.
 - **Brewing · draft** or **Brewed · finished** otherwise.
 
+On a brew of one of your decks, **apply to …** beside it opens [Apply to your deck](#brew-apply-to-your-deck).
+
 ### The status bar
 
 The bar across the top says where the deck is, in a row of short parts like:
@@ -52,12 +56,14 @@ The bar across the top says where the deck is, in a row of short parts like:
 
 It stays at the top of the screen however far down the conversation you've read, on a phone too. On a phone it's one line; swipe it sideways to see the rest.
 
+On a brew of one of your decks, **Apply to your deck** sits at the end of the bar (just **Apply** on a phone). See [Apply to your deck](#brew-apply-to-your-deck).
+
 - **64 of 60 cards** is the main deck against the size you're aiming for. In Bo3 it adds the sideboard, like **side 9 of 15**. It turns **amber** when either isn't on target. That's the only part that ever changes colour. More than 60 is legal; amber means "not what you aimed for", not "wrong".
 - **19 lands** counts the lands in the main deck.
 - **4 win cons · 8 cards** counts the ways the deck wins that the thesis writes down, then the different cards they name. A card filed as a win condition counts too. "no win con yet" means neither has been written.
 - **45 spells in 9 packages** counts the non-land cards in the main deck and the packages they sit in.
 - **thesis set** appears once the deck's intent and a way to win are both written down. Otherwise it says which is missing, like **thesis: how it wins missing**.
-- **15 changed since start** shows for a brew that started from one of your decks or a list: how many cards have changed since then. Otherwise it reads from the AI's last checkpoint, once there is one (**changed since checkpoint**).
+- **15 changed since start** shows for a brew that started from one of your decks or a list: how many cards have changed since then. Once you've applied the brew to your deck, it counts from what you applied instead (**changed since you applied**). Otherwise it reads from the AI's last checkpoint, once there is one (**changed since checkpoint**).
 - **✎ 4 waiting** shows while pencilled cards are waiting for you.
 
 **Tap any part to see what's behind its number**: the batch that put the deck over 60, the lands with their copies, each win con with its cards and the chance of seeing one by turns 4, 6 and 8, the packages, what the thesis still needs, the cards that came in and went out since the start, or the cards waiting, with **see it in the draft**. One opens at a time; tap it again, tap anywhere else, or press Esc to close it.
@@ -147,6 +153,30 @@ Change it any time under **Settings**. Switching a Bo3 brew with a sideboard to 
 **Effort** is how long the AI thinks before each answer: **low**, **medium** or **high**. High is the default. It's the most thoughtful, the slowest and the most expensive. Change it any time under **Settings**.
 
 **Every message you send is a paid AI call**, in real money. One message can be several calls behind the scenes while the AI looks things up, so a Brew answer costs more than an Ask question, and higher effort costs more again. Starting a brew costs nothing until the first message is sent.
+
+## Apply to your deck
+
+A brew started from one of your decks is a copy: your deck isn't touched while you brew. When you're happy with the brew, **Apply** makes your deck this brew's list.
+
+Press **Apply to your deck** at the end of the status bar, or **apply to …** on the brew's deck page. First it shows what would happen, and nothing is changed yet:
+
+- the cards that **come in** to your deck and **go out** of it;
+- for a **Bo1** brew, that your deck's sideboard stays as it is. A Bo3 brew replaces the sideboard too;
+- anything still pencilled ✎, which goes with it and is kept;
+- that your deck's list as it is now is saved in its versions first, so nothing is lost. See [Versions and Compare](#versions-and-compare).
+
+Press **Apply**. Your deck now holds the brew's list and is checked again. The brew stays open, so you can keep updating it and apply again later. The status bar then counts from what you applied (**changed since you applied**). Mark it finished whenever you're done.
+
+**If your deck changed since the brew last matched it** (you used **Update from list** on it, say, or another brew of the same deck was applied first), Whetstone won't overwrite it without asking. It says "… has changed since this brew last matched it" and lists what changed there, which applying would undo. **Compare … with this brew** shows the two side by side. **Overwrite anyway** applies it regardless; **Cancel** leaves both as they are.
+
+### Where brews of your decks live
+
+A brew of one of your decks isn't in your deck list, so the list stays your real decks. You'll find it:
+
+- on that deck's page, where the line under the name says **1 brew** (press it for the list, with when each last changed and whether it's open);
+- under **Brew** in the menu, with all your brews.
+
+A brew started from a card, an idea or an archetype is a deck of its own, and stays in your deck list. If you delete a deck, its brews stay too, as decks of their own, and appear in your list.
 
 ## Finishing
 

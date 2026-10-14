@@ -379,6 +379,13 @@ def _decks(conn):
            FROM deck d LEFT JOIN deck_card dc ON dc.deck_id = d.id
            GROUP BY d.id
            ORDER BY COALESCE(d.updated_at, d.created_at) DESC, d.name""")]
+    # A brew OF a deck leaves the Decks list (brew-apply D43, Chris: "I
+    # don't want to clutter the main list page"). The page filters on this
+    # rather than the server dropping the row, because Compare's picker reads
+    # the same list and still offers brews, after the main decks.
+    copies = brew.originals(conn)
+    for d in decks:
+        d["brew_of"] = copies.get(d["id"])
     sev = {}
     for did, s, n in conn.execute(
             """SELECT f.deck_id, f.severity, COUNT(*) FROM finding f
@@ -566,6 +573,12 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
         # (brew-polish item 2). Three reads by deck id, no audit. Null with no
         # provider: the chip links to a workspace that would answer 503.
         "brew": brew.chip(conn, deck_id) if advisor.available() else None,
+        # The brews started from this deck (brew-apply D43): they left the
+        # Decks list, so this is where they are found -- "2 brews" on the meta
+        # line -- and where "Continue brew" finds the open one (D42). Not
+        # behind the provider: with the AI off they are still decks, and this
+        # is the one way back to them.
+        "brews": brew.brews_of(conn, deck_id),
         "compare": _compare_preset(conn, deck_id),
     })
 
@@ -576,15 +589,14 @@ def _compare_preset(conn, deck_id: int) -> dict:
     Brew live test 2 never found Compare: it was reachable only from a
     version row under `versions`. A person asking "what did the AI change?"
     means one of three pairs, and the preset answers each in one tap:
-    a brew that came in from a deck reads from its `start` version (D31);
+    a brew that came in from a deck reads from its base, the `start` version
+    (D31) or the list it last applied (brew-apply D41);
     a deck a brew was started from reads against that brew, the newest if
     there are several; anything else opens the picker with this deck on b.
     No provider check: Compare has no AI on it, so it stays with the AI off."""
-    start = conn.execute(
-        """SELECT id FROM deck_version WHERE deck_id=? AND reason='start'
-           ORDER BY id LIMIT 1""", (deck_id,)).fetchone()       # brew._baseline's
-    if start:
-        return {"a": f"version:{start[0]}", "b": f"deck:{deck_id}"}
+    base = brew._base(conn, deck_id)
+    if base:
+        return {"a": f"version:{base['id']}", "b": f"deck:{deck_id}"}
     brewed = conn.execute(
         """SELECT deck_id FROM brew WHERE json_extract(seed, '$.deck_id') = ?
            AND deck_id <> ? ORDER BY created_at DESC, deck_id DESC LIMIT 1""",
@@ -1721,6 +1733,45 @@ def api_brew_reopen(deck_id: int, body: dict = Body(...),
     except ValueError as e:
         raise HTTPException(400, str(e))
     return _brew_state(conn, user, deck_id)
+
+
+@app.get("/api/brew/{deck_id}/apply")
+def api_brew_apply_preview(deck_id: int, user: str = Depends(_me)):
+    """What Apply would do, changing nothing (BrewApply): the original's
+    list against the brew's, the copies still pencilled, and a conflict if
+    the original moved since the brew last matched it (brew-apply D41). The
+    page asks before it writes over somebody's main deck, so it reads this
+    first. A brew with no original is a 400: there is nothing to apply to."""
+    _brew_gate()
+    conn = _conn(user)
+    _a_brew(conn, deck_id)
+    try:
+        return _j(brew.preview(conn, deck_id))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/brew/{deck_id}/apply")
+def api_brew_apply(deck_id: int, body: dict | None = Body(None),
+                   user: str = Depends(_me)):
+    """Apply the brew to the deck it came from (D38): BrewState plus `apply`,
+    the BrewApply of what happened. A conflict without `force` writes
+    nothing and answers `applied: false` with the conflict, for the page to
+    show with "Overwrite anyway" -- the original moved between the preview
+    and the press, or the page skipped the preview. The original is audited
+    by the engine, as "Update from list" is; the brew's own cards do not
+    move, so it is not."""
+    _brew_gate()
+    force = (body or {}).get("force", False)
+    if not isinstance(force, bool):
+        raise HTTPException(400, "force is true or false")
+    conn = _conn(user, readonly=False)
+    _a_brew(conn, deck_id)
+    try:
+        done = brew.apply(conn, deck_id, force=force)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _j(_brew_state(conn, user, deck_id) | {"apply": done})
 
 
 # ---------------------------------------------------- versions and compare

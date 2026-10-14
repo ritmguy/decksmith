@@ -8,12 +8,13 @@ Any deck in Whetstone can keep **versions**: saved copies of its list from earli
 
 ## Versions
 
-On a deck page, press **versions** at the end of the line under the deck's name, the one with the card count. "Saved versions of this deck. One is kept whenever the list is replaced, at each Brew checkpoint, and whenever you save one here."
+On a deck page, press **versions** at the end of the line under the deck's name, the one with the card count. "Saved versions of this deck. One is kept whenever the list is replaced (a brew applied to it included), at each Brew checkpoint, and whenever you save one here."
 
 A version is kept:
 
 - **what the brew started from**: when a brew starts from one of your decks or a pasted list, the list it started with is saved as soon as its cards come in. That's what the status bar's "changed since start" counts from. See [Brew](#brew);
-- **before the list was replaced**: whenever you change the deck with **Update from list**, the list as it was just before is saved, so you can always see what an update changed;
+- **before the list was replaced**: whenever you change the deck with **Update from list**, the list as it was just before is saved, so you can always see what an update changed. Applying a brew to the deck saves one too, labelled **before applying** and the brew's name. See [Apply to your deck](#brew-apply-to-your-deck);
+- **the list Apply sent**: on a brew, each time you apply it to the deck it came from. The status bar's "changed since you applied" counts from the latest one;
 - at each **Brew checkpoint**, when the AI marks a natural point in a build. See [Brew](#brew);
 - **before clearing the sideboard**, when a brew switches to Bo1 and you choose to clear it;
 - **saved by hand**: type a label if you like ("before the new set") and press **Save this version**.
@@ -28,7 +29,7 @@ Each version shows when it was saved, its label or why it was kept, and how many
 
 The quickest way in is the **Compare** button on a deck page, next to **Export**. It opens on the comparison you most likely want:
 
-- **a brew that started from one of your decks**: what it started from against how it is now, so you see everything the build changed;
+- **a brew that started from one of your decks**: what it started from against how it is now, so you see everything the build changed. Once you've applied it, it starts from what you last applied instead;
 - **a deck you started a brew from**: the deck against that brew (the newest one, if there are several);
 - **any other deck**: the picker, with this deck already on **b**. Choose **a** and press **Compare**.
 

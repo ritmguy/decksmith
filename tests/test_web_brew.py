@@ -85,6 +85,7 @@ def _state(deck_id: int) -> dict:
     """A BrewState minus `_base()`, as `brew.state` would answer."""
     return {"deck": {"id": deck_id, "name": "Theorist", "format": "historic",
                      "archetype": None},
+            "original": None,
             "bo": 3, "effort": "high", "status": "draft",
             "seed": {"kind": "card", "text": "", "card": THEORIST},
             "thesis": {"intent": None, "win_cons": [], "colours": None,
@@ -175,6 +176,8 @@ def test_every_brew_route_is_a_503_without_a_provider(pod, monkeypatch):
             ("POST", f"/api/brew/{did}/strike",
              {"batch_id": bid, "oracle_id": "x", "zone": "main"}),
             ("POST", f"/api/brew/{did}/reopen", {"batch_id": bid}),
+            ("GET", f"/api/brew/{did}/apply", None),
+            ("POST", f"/api/brew/{did}/apply", {}),
             ("GET", "/api/brew/999999", None)):
         r = pod.me.request(method, url, json=body)
         assert r.status_code == 503, f"{method} {url} -> {r.status_code}"
@@ -724,7 +727,7 @@ def test_the_deck_bundle_carries_the_brew_chip_and_drops_it_without_ai(pod, monk
     with no provider -- the chip would link to a workspace answering 503."""
     did, _ = _brew()
     chip = pod.me.get(f"/api/deck/{did}").json()["brew"]
-    assert chip == {"status": "draft", "pencilled": 0, "reraised": 0}
+    assert chip == {"status": "draft", "pencilled": 0, "reraised": 0, "original": None}
     plain = _deck()
     assert pod.me.get(f"/api/deck/{plain}").json()["brew"] is None
     monkeypatch.setattr(webapp.advisor, "available", lambda: False)
@@ -817,3 +820,90 @@ def test_a_60_card_deck_shows_the_colours_it_casts(pod):
     assert pod.me.get(f"/api/deck/{did}").json()["identity"] == ["U", "B"]
     [tile] = [d for d in pod.me.get("/api/decks").json()["decks"] if d["id"] == did]
     assert tile["identity"] == ["U", "B"]
+
+
+# ------------------------------------------- brew-apply (plans/brew-apply.md)
+
+def _applied(deck_id: int, applied: bool = True, conflict=None) -> dict:
+    return {"original": {"id": 1, "name": "Affinity"}, "bo": 1, "applied": applied,
+            "changes": {"in": [], "out": []}, "changed": 0, "pencilled": 0,
+            "waiting": [], "conflict": conflict}
+
+
+def test_apply_reads_first_then_writes_and_answers_with_the_state(pod):
+    """D38: the page reads what Apply would do (GET, no write), then presses
+    (POST), and the answer is the whole new BrewState plus what happened."""
+    did, _ = _brew()
+    pod.eng.allow(webapp.brew, "preview", lambda conn, d: _applied(d, applied=False))
+    r = pod.me.get(f"/api/brew/{did}/apply")
+    assert r.status_code == 200 and r.json()["applied"] is False
+    assert set(r.json()) == _declared("BrewApply")
+    pod.eng.allow(webapp.brew, "apply", lambda conn, d, force=False: _applied(d))
+    pod.eng.allow(webapp.brew, "state", lambda conn, d: _state(d))
+    b = pod.me.post(f"/api/brew/{did}/apply", json={}).json()
+    assert b["apply"]["applied"] is True and b["user"] == "brewer"
+    assert {k: b[k] for k in _state(did)} == _state(did)
+    assert pod.eng.named("apply")[-1] == ("apply", (did,), {"force": False})
+    pod.me.post(f"/api/brew/{did}/apply", json={"force": True})
+    assert pod.eng.named("apply")[-1] == ("apply", (did,), {"force": True})
+    pod.me.post(f"/api/brew/{did}/apply")                     # a bare POST: no force
+    assert pod.eng.named("apply")[-1] == ("apply", (did,), {"force": False})
+
+
+def test_apply_refuses_what_the_page_could_not_have_sent(pod):
+    did, _ = _brew()
+    pod.eng.forbid(webapp.brew, "apply", "preview")
+    assert pod.me.post(f"/api/brew/{did}/apply", json={"force": "yes"}).status_code == 400
+    assert pod.me.post(f"/api/brew/{_deck()}/apply", json={}).status_code == 404
+    assert pod.other.post(f"/api/brew/{did}/apply", json={}).status_code == 404
+    assert pod.other.get(f"/api/brew/{did}/apply").status_code == 404
+
+
+def test_a_brew_with_no_original_is_a_400_to_apply(pod):
+    did, _ = _brew()
+    def none(conn, d, force=False):
+        raise ValueError("this brew did not start from one of your decks")
+    pod.eng.allow(webapp.brew, "preview", lambda conn, d: none(conn, d))
+    pod.eng.allow(webapp.brew, "apply", none)
+    for method in ("GET", "POST"):
+        r = pod.me.request(method, f"/api/brew/{did}/apply", json={} if method == "POST" else None)
+        assert r.status_code == 400 and "did not start from" in r.json()["detail"]
+
+
+def test_brews_of_a_deck_leave_the_list_and_come_back_when_it_is_deleted(pod, monkeypatch):
+    """D43: a brew of a deck is off the Decks list (the page filters on
+    `brew_of`), found on its original's page instead -- with the AI off too,
+    since it is still a deck -- and a deleted original sets its brews free."""
+    seed = _deck()
+    copy_ = _brew_from(seed, "2026-10-13T15:55:07Z")
+    own, _ = _brew()                                   # a card start: no original
+    decks = {d["id"]: d for d in pod.me.get("/api/decks").json()["decks"]}
+    assert decks[copy_]["brew_of"] == seed
+    assert decks[own]["brew_of"] is None and decks[seed]["brew_of"] is None
+    monkeypatch.setattr(webapp.advisor, "available", lambda: False)
+    page = pod.me.get(f"/api/deck/{seed}").json()
+    assert [b["deck_id"] for b in page["brews"]] == [copy_]
+    assert set(page["brews"][0]) == _declared("BrewOf")
+    assert pod.me.get(f"/api/deck/{copy_}").json()["brews"] == []
+    assert pod.me.delete(f"/api/deck/{seed}").status_code == 200
+    decks = {d["id"]: d for d in pod.me.get("/api/decks").json()["decks"]}
+    assert decks[copy_]["brew_of"] is None
+    assert set(_declared("DeckSummary")) <= set(decks[copy_])
+
+
+def test_the_chip_and_the_compare_preset_know_an_applied_brew(pod):
+    """The chip names the original Apply writes to (D38); once applied, the
+    brew's Compare preset reads from what it applied, its new base (D41)."""
+    seed = _deck()
+    did = _brew_from(seed, "2026-10-13T15:55:07Z")
+    conn = db.connect("brewer")
+    for at, reason in (("2026-10-13T15:55:07Z", "start"), ("2026-10-14T12:00:00Z", "applied")):
+        conn.execute("""INSERT INTO deck_version (deck_id, at, reason, label, cards)
+                        VALUES (?, ?, ?, 'x', '[]')""", (did, at, reason))
+    vid = conn.execute("SELECT MAX(id) FROM deck_version").fetchone()[0]
+    conn.commit()
+    conn.close()
+    page = pod.me.get(f"/api/deck/{did}").json()
+    assert page["brew"]["original"]["id"] == seed
+    assert set(page["brew"]) == _declared("BrewChip")
+    assert page["compare"] == {"a": f"version:{vid}", "b": f"deck:{did}"}

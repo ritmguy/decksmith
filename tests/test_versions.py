@@ -117,3 +117,32 @@ def test_versions_go_with_their_deck():
     E.delete_deck(conn, did)
     with pytest.raises(M.NotFound):
         V.cards(conn, vid)
+
+
+def test_replace_from_cards_writes_only_its_zones_and_keeps_the_old_list(deck):
+    """Brew's Apply (brew-apply D38, D40): a list of ids written into some
+    zones, the rest left alone, with the overwritten list kept as a labelled
+    `replace` -- and nothing at all when nothing would change."""
+    conn, did = deck
+    opt = conn.execute("SELECT oracle_id FROM card WHERE name='Opt'").fetchone()[0]
+    E.add_card(conn, did, opt, 2, zone="side")
+    before = _rows(conn, did)
+    main = [r for r in before if r["zone"] == "main"]
+    assert E.replace_from_cards(conn, did, main, ("main",)) is False
+    assert V.listing(conn, did) == []
+    new = [dict(r, quantity=r["quantity"] - 1) for r in main] + \
+          [{"oracle_id": opt, "zone": "side", "quantity": 4}]       # side: not written
+    assert E.replace_from_cards(conn, did, new, ("main",), "before applying X") is True
+    [v] = V.listing(conn, did)
+    assert (v["reason"], v["label"]) == ("replace", "before applying X")
+    assert V.cards(conn, v["id"]) == before
+    after = _rows(conn, did)
+    assert [r for r in after if r["zone"] == "side"] == \
+        [{"oracle_id": opt, "zone": "side", "quantity": 2}]
+    assert sum(r["quantity"] for r in after if r["zone"] == "main") == 32 - len(main)
+
+
+def test_applied_is_a_reason(deck):
+    conn, did = deck
+    vid = V.save(conn, did, "applied", "applied to somewhere")
+    assert V.listing(conn, did)[0]["reason"] == "applied" and V.get(conn, vid)["deck_id"] == did

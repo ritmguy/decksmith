@@ -1,4 +1,4 @@
-import type { BrewSeed, BrewState, BrewSummary, Comparison, DeckVersion, Thesis } from './types'
+import type { BrewApply, BrewSeed, BrewState, BrewSummary, Comparison, DeckVersion, Thesis } from './types'
 
 // Thin fetch layer. Identity rides on the session cookie, which the server sets
 // HttpOnly and the browser sends by itself -- this file never names a user.
@@ -116,8 +116,9 @@ export const formats = (): Promise<Format[]> =>
 export type Effort = 'low' | 'medium' | 'high'
 
 /** What `POST /api/brew` takes. `name` is optional: the server names a brew
-    after its seed when none is given. */
-export type BrewStart = { seed: BrewSeed; format: string; bo: 1 | 3; effort: Effort; name?: string }
+    after its seed when none is given. So is `effort`: the deck page's "Brew
+    this deck" leaves it to the server's default (D12), as Build's handoff does. */
+export type BrewStart = { seed: BrewSeed; format: string; bo: 1 | 3; effort?: Effort; name?: string }
 
 /** What `/api/build` hands back, in its 400's `brew`, for a brief that is a
     60-card deck (D22): the seed and format of a brew, without the settings,
@@ -146,6 +147,12 @@ export const strikeCard = (id: number, c: { batch_id: number; oracle_id: string;
 export const reopenBatch = (id: number, batch_id: number): Promise<BrewState> =>
   post(`/api/brew/${id}/reopen`, { batch_id })
 export const brewTurnUrl = (id: number) => `/api/brew/${id}/turn`
+/** What Apply would do to the deck the brew came from (brew-apply D38-D41). */
+export const applyPreview = (id: number): Promise<BrewApply> => get(`/api/brew/${id}/apply`)
+/** Apply it. A conflict without `force` writes nothing: `apply.applied` is
+    false and `apply.conflict` says what moved on the original. */
+export const applyBrew = (id: number, force = false): Promise<BrewState & { apply: BrewApply }> =>
+  post(`/api/brew/${id}/apply`, { force })
 
 // Deck history (D25) and the diff (D26). For ANY deck, not only a brew.
 export const deckVersions = (deckId: number): Promise<{ versions: DeckVersion[] }> =>

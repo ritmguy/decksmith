@@ -22,9 +22,15 @@
     document.title = 'decks · Whetstone'
     load()
   })
-  const errs = $derived(data?.decks.reduce((n: number, d: DeckSummary) => n + d.errors, 0) ?? 0)
-  const wrns = $derived(data?.decks.reduce((n: number, d: DeckSummary) => n + d.warns, 0) ?? 0)
-  const cards = $derived(data?.decks.reduce((n: number, d: DeckSummary) => n + d.cards, 0) ?? 0)
+  // A brew OF one of these decks is not on this page (brew-apply D43, Chris:
+  // "I don't want to clutter the main list page"): it is found from its
+  // original's page and on the Brew page. A brew with no original IS a deck
+  // and stays. Filtered here rather than on the server, because Compare's
+  // picker reads the same list and still offers brews.
+  const decks = $derived<DeckSummary[]>((data?.decks ?? []).filter((d: DeckSummary) => d.brew_of == null))
+  const errs = $derived(decks.reduce((n, d) => n + d.errors, 0))
+  const wrns = $derived(decks.reduce((n, d) => n + d.warns, 0))
+  const cards = $derived(decks.reduce((n, d) => n + d.cards, 0))
 
   // Split by format, most-recently-updated first within each. The server
   // already returns them in that order, so the grouping preserves it -- and
@@ -33,7 +39,7 @@
   // alphabetical accident.
   const groups = $derived.by(() => {
     const by = new Map<string, any[]>()
-    for (const d of data?.decks ?? []) {
+    for (const d of decks) {
       if (!by.has(d.format)) by.set(d.format, [])
       by.get(d.format)!.push(d)
     }
@@ -47,7 +53,7 @@
     <!-- "Decks" is a category word, not a name; Cinzel stays on the deck names
          in the tiles below (5a finding 23). -->
     <h1 class="title plain">Decks</h1>
-    <p class="meta">{plural(data.decks.length, 'deck')}
+    <p class="meta">{plural(decks.length, 'deck')}
       <span class="dot">·</span> {cards.toLocaleString()} cards
       {#if errs || wrns}<span class="dot">·</span>
         <!-- D5's voice, and the same words the tiles use: a player reads the
@@ -59,7 +65,7 @@
       {/if}</p>
   </header>
 
-  {#if data.decks.length}
+  {#if decks.length}
     {#each groups as g (g.format)}
       <div class="fmthead">
         <h2>{titleCase(g.format)}</h2><span class="line"></span>

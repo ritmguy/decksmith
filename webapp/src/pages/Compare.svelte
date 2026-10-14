@@ -51,6 +51,11 @@
     if (!showPicker || decks) return
     get('/api/decks').then(d => (decks = d.decks)).catch(() => (decks = []))
   })
+  // Main decks first, then the brews of them (brew-apply D43): off the Decks
+  // list, but "this brew against the deck it came from" is exactly what this
+  // page is for.
+  const mains = $derived((decks ?? []).filter(d => d.brew_of == null))
+  const brewsOf = $derived((decks ?? []).filter(d => d.brew_of != null))
 
   type Side = { deck: number | null; ver: number | null; versions: DeckVersion[] }
   let sa = $state<Side>({ deck: null, ver: null, versions: [] })
@@ -119,7 +124,12 @@
     <select value={s.deck ?? ''} aria-label={`Deck ${label}`}
             onchange={e => pickDeck(s, e.currentTarget.value ? Number(e.currentTarget.value) : null)}>
       <option value="">Choose a deck</option>
-      {#each decks ?? [] as d (d.id)}<option value={d.id}>{titleCase(d.name)} — {d.format}</option>{/each}
+      {#each mains as d (d.id)}<option value={d.id}>{titleCase(d.name)} — {d.format}</option>{/each}
+      {#if brewsOf.length}
+        <optgroup label="Brews">
+          {#each brewsOf as d (d.id)}<option value={d.id}>{titleCase(d.name)} — {d.format}</option>{/each}
+        </optgroup>
+      {/if}
     </select>
     <!-- Not `bind:` -- a snippet's parameter is not a place Svelte will bind
          into, so the side is written through its proxy by hand. -->

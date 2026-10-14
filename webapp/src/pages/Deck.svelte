@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { ApiError, get, post, del, formats } from '../lib/api'
+  import { ApiError, get, post, del, formats, createBrew } from '../lib/api'
   import { link, route, setParams, navigate } from '../lib/router.svelte'
-  import { COLOR, ago, nice, severityLine, titleCase, when, whens } from '../lib/util'
+  import { COLOR, ago, nice, plural, severityLine, titleCase, when, whens } from '../lib/util'
   import { roleName } from '../lib/roles'
   import Pips from '../components/Pips.svelte'
   import DeckCards from '../components/DeckCards.svelte'
@@ -16,6 +16,7 @@
   import HelpDrawer from '../components/HelpDrawer.svelte'
   import HelpLink from '../components/HelpLink.svelte'
   import DeckVersions from '../components/DeckVersions.svelte'
+  import BrewApply from '../components/brew/BrewApply.svelte'
   import { DECK_TAB_SECTIONS } from '../lib/guide'
   import { chipText } from '../lib/brew'
   import { askbus, scopeOf } from '../lib/askbus.svelte'
@@ -209,6 +210,38 @@
   // something everyone should have to scroll past.
   let showVersions = $state(false)
 
+  // A brew updates the deck it came from (plans/brew-apply.md). On the
+  // ORIGINAL, the meta line says how many brews it has (D43: they left the
+  // Decks list, so this is where they are found) and offers to brew it --
+  // or, with one already open, to continue that one rather than make another
+  // copy (D42). On a BREW of a deck, it offers to apply it back (D38).
+  // "Brew this deck" is for a 60-card deck that is not itself a brew, with
+  // the AI on: Brew refuses Commander (brew.md D1), and a brew is continued
+  // from its own chip.
+  let showBrews = $state(false)
+  let applying = $state(false)
+  let starting = $state(false)
+  let brewError = $state('')
+  const openBrew = $derived(bundle?.brews.find(b => b.status === 'draft') ?? null)
+  const canBrew = $derived(!!bundle?.llm && hasCommander === false && !bundle?.brew)
+  async function startBrew() {
+    if (!bundle || starting) return
+    starting = true
+    brewError = ''
+    try {
+      // Bo1 when the deck has no sideboard: there is none to build on, and a
+      // Bo1 brew leaves the original's sideboard alone when it is applied (D40).
+      const { deck_id } = await createBrew({
+        seed: { kind: 'list', text: '', deck_id: id },
+        format: bundle.deck.format, bo: bundle.sideboard?.size ? 3 : 1 })
+      navigate(`/brew/${deck_id}`)
+    } catch (e: any) {
+      brewError = String(e.message ?? e)
+    } finally {
+      starting = false
+    }
+  }
+
   // A clean archetype pass is a payload field, not a finding (D7/D13): the
   // work still gets credited without teaching every count to exclude it.
   const pass = $derived(bundle?.archetype?.pass ?? null)
@@ -313,8 +346,58 @@
         {@const c = chipText(bundle.brew)}
         <a class="brewchip {c.tone}" href="/brew/{id}" use:link
            title="Open the build this deck came from">{c.text}</a>
+        {#if bundle.brew.original}
+          <button class="archbtn" aria-expanded={applying}
+                  onclick={() => (applying = !applying)}
+            >apply to {titleCase(bundle.brew.original.name)}</button>
+        {/if}
+      {/if}
+      {#if bundle.brews.length}
+        <span class="dot brewsdot">·</span>
+        <button class="archbtn" aria-expanded={showBrews}
+                onclick={() => (showBrews = !showBrews)}>{plural(bundle.brews.length, 'brew')}</button>
+      {/if}
+      {#if canBrew}
+        {#if openBrew}
+          <a class="brewchip" href="/brew/{openBrew.deck_id}" use:link
+             title="Open {titleCase(openBrew.name)}">Continue brew</a>
+          <button class="archbtn" onclick={startBrew} disabled={starting}
+            >{starting ? 'starting…' : 'start a separate one'}</button>
+        {:else}
+          <button class="brewchip" onclick={startBrew} disabled={starting}
+            >{starting ? 'Starting…' : 'Brew this deck'}</button>
+        {/if}
       {/if}
     </p>
+    {#if brewError}<p class="formmsg err">{brewError}</p>{/if}
+
+    {#if applying && bundle.brew?.original}
+      <div class="archpick"><BrewApply {id} onstate={() => load()}
+                                       onclose={() => (applying = false)} /></div>
+    {/if}
+
+    {#if showBrews}
+      <div class="archpick versions">
+        <div class="verhead">
+          <p class="archwhy">Brews started from this deck. They are kept here and on
+            the Brew page rather than in your deck list.</p>
+          <button class="archbtn" type="button" onclick={() => (showBrews = false)}>close</button>
+        </div>
+        <ul class="verlist">
+          {#each bundle.brews as b (b.deck_id)}
+            <li>
+              <span class="verwhen">{when(b.updated_at)}</span>
+              <span class="verwhy">{titleCase(b.name)}</span>
+              <span class="verreason">{b.status === 'draft' ? 'open' : 'finished'}</span>
+              <!-- With the AI off a brew is still a deck, and this list is the
+                   one way back to it now that it is off the Decks page. -->
+              <a class="archbtn" href={bundle.llm ? `/brew/${b.deck_id}` : `/deck/${b.deck_id}`}
+                 use:link>{bundle.llm ? 'open the brew' : 'open the deck'}</a>
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
 
     {#if showVersions}
       <DeckVersions deckId={id} {stamp} onClose={() => (showVersions = false)} />
@@ -441,7 +524,10 @@
     {#if confirming}
       <div class="confirmbox">
         <p class="note">Delete <b>{titleCase(bundle.deck.name)}</b> and its
-          {nCards} cards? This cannot be undone.</p>
+          {nCards} cards? This cannot be undone.{#if bundle.brews.length}{' '}Its
+          {plural(bundle.brews.length, 'brew')} {bundle.brews.length === 1 ? 'stays' : 'stay'},
+          as {bundle.brews.length === 1 ? 'a deck' : 'decks'} of {bundle.brews.length === 1
+          ? 'its' : 'their'} own.{/if}</p>
         <span class="sp" style="flex:1"></span>
         <button class="btn danger armed" onclick={remove}>Yes, delete it</button>
         <button class="btn" onclick={() => (confirming = false)}>Keep it</button>

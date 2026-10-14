@@ -2533,3 +2533,33 @@ table.difftable th.diffgroup{padding-top:var(--s3)}
 .cmwhy{flex:none;margin:0;padding:.1rem 0 .1rem .65rem;border-left:2px solid var(--info)}
 .cmwhy .brewlabel{margin:0 0 .2rem}
 .cmwhy p:last-child{margin:0;font:400 15px/1.5 "Alegreya Sans",sans-serif;color:var(--ink)}
+
+/* ------------------------------------------------ brew-apply (D38-D43) */
+/* Apply ends the status bar, outside the chips: the one thing on it that
+   does something, so a button rather than a chip, and on a phone it stays
+   put while the chips scroll beside it. Its words are short -- "Apply to
+   your deck", "Apply" on a phone -- because every pixel it takes is a chip
+   wrapped onto a second pinned row; the panel names the deck in full. As
+   tall as one row of chips, not as the whole bar when they do wrap. */
+.brewgrow{display:flex;gap:.4rem;align-items:flex-start}
+.brewgrow .brewgchips{flex:1 1 auto;min-width:0}
+.brewapplybtn{flex:none;white-space:nowrap;font-size:13px;min-height:2.5rem}
+/* Below 56rem the chips are one scrolling row (round 2), so stretching
+   cannot make the button tall: it just meets the 36px chips' panel. */
+@media(max-width:55.99rem){.brewgrow{align-items:stretch}}
+.brewapplybtn.on{border-color:var(--ink-3);background:var(--panel-2)}
+@media(max-width:55.99rem){.brewapplyto{display:none}}
+/* The panel itself, in the bar's overlay and in a drawer on the deck page. */
+.brewapply{font:400 15px/1.45 "Alegreya Sans",sans-serif;color:var(--ink)}
+.brewapply p{margin:0 0 .45rem;max-width:62ch}
+.brewapply .brewgsub{font-size:14px;color:var(--ink-2)}
+.brewapply .brewgsub a{color:var(--info);text-underline-offset:2px}
+.brewapply .formmsg{margin:0 0 .45rem}
+.brewapplywarn b{color:var(--warn)}
+.brewapplyrow{display:flex;flex-wrap:wrap;gap:var(--s1);margin-top:var(--s2)}
+@media(max-width:720px){.brewapplyrow .btn{min-height:44px}}
+/* "Brew this deck" is a button wearing the brew chip: the same door into
+   Brew as "Continue brew" and a brew's own status chip beside `versions`. */
+button.brewchip{background:none;cursor:pointer}
+button.brewchip:disabled{opacity:.45;cursor:progress}
+.meta .archbtn:disabled{opacity:.45;cursor:progress}

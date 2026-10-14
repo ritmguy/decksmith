@@ -949,7 +949,8 @@ def test_the_preamble_says_how_to_read_the_start_and_hold_the_win_cons():
 
 def test_the_chip_counts_what_waits_on_the_person(conn, engine):
     did = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
-    assert brew.chip(conn, did) == {"status": "draft", "pencilled": 1, "reraised": 0}
+    assert brew.chip(conn, did) == {"status": "draft", "pencilled": 1, "reraised": 0,
+                                    "original": None}
     [batch] = brew.state(conn, did)["batches"]
     brew.strike(conn, did, batch["id"], _oid(conn, THEORIST), "main")
     assert brew.chip(conn, did)["pencilled"] == 0, "a struck card waits on nobody"
@@ -1336,3 +1337,235 @@ def test_the_backfill_gives_brew_218_its_start(conn):
         assert not any(line.startswith("brew 218 ") for line in mod.backfill(conn))
     finally:
         conn.rollback()
+
+
+# ------------------------------- brew-apply: a brew updates the deck it came from
+#
+# plans/brew-apply.md D38-D43. Every original here is a deck the test made on
+# this copy of the data; nothing touches 217, Chris's live original of 218.
+
+APPLY_LIST = ("4 Opt\n4 Consider\n4 Counterspell\n20 Island\n\n"
+              "Sideboard\n2 Negate\n1 Duress")
+
+
+def _original(conn, text=APPLY_LIST) -> int:
+    from decksmith import edit as E
+    did = E.import_text(conn, f"apply probe {len(_MADE)}", "historic", text)["deck_id"]
+    _MADE.append(did)
+    return did
+
+
+def _held(conn, did, zones=("main", "side")) -> dict[tuple[str, str], int]:
+    return {(n, z): q for n, z, q in conn.execute(
+        f"""SELECT c.name, dc.zone, dc.quantity FROM deck_card dc JOIN card c
+              USING(oracle_id) WHERE dc.deck_id=? AND dc.zone IN
+              ({','.join('?' * len(zones))})""", (did, *zones))}
+
+
+def _of(conn, orig, bo=3) -> int:
+    return _new(conn, {"kind": "list", "text": "", "deck_id": orig}, bo=bo)
+
+
+def _edit(conn, did, out=None, into=None, qty=1, zone="main"):
+    """A change made on the deck page, not pencilled: kept from the start."""
+    from decksmith import edit as E
+    if out:
+        E.remove_card(conn, did, _oid(conn, out), qty, zone=zone)
+    if into:
+        E.add_card(conn, did, _oid(conn, into), qty, zone=zone)
+    conn.commit()
+
+
+def test_a_list_seed_from_a_deck_knows_its_original(conn, engine):
+    orig = _original(conn)
+    did = _of(conn, str(orig))                  # the request may send it as text
+    assert brew.original(conn, did) == orig
+    assert brew.originals(conn)[did] == orig
+    s = brew.state(conn, did)
+    assert s["original"]["id"] == orig and s["seed"]["deck"] == s["original"]["name"]
+    assert brew.chip(conn, did)["original"]["id"] == orig
+    card = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+    pasted = _new(conn, {"kind": "list", "text": "4 Opt\n20 Island"})
+    assert brew.original(conn, card) is None and brew.original(conn, pasted) is None
+    assert brew.state(conn, card)["original"] is None
+
+
+def test_apply_makes_the_original_the_brews_list_and_keeps_its_old_one(conn, engine):
+    from decksmith import versions
+    orig = _original(conn)
+    did = _of(conn, orig)
+    _edit(conn, did, out="Consider", into="Memory Deluge", qty=2)
+    _edit(conn, did, out="Duress", into="Negate", zone="side")
+    before = _held(conn, orig)
+    p = brew.preview(conn, did)
+    assert p["applied"] is False and p["conflict"] is None and p["changed"] == 3
+    assert _held(conn, orig) == before, "a preview writes nothing"
+    out = brew.apply(conn, did)
+    assert out["applied"] is True and out["original"]["id"] == orig
+    assert _held(conn, orig) == _held(conn, did)            # main AND side, Bo3
+    [v] = versions.listing(conn, orig)
+    assert v["reason"] == "replace" and v["label"].startswith("before applying ")
+    assert {(c["oracle_id"], c["zone"]): c["quantity"]
+            for c in versions.cards(conn, v["id"])} == \
+        {(_oid(conn, n), z): q for (n, z), q in before.items()}
+    mine = [x for x in versions.listing(conn, did) if x["reason"] == "applied"]
+    assert len(mine) == 1 and mine[0]["label"].startswith("applied to apply probe")
+    assert orig in engine.audited
+    assert brew.state(conn, did)["status"] == "draft", "the brew stays open (D41)"
+
+
+def test_a_bo1_brew_leaves_the_originals_sideboard_alone(conn, engine):
+    orig = _original(conn)
+    did = _of(conn, orig, bo=1)
+    _edit(conn, did, out="Opt", into="Memory Deluge")
+    _edit(conn, did, out="Duress", zone="side")
+    p = brew.preview(conn, did)
+    assert all(c["zone"] == "main" for c in p["changes"]["in"] + p["changes"]["out"])
+    brew.apply(conn, did)
+    assert _held(conn, orig, ("main",)) == _held(conn, did, ("main",))
+    assert _held(conn, orig, ("side",)) == {("Negate", "side"): 2, ("Duress", "side"): 1}
+
+
+def test_apply_keeps_what_is_pencilled_and_not_what_was_struck(conn, engine):
+    orig = _original(conn)
+    did = _of(conn, orig)
+    _turn(conn, did, "go", Script("anthropic", [call("propose", add=[
+        add("Memory Deluge", 2), add("Fading Hope", 1)])], [say("ok")]))
+    [b] = brew.state(conn, did)["batches"]
+    brew.strike(conn, did, b["id"], _oid(conn, "Fading Hope"), "main")
+    p = brew.preview(conn, did)
+    assert p["pencilled"] == 2
+    assert p["waiting"] == [{"sign": "+", "name": "Memory Deluge", "qty": 2, "zone": "main"}]
+    brew.apply(conn, did)
+    assert _held(conn, orig)[("Memory Deluge", "main")] == 2
+    assert ("Fading Hope", "main") not in _held(conn, orig)
+    assert brew.state(conn, did)["batches"][0]["status"] == "kept"
+    assert brew.chip(conn, did)["pencilled"] == 0
+
+
+def test_a_moved_original_is_a_conflict_until_forced(conn, engine):
+    from decksmith import versions
+    orig = _original(conn)
+    did = _of(conn, orig)
+    _edit(conn, did, out="Opt", into="Memory Deluge")
+    _edit(conn, orig, out="Island", into="Plains", qty=2)       # "Update from list"
+    moved = _held(conn, orig)
+    out = brew.apply(conn, did)
+    assert out["applied"] is False
+    c = out["conflict"]
+    assert c["from"].startswith("start: apply probe")
+    assert c["in"] == [{"name": "Plains", "qty": 2, "zone": "main"}]
+    assert c["out"] == [{"name": "Island", "qty": 2, "zone": "main"}]
+    assert _held(conn, orig) == moved and versions.listing(conn, orig) == []
+    assert brew.apply(conn, did, force=True)["applied"] is True
+    assert _held(conn, orig) == _held(conn, did)
+
+
+def test_a_second_apply_is_not_a_conflict_and_drift_reads_from_the_last(conn, engine):
+    orig = _original(conn)
+    did = _of(conn, orig)
+    _edit(conn, did, out="Opt", into="Memory Deluge")
+    assert brew.state(conn, did)["guide"]["drift"]["kind"] == "start"
+    brew.apply(conn, did)
+    d = brew.state(conn, did)["guide"]["drift"]
+    assert d["kind"] == "applied" and d["changed"] == 0
+    assert d["from"].startswith("list applied to apply probe")
+    again = brew.preview(conn, did)
+    assert again["conflict"] is None and again["changed"] == 0
+    _edit(conn, did, out="Consider", into="Fading Hope")
+    d = brew.state(conn, did)["guide"]["drift"]
+    assert d["changed"] == 1 and d["in"] == [{"name": "Fading Hope", "qty": 1, "zone": "main"}]
+    assert brew.apply(conn, did)["applied"] is True
+    assert _held(conn, orig)[("Fading Hope", "main")] == 1
+
+
+def test_two_brews_of_one_deck_do_not_silently_undo_each_other(conn, engine):
+    orig = _original(conn)
+    first, second = _of(conn, orig), _of(conn, orig)
+    _edit(conn, first, out="Opt", into="Memory Deluge")
+    _edit(conn, second, out="Consider", into="Fading Hope")
+    assert brew.apply(conn, first)["applied"] is True
+    out = brew.apply(conn, second)
+    assert out["applied"] is False
+    assert {"name": "Memory Deluge", "qty": 1, "zone": "main"} in out["conflict"]["in"]
+
+
+def test_apply_refuses_a_brew_with_no_original_and_a_deleted_one_frees_its_brews(conn, engine):
+    from decksmith import edit as E
+    card = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+    with pytest.raises(ValueError, match="nothing to apply it to"):
+        brew.preview(conn, card)
+    orig = _original(conn)
+    did = _of(conn, orig)
+    E.delete_deck(conn, orig)
+    assert brew.original(conn, did) is None and did not in brew.originals(conn)
+    with pytest.raises(ValueError):
+        brew.apply(conn, did)
+    assert brew.state(conn, did)["original"] is None
+
+
+def test_brews_of_a_deck_and_the_open_ones(conn, engine):
+    orig = _original(conn)
+    a, b = _of(conn, orig), _of(conn, orig)
+    _new(conn, {"kind": "list", "text": "4 Opt\n20 Island"})       # not of orig
+    brew.update(conn, a, status="done")
+    assert {x["deck_id"] for x in brew.brews_of(conn, orig)} == {a, b}
+    assert [x["deck_id"] for x in brew.open_brews(conn, orig)] == [b]
+    assert set(brew.brews_of(conn, orig)[0]) == {"deck_id", "name", "status", "updated_at"}
+    assert brew.brews_of(conn, a) == []
+
+
+def test_start_from_names_the_open_brew_and_copies_only_when_told(conn, engine):
+    orig = _original(conn)
+    open_one = _of(conn, orig)
+    name = brew.state(conn, open_one)["deck"]["name"]
+    did = _new(conn, {"kind": "idea", "text": "my apply probe deck, but faster"})
+    script = Script("anthropic", [call("start_from", deck_id=orig)],
+                    [call("start_from", deck_id=orig, separate=True)], [say("ok")])
+    _turn(conn, did, "go", script)
+    told = script.seen[1]["messages"][-1]["result"]
+    assert told["not_started"] is True and told["open_brew"]["name"] == name
+    assert name in told["note"] and "separate: true" in told["note"]
+    assert script.seen[2]["messages"][-1]["result"]["ok"] is True
+    assert brew.original(conn, did) == orig
+
+
+def test_the_next_turn_hears_about_an_apply_once(conn, engine):
+    orig = _original(conn)
+    did = _of(conn, orig)
+    _edit(conn, did, out="Opt", into="Memory Deluge")
+    brew.apply(conn, did)
+    ctx = brew.turn_setup(conn, did, "next")["system"][1]["text"]
+    assert "The player APPLIED this draft (applied to apply probe" in ctx
+    assert "since list applied to apply probe" not in ctx, "no drift, no drift words"
+    _turn(conn, did, "next", Script("anthropic", [say("ok")]))
+    ctx = brew.turn_setup(conn, did, "and again")["system"][1]["text"]
+    assert "APPLIED" not in ctx
+
+
+def test_the_models_library_leaves_out_a_brew_of_a_deck(conn, engine):
+    from decksmith import measure
+    orig = _original(conn)
+    copy_ = _of(conn, orig)
+    own = _new(conn, {"kind": "card", "text": "", "card": THEORIST})
+    ids = {d["id"] for d in measure.my_decks(conn)["decks"]}
+    assert orig in ids and own in ids and copy_ not in ids
+
+
+def test_the_apply_payloads_match_the_types_the_page_reads(conn, engine):
+    orig = _original(conn)
+    did = _of(conn, orig)
+    _edit(conn, did, out="Opt", into="Memory Deluge")
+    _turn(conn, did, "go", Script("anthropic", [call("propose", add=[add("Fading Hope", 1)])],
+                                  [say("ok")]))
+    _edit(conn, orig, out="Island", into="Plains")
+    p = brew.preview(conn, did)
+    assert set(p) == _ts_fields("BrewApply")
+    assert set(p["original"]) == _ts_fields("DeckRef")
+    assert set(p["conflict"]) == {"from", "in", "out"}
+    assert set(p["waiting"][0]) == {"sign", "name", "qty", "zone"}
+    assert set(brew.state(conn, did)["guide"]["drift"]) == _ts_fields("BrewDrift")
+    assert set(brew.chip(conn, did)) == _ts_fields("BrewChip")
+    assert set(brew.brews_of(conn, orig)[0]) == _ts_fields("BrewOf")
+    import json
+    json.dumps(brew.apply(conn, did, force=True))

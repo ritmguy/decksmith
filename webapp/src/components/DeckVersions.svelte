@@ -60,13 +60,17 @@
     manual: 'saved by hand',
     // D31: what Brew started from, kept so drift has something to read against.
     start: 'what the brew started from',
+    // brew-apply D41: the brew's list as Apply sent it, its new base. The
+    // original keeps what Apply overwrote as a labelled `replace`.
+    applied: 'the list Apply sent',
   }
 </script>
 
 <div class="archpick versions">
   <div class="verhead">
     <p class="archwhy">Saved versions of this deck. One is kept whenever the list
-      is replaced, at each Brew checkpoint, and whenever you save one here.</p>
+      is replaced (a brew applied to it included), at each Brew checkpoint, and
+      whenever you save one here.</p>
     <button class="archbtn" type="button" onclick={onClose}>close</button>
   </div>
   <form class="archrow" onsubmit={save}>

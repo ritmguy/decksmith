@@ -17,29 +17,42 @@
   panel at a time; Esc or a tap outside closes it. It overlays the page
   rather than pushing it down, so opening one moves nothing under the reader.
 
+  Apply sits at the bar's end, outside the chips (brew-apply D38): the one
+  thing on it that DOES something, so it is a button and not a chip, and on
+  a phone it stays put while the chips scroll under it. It shows only for a
+  brew of one of the person's decks, and opens in the same panel.
+
   Props
     st          the BrewState (guide, packages, batches, thesis, wincons)
     onseebatch  the conversation's "see it in the draft"
+    onstate     the BrewState an Apply answers with
+    locked      a turn or an edit is running: Apply waits too
 -->
 <script lang="ts">
   import { guideParts, isLand, isOpen, isStruck, waiting, type GuideKey } from '../../lib/brew'
-  import { plural } from '../../lib/util'
+  import { plural, titleCase } from '../../lib/util'
+  import BrewApply from './BrewApply.svelte'
   import type { BrewBatch, BrewState } from '../../lib/types'
 
-  let { st, onseebatch }: { st: BrewState; onseebatch: () => void } = $props()
+  let { st, onseebatch, onstate, locked = false }: {
+    st: BrewState
+    onseebatch: () => void
+    onstate: (s: BrewState) => void
+    locked?: boolean
+  } = $props()
 
   const g = $derived(st.guide)
   const pencil = $derived(waiting(st.batches))
   const parts = $derived(guideParts(g, st.bo, !!st.thesis.intent?.trim(),
                                     st.thesis.win_cons.length > 0, pencil))
 
-  let open = $state<GuideKey | null>(null)
+  let open = $state<GuideKey | 'apply' | null>(null)
   let bar = $state<HTMLElement | null>(null)
   // The panel sits under the chip that opened it where it fits, and against
   // the bar's right edge where it does not; full width on a phone (CSS).
   let left = $state(0)
 
-  function toggle(k: GuideKey, e: MouseEvent) {
+  function toggle(k: GuideKey | 'apply', e: MouseEvent) {
     if (open === k) { open = null; return }
     open = k
     const chip = e.currentTarget as HTMLElement
@@ -93,6 +106,7 @@
 </script>
 
 <div class="brewguide" bind:this={bar} aria-label="Where the build is" role="group">
+  <div class="brewgrow">
   <div class="brewgchips">
     {#each parts as p (p.key)}
       <button class="brewgchip" class:off={p.off} class:on={open === p.key} type="button"
@@ -100,11 +114,21 @@
               onclick={e => toggle(p.key, e)}>{p.text}</button>
     {/each}
   </div>
+  {#if st.original}
+    <button class="btn brewapplybtn" class:on={open === 'apply'} type="button" disabled={locked}
+            aria-expanded={open === 'apply'} aria-controls={open === 'apply' ? 'brew-gpanel' : undefined}
+            title="Make {titleCase(st.original.name)} this draft"
+            aria-label="Apply to {titleCase(st.original.name)}"
+            onclick={e => toggle('apply', e)}>Apply<span class="brewapplyto">{' '}to your deck</span></button>
+  {/if}
+  </div>
 
   {#if open}
     <div class="brewgpanel" id="brew-gpanel" role="region" aria-label="About this number"
          style:--gp-left="{left}px">
-      {#if open === 'size'}
+      {#if open === 'apply'}
+        <BrewApply id={st.deck.id} {onstate} onclose={() => (open = null)} />
+      {:else if open === 'size'}
         <p>{sizeLine(g.main, g.size)}{#if st.bo === 3}{' '}Sideboard {g.side} of {g.sideboard}:
           {sizeLine(g.side, g.sideboard).toLowerCase()}{/if}</p>
         {#each openBatches as b (b.id)}
