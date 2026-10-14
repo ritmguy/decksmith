@@ -35,6 +35,7 @@ import uuid
 from datetime import datetime, timezone
 
 from .cards import cast_colours, land_sql, nonland_sql
+from .cardtext import text_sql
 from . import db
 
 
@@ -58,9 +59,41 @@ def deck_colours(conn: sqlite3.Connection, deck_id: int, fmt: str) -> list[str]:
 LAND = land_sql("c")
 NONLAND = nonland_sql("c")
 
-RAMP_SQL = """(c.oracle_text LIKE '%add {%' OR c.oracle_text LIKE '%Add {%'
-    OR EXISTS(SELECT 1 FROM card_predicate p WHERE p.oracle_id=c.oracle_id
-              AND p.predicate='tutor_land'))"""
+# The text `ramp_sql` falls back to for a card the annotation pass has not
+# read. It reads the face a player CASTS: the front of a transform or modal
+# card (an Ojer god's back is a land, not a mana rock; Search for Azcanta is an
+# enchantment), every face otherwise. The old rule read `card.oracle_text`
+# alone, which is empty on every double-faced card, said "add {" (no brace in
+# "Add one mana of any color", so Arcane Signet, Fellwar Stone and Commander's
+# Sphere were not ramp), and took `tutor_land` at ANY version (so Path to
+# Exile, Assassin's Trophy and Erode were, though they fetch for the
+# opponent). "Search YOUR library" and "put ... onto the battlefield" without
+# "its controller"/"that player" keep those three out; a land put into your
+# HAND (Woodland Investigation, Thaumatic Compass) is not ramp.
+#
+# Measured against the annotated `ramp` role over every annotated nonland
+# card at v18 (2026-10-13): the old rule agreed on 960, said ramp alone on
+# 196 and missed 1,315 -- precision 0.83, recall 0.42. This one: 1,656 / 98 /
+# 699 -- precision 0.94, recall 0.70. Each clause past "add" was kept only at
+# a marginal precision of 0.9 or better (Treasure 0.93, your land onto the
+# battlefield 0.92, an extra land drop 0.91); untapping lands (0.39) and cost
+# reduction (0.42) were not. The fallback itself reaches 728 legal nonland
+# cards, 701 of them Historic (Alchemy and Arena-only printings, and the
+# transform-to-land cards, none of which v18 annotated); it called 18 ramp
+# and now calls 42.
+_CAST_TEXT = f"""CASE WHEN c.layout IN ('transform', 'modal_dfc', 'meld')
+    THEN (SELECT f.oracle_text FROM card_face f
+          WHERE f.oracle_id = c.oracle_id AND f.face_index = 0)
+    ELSE {text_sql('c')} END"""
+RAMP_SQL = f"""EXISTS(SELECT 1 FROM (SELECT {_CAST_TEXT} AS t) rt WHERE
+       rt.t LIKE '%add {{%' OR rt.t LIKE '%add one mana%' OR rt.t LIKE '%add two mana%'
+    OR rt.t LIKE '%add three mana%' OR rt.t LIKE '%add x mana%'
+    OR rt.t LIKE '%add an amount of%mana%'
+    OR rt.t LIKE '%search your library for%land%onto the battlefield%'
+    OR rt.t LIKE '%create%treasure token%'
+    OR rt.t LIKE '%play an additional land%'
+    OR (rt.t LIKE '%put%land card%onto the battlefield%'
+        AND rt.t NOT LIKE '%its controller%' AND rt.t NOT LIKE '%that player%'))"""
 
 
 def ramp_sql(conn: sqlite3.Connection) -> str:
@@ -80,8 +113,9 @@ def ramp_sql(conn: sqlite3.Connection) -> str:
 
     FALLBACK, and it is per card: a nonland card with NO annotation at the
     active version at all -- a card printed after the last annotation run --
-    is judged by the old text rule, so a new set does not read as zero ramp
-    until the next paid run. A card that IS annotated and simply lacks the
+    is judged by the text rule `RAMP_SQL` (re-measured against the role and
+    rewritten 2026-10-13), so a new set does not read as zero ramp until the
+    next paid run. A card that IS annotated and simply lacks the
     role is not ramp, whatever its text says.
 
     The version is interpolated as an integer, not bound: this fragment is
@@ -1269,8 +1303,8 @@ def persist(conn: sqlite3.Connection, deck_id: int, findings: list[Finding]) -> 
     # produced an invisible run -- the page kept the previous run's findings
     # and its "last checked" time, so a deck that had just been fixed still
     # read as broken. This is the row that says "checked, nothing to say".
-    conn.execute("INSERT INTO deck_run (run_id, deck_id, created_at) VALUES (?,?,?)",
-                 (run, deck_id, now))
+    conn.execute("INSERT INTO deck_run (run_id, deck_id, created_at, engine, checked_at)"
+                 " VALUES (?,?,?,?,?)", (run, deck_id, now, engine_version(), now))
     conn.executemany("""INSERT INTO finding (deck_id, layer, code, subject_oracle_id,
         claim, evidence, severity, confidence, run_id, created_at)
         VALUES (?,?,?,?,?,?,?,?,?,?)""",
@@ -1288,3 +1322,135 @@ def persist(conn: sqlite3.Connection, deck_id: int, findings: list[Finding]) -> 
                  (detected, deck_id))
     conn.commit()
     return run
+
+
+# --- staleness (plans/stale-findings.md) ---------------------------------------------
+#
+# A deck's findings are rows, recomputed only when something WROTE to the deck,
+# and nothing said what produced them. After the 2026-09-15 deploy every deck
+# page showed the pre-sweep findings (193 read bracket 3; the engine said 4)
+# until each deck was re-audited by hand, and both builds of 2026-10-13 needed
+# the same hand pass over all 10 decks. A run now carries the engine that made
+# it and when it was last confirmed, and `refresh_stale` brings stale ones up
+# to date. It is never called from a GET: `api_audit` is "the one write a read
+# never triggers", so the web warmer calls it at startup and cron hourly.
+
+_ENGINE: str | None = None
+
+
+def engine_version() -> str:
+    """12 hex of a sha256 over every `decksmith/*.py`, once per process.
+
+    Deliberately over-inclusive: which modules a finding depends on is most of
+    the package (audit reads mana, manafix, combos, legality, mechanics, ...),
+    and a list of them would rot the first time one grew an import. Any code
+    change re-audits every deck, at 0.1-2.6s a deck cold (measured 2026-10-13
+    on decks 196, 194 and 218) -- seconds, and the safe direction to be wrong."""
+    global _ENGINE
+    if _ENGINE is None:
+        import hashlib
+        from pathlib import Path
+        h = hashlib.sha256()
+        root = Path(__file__).resolve().parent
+        for p in sorted(root.rglob("*.py")):
+            if "__pycache__" in p.parts:
+                continue
+            h.update(str(p.relative_to(root)).encode())
+            h.update(p.read_bytes())
+        _ENGINE = h.hexdigest()[:12]
+    return _ENGINE
+
+
+def _when(at: str | None) -> datetime | None:
+    if not at:
+        return None
+    d = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def last_ingest(conn: sqlite3.Connection) -> datetime | None:
+    """When the corpus last changed on purpose: the newest `ok` row in the
+    corpus's `ingest_log` (which a member connection attaches as `corpus`).
+    The daily ingests run 04:15-05:45, so the data under a deck moves every
+    day; a run checked before this time measured yesterday's corpus."""
+    for src in ("corpus.", ""):
+        try:
+            row = conn.execute(f"SELECT MAX(finished_at) FROM {src}ingest_log"
+                               " WHERE status = 'ok'").fetchone()
+            return _when(row[0])
+        except sqlite3.OperationalError:
+            continue
+    return None
+
+
+def stale(conn: sqlite3.Connection, deck_id: int,
+          since: datetime | None = None) -> bool:
+    """Is this deck's latest run from another engine, or older than the last
+    ingest? A deck that was never audited is not stale: it has no findings
+    to be wrong, and its first audit is the import's job, not the refresher's."""
+    run = conn.execute(
+        "SELECT engine, COALESCE(checked_at, created_at) AS at FROM deck_run"
+        " WHERE deck_id=? ORDER BY created_at DESC LIMIT 1", (deck_id,)).fetchone()
+    if run is None:
+        return False
+    if run[0] != engine_version():
+        return True
+    since = since if since is not None else last_ingest(conn)
+    at = _when(run[1])
+    return bool(since and at and at < since)
+
+
+def _same(conn: sqlite3.Connection, run_id: str, deck_id: int,
+          findings: list[Finding]) -> bool:
+    """Would a new run hold exactly the stored one's findings, evidence and
+    all? A price that moved is a change -- MANA_PLAN's picks print it."""
+    def key(rows):
+        return sorted(rows)
+    new = key((f["layer"], f["code"], f.get("subject") or "", f["claim"],
+               json.dumps(f["evidence"]), f["severity"]) for f in findings)
+    old = key((r[0], r[1], r[2] or "", r[3], r[4], r[5]) for r in conn.execute(
+        "SELECT layer, code, subject_oracle_id, claim, evidence, severity FROM finding"
+        " WHERE deck_id=? AND run_id=?", (deck_id, run_id)))
+    return new == old
+
+
+def refresh(conn: sqlite3.Connection, deck_id: int) -> str:
+    """Re-audit one deck: a NEW run only when its findings changed ("new"),
+    otherwise the latest run is stamped as checked by this engine now
+    ("same"). The page's history ("older checks", "Since the check before this
+    one") is then a record of changes, not of an hourly clock -- all 10 of
+    Chris's decks audited identically to their stored runs on 2026-10-13."""
+    findings = audit(conn, deck_id)
+    run = conn.execute("SELECT run_id FROM deck_run WHERE deck_id=?"
+                       " ORDER BY created_at DESC LIMIT 1", (deck_id,)).fetchone()
+    if run and _same(conn, run[0], deck_id, findings):
+        conn.execute("UPDATE deck_run SET engine=?, checked_at=? WHERE run_id=?",
+                     (engine_version(), datetime.now(timezone.utc).isoformat(), run[0]))
+        conn.commit()
+        return "same"
+    persist(conn, deck_id, findings)
+    return "new"
+
+
+def stale_decks(conn: sqlite3.Connection) -> list[int]:
+    """Every deck in this member's file whose findings are stale."""
+    since = last_ingest(conn)
+    return [d for (d,) in conn.execute("SELECT id FROM deck ORDER BY id")
+            if stale(conn, d, since)]
+
+
+def refresh_stale(conn: sqlite3.Connection, between=None) -> dict[int, str]:
+    """`refresh` every stale deck: {deck_id: "same" | "new" | "failed: why"}.
+    `between()` runs before each deck and returns False to stop -- the web
+    warmer passes one that waits out live requests and honours shutdown. One
+    deck failing never stops the rest."""
+    out: dict[int, str] = {}
+    for d in stale_decks(conn):
+        if between is not None and between() is False:
+            break
+        try:
+            out[d] = refresh(conn, d)
+        except Exception as e:                  # one bad deck is not every deck
+            conn.rollback()
+            out[d] = f"failed: {e}"
+    return out

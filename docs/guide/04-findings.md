@@ -64,10 +64,11 @@ Each deck tile sums up its findings in one badge:
 
 Findings are saved from the last check. The strip above them is always live.
 
-- **Last checked 2d ago** says when the check ran.
-- Prices and the tournament field update every day, so an old check can drift. Press **Check deck again** to bring the findings up to date with what the strip shows now. It doesn't use the AI, so it costs nothing.
+- **Last checked 1h ago** says when the findings were last confirmed.
+- Prices and the tournament field update every day, and Whetstone itself gets updated. Whetstone checks every deck again on its own: within the hour after the daily update, and right after Whetstone is updated. If nothing changed, the check stays as it was and only **Last checked** moves.
+- **Check deck again** does it now. It doesn't use the AI, so it costs nothing.
 - "Since the check before this one:" lists what's **new** and what's **fixed**. New findings carry a **new** tag.
-- **older checks** opens earlier checks, listed by date and time, like **Sep 12, 9:08 PM**. **back to the latest** brings you back.
+- **older checks** opens earlier checks, listed by date and time, like **Sep 12, 9:08 PM**. A check only joins this list when its findings changed. **back to the latest** brings you back.
 
 ## What findings don't check
 

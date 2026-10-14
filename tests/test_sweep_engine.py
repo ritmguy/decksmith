@@ -260,6 +260,29 @@ def test_ramp_is_the_annotated_role_with_a_text_fallback():
         assert s["sources"] == s["lands"] + s["ramp"]
 
 
+@pytest.mark.parametrize("name,ramp", [
+    # "Add one mana of any color" has no brace: the old rule missed all three.
+    ("Arcane Signet", True), ("Fellwar Stone", True), ("Commander's Sphere", True),
+    ("Black Lotus", True), ("Sol Ring", True), ("Rampant Growth", True), ("Cultivate", True),
+    # They fetch for the OPPONENT; the old rule counted them through `tutor_land`.
+    ("Path to Exile", False), ("Assassin's Trophy", False), ("Erode", False),
+    # A land into your HAND is not ramp; an Ojer god's back face is a land,
+    # but the face you cast is a creature.
+    ("Woodland Investigation", False),
+    ("Ojer Taq, Deepest Foundation // Temple of Civilization", False),
+])
+def test_the_ramp_text_fallback_reads_the_face_you_cast(name, ramp):
+    """`RAMP_SQL` judges only cards the annotation pass has not read
+    (2026-10-13: 728 legal nonland cards, 701 of them Historic), so it is
+    tested on the card row directly, whatever their annotation is today."""
+    conn = db.connect_corpus()
+    got = conn.execute(f"SELECT {A.RAMP_SQL} FROM card c WHERE c.name = ? AND c.layout NOT IN"
+                       " ('token', 'double_faced_token', 'emblem', 'front_card', 'art_series')",
+                       (name,)).fetchone()
+    assert got is not None, name
+    assert bool(got[0]) is ramp, name
+
+
 def test_arcane_signet_is_ramp_and_path_to_exile_is_not(scratch):
     conn, make = scratch
     did = make("commander", [(1, "Arcane Signet", "main"), (1, "Path to Exile", "main")])

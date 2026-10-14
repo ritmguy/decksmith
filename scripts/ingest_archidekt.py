@@ -34,7 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import db  # noqa: E402
-from decksmith.sideboard import _name_index, _name_key  # noqa: E402
+from decksmith import names  # noqa: E402
 
 SOURCE = "archidekt"
 # Archidekt categories that are NOT the deck. `Maybeboard` especially: it is
@@ -81,7 +81,7 @@ def main() -> int:
     if not files:
         print(f"no cached decks under {raw_dir()}")
         return 1
-    index = _name_index(conn)
+    index = names.index(conn)
     now = datetime.now(timezone.utc).isoformat()
 
     existing = conn.execute(
@@ -113,12 +113,12 @@ def main() -> int:
         rows, missing = [], 0
         for zone in ("commander", "main"):
             for name, qty in deck[zone]:
-                hit = index.get(_name_key(name))
-                if not hit:
+                oid = names.resolve_in(index, name)
+                if not oid:
                     unresolved[name] += 1
                     missing += 1
                     continue
-                rows.append((hit[0], zone, qty))
+                rows.append((oid, zone, qty))
         # A deck we cannot fully read is not a deck we can count roles in.
         # Dropping it is the same judgement COVERAGE_GATE makes downstream.
         if missing:

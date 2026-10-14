@@ -35,47 +35,34 @@ def _key(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
-def _name_key(name: str) -> str:
-    """Fold a printed card name to a key both spellings of a split card share.
+def _resolved(conn: sqlite3.Connection, card_names) -> dict[str, tuple[str, str, str]]:
+    """{raw sideboard name: (oracle_id, name, color_identity)}, through
+    `names.index` -- the ONE resolver (S14), as the tournament ingest, the
+    editor and the scanner already use.
 
-    MTGO decklists write `Wear/Tear`; the corpus stores `Wear // Tear`. That one
-    mismatch was 762 Modern sideboard slots -- more than any single annotation
-    gap -- so normalise rather than teaching each caller both spellings.
+    This module kept a private index until 2026-10-13: a lower-cased,
+    slash-folded `card` scan preferring the most-legal row. `names` does both
+    of those (`Wear/Tear` is `Wear // Tear`; Pick Your Poison resolves to the
+    printing with 18 legal formats, not its playtest twin) and more -- face
+    aliases, English printed names, accent folding, no tokens, no retired
+    cards. Measured over every sideboard slot held: it resolved Historic
+    1,606 of 1,635, Modern 242,181 of 243,954 and Standard 101,889 of 105,785;
+    `names` resolves all of them, and the only two names that change card are
+    retired Alchemy rebalances (`A-Haywire Mite`, `A-Dragon's Rage
+    Channeler`), which now read as the live originals.
     """
-    return re.sub(r"\s*//\s*|/", "//", name.strip().lower())
-
-
-_INDEX_CACHE: dict = {}
-
-
-def _name_index(conn: sqlite3.Connection) -> dict[str, tuple]:
-    """Printed name -> (oracle_id, name, color_identity), preferring the legal one.
-
-    222 names in the corpus map to more than one oracle_id -- Alchemy rebalances
-    and functional reprints. `Pick Your Poison` has one row with 18 legality
-    rows and one with none, and taking whichever SQLite happened to yield first
-    resolved 114 sideboard slots onto the version that is not in the annotation
-    scope, which then read as an annotation gap. Order by legality so the
-    playable printing claims the name.
-
-    Cached on the corpus epoch: this scans all 38,627 cards with a legality
-    join, and `plan()` calls it alongside `role_demand()`, which made the
-    sideboard page 1.8s. It was keyed on `COUNT(*) FROM card`, which an ingest
-    that REPLACES a card's row rather than adding one does not move.
-    """
-    key = db.corpus_epoch(conn)
-    if key in _INDEX_CACHE:
-        return _INDEX_CACHE[key]
-    idx: dict[str, tuple] = {}
-    for oid, nm, ci in conn.execute("""
-            SELECT c.oracle_id, c.name, c.color_identity FROM card c
-            LEFT JOIN (SELECT oracle_id, COUNT(*) n FROM legality
-                       WHERE status='legal' GROUP BY oracle_id) l
-                   ON l.oracle_id = c.oracle_id
-            ORDER BY COALESCE(l.n, 0) DESC"""):
-        idx.setdefault(_name_key(nm), (oid, nm, ci))
-    _INDEX_CACHE[key] = idx
-    return idx
+    from . import names
+    idx = names.index(conn)
+    oid_of = {n: names.resolve_in(idx, n) for n in card_names}
+    oids = sorted({o for o in oid_of.values() if o})
+    info: dict[str, tuple[str, str, str]] = {}
+    for i in range(0, len(oids), 900):            # under SQLite's variable cap
+        part = oids[i:i + 900]
+        for oid, nm, ci in conn.execute(
+                f"SELECT oracle_id, name, color_identity FROM card"
+                f" WHERE oracle_id IN ({','.join('?' * len(part))})", part):
+            info[oid] = (oid, nm, ci)
+    return {n: info[o] for n, o in oid_of.items() if o in info}
 
 
 def archetypes(conn: sqlite3.Connection, fmt: str) -> list[dict]:
@@ -253,7 +240,7 @@ def role_demand(conn: sqlite3.Connection, fmt: str) -> dict:
     if not rows:
         return {"format": fmt, "slots": 0, "annotated": 0, "coverage": 0.0, "roles": []}
 
-    idx = _name_index(conn)
+    idx = _resolved(conn, [name for name, _ in rows])
     roles_of: dict[str, set[str]] = {}
     for oid, pred in conn.execute(
             "SELECT oracle_id, predicate FROM card_predicate WHERE version=?",
@@ -267,7 +254,7 @@ def role_demand(conn: sqlite3.Connection, fmt: str) -> dict:
     covered = 0
     tally: dict[str, int] = {}
     for name, n in rows:
-        hit = idx.get(_name_key(name))
+        hit = idx.get(name)
         oid = hit[0] if hit else None
         if oid is None or oid not in roles_of:
             continue
@@ -302,13 +289,13 @@ def plan(conn: sqlite3.Connection, colors: str, fmt: str,
         SELECT m.card_name, SUM(m.count) FROM meta_deck_card m
         JOIN meta_deck d ON d.id=m.deck_id JOIN meta_event e ON e.id=d.event_id
         WHERE e.format=? AND m.zone='side' GROUP BY m.card_name""", (fmt,)))
-    # One pass over `card` rather than a SELECT per sideboard name: there are
-    # ~530 distinct sideboard cards and the per-name lookup made `plan` the
-    # slowest call in the module.
-    ident = _name_index(conn)
+    # The cached name index and one batched lookup, rather than a SELECT per
+    # sideboard name: there are ~530 distinct sideboard cards and the per-name
+    # lookup made `plan` the slowest call in the module.
+    ident = _resolved(conn, slots)
     cards = {}
     for name, n in slots.items():
-        row = ident.get(_name_key(name))
+        row = ident.get(name)
         if not row or not _identity(row[2]) <= want:
             continue
         cards[row[0]] = {"name": row[1], "slots": n}

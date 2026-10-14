@@ -65,7 +65,9 @@ CREATE TABLE finding (
 CREATE TABLE IF NOT EXISTS deck_run (
     run_id      TEXT PRIMARY KEY,
     deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
-    created_at  TEXT NOT NULL
+    created_at  TEXT NOT NULL,
+    engine      TEXT,
+    checked_at  TEXT
 );
 -- One row per model call; kept identical to db._USER_TABLES.
 CREATE TABLE IF NOT EXISTS llm_usage (

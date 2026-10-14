@@ -263,14 +263,18 @@ def runs(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
 
     `run_id` has snapshotted each audit since the table was created, which is
     what makes run-over-run comparison free rather than a feature to build.
+    `checked_at` is when the run was last confirmed current: `audit.refresh`
+    stamps a run instead of adding an identical one, so "Last checked" reads
+    this while the history keeps `created_at`.
     """
     return [dict(r) for r in conn.execute(
         """SELECT r.run_id, r.created_at,
+                  COALESCE(r.checked_at, r.created_at) checked_at,
                   COUNT(f.id) n,
                   COALESCE(SUM(f.severity='error'), 0) errors,
                   COALESCE(SUM(f.severity='warn'), 0) warns
            FROM deck_run r LEFT JOIN finding f ON f.run_id = r.run_id
-           WHERE r.deck_id=? GROUP BY r.run_id, r.created_at
+           WHERE r.deck_id=? GROUP BY r.run_id, r.created_at, r.checked_at
            ORDER BY r.created_at DESC""", (deck_id,))]
 
 

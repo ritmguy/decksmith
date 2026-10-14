@@ -189,9 +189,17 @@ def _mechanics(args):
     """
     from . import mechanics
     if args and args[0] == "import":
+        # Logged exactly as `ingest mechanics` logs it: a re-import moves every
+        # theme and pairing a finding reads, and staleness is "checked before
+        # the last ingest" (plans/stale-findings.md). The 2026-10-13 re-import
+        # of 483 corrected readings went through here and wrote no row.
+        from . import scryfall
         conn = db.connect_corpus()
         db.apply_migrations(conn)
-        print(f"  {mechanics.import_from(conn, MAGIC_DB)}")
+        started = scryfall._now()
+        got = mechanics.import_from(conn, MAGIC_DB)
+        scryfall.log(conn, "mechanics", "magic.db", None, got.get("cards"), started)
+        print(f"  {got}")
         return 0
     if args and args[0] == "crosscheck":
         # A review queue, like bare `decksmith magnitude`: counts, then the

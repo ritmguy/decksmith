@@ -278,9 +278,9 @@ def test_split_card_names_resolve_across_both_spellings():
     """MTGO writes `Wear/Tear`, the corpus stores `Wear // Tear`. That single
     mismatch was 762 Modern sideboard slots — larger than any real annotation
     gap, and it read as one."""
-    idx = S._name_index(db.connect())
-    assert S._name_key("Wear/Tear") == S._name_key("Wear // Tear")
-    assert idx.get(S._name_key("Wear/Tear")), "split card did not resolve"
+    got = S._resolved(db.connect(), ["Wear/Tear", "Wear // Tear"])
+    assert got["Wear/Tear"] and got["Wear/Tear"] == got["Wear // Tear"], \
+        "split card did not resolve"
 
 
 def test_ambiguous_names_resolve_to_the_legal_printing():
@@ -289,11 +289,26 @@ def test_ambiguous_names_resolve_to_the_legal_printing():
     first sent 114 sideboard slots to the version outside the annotation scope,
     which then looked like missing annotation."""
     conn = db.connect()
-    oid = S._name_index(conn)[S._name_key("Pick Your Poison")][0]
+    oid = S._resolved(conn, ["Pick Your Poison"])["Pick Your Poison"][0]
     legal = conn.execute(
         "SELECT COUNT(*) FROM legality WHERE oracle_id=? AND status='legal'",
         (oid,)).fetchone()[0]
     assert legal > 0, "resolved to the printing with no legalities"
+
+
+def test_every_sideboard_name_resolves_through_the_one_resolver():
+    """The private index this module kept missed 1,773 Modern and 3,896
+    Standard sideboard slots that `names.index` resolves (2026-10-13), and it
+    admitted tokens and retired cards. A retired Alchemy rebalance now reads
+    as its live original."""
+    conn = db.connect()
+    got = S._resolved(conn, ["A-Haywire Mite", "Haywire Mite"])
+    if "A-Haywire Mite" in got:
+        assert got["A-Haywire Mite"][0] == got["Haywire Mite"][0]
+        assert got["A-Haywire Mite"][1] == "Haywire Mite"
+    layouts = {conn.execute("SELECT layout FROM card WHERE oracle_id=?", (v[0],)).fetchone()[0]
+               for v in S._resolved(conn, ["Sol Ring", "Tarmogoyf", "Pym Particles"]).values()}
+    assert not layouts & {"token", "double_faced_token", "emblem", "front_card"}
 
 
 def test_demand_coverage_reflects_the_active_run():

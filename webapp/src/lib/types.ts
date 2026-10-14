@@ -158,6 +158,10 @@ export type Finding = {
 export type Run = {
   run_id: string
   created_at: string
+  /** When this run was last confirmed current: the startup and hourly
+   *  refresh stamp a run whose findings did not change instead of adding an
+   *  identical one. "Last checked" reads this. */
+  checked_at: string
   n: number
   errors: number
   warns: number

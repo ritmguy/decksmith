@@ -69,7 +69,32 @@ def render(finding):
         print(f"{PAD}{DIM}{n['payload']['note']}{OFF}")
 
 
+def stale() -> int:
+    """`decksmith audit --stale`, hourly from cron: re-audit every member's
+    decks whose findings came from another engine or predate the last ingest
+    (plans/stale-findings.md). Quiet when nothing is stale, so the hourly log
+    says only what moved. It writes no `ingest_log` row: one would make every
+    run look older than the data, and the next hour would redo them all."""
+    failed = 0
+    for user in db.users():
+        conn = db.connect(user, corpus_readonly=True)
+        try:
+            got = A.refresh_stale(conn)
+        finally:
+            conn.close()
+        bad = {d: v for d, v in got.items() if v not in ("same", "new")}
+        failed += len(bad)
+        if got:
+            new = sorted(d for d, v in got.items() if v == "new")
+            print(f"{user}: {len(got)} stale, {len(new)} with new findings"
+                  + (f" ({', '.join(map(str, new))})" if new else "")
+                  + "".join(f"; deck {d} {v}" for d, v in bad.items()))
+    return 1 if failed else 0
+
+
 def main():
+    if "--stale" in sys.argv[1:]:
+        return stale()
     conn = db.connect()
 
     # PER FORMAT, and cached rather than hoisted. Hoisting one `baselines(conn)`

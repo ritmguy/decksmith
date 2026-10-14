@@ -55,3 +55,11 @@
 # Precons change only when WotC ships a product, and the ingest is 190
 # sequential requests, so this is monthly rather than weekly.
 0 7 1 * *    python -m decksmith ingest precons
+
+# FINDINGS go stale when the data under a deck moves -- every day, after the
+# ingests above -- and nothing re-audited a deck until someone edited it
+# (plans/stale-findings.md). Hourly, so it follows any ingest whatever its
+# time; a deck whose findings did not change is only stamped, and an hour
+# with nothing stale costs a few queries. It writes no ingest_log row. The
+# web app does the same at startup, which covers a deploy's engine change.
+20 * * * *   python -m decksmith audit --stale

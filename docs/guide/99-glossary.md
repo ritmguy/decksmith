@@ -22,7 +22,7 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **card advantage** — a role: cards that draw or otherwise get you extra cards.
 - **card data** — every card Whetstone knows, with its text, prices and role tags. The **Card data** page shows how the role tags were decided and how fresh the data is.
 - **castable on curve** — the chance you'll have the right colours of mana to cast a spell on the turn matching its mana value.
-- **check** — Whetstone measuring a deck and writing up its findings. It happens after every change, and whenever you press **Check deck again**.
+- **check** — Whetstone measuring a deck and writing up its findings. It happens after every change, by itself after the daily update and after Whetstone is updated, and whenever you press **Check deck again**.
 - **checkpoint** — a version of a brew the AI saves at a natural point, like a thesis agreed or a core settled.
 - **colour identity** — every colour in a card's cost and rules text. In Commander, every card must fit inside your commander's.
 - **combo tags** — Commander Spellbook's rating of a combo, shown like **Spellbook: Spicy**: Ruthless, Spicy, Powerful, Oddball, Core or Exhibition. Ruthless, Spicy and Powerful are the ones that push a deck up the brackets.

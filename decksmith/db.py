@@ -231,6 +231,12 @@ _USER_COLUMNS = (
     # from created_at below, so an existing deck sorts by something sensible
     # rather than by NULL.
     ("deck", "updated_at", "TEXT"),
+    # What produced a run, and when it was last confirmed current
+    # (plans/stale-findings.md): `audit.engine_version()` and the time
+    # `audit.refresh` last found the same findings. NULL on a run from before
+    # 2026-10-13, which reads as stale and is refreshed once.
+    ("deck_run", "engine", "TEXT"),
+    ("deck_run", "checked_at", "TEXT"),
 )
 
 # Kept honest by TRIGGERS, not by remembering to call a helper. Nine separate
@@ -254,7 +260,9 @@ END""" for event in ("INSERT", "UPDATE", "DELETE"))
 _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     run_id      TEXT PRIMARY KEY,
     deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
-    created_at  TEXT NOT NULL
+    created_at  TEXT NOT NULL,
+    engine      TEXT,
+    checked_at  TEXT
 )""",
 # One row per MODEL CALL, in the member's own file (plans/multi-user.md D16).
 # Ask and the brief are one call each; a build is one or two. Tokens rather

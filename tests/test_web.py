@@ -1104,10 +1104,15 @@ def test_blocking_routes_run_on_the_threadpool():
     """S18. An `async def` route runs on the event loop, so its synchronous
     SQLite and matching work blocks every request in the process: one garbage
     scan resolve made a 5ms `GET /api/meta` take 2.57s (2026-09-15). A plain
-    `def` runs on FastAPI's threadpool."""
+    `def` runs on FastAPI's threadpool.
+
+    EVERY route, not a list: S18 named five, and `api_ask`, `api_build_brief`
+    and `api_build` stayed `async def` with synchronous reads before their
+    streams until 2026-10-13. A list is how those three were missed."""
     import asyncio
     import web.app as app_module
-    for fn in (app_module.api_scan_resolve, app_module.api_import,
-               app_module.api_scan_land, app_module.api_paste,
-               app_module.api_paste_preview):
-        assert not asyncio.iscoroutinefunction(fn), fn.__name__
+    routes = [r for r in app_module.app.routes if getattr(r, "endpoint", None)
+              and r.endpoint.__module__ == "web.app"]
+    assert len(routes) > 30
+    for r in routes:
+        assert not asyncio.iscoroutinefunction(r.endpoint), r.endpoint.__name__

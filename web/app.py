@@ -138,6 +138,48 @@ def _warm_baselines(stop: threading.Event | None = None) -> None:
     finally:
         conn.close()
     print(f"[warm] baselines ready in {time.perf_counter() - t0:.1f}s", flush=True)
+    _refresh_findings(stop)
+
+
+def _refresh_findings(stop: threading.Event) -> None:
+    """Re-audit every member's decks whose findings are stale -- after a
+    deploy, all of them (plans/stale-findings.md). Here and in the hourly
+    cron, never in a GET: `api_audit` is the one write a read never triggers.
+
+    After the warm-up, because an audit reads the same baselines; between
+    decks it waits out live requests like every warm step, and a shutdown
+    stops it after the current deck. Each member's file on its own connection,
+    opened on this thread. A deck whose findings did not change is stamped,
+    not re-run, so the page's history stays a record of changes."""
+    t0 = time.perf_counter()
+
+    def between() -> bool:
+        _Busy.wait_idle(stop)
+        return not stop.is_set()
+
+    for user in db.users():
+        if stop.is_set():
+            return
+        try:
+            conn = db.connect(user, corpus_readonly=True)
+        except Exception as e:                        # never fatal
+            print(f"[warm] findings {user}: {e}", flush=True)
+            continue
+        try:
+            got = A.refresh_stale(conn, between)
+        except Exception as e:
+            print(f"[warm] findings {user}: {e}", flush=True)
+            continue
+        finally:
+            conn.close()
+        if got:
+            tally: dict[str, int] = {}
+            for v in got.values():
+                k = v if v in ("same", "new") else "failed"
+                tally[k] = tally.get(k, 0) + 1
+            print(f"[warm] findings {user}: {len(got)} stale decks re-audited "
+                  f"({', '.join(f'{n} {k}' for k, n in sorted(tally.items()))}) "
+                  f"in {time.perf_counter() - t0:.1f}s", flush=True)
 
 
 class _Busy:
@@ -1184,16 +1226,20 @@ def api_scan_land(body: dict = Body(...), user: str = Depends(_me)):
 
 
 @app.post("/api/deck/{deck_id}/ask")
-async def api_ask(deck_id: int, request: Request, user: str = Depends(_me)):
+def api_ask(deck_id: int, body: dict = Body(...), user: str = Depends(_me)):
     """Stream advice about one deck as SSE.
 
     All database reads happen in advisor.ask() before streaming starts --
     the response generator runs on another thread, and SQLite connections
     do not cross threads.
+
+    A plain `def`, like the five S18 converted (2026-09-15): as `async def`
+    its reads before the stream ran on the event loop and stalled every other
+    request while they did. This one and the two build routes were left
+    behind; the body arrives through `Body` instead of `await request.json()`.
     """
     if not advisor.available():
         raise HTTPException(503, "no LLM provider is configured")
-    body = await request.json()
     conn = _conn(user)                         # read-only; advice never writes
     if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
         raise HTTPException(404, f"no deck {deck_id} for this user")
@@ -1232,7 +1278,7 @@ async def api_ask(deck_id: int, request: Request, user: str = Depends(_me)):
 
 
 @app.post("/api/build/brief")
-async def api_build_brief(request: Request, user: str = Depends(_me)):
+def api_build_brief(body: dict = Body(...), user: str = Depends(_me)):
     """Talk about a deck before building one. SSE, and it can emit a `spec`.
 
     The builder was six fields in one shot and then 43-70 seconds of building
@@ -1250,7 +1296,6 @@ async def api_build_brief(request: Request, user: str = Depends(_me)):
     """
     if not advisor.available():
         raise HTTPException(503, "no LLM provider is configured")
-    body = await request.json()
     conn = _conn(user)                        # read-only: a brief writes nothing
     provider = _provider()
     try:
@@ -1281,7 +1326,7 @@ async def api_build_brief(request: Request, user: str = Depends(_me)):
 
 
 @app.post("/api/build")
-async def api_build(request: Request, user: str = Depends(_me)):
+def api_build(body: dict = Body(...), user: str = Depends(_me)):
     """Have the model draft a deck; the engine verifies and lands it.
 
     The connection is opened INSIDE the generator on purpose. `ask` can hoist
@@ -1295,7 +1340,6 @@ async def api_build(request: Request, user: str = Depends(_me)):
     """
     if not advisor.available():
         raise HTTPException(503, "no LLM provider is configured")
-    body = await request.json()
     spec = {
         "commander": (body.get("commander") or "").strip(),
         "theme": (body.get("theme") or "").strip(),

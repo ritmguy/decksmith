@@ -454,7 +454,7 @@
       {#if bundle.runs.length}
         <div class="runs">
           {#if !viewingOld}
-            <span class="tlabel">Last checked {ago(bundle.runs[0].created_at)}</span>
+            <span class="tlabel">Last checked {ago(bundle.runs[0].checked_at)}</span>
           {:else}
             <span class="tlabel">Viewing an older check
               ({when(runShown?.created_at ?? '')})</span>

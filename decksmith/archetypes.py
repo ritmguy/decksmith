@@ -176,7 +176,7 @@ def _aliases(name: str) -> set[str]:
     The field path compares definitions against `meta_deck_card.card_name` --
     raw MTGO/melee spellings, the same family the definitions are written in.
     A user's deck has corpus names instead, and the two disagree on exactly the
-    cases sideboard._name_key exists for: the corpus writes `Wear // Tear`
+    cases `names._key` and its aliases exist for: the corpus writes `Wear // Tear`
     where a definition writes `Wear/Tear`, and a decklist names a DFC by its
     front face alone. Expanding the DECK side to every spelling keeps this
     contained to the user path -- folding the definitions instead would change
