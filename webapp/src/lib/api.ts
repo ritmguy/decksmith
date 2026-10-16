@@ -1,4 +1,4 @@
-import type { BrewApply, BrewSeed, BrewState, BrewSummary, Comparison, DeckVersion, Thesis } from './types'
+import type { BrewApply, BrewListRead, BrewSeed, BrewState, BrewSummary, Comparison, DeckVersion, Thesis } from './types'
 
 // Thin fetch layer. Identity rides on the session cookie, which the server sets
 // HttpOnly and the browser sends by itself -- this file never names a user.
@@ -137,6 +137,10 @@ export type BrewPatch = { bo?: 1 | 3; effort?: Effort; status?: 'draft' | 'done'
 export const brews = (): Promise<{ brews: BrewSummary[] }> => get('/api/brew')
 export const createBrew = (b: BrewStart): Promise<{ deck_id: number }> => post('/api/brew', b)
 export const brewState = (id: number): Promise<BrewState> => get(`/api/brew/${id}`)
+/** What a box's text would read as before it is sent: the decklists in it,
+    read by the server's own parser (plans/brew-import.md D45). No AI call. */
+export const readBrewText = (text: string, format?: string): Promise<BrewListRead> =>
+  post('/api/brew/read', { text, format })
 export const updateBrew = (id: number, p: BrewPatch): Promise<BrewState> =>
   patch(`/api/brew/${id}`, p)
 /** Toggle one card of a pencilled (or reopened) batch. Striking an ADD takes

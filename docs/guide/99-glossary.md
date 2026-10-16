@@ -13,7 +13,7 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **band** — the range most comparable decks fall in for one number or role. For Commander it's the middle 60% of decks. Outside the band means unusual, not wrong.
 - **banned** — a card the format doesn't allow. Whetstone checks every deck against its format's list and says so as a fix-this finding.
 - **batch** — in Brew, the cards the AI adds in one answer. They go into the deck together, pencilled in, and you strike the ones you don't want.
-- **Bo1 / Bo3** — best of one, or best of three. A Brew setting: Bo1 has no sideboard, so the main deck has to answer everything; Bo3 builds a 15-card sideboard last.
+- **Bo1 / Bo3** — best of one, or best of three. A Brew setting: Bo1 has no sideboarding, so the main deck has to answer everything (it can carry a wishboard of up to 7 for cards like Karn, the Great Creator); Bo3 builds a 15-card sideboard last.
 - **board wipes** — a role: anything that removes many things at once.
 - **bracket** — WotC's 1 to 5 scale of Commander power. Whetstone reads it from the hard rules a list can show, and says 1-2 when nothing rules out bracket 1. Commander and Brawl only.
 - **bracket ceiling** — the highest bracket you want upgrade picks to reach. Picks above it are hidden.

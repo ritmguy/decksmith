@@ -146,3 +146,28 @@ CREATE TABLE IF NOT EXISTS deck_version (
     label       TEXT,
     cards       TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS brew_list (
+    id          INTEGER PRIMARY KEY,
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    label       TEXT NOT NULL,
+    at          TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    cards       TEXT NOT NULL,
+    unresolved  TEXT NOT NULL DEFAULT '[]',
+    name        TEXT,
+    role        TEXT,
+    deck_ref    INTEGER,
+    field_ref   INTEGER
+);
+CREATE TABLE IF NOT EXISTS field_deck (
+    id          INTEGER PRIMARY KEY,
+    format      TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    seen_at     TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    complete    INTEGER NOT NULL DEFAULT 1,
+    cards       TEXT NOT NULL,
+    brew_id     INTEGER,
+    note        TEXT,
+    mentions    INTEGER NOT NULL DEFAULT 1
+);

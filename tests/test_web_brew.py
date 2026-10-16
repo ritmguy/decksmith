@@ -170,6 +170,7 @@ def test_every_brew_route_is_a_503_without_a_provider(pod, monkeypatch):
             ("GET", "/api/brew", None),
             ("POST", "/api/brew", {"seed": {"kind": "idea", "text": "x"},
                                    "format": "historic"}),
+            ("POST", "/api/brew/read", {"text": "x"}),
             ("GET", f"/api/brew/{did}", None),
             ("PATCH", f"/api/brew/{did}", {"bo": 1}),
             ("POST", f"/api/brew/{did}/turn", {"message": "go"}),
@@ -825,7 +826,8 @@ def test_a_60_card_deck_shows_the_colours_it_casts(pod):
 # ------------------------------------------- brew-apply (plans/brew-apply.md)
 
 def _applied(deck_id: int, applied: bool = True, conflict=None) -> dict:
-    return {"original": {"id": 1, "name": "Affinity"}, "bo": 1, "applied": applied,
+    return {"original": {"id": 1, "name": "Affinity"}, "bo": 1, "side": False,
+            "applied": applied,
             "changes": {"in": [], "out": []}, "changed": 0, "pencilled": 0,
             "waiting": [], "conflict": conflict}
 
@@ -907,3 +909,24 @@ def test_the_chip_and_the_compare_preset_know_an_applied_brew(pod):
     assert page["brew"]["original"]["id"] == seed
     assert set(page["brew"]) == _declared("BrewChip")
     assert page["compare"] == {"a": f"version:{vid}", "b": f"deck:{did}"}
+
+
+def test_the_box_can_ask_what_its_text_reads_as(pod):
+    """plans/brew-import.md D45: the start box and the message box ask the
+    server what a pasted list reads as before a paid turn starts. Writes
+    nothing, so it is safe to call on every pause in typing."""
+    lst = "\n".join(f"4 {n}" for n in (
+        "Ornithopter", "Memnite", "Mox Amber", "Springleaf Drum", "Frogmite",
+        "Thoughtcast", "Darksteel Citadel", "Island", "Steam Vents", "Myr Enforcer",
+        "Pinnacle Emissary", "Weapons Manufacturing", "Seat of the Synod", "Island",
+        "Spirebluff Canal"))
+    before = pod.me.get("/api/decks").json()
+    r = pod.me.post("/api/brew/read", json={"text": "beef this up\n\n" + lst,
+                                            "format": "historic"})
+    assert r.status_code == 200, r.text
+    (l,) = r.json()["lists"]
+    assert l["main"] == 60 and l["side"] == 0 and l["unresolved"] == []
+    assert pod.me.post("/api/brew/read", json={"text": "just words"}).json() == \
+        {"lists": [], "near": []}
+    assert pod.me.post("/api/brew/read", json={"text": 3}).status_code == 400
+    assert pod.me.get("/api/decks").json() == before

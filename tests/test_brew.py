@@ -61,6 +61,11 @@ def call(name, **args):
     return {"type": "tool_call", "id": f"toolu_{next(_ids)}", "name": name, "input": args}
 
 
+def call_args(name, args):
+    """`call` for a tool whose arguments include `name` (start_from, add_to_field)."""
+    return {"type": "tool_call", "id": f"toolu_{next(_ids)}", "name": name, "input": args}
+
+
 def say(text):
     return {"type": "text", "text": text}
 
@@ -247,7 +252,7 @@ def test_update_checks_its_fields_and_the_person_writes_their_own_reading(conn, 
     assert (s["bo"], s["effort"]) == (1, "medium")
     assert s["thesis"]["job"] == {"card": THEORIST, "engine": None, "model": None,
                                   "mine": "a card-draw engine"}
-    assert s["guide"]["sideboard"] == 0                  # Bo1 has none (D8)
+    assert s["guide"]["sideboard"] == 7                  # Bo1: a wishboard (D53)
     for bad in ({"bo": 2}, {"effort": "max"}, {"status": "lost"}, {"name": "x"}):
         with pytest.raises(ValueError):
             brew.update(conn, did, **bad)
@@ -385,7 +390,7 @@ def test_the_engine_refuses_what_it_should_and_the_model_hears_why(conn, engine)
     script = Script("anthropic",
                     [call("propose", add=[add("Opt", 4), add("Consider", 5),
                                           add("Not A Real Card Name"), add(banned, 2),
-                                          add("Counterspell", 2, zone="side")])],
+                                          add("Counterspell", 8, zone="side")])],
                     [say("Fixed.")])
     events = _turn(conn, did, "go", script)
     answered = script.seen[1]["messages"][-1]["result"]
@@ -393,7 +398,8 @@ def test_the_engine_refuses_what_it_should_and_the_model_hears_why(conn, engine)
     assert "Consider" in reasons and "allows 4" in reasons["Consider"]
     assert "no card by that name" in reasons["Not A Real Card Name"]
     assert "banned" in reasons[banned]
-    assert reasons["Counterspell"] == "best-of-one has no sideboard"
+    # D53: Bo1's sideboard is a wishboard, capped at 7.
+    assert reasons["Counterspell"].startswith("a best-of-one wishboard holds 7")
     batch = next(e["batch"] for e in events if "batch" in e)
     assert [c["name"] for c in batch["add"]] == ["Opt"]
     assert {r["card"] for r in batch["refused"]} == set(reasons)
@@ -623,7 +629,8 @@ def test_the_preamble_carries_the_rules_of_the_build():
                  "The player's leads",                                     # D14
                  "Never guess a mana base",
                  "`mechanics.read` is false",
-                 "Best-of-one has NO sideboard",                           # D8
+                 "Best-of-one has NO sideboarding",                        # D8
+                 "WISHBOARD of up to 7",                                   # D53
                  "never present it as fact",
                  "No flattery"):
         assert rule in p, rule
@@ -1312,6 +1319,16 @@ def test_the_backfill_gives_brew_218_its_start(conn):
     (no start version, the idea placeholder as its name) before running it."""
     if not conn.execute("SELECT 1 FROM brew WHERE deck_id=218").fetchone():
         pytest.skip("brew 218 is not in this database copy")
+    # The premise is a fact about the DATA, and the data moved: Chris applied
+    # 218 to 217 on 2026-10-14 20:09 (brew-apply), so 217 no longer holds what
+    # the brew started from, and the script rightly skips it ("changed ...
+    # after"). Red on every run since, on a clean export of HEAD too
+    # (checked 2026-10-16). Nothing here is wrong with the script.
+    changed = conn.execute("SELECT updated_at FROM deck WHERE id=217").fetchone()
+    created = conn.execute("SELECT created_at FROM brew WHERE deck_id=218").fetchone()
+    if changed and created and changed[0] > created[0]:
+        pytest.skip("deck 217 changed after brew 218 began (the 2026-10-14 Apply), "
+                    "so it no longer holds 218's start")
     mod = _backfill()
     try:
         seed = json.loads(conn.execute("SELECT seed FROM brew WHERE deck_id=218")
@@ -1414,16 +1431,55 @@ def test_apply_makes_the_original_the_brews_list_and_keeps_its_old_one(conn, eng
     assert brew.state(conn, did)["status"] == "draft", "the brew stays open (D41)"
 
 
-def test_a_bo1_brew_leaves_the_originals_sideboard_alone(conn, engine):
+def test_a_bo1_brew_with_no_wishboard_leaves_the_originals_sideboard_alone(conn, engine):
+    """D40, as D53 left it: a Bo1 brew holding no sideboard has nothing to
+    offer there, so Apply does not wipe the original's."""
     orig = _original(conn)
     did = _of(conn, orig, bo=1)
     _edit(conn, did, out="Opt", into="Memory Deluge")
+    _edit(conn, did, out="Negate", qty=2, zone="side")
     _edit(conn, did, out="Duress", zone="side")
     p = brew.preview(conn, did)
+    assert p["side"] is False
     assert all(c["zone"] == "main" for c in p["changes"]["in"] + p["changes"]["out"])
     brew.apply(conn, did)
     assert _held(conn, orig, ("main",)) == _held(conn, did, ("main",))
     assert _held(conn, orig, ("side",)) == {("Negate", "side"): 2, ("Duress", "side"): 1}
+
+
+def test_a_bo1_brew_carries_its_wishboard_back(conn, engine):
+    """D53: the original's three sideboard cards fit a wishboard, so the Bo1
+    brew holds them, and what the draft shows is what Apply writes."""
+    orig = _original(conn)
+    did = _of(conn, orig, bo=1)
+    assert _held(conn, did, ("side",)) == {("Negate", "side"): 2, ("Duress", "side"): 1}
+    _edit(conn, did, out="Duress", zone="side")
+    p = brew.preview(conn, did)
+    assert p["side"] is True
+    assert {"name": "Duress", "qty": 1, "zone": "side"} in p["changes"]["out"]
+    brew.apply(conn, did)
+    assert _held(conn, orig, ("side",)) == {("Negate", "side"): 2}
+
+
+def test_a_bo1_wishboard_holds_seven_and_a_swap_at_seven_is_fine(conn, engine):
+    """D53's cap, counted as the turn leaves it: an eighth card is refused,
+    a one-for-one swap at seven is not."""
+    did = _new(conn, bo=1)
+    _turn(conn, did, "go", Script("anthropic", [call("propose", add=[
+        add("Tormod's Crypt", 4, zone="side"), add("Grafdigger's Cage", 3, zone="side")])],
+        [say("ok")]))
+    assert sum(_held(conn, did, ("side",)).values()) == 7
+    script = Script("anthropic", [call("propose", add=[add("Pithing Needle", 1, zone="side")])],
+                    [call("propose", add=[add("Pithing Needle", 1, zone="side")],
+                          remove=[{"card": "Tormod's Crypt", "qty": 1, "zone": "side",
+                                   "why": "swap"}])],
+                    [say("ok")])
+    _turn(conn, did, "more", script)
+    first = script.seen[1]["messages"][-1]["result"]
+    assert first["refused"][0]["reason"].startswith("a best-of-one wishboard holds 7")
+    second = script.seen[2]["messages"][-1]["result"]
+    assert not second["refused"] and second["size"]["wishboard"] == [7, 7, 7]
+    assert _held(conn, did, ("side",))[("Pithing Needle", "side")] == 1
 
 
 def test_apply_keeps_what_is_pencilled_and_not_what_was_struck(conn, engine):
@@ -1569,3 +1625,215 @@ def test_the_apply_payloads_match_the_types_the_page_reads(conn, engine):
     assert set(brew.brews_of(conn, orig)[0]) == _ts_fields("BrewOf")
     import json
     json.dumps(brew.apply(conn, did, force=True))
+
+
+# ------------------------------------------- pasted lists (brew-import.md)
+#
+# D45-D49: a decklist pasted into a message is read once on the server, kept
+# in `brew_list`, and the model reads a summary where it sat. Whose it is, the
+# model says with a write: start_from(list) saves it to Decks and starts from
+# it; add_to_field files it in the member's own field (D47).
+
+IZZET = """Deck
+4 Ornithopter
+4 Memnite
+4 Mox Amber
+4 Springleaf Drum
+4 Pinnacle Emissary
+4 Weapons Manufacturing
+3 Ravenous Robots
+2 Metallic Rebuke
+4 Steam Vents
+3 Spirebluff Canal
+1 Fiery Islet
+4 Darksteel Citadel
+4 Island
+4 Thoughtcast
+4 Frogmite
+3 Myr Enforcer
+4 Seat of the Synod
+
+Sideboard
+2 Grafdigger's Cage
+3 Tormod's Crypt"""
+
+ASK = "Help me beef up this deck, it folds to graveyard decks.\n\n" + IZZET
+
+
+def _list_text(conn, deck_id) -> str:
+    rows = conn.execute("""SELECT dc.quantity, c.name, dc.zone FROM deck_card dc
+                            JOIN card c USING(oracle_id) WHERE dc.deck_id=?
+                            ORDER BY dc.zone, c.name""", (deck_id,)).fetchall()
+    main = [f"{q} {n}" for q, n, z in rows if z == "main"]
+    side = [f"{q} {n}" for q, n, z in rows if z == "side"]
+    return "Deck\n" + "\n".join(main) + ("\n\nSideboard\n" + "\n".join(side) if side else "")
+
+
+def test_find_lists_keeps_the_words_and_reads_the_list(conn):
+    from decksmith import edit
+    r = edit.find_lists(conn, ASK + "\n\nAlso I'd add 4 Lightning Bolt?", "historic")
+    assert [("list" in p) for p in r["parts"]] == [False, True, False]
+    assert r["parts"][0]["text"].startswith("Help me beef up")
+    (l,) = r["lists"]
+    assert (l["main"], l["side"], l["unresolved"]) == (60, 5, [])
+    # One line in a sentence is not a list; a column of nonsense is a near miss.
+    assert edit.find_lists(conn, "I'd add 4 Lightning Bolt", "historic")["lists"] == []
+    junk = "\n".join(f"{i} Blorbo the {i}th" for i in range(1, 12))
+    r = edit.find_lists(conn, junk, "historic")
+    assert r["lists"] == [] and r["near"][0]["lines"] == 11
+
+
+def test_a_pasted_list_is_read_once_and_the_model_reads_a_summary(conn, engine):
+    did = _new(conn, {"kind": "idea", "text": ASK})
+    # Named from the words, not "Deck 4 Ornithopter 4 Memnite…".
+    assert conn.execute("SELECT name FROM deck WHERE id=?", (did,)).fetchone()[0] \
+        .startswith("Help me beef up")
+    model = Script("anthropic", [say("Whose deck is this?")])
+    _turn(conn, did, ASK, model)
+    heard = model.seen[0]["messages"][-1]["text"]
+    assert "[PASTED LIST A" in heard and "60 main, 5 sideboard" in heard
+    assert "4 Ornithopter" not in heard
+    s = brew.state(conn, did)
+    you = s["messages"][0]
+    assert "⟦list A⟧" in you["text"] and "4 Ornithopter" not in you["text"]
+    (l,) = you["lists"]
+    assert (l["label"], l["main"], l["side"], l["role"]) == ("A", 60, 5, None)
+    assert {"name": "Ornithopter", "qty": 4, "zone": "main"} in l["cards"]
+    # Every later turn's context names it, and history stays a summary.
+    _turn(conn, did, "it's mine", Script("anthropic", [say("ok")]))
+    ctx = brew.turn_setup(conn, did, "and?")
+    assert "PASTED LISTS" in ctx["system"][1]["text"]
+    assert all("4 Ornithopter" not in m["text"] for m in ctx["history"])
+
+
+def test_starting_from_a_pasted_list_saves_it_first_then_keeps_it(conn, engine):
+    did = _new(conn, {"kind": "idea", "text": ASK}, bo=1)
+    _turn(conn, did, ASK, Script("anthropic",
+                                 [call_args("start_from", {"list": "A", "name": "Izzet Affinity"})],
+                                 [say("Saved and started.")]))
+    saved = conn.execute("SELECT deck_ref, role FROM brew_list WHERE deck_id=?",
+                         (did,)).fetchone()
+    assert saved["role"] == "mine" and saved["deck_ref"]
+    _MADE.append(saved["deck_ref"])
+    # Five sideboard cards fit a Bo1 wishboard (D53): the draft keeps them.
+    assert _qty(conn, saved["deck_ref"], "Tormod's Crypt", "side") == 3
+    assert _qty(conn, did, "Ornithopter") == 4
+    assert _qty(conn, did, "Tormod's Crypt", "side") == 3    # fits a wishboard (D53)
+    assert not conn.execute("SELECT 1 FROM brew_batch WHERE deck_id=?", (did,)).fetchone()
+    seed = json.loads(conn.execute("SELECT seed FROM brew WHERE deck_id=?",
+                                   (did,)).fetchone()[0])
+    assert seed["kind"] == "list" and seed["deck_id"] == saved["deck_ref"]
+    assert seed["list"] == "A"
+    name = conn.execute("SELECT name FROM deck WHERE id=?", (did,)).fetchone()[0]
+    assert name.startswith("Izzet Affinity") and name.endswith("(brew)")
+    assert brew.original(conn, did) == saved["deck_ref"]
+    (l,) = brew.state(conn, did)["messages"][0]["lists"]
+    assert l["role"] == "mine" and l["saved"]["deck_id"] == saved["deck_ref"]
+
+
+def test_a_pasted_list_that_is_one_of_your_decks_is_not_copied(conn, engine):
+    src = _a_modern_deck(conn)
+    text = "Rebuild this one\n\n" + _list_text(conn, src["id"])
+    did = _new(conn, {"kind": "idea", "text": text}, fmt="modern")
+    model = Script("anthropic", [call("start_from", list="A")], [say("That's yours.")])
+    before = conn.execute("SELECT COUNT(*) FROM deck").fetchone()[0]
+    _turn(conn, did, text, model)
+    result = next(m for m in model.seen[1]["messages"] if m["role"] == "tool")["result"]
+    assert result["not_started"] and result["same_as"]["deck_id"] == src["id"]
+    assert result["same_as"]["same"]
+    assert conn.execute("SELECT COUNT(*) FROM deck").fetchone()[0] == before
+    assert not conn.execute("SELECT 1 FROM deck_card WHERE deck_id=?", (did,)).fetchone()
+    # Said plainly that it is separate: then it is saved.
+    _turn(conn, did, "keep it separate", Script(
+        "anthropic", [call("start_from", list="A", separate=True)], [say("Saved.")]))
+    ref = conn.execute("SELECT deck_ref FROM brew_list WHERE deck_id=?", (did,)).fetchone()[0]
+    assert ref and ref != src["id"]
+    _MADE.append(ref)
+
+
+def test_a_deck_you_face_goes_in_your_own_field(conn, engine):
+    text = "New deck I keep losing to on ladder, how do I beat it?\n\n" + IZZET
+    did = _new(conn, {"kind": "idea", "text": text})
+    try:
+        _turn(conn, did, text, Script("anthropic",
+                                      [call_args("add_to_field", {"list": "A", "name": "Izzet Affinity"})],
+                                      [say("Filed. Which deck do you want to beat it with?")]))
+        row = conn.execute("SELECT * FROM field_deck WHERE brew_id=?", (did,)).fetchone()
+        assert (row["format"], row["name"], row["source"], row["complete"]) == \
+            ("historic", "Izzet Affinity", "paste", 1)
+        l = conn.execute("SELECT role, field_ref FROM brew_list WHERE deck_id=?",
+                         (did,)).fetchone()
+        assert l["role"] == "theirs" and l["field_ref"] == row["id"]
+        ctx = tools.Ctx(conn=conn, deck_id=did, fmt="historic", bo=3)
+        mine = tools.call(ctx, "field", {}).get("yours") or []
+        assert any(f["id"] == row["id"] and f["cards"] == 60 for f in mine)
+        # It cannot then be started from as theirs to rebuild.
+        res = brew._check_start_list(conn, {"deck_id": did, "bo": 3, "format": "historic"},
+                                     {"start_from": None, "batch": {"add": []}},
+                                     {"list": "A"})
+        assert "error" in res
+        # Compare reads both the pasted list and the field deck.
+        cmp = tools.call(ctx, "compare", {"a": "list:A", "b": f"field:{row['id']}"})
+        assert "error" not in cmp, cmp
+    finally:
+        conn.execute("DELETE FROM field_deck WHERE brew_id=?", (did,))
+        conn.commit()
+
+
+def test_a_list_from_a_turn_that_never_landed_is_dropped(conn, engine):
+    did = _new(conn)
+    brew.turn_setup(conn, did, ASK)            # the stream never ran
+    conn.commit()
+    assert conn.execute("SELECT COUNT(*) FROM brew_list WHERE deck_id=?",
+                        (did,)).fetchone()[0] == 1
+    plan = brew.turn_setup(conn, did, "never mind that")
+    assert conn.execute("SELECT COUNT(*) FROM brew_list WHERE deck_id=?",
+                        (did,)).fetchone()[0] == 0
+    assert plan["said"] == "never mind that"
+
+
+def test_pasted_list_lookup_names_the_closest_deck(conn, engine):
+    did = _new(conn, {"kind": "idea", "text": ASK})
+    _turn(conn, did, ASK, Script("anthropic", [say("ok")]))
+    ctx = tools.Ctx(conn=conn, deck_id=did, fmt="historic", bo=3)
+    r = tools.call(ctx, "pasted_list", {"label": "a"})
+    assert r["label"] == "A" and r["main"] == 60 and r["where"] == "not placed yet"
+    assert "error" in tools.call(ctx, "pasted_list", {"label": "Z"})
+
+
+def test_a_deck_named_in_words_goes_in_the_field_and_counts_mentions(conn, engine):
+    """D54: "Goblins, elves, weenie white ... are what I see the most" has no
+    list, but the field takes it -- a name, the cards that anchor it, and how
+    often it was reported. The same name again is the same deck seen again."""
+    did = _new(conn)
+    try:
+        _turn(conn, did, "I keep seeing elves", Script("anthropic",
+              [call_args("add_to_field", {"name": "Elves"})], [say("Noted.")]))
+        row = conn.execute("""SELECT * FROM field_deck WHERE source='said'
+                               AND brew_id=?""", (did,)).fetchone()
+        assert (row["name"], row["complete"], row["mentions"]) == ("Elves", 0, 1)
+        assert json.loads(row["cards"]) == []
+        _turn(conn, did, "elves again, Llanowar Elves every game", Script("anthropic",
+              [call_args("add_to_field", {"name": "elves", "cards": ["Llanowar Elves"]})],
+              [say("Seen again.")]))
+        rows = conn.execute("SELECT * FROM field_deck WHERE source='said' AND brew_id=?",
+                            (did,)).fetchall()
+        assert len(rows) == 1 and rows[0]["mentions"] == 2
+        assert [c["name"] for c in json.loads(rows[0]["cards"])] == ["Llanowar Elves"]
+        ctx = tools.Ctx(conn=conn, deck_id=did, fmt="historic", bo=3)
+        mine = [f for f in tools.call(ctx, "field", {}).get("yours", [])
+                if f["id"] == rows[0]["id"]]
+        assert mine and mine[0]["key_cards"] == ["Llanowar Elves"]
+        assert mine[0]["mentions"] == 2 and "cards" not in mine[0]
+        # A named deck is not a list: compare refuses rather than measure 1 card.
+        cmp = tools.call(ctx, "compare", {"a": f"field:{rows[0]['id']}", "b": "draft"})
+        assert "deck they named" in cmp["error"]
+        # A key card that does not exist is refused, not filed.
+        script = Script("anthropic", [call_args("add_to_field",
+                                                {"name": "Jund", "cards": ["Not A Real Card"]})],
+                        [say("ok")])
+        _turn(conn, did, "jund too", script)
+        assert "no card called" in script.seen[1]["messages"][-1]["result"]["error"]
+    finally:
+        conn.execute("DELETE FROM field_deck WHERE brew_id=?", (did,))
+        conn.commit()

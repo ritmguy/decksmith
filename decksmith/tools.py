@@ -90,7 +90,9 @@ _STR = {"type": "string"}
 _INT = {"type": "integer"}
 _STRS = {"type": "array", "items": {"type": "string"}}
 _REF = {"type": "string",
-        "description": "\"draft\" (this build), \"deck:<id>\" or \"version:<id>\""}
+        "description": "\"draft\" (this build), \"deck:<id>\", \"version:<id>\", "
+                       "\"list:<label>\" (a list pasted into this build) or "
+                       "\"field:<id>\" (a deck in the player's own field)"}
 
 # The role vocabulary of the annotations (card_predicate), as of 2026-10-08.
 # Written out because the model has no other way to learn it; an unknown role
@@ -169,9 +171,27 @@ def reach(ctx: Ctx, card: str) -> dict:
 
 def field(ctx: Ctx) -> dict:
     """The format's field: {archetypes: [{name, share, decks}], decks, since,
-    until, source, reliable}. Historic's comes from magic.gg and is dated."""
+    until, source, reliable}. Historic's comes from magic.gg and is dated.
+
+    Plus `yours` (plans/brew-import.md D47): the decks the player says they
+    face, from their own file -- named lists, newest first, never shares."""
+    from . import brew as _b
     from . import reach as _m
-    return _m.field(ctx.conn, ctx.fmt)
+    out = _m.field(ctx.conn, ctx.fmt)
+    yours = _b.field_lists(ctx.conn, ctx.fmt)
+    if yours:
+        out["yours"] = yours
+        out["yours_note"] = ("Decks the player has met and added, dated: their field, "
+                             "which for best-of-one is the only field there is. Named "
+                             "lists, not shares. Compare one as \"field:<id>\".")
+    return out
+
+
+def pasted_list(ctx: Ctx, label: str) -> dict:
+    """One decklist pasted into this build (D45/D46): {label, name, main, side,
+    unresolved, where, cards: [{card, qty, zone}], closest_deck}."""
+    from . import brew as _b
+    return _b.pasted(ctx.conn, ctx.deck_id, label)
 
 
 def archetype(ctx: Ctx, name: str) -> dict:
@@ -278,6 +298,11 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
     Tool("compare", "Compare two decks or versions: cards in and out, and how "
          "every measurement moved.", _obj({"a": _REF, "b": _REF}, ("a", "b")),
          fn=compare),
+    Tool("pasted_list", "A decklist the player pasted into this build, already "
+         "read by the engine: its cards, any names it could not read, where it "
+         "stands (saved as theirs, in their field, or not placed), and the "
+         "player's deck closest to it -- `same` means it IS that deck.",
+         _obj({"label": _STR}, ("label",)), fn=pasted_list),
 
     # ----------------------------------------------------------- write tools
     # Applied by brew.py at the end of the turn. See the module docstring.
@@ -326,8 +351,23 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          "its id with my_decks, and if more than one deck could be meant, ask "
          "which instead of guessing. If the person already has an open brew "
          "of that deck it does not start, and says so; separate: true starts "
-         "anyway, only once they have said they want a separate build.",
-         _obj({"deck_id": _INT, "separate": {"type": "boolean"}}, ("deck_id",)),
+         "anyway, only once they have said they want a separate build. "
+         "Give `list` (a pasted list's label) instead of deck_id when they "
+         "pasted their own deck to rebuild: it is saved to their decks first "
+         "(as `name`, else the list's own name), then started from. If that "
+         "list IS one of their decks it does not start, and says which; "
+         "separate: true saves it anyway, only once they have said so.",
+         _obj({"deck_id": _INT, "list": _STR, "name": _STR,
+               "separate": {"type": "boolean"}}),
+         writes=True),
+    Tool("add_to_field", "File a deck the player faces in their own field, "
+         "dated today. With `list`, a list they pasted. Without one, a deck they "
+         "NAMED: `name` as they said it, and `cards`, the key cards that define "
+         "it. A tribe or a colour-and-style name (Elves, Goblins, white weenie) "
+         "stands on its own; a name that drifts (Jund, Grixis reanimator) needs "
+         "its key cards -- ask for them rather than guess. Naming one again "
+         "counts it as seen again. Only for decks they meet, not their own.",
+         _obj({"list": _STR, "name": _STR, "cards": _STRS, "note": _STR}, ("name",)),
          writes=True),
 )}
 

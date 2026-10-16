@@ -382,7 +382,7 @@
   <div class="brewpanes">
     <section class="brewpane brewchat" class:off={tab !== 'chat'} aria-label="Conversation">
       <BrewConversation messages={st.messages} {local} {busy} {waited} batches={st.batches}
-                        bind:draft {pencilled} {why}
+                        bind:draft {pencilled} {why} format={st.deck.format}
                         onsend={() => send()} onstop={stop} onseebatch={seeBatch} />
       <span bind:this={logEnd} class="brewend" aria-hidden="true"></span>
     </section>

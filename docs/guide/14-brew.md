@@ -14,12 +14,16 @@ If there's no **Brew** link in the menu, the AI isn't switched on for your Whets
 
 Press **Brew** in the menu. Your brews come first, newest first. Press one to open its deck page; press **continue →** at the end of its line to pick the build up where you left off. A brew is saved as you go, so it can run over days and on any device.
 
-Under **Start a brew**, say in the box what you want to build, in your own words. The **ⓘ** beside it lists the four ways to start, with an example of each:
+Under **Start a brew**, say in the box what you want to build, in your own words. The **ⓘ** beside it lists the five ways to start, with an example of each:
 
 - **A card**: "The Theorist, Jace Beleren". The AI looks it up and pencils it in, one copy, because how many the deck wants is the first thing to work out.
 - **An idea**: "Punish people for drawing cards".
 - **One of your decks**: "My Dimir deck, but faster". The AI finds it among your decks and copies its main deck and sideboard in as your starting list. Your original deck isn't touched until you [apply the brew to it](#brew-apply-to-your-deck). If two of your decks could be the one you mean, it asks which. If you already have a brew of that deck open, it tells you, and starts a second one only if you say you want a separate build.
 - **A known archetype**: "Izzet Prowess, made mine".
+- **A pasted decklist**: copy a list into the box (Arena's **Export**, or any deck site's), with a line saying what you want. Under the box, Whetstone says what it read, like **Reads as a decklist · 60 main · 15 sideboard**, and names any card it couldn't read, so you can fix a typo before you start.
+  - If it's **your** deck ("beef this up", "help me update this"), it's saved to your decks first, and the brew starts from it. If it's a deck you already have here, the AI says which one and asks: carry on with that deck, or keep this as a separate one.
+  - If it's a deck **you keep facing** ("a deck I keep losing to, how do I beat it?"), it goes into **your field**: your own record of decks you meet, which only you see. Then the AI asks which of your decks you want to beat it with.
+  - If your words don't make it clear whose list it is, the AI asks.
 
 You don't pick which kind it is. The AI works that out from what you wrote, and says which way it read you if it could have been two. Whatever else you write (what you see in the card, what should change) is part of the same first message.
 
@@ -58,7 +62,7 @@ It stays at the top of the screen however far down the conversation you've read,
 
 On a brew of one of your decks, **Apply to your deck** sits at the end of the bar (just **Apply** on a phone). See [Apply to your deck](#brew-apply-to-your-deck).
 
-- **64 of 60 cards** is the main deck against the size you're aiming for. In Bo3 it adds the sideboard, like **side 9 of 15**. It turns **amber** when either isn't on target. That's the only part that ever changes colour. More than 60 is legal; amber means "not what you aimed for", not "wrong".
+- **64 of 60 cards** is the main deck against the size you're aiming for. In Bo3 it adds the sideboard, like **side 9 of 15**; in Bo1 a wishboard shows once it holds something, like **wishboard 6 of 7**. It turns **amber** when either isn't on target (a wishboard only when it's over 7). That's the only part that ever changes colour. More than 60 is legal; amber means "not what you aimed for", not "wrong".
 - **19 lands** counts the lands in the main deck.
 - **4 win cons · 8 cards** counts the ways the deck wins that the thesis writes down, then the different cards they name. A card filed as a win condition counts too. "no win con yet" means neither has been written.
 - **45 spells in 9 packages** counts the non-land cards in the main deck and the packages they sit in.
@@ -80,6 +84,7 @@ Type in the box and press **Send**, or Enter. Shift+Enter starts a new line. Ans
 - **retrying with …** means the AI service failed partway and the whole answer is starting again with the next one. What you'd seen so far is cleared, so nothing from the failed attempt mixes in.
 - When an answer adds cards, a line under it says so, like **✎ batch 2 · +8 −2**, with **see it in the draft**. Batches are numbered 1, 2, 3 in the order this build made them, and the AI uses the same numbers, so "strike batch 3" means the one your screen calls batch 3.
 - **Card names in the AI's answers are links.** They have a dotted underline; tap one to see the card: its picture, its text and, if it's in your draft, why. The arrows (or ← →) step through every card that answer mentions, in order. Only the cards that answer could be talking about are links: the ones it looked up or pencilled in, your draft, and your win cons.
+- **You can paste a list in any message**, not just the first. In your message it shows as one line, like **LIST B · Rakdos Midrange · 60 main**, with **show list** to open it. The AI can compare your brew with it, take cards from it, or add it to your field.
 - **✎ Nothing was pencilled.** Sometimes the AI writes as if it changed the deck ("I took the Ornithopters") without actually doing it. Whetstone notices, and asks it once more to make the change or say plainly that nothing changed. If it still hasn't, this line shows under the answer: "The answer above describes changes the AI didn't make; ask it to pencil them." Nothing in your deck moved. Ask it again, or make the change yourself.
 
 ## Pencilled cards and striking ✎
@@ -143,10 +148,10 @@ If you overrule it, it lets it go and writes the concern down under **Risks you 
 
 ## Best of one or best of three
 
-- **Bo1** has no sideboard. The main deck has to deal with everything other decks do on its own, so flexible answers beat narrow ones. Sideboard cards are refused.
+- **Bo1** has no sideboarding between games. The main deck has to deal with everything other decks do on its own, so flexible answers beat narrow ones. It can still carry a **wishboard** of up to 7 sideboard cards, the way Arena allows, for cards that fetch from outside the game, like Karn, the Great Creator. The AI only puts cards there for that, and refuses an eighth.
 - **Bo3** builds a 15-card sideboard last, against the decks people play.
 
-Change it any time under **Settings**. Switching a Bo3 brew with a sideboard to **Bo1** asks first: "Bo1 has no sideboard. Clear the 15 sideboard cards?" **Clear the 15** saves a version of the deck first (see [Versions and Compare](#versions-and-compare)), then empties the sideboard. **Keep them** leaves the cards in the list, where they play no part in a best-of-one deck.
+Change it any time under **Settings**. Switching a Bo3 brew to **Bo1** keeps a sideboard of 7 or fewer as its wishboard. A bigger one asks first: "Bo1 keeps up to 7 sideboard cards, for cards that fetch from outside the game. Clear the 15 sideboard cards?" **Clear the 15** saves a version of the deck first (see [Versions and Compare](#versions-and-compare)), then empties the sideboard. **Keep them** leaves the cards in the list, and the status bar marks it amber until it's down to 7.
 
 ## Effort and cost
 
@@ -161,7 +166,7 @@ A brew started from one of your decks is a copy: your deck isn't touched while y
 Press **Apply to your deck** at the end of the status bar, or **apply to …** on the brew's deck page. First it shows what would happen, and nothing is changed yet:
 
 - the cards that **come in** to your deck and **go out** of it;
-- for a **Bo1** brew, that your deck's sideboard stays as it is. A Bo3 brew replaces the sideboard too;
+- for a **Bo1** brew, what happens to your deck's sideboard: its wishboard replaces it, or, if the brew holds no wishboard, your sideboard stays as it is. A Bo3 brew replaces the sideboard too;
 - anything still pencilled ✎, which goes with it and is kept;
 - that your deck's list as it is now is saved in its versions first, so nothing is lost. See [Versions and Compare](#versions-and-compare).
 
@@ -190,6 +195,7 @@ While a brew is a draft and still short of 60 cards, its deck page holds back th
 - **Modern and Standard:** thousands of recent tournament decks.
 - **Historic:** the only tournament lists published in the last year are the **109 decks from Arena Championship 12** (May 2026), from magic.gg. No Historic archetype has enough decks to be sure about, so take what the AI says about the Historic field as a sketch of what strong players brought, not a full picture. It's told to say so. There are no best-of-one lists anywhere.
 - **Your own decks:** it can read any deck in your account and compare them with the brew.
+- **Your field:** the decks you face, each dated the day you added it: lists you've pasted, and decks you've only named. Say "I keep seeing Elves" and Elves goes in by name. A name that can mean different decks, like "Jund", goes in with the cards that make it that deck, and the AI asks you for them. Naming a deck again counts it as seen again. For best of one it's the only field there is. The AI treats them as decks you've met, not as a share of the whole field: a handful of decks can't say what everyone plays.
 
 At a natural point, like a thesis agreed or a core settled, the AI saves a **checkpoint**, a version of the deck you can compare with later. See [Versions and Compare](#versions-and-compare).
 

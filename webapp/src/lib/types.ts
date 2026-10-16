@@ -577,6 +577,37 @@ export type BrewSeed = {
   /** The name of the deck a build started from (the model's `start_from`). */
   deck?: string
   archetype?: string
+  /** The pasted list a build started from, once saved as a deck (D45). */
+  list?: string
+  /** A start whose box held a pasted list: its name before the build had a
+   *  better one, and its words without the list (D45). */
+  placeholder?: string
+  words?: string
+}
+
+/** A decklist pasted into a Brew message (plans/brew-import.md D45/D46). The
+ *  message's text keeps `⟦list A⟧` where it was; this is what it read as.
+ *  `role` is null until the AI places it: `mine` (saved to Decks as `saved`
+ *  and started from) or `theirs` (filed in your own field as `field`). */
+export type BrewPastedList = {
+  label: string
+  name: string | null
+  main: number
+  side: number
+  /** Names the engine could not read, as written. */
+  unresolved: string[]
+  role: 'mine' | 'theirs' | null
+  saved: { deck_id: number; name: string } | null
+  field: { id: number; name: string } | null
+  cards: { name: string; qty: number; zone: string }[]
+}
+
+/** `POST /api/brew/read`: what a box's text would read as, before it is sent.
+ *  `near` are runs that looked like a list (8+ `qty name` lines) but resolved
+ *  under 80%, so they will be sent as words. */
+export type BrewListRead = {
+  lists: { name: string | null; main: number; side: number; unresolved: string[] }[]
+  near: { lines: number; read: number; unresolved: string[] }[]
 }
 
 /** The three readings of the seed card's job (D14): the engine's measured
@@ -699,6 +730,9 @@ export type BrewMessage = {
    *  proposed, the current draft, and the win-con cards. Empty on a
    *  person's message -- Brew-only links (D37) never touch what they typed. */
   cards: BrewCardRef[]
+  /** The decklists a person's message carried, one per `⟦list X⟧` marker in
+   *  `text` (D45). Always empty on an answer. */
+  lists: BrewPastedList[]
 }
 
 /** How far the draft has moved from where it started (D31): its `start`
@@ -782,9 +816,12 @@ export type CompareCard = { name: string; qty: number; zone: string }
 export type BrewApply = {
   original: DeckRef
   bo: 1 | 3
+  /** Does Apply write the sideboard? Always for Bo3; for Bo1 only when the
+   *  brew holds a wishboard (D53), else the original's stays as it is (D40). */
+  side: boolean
   applied: boolean
   /** The original now against the brew, in the zones Apply writes: main and
-   *  side for Bo3, main only for Bo1 (D40). */
+   *  side when `side`, main only otherwise. */
   changes: { in: CompareCard[]; out: CompareCard[] }
   /** Slots that change: the larger of copies in and copies out. */
   changed: number

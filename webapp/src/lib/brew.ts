@@ -37,11 +37,18 @@ export function waiting(batches: BrewBatch[]): number {
   return n
 }
 
+/** A best-of-one deck's sideboard cap: a wishboard, for cards fetched from
+ *  outside the game -- Karn, the Great Creator; the wishes (plans/brew-import.md
+ *  D53). Arena's Bo1 limit, a companion included. Mirrors `WISHBOARD` in
+ *  decksmith/brew.py; tests/test_brew_contracts.py reads both. */
+export const WISHBOARD = 7
+
 /** Is the main deck (or a Bo3 sideboard) not the size the format aims for?
  *  D33: the ONE number on the bar that takes a colour. Over 60 is legal in
- *  constructed -- the colour says "not what you aimed for", not "illegal". */
+ *  constructed -- the colour says "not what you aimed for", not "illegal".
+ *  A Bo1 wishboard has a ceiling, not a target: only over it is off. */
 export function offTarget(g: BrewGuide, bo: 1 | 3): boolean {
-  return g.main !== g.size || (bo === 3 && g.side !== g.sideboard)
+  return g.main !== g.size || (bo === 3 ? g.side !== g.sideboard : g.side > g.sideboard)
 }
 
 /** The status bar (D5, D32): the deck's own state in plain words, one chip
@@ -54,8 +61,10 @@ export function offTarget(g: BrewGuide, bo: 1 | 3): boolean {
  *  past: "45 spells in 9 packages" is the same count in a player's words. */
 export function guideParts(g: BrewGuide, bo: 1 | 3, intent: boolean, wins: boolean,
                            pencil: number): GuidePart[] {
-  // Bo1 has no sideboard phase at all (D8), so it gets no zero to stare at.
-  const side = bo === 3 ? ` · side ${g.side} of ${g.sideboard}` : ''
+  // Bo1 has no sideboard phase (D8), so no zero to stare at -- but a
+  // wishboard, once it holds something, is counted against its cap (D53).
+  const side = bo === 3 ? ` · side ${g.side} of ${g.sideboard}`
+    : g.side ? ` · wishboard ${g.side} of ${g.sideboard}` : ''
   const out: GuidePart[] = [
     { key: 'size', text: `${g.main} of ${g.size} cards${side}`, off: offTarget(g, bo) },
     { key: 'lands', text: g.lands ? plural(g.lands, 'land') : 'no lands' },

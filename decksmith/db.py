@@ -356,6 +356,45 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     reason      TEXT NOT NULL,
     label       TEXT,
     cards       TEXT NOT NULL
+)""",
+# A decklist pasted into a Brew message (plans/brew-import.md D45/D46). The
+# message keeps a marker where the list was; the list lives here, read once on
+# the server. `label` is A, B, ... in the order this build received them.
+# `cards` is [{oracle_id, name, zone, quantity}]. `role` is NULL until the AI
+# reads whose it is: mine (saved to Decks as `deck_ref` and started from) or
+# theirs (filed in the member's field as `field_ref`).
+"""CREATE TABLE IF NOT EXISTS brew_list (
+    id          INTEGER PRIMARY KEY,
+    deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,
+    label       TEXT NOT NULL,
+    at          TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    cards       TEXT NOT NULL,
+    unresolved  TEXT NOT NULL DEFAULT '[]',
+    name        TEXT,
+    role        TEXT,
+    deck_ref    INTEGER,
+    field_ref   INTEGER
+)""",
+# The member's OWN field (D47, which reverses brew.md D15): decks they face,
+# beside the tournament field the corpus holds. In this file, never the corpus,
+# so it shows only to them. `source` is paste (D45), said (D54: a deck the
+# player names in words, with the key cards that anchor the name, if any) or
+# log (D50, a later build); `complete` is 0 for anything that is not a whole
+# list -- a named deck's key cards, a log's cards-seen. `mentions` counts how
+# often a named deck was reported, `seen_at` the latest. `brew_id` is where it
+# came in, kept without a foreign key: a deck in the field outlives the build.
+"""CREATE TABLE IF NOT EXISTS field_deck (
+    id          INTEGER PRIMARY KEY,
+    format      TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    seen_at     TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    complete    INTEGER NOT NULL DEFAULT 1,
+    cards       TEXT NOT NULL,
+    brew_id     INTEGER,
+    note        TEXT,
+    mentions    INTEGER NOT NULL DEFAULT 1
 )""")
 
 

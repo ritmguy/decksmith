@@ -55,7 +55,7 @@
   <h1 class="title plain">Brew a deck</h1>
   <p class="meta">Build a 60-card deck together with the AI. It suggests cards and
     measures them against the format; you decide what stays. Start from a card,
-    an idea, one of your decks, or a deck people already play.</p>
+    an idea, one of your decks, a deck people already play, or a decklist you paste in.</p>
 </header>
 
 {#if llm === false}

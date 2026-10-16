@@ -39,13 +39,15 @@
 <script lang="ts">
   import Prose from '../Prose.svelte'
   import CardModal from '../CardModal.svelte'
+  import BrewPastedList from './BrewPastedList.svelte'
+  import BrewListHint from './BrewListHint.svelte'
   import { when } from '../../lib/util'
   import { matcher } from '../../lib/cardrefs'
   import type { LocalTurn } from '../../lib/brew'
-  import type { BrewBatch, BrewCardRef, BrewMessage } from '../../lib/types'
+  import type { BrewBatch, BrewCardRef, BrewMessage, BrewPastedList as Pasted } from '../../lib/types'
 
   let { messages, local, busy, waited, batches, draft = $bindable(), pencilled, why,
-        onsend, onstop, onseebatch }: {
+        format, onsend, onstop, onseebatch }: {
     messages: BrewMessage[]
     local: LocalTurn[]
     busy: boolean
@@ -54,10 +56,31 @@
     draft: string
     pencilled: boolean
     why: (oracle_id: string) => string | null
+    /** The build's format, for the box's "reads as a decklist" line. */
+    format?: string
     onsend: () => void
     onstop: () => void
     onseebatch: () => void
   } = $props()
+
+  // A person's message in order: their words, and each pasted list where its
+  // marker sits (D45). A marker whose list is missing stays as text.
+  const MARK = /⟦list ([A-Z]{1,2})⟧/g
+  function said(m: BrewMessage): (string | Pasted)[] {
+    const out: (string | Pasted)[] = []
+    let at = 0
+    for (const hit of m.text.matchAll(MARK)) {
+      const l = (m.lists ?? []).find(x => x.label === hit[1])
+      if (!l) continue
+      const before = m.text.slice(at, hit.index).trim()
+      if (before) out.push(before)
+      out.push(l)
+      at = (hit.index ?? 0) + hit[0].length
+    }
+    const rest = m.text.slice(at).trim()
+    if (rest || !out.length) out.push(rest)
+    return out
+  }
 
   // The batch a saved turn pencilled in, by its place in this build.
   const order = $derived(new Map([...batches].sort((a, b) => a.id - b.id).map((b, i) => [b.id, i + 1])))
@@ -145,16 +168,35 @@
             pencil them.</p>
         {/if}
       {:else}
-        <p class="brewsaid">{m.text}</p>
+        <!-- A pasted decklist stands in its marker's place (D45). -->
+        {#each said(m) as part, j (j)}
+          {#if typeof part === 'string'}
+            {#if part}<p class="brewsaid">{part}</p>{/if}
+          {:else}
+            <BrewPastedList list={part} />
+          {/if}
+        {/each}
       {/if}
     </div>
   {/each}
 
   {#each local as t, i (i)}
     {@const last = i === local.length - 1}
+    {@const lines = t.user.split('\n')}
     <div class="brewmsg user">
       {@render who('you', null)}
-      <p class="brewsaid">{t.user}</p>
+      {#if lines.length > 14}
+        <!-- Not saved yet, so not read yet: a pasted list shows as sent,
+             folded, until the turn lands and the transcript reloads with it
+             read (D45). -->
+        <p class="brewsaid">{lines.slice(0, 4).join('\n')}</p>
+        <details class="brewtools">
+          <summary class="brewquiet">{lines.length - 4} more lines</summary>
+          <p class="brewsaid">{lines.slice(4).join('\n')}</p>
+        </details>
+      {:else}
+        <p class="brewsaid">{t.user}</p>
+      {/if}
     </div>
     <div class="brewmsg assistant">
       {@render who('AI', null)}
@@ -198,6 +240,7 @@
       <button class="btn primary" type="submit" disabled={!draft.trim()}>Send</button>
     {/if}
   </div>
+  <BrewListHint text={draft} {format} />
   <p class="sendhint"><span class="keyhint">Enter to send, Shift+Enter for a new
     line.</span> Each turn is a paid AI call.</p>
 </form>

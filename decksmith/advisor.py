@@ -1641,8 +1641,10 @@ def _shape_rules(fmt_name: str, decklist: bool = True, bo: int | None = None) ->
     the format without the lines telling a one-shot builder how to WRITE a
     list -- Brew's model never writes one, it proposes batches, and "start
     with a line reading `Deck`" would be an instruction it cannot follow.
-    `bo` is D8: a Bo1 build has no sideboard at all, so the sideboard line
-    says that instead of asking for fifteen cards against the field.
+    `bo` is D8: a Bo1 build has no sideboarding between games, so the
+    sideboard line says that instead of asking for fifteen cards against the
+    field -- and, since plans/brew-import.md D53, that the deck may still carry
+    a small wishboard for cards fetched from outside the game.
     """
     from . import formats as FM
     f = FM.get(fmt_name)
@@ -1656,8 +1658,13 @@ def _shape_rules(fmt_name: str, decklist: bool = True, bo: int | None = None) ->
     elif decklist:
         out.append("- Start with a line reading `Deck`.")
     if f.sideboard and bo == 1:
-        out.append("- NO sideboard: best-of-one has none. The main deck's "
+        from .brew import WISHBOARD
+        out.append("- NO sideboarding: best-of-one is one game, so the main deck's "
                    "interaction has to handle the field on its own.")
+        out.append(f"- A WISHBOARD of up to {WISHBOARD} sideboard cards (a companion "
+                   "included) is allowed, ONLY for cards fetched from outside the game "
+                   "(Karn, the Great Creator; wishes). Leave it empty when nothing in the "
+                   "deck fetches. Conjure needs none: it creates the card.")
     elif f.sideboard and decklist:
         out.append(f"- Then a line reading `Sideboard` and exactly "
                    f"{f.sideboard} cards under it, chosen against the field.")

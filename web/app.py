@@ -1584,6 +1584,28 @@ def api_brew_create(body: dict = Body(...), user: str = Depends(_me)):
     return {"deck_id": deck_id}
 
 
+@app.post("/api/brew/read")
+def api_brew_read(body: dict = Body(...), user: str = Depends(_me)):
+    """What a box's text would read as, BEFORE it is sent (BrewListRead): the
+    decklists in it and the runs that looked like one but did not read
+    (plans/brew-import.md D45). Writes nothing; costs no AI call. The start
+    box and the message box both ask it, so a player sees "60 main, 15
+    sideboard" -- or the names that did not read -- before pressing Start.
+    The parse is the server's, the same one the turn uses: there is no second
+    parser in the page to disagree with it."""
+    _brew_gate()
+    text = body.get("text")
+    if not isinstance(text, str):
+        raise HTTPException(400, "text is the box's text")
+    fmt = str(body.get("format") or "").strip().lower() or None
+    if fmt and fmt not in FM.FORMATS:
+        raise HTTPException(400, f"unknown format {body.get('format')!r}")
+    found = E.find_lists(_conn(user), text[:40_000], fmt)
+    return _j({"lists": [{"name": l["name"] or None, "main": l["main"], "side": l["side"],
+                          "unresolved": l["unresolved"]} for l in found["lists"]],
+               "near": found["near"]})
+
+
 @app.get("/api/brew/{deck_id}")
 def api_brew(deck_id: int, user: str = Depends(_me)):
     _brew_gate()
@@ -1617,7 +1639,8 @@ def api_brew_update(deck_id: int, body: dict = Body(...),
         if not isinstance(body["thesis"], dict):
             raise HTTPException(400, "thesis is an object of the fields to change")
         fields["thesis"] = body["thesis"]
-    # 4d: Bo1 has no sideboard, but switching never clears it by itself --
+    # 4d: Bo1 has no sideboarding (and keeps at most a 7-card wishboard, D53),
+    # but switching never clears the sideboard by itself --
     # the page asks "clear the 15?" and sends this only on a yes.
     if body.get("clear_side") is not None:
         if not isinstance(body["clear_side"], bool):

@@ -130,7 +130,9 @@
         <BrewApply id={st.deck.id} {onstate} onclose={() => (open = null)} />
       {:else if open === 'size'}
         <p>{sizeLine(g.main, g.size)}{#if st.bo === 3}{' '}Sideboard {g.side} of {g.sideboard}:
-          {sizeLine(g.side, g.sideboard).toLowerCase()}{/if}</p>
+          {sizeLine(g.side, g.sideboard).toLowerCase()}{:else if g.side}{' '}Wishboard {g.side}
+          of up to {g.sideboard}, for cards fetched from outside the
+          game{g.side > g.sideboard ? `: ${g.side - g.sideboard} over what Arena allows` : ''}.{/if}</p>
         {#each openBatches as b (b.id)}
           {@const ls = lines(b)}
           {#if ls.length}

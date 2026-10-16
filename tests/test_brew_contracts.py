@@ -34,7 +34,10 @@ def test_every_tool_schema_is_well_formed():
         assert set(t.params["required"]) <= set(t.params["properties"]), name
         assert (t.fn is None) == t.writes, name
     writes = {n for n, t in tools.TOOLS.items() if t.writes}
-    assert writes == {"propose", "thesis", "risk", "checkpoint", "start_from"}
+    # add_to_field: plans/brew-import.md D47 -- a pasted list filed in the
+    # member's own field, applied at the end of the turn like every write.
+    assert writes == {"propose", "thesis", "risk", "checkpoint", "start_from",
+                      "add_to_field"}
 
 
 def test_read_tool_signatures_match_their_schemas():
@@ -89,3 +92,15 @@ def test_brew_tables_exist_on_a_new_member_database(tmp_path):
         "SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"brew", "brew_turn", "brew_batch", "deck_card_note",
             "brew_risk", "deck_version"} <= names
+
+
+def test_the_page_and_the_engine_agree_on_the_wishboard_cap():
+    """plans/brew-import.md D53: the page asks before a Bo3 -> Bo1 switch only
+    past the wishboard, and colours the bar past it; the engine refuses past
+    it. One number, written in two languages."""
+    import re
+    from pathlib import Path
+    from decksmith import brew
+    ts = (Path(__file__).resolve().parent.parent / "webapp" / "src" / "lib" / "brew.ts").read_text()
+    m = re.search(r"export const WISHBOARD = (\d+)", ts)
+    assert m and int(m.group(1)) == brew.WISHBOARD

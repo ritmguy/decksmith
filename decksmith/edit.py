@@ -735,6 +735,118 @@ def parse_deck_name(text: str) -> str:
     return ""
 
 
+# ----------------------------------------------------- a list inside words
+#
+# Brew's one box takes words AND decklists (plans/brew-import.md D45): "help me
+# beef this up" above an Arena export, or "a new deck I'm seeing, how do I
+# beat it?" below one. `parse_decklist` assumes the whole text IS a list, so
+# words would arrive as unresolved card names. This finds the list-shaped runs
+# of lines, keeps the words around them, and lets the same parser and resolver
+# read each run -- one parser, on the server, so the page never needs its own.
+#
+# The bar (D45's defaults, agreed 2026-10-16): 8 or more `qty name` lines, of
+# which 80% or more resolve. "I'd add 4 Lightning Bolt" is one line; a list
+# typed from memory with typos still clears 80%; a column of prices or a
+# tournament's standings does not.
+LIST_MIN_LINES = 8
+LIST_MIN_READ = 0.8
+_QTY_LINE = re.compile(r"^\s*(?:SB:\s*)?\d+\s*[xX]?\s+\S")
+
+
+def _listy(line: str, about: bool) -> bool:
+    """Could this line belong to a decklist? A `qty name` line, a section
+    header the parser knows, or a line inside Arena's About block."""
+    s = line.strip()
+    if _QTY_LINE.match(s):
+        return True
+    if s.rstrip(":").strip().lower() in _SECTIONS:
+        return True
+    return about and bool(_ABOUT_NAME.match(s))
+
+
+def find_lists(conn: sqlite3.Connection, text: str, fmt: str | None = None) -> dict:
+    """`text` split into words and decklists: {parts, lists, near}.
+
+    `parts` is the text in order, `{"text": str}` or `{"list": i}` (an index
+    into `lists`). Each list is {text, name, cards: [{oracle_id, name, zone,
+    quantity}], unresolved: [str], main, side, lines, read}. `near` holds the
+    runs that LOOKED like a list (8+ `qty name` lines) but resolved under 80%:
+    they stay in the words, and the caller says so rather than dropping them.
+
+    A blank line inside a run does not end it -- Arena puts one between `Deck`
+    and `Sideboard` -- unless the next written line is not list-shaped.
+    """
+    lines = (text or "").splitlines()
+    runs: list[tuple[int, int]] = []          # [start, end) of list-shaped runs
+    i, about = 0, False
+    while i < len(lines):
+        if not lines[i].strip() or not _listy(lines[i], about):
+            i += 1
+            continue
+        start = i
+        while i < len(lines):
+            s = lines[i].strip()
+            key = s.rstrip(":").strip().lower()
+            if key in _SECTIONS:
+                about = _SECTIONS[key] is None
+            if s and _listy(lines[i], about):
+                i += 1
+                continue
+            if not s:
+                j = i
+                while j < len(lines) and not lines[j].strip():
+                    j += 1
+                if j < len(lines) and _listy(lines[j], about):
+                    i = j
+                    continue
+            break
+        runs.append((start, i))
+        about = False
+
+    parts: list[dict] = []
+    lists: list[dict] = []
+    near: list[dict] = []
+    words: list[str] = []
+    cursor = 0
+
+    def flush():
+        joined = "\n".join(words).strip("\n")
+        if joined.strip():
+            parts.append({"text": joined})
+        words.clear()
+
+    for start, end in runs:
+        block = "\n".join(lines[start:end])
+        qty_lines = sum(1 for ln in lines[start:end] if _QTY_LINE.match(ln.strip()))
+        if qty_lines < LIST_MIN_LINES:
+            continue
+        entries = parse_decklist(block, fmt)
+        resolved, unresolved = resolve_entries(conn, entries)
+        read = len(resolved) / len(entries) if entries else 0.0
+        if read < LIST_MIN_READ:
+            near.append({"lines": len(entries), "read": len(resolved),
+                         "unresolved": unresolved[:12]})
+            continue
+        words.extend(lines[cursor:start])
+        flush()
+        merged: dict[tuple[str, str], list] = {}
+        for qty, oid, zone, cname in resolved:
+            row = merged.setdefault((oid, zone), [cname, 0])
+            row[1] += qty
+        cards = [{"oracle_id": o, "name": n, "zone": z, "quantity": q}
+                 for (o, z), (n, q) in merged.items()]
+        lists.append({"text": block, "name": parse_deck_name(block), "cards": cards,
+                      "unresolved": unresolved,
+                      "main": sum(c["quantity"] for c in cards if c["zone"] == "main"),
+                      "side": sum(c["quantity"] for c in cards if c["zone"] == "side"),
+                      "lines": len(entries), "read": len(resolved)})
+        parts.append({"list": len(lists) - 1})
+        cursor = end
+    words.extend(lines[cursor:])
+    flush()
+    return {"parts": parts, "lists": lists, "near": near}
+
+
 def unique_deck_name(conn: sqlite3.Connection, wanted: str,
                      exclude_id: int | None = None) -> str:
     """`wanted`, or `wanted (2)`, `(3)`... -- whichever is free.

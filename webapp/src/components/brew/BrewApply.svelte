@@ -10,6 +10,7 @@
     normal     what the original's list becomes (+N −N), what a Bo1 build
                leaves alone, what is pencilled and goes with it, and that the
                old list is saved first
+    matches    the original already holds this list: nothing to apply
     conflict   the original moved since the brew last matched it: what moved
                THERE, which Apply would undo, with "Overwrite anyway"
     applied    done, with a link to the original
@@ -40,8 +41,15 @@
   let error = $state('')
   let busy = $state(false)
 
+  // Read the preview when the brew CHANGES, not whenever this effect re-runs.
+  // In the status bar `id` is `st.deck.id`, so the BrewState the POST answers
+  // with re-ran it: the panel wiped "Applied." and re-read a preview that
+  // now said "already matches", with Apply on offer again (Chris, 2026-10-14:
+  // "after hitting apply, the dialog never goes away").
+  let read: number | null = null
   $effect(() => {
-    void id
+    if (id === read) return
+    read = id
     a = null
     error = ''
     applyPreview(id).then(p => (a = p)).catch(e => (error = String(e.message ?? e)))
@@ -116,14 +124,21 @@
         >{busy ? 'Applying…' : 'Overwrite anyway'}</button>
       <button class="btn" type="button" disabled={busy} onclick={onclose}>Cancel</button>
     </div>
+  {:else if !a.changed}
+    <!-- Nothing to write, so nothing to press: an Apply here would change
+         no card and save no version. -->
+    <p>{name}'s list already matches this draft.</p>
+    <div class="brewapplyrow">
+      <a class="btn" href="/deck/{a.original.id}" use:link>Open {name}</a>
+      <button class="btn" type="button" onclick={onclose}>Close</button>
+    </div>
   {:else}
-    <p><b>Apply to {name}.</b>
-      {#if a.changed}It becomes this draft: {plural(a.changed, 'card')} change
-        (+{sum(a.changes.in)} −{sum(a.changes.out)}).
-      {:else}Its list already matches this draft.{/if}</p>
-    {#if a.changed}{@render moves(a.changes.in, a.changes.out, 'comes in', 'goes out')}{/if}
-    {#if a.bo === 1}<p class="brewgsub">This is a best-of-one build, so {name}'s
-      sideboard stays as it is.</p>{/if}
+    <p><b>Apply to {name}.</b> It becomes this draft: {plural(a.changed, 'card')} change
+      (+{sum(a.changes.in)} −{sum(a.changes.out)}).</p>
+    {@render moves(a.changes.in, a.changes.out, 'comes in', 'goes out')}
+    {#if a.bo === 1}<p class="brewgsub">{#if a.side}This best-of-one build's wishboard
+      becomes {name}'s sideboard.{:else}This best-of-one build holds no wishboard, so
+      {name}'s sideboard stays as it is.{/if}</p>{/if}
     {#if a.waiting.length}
       <p class="brewgsub">Still pencilled, and kept by this:
         {#each a.waiting as w, i (w.sign + w.name + w.zone)}{i ? ' · ' : ''}<span

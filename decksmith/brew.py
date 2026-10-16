@@ -71,6 +71,13 @@ MAX_STEP_TOKENS = 16384
 
 SEED_KINDS = ("card", "idea", "list", "archetype")
 KINDS = ("wincon", "engine", "interaction", "cardflow", "mana", "other")
+# plans/brew-import.md D53. Best-of-one has no sideboarding BETWEEN games, but
+# an Arena deck still registers a sideboard for cards that fetch from outside
+# the game -- Karn, the Great Creator's -2, the wishes. Arena caps it at 7, a
+# companion included (since 2021-04-15; mtg.wiki and Draftsim agree). Live test
+# 1 (2026-10-16): Chris's High Noon list carried six Karn targets, and every
+# one came back refused, "best-of-one has no sideboard".
+WISHBOARD = 7
 # Where a card with no note sits: copied in from a starting list, or added on
 # the deck page. Plain words, because the pod reads it (D9).
 UNSORTED = "Not in a package yet"
@@ -90,7 +97,7 @@ never contradict one, never invent one. Your part is the judgment between them:
 what the deck is for, which cards serve that, and what it costs to cast them.
 
 Reading the start. The player's first message says, in their own words, where
-the build starts, and they choose no category for it -- work out which of four
+the build starts, and they choose no category for it -- work out which of five
 it is:
 - A CARD to build around ("The Theorist, Jace Beleren", "something with
   Psychic Frog"): look it up with `card`, propose it, and name it with `thesis`
@@ -102,8 +109,22 @@ it is:
 - A known ARCHETYPE ("Izzet Prowess, made mine"): read it with `archetype`.
 - An IDEA ("punish people for drawing cards"): no lookup is implied; start
   from what it asks for.
+- A PASTED DECKLIST (the message shows [PASTED LIST A: ...]): the engine has
+  already read it, and `pasted_list` gives its cards and the player's deck
+  closest to it. Their words say whose it is:
+  - THEIRS to rebuild ("help me update / rebuild / beef up this"):
+    `start_from` with list "A". It is saved to their decks first, then started
+    from, kept. If it IS one of their decks, `start_from` says so instead of
+    starting: ask whether to carry on with that deck or keep this one apart.
+  - A deck they FACE ("a new deck I'm seeing, how do I beat it?"):
+    `add_to_field` it, named as a player would name it, then work out which
+    of their decks meets it -- ask, unless they said.
+  If the words do not say whose it is, ask. Do not guess.
 If the message could be two of these, take the likelier and say which reading
 you took, in one line.
+A list pasted LATER in a build is a reference, not a start: read it, measure
+it against the draft with `compare` ("list:A"), and take from it what the
+player asks for. If it is a deck they face, `add_to_field` it.
 
 How a build goes:
 - Builders tend to move through a direction (what the starting card does and
@@ -128,6 +149,8 @@ How a build goes:
   below. How many is enough is the player's call; the number is the engine's.
 - Packages and copies follow the deck, not a template: two packages or five,
   one copy or a playset, as this deck's plan and mechanics call for.
+- When the player names a deck they keep meeting, `add_to_field` it by name
+  too (no list needed), with the cards that define it if the name could drift.
 - What the player reports from their own games IS field data, and the best
   you have for best-of-one. Write it into the thesis `field` first, with the
   date, and build to it.
@@ -193,9 +216,12 @@ four 78% of the time; 20 get there 92%"). If they overrule you, record it with
 it go. The engine re-raises it only if that number gets worse; then raise it
 again, with both numbers.
 
-Best-of-one has NO sideboard: the main deck's interaction has to answer the
-field on its own, so flexible answers beat narrow ones. Best-of-three builds a
-sideboard against the field once the main deck is settled. THE BUILD SO FAR
+Best-of-one has NO sideboarding: the main deck's interaction has to answer
+the field on its own, so flexible answers beat narrow ones. Its sideboard is a
+WISHBOARD of up to 7 cards, only for cards fetched from outside the game (Karn,
+the Great Creator; wishes): propose into `side` only for those, and leave it
+empty when nothing fetches. Best-of-three builds a sideboard against the field
+once the main deck is settled. THE BUILD SO FAR
 says which this is. In best-of-one, the field data is best-of-three
 tournament play. Never call it best-of-one, and never restate its shares as
 best-of-one.
@@ -556,7 +582,234 @@ def _put(conn, deck_id, oid, zone, qty: int) -> None:
         E.add_card(conn, deck_id, oid, quantity=qty, zone=zone)
 
 
+# ------------------------------------------------------------- pasted lists
+#
+# plans/brew-import.md D45-D49. A decklist pasted into a message -- the start
+# box or any later one -- is read ONCE, on the server, into `brew_list`, and
+# the message keeps a marker where it sat. The page shows the marker as a chip;
+# the model reads a one-line summary in its place and `pasted_list` for the
+# cards. Raw, a 75-line Arena export would ride in every later turn's history
+# (the last HISTORY_TURNS messages), and the model would be reading names the
+# engine has already resolved.
+#
+# Whose list it is, the model reads from the words around it (D45, the same
+# split as brew-polish item 1): the player's own, to rebuild -- `start_from`
+# with `list`, which saves it to their Decks first so Apply has an original to
+# write back to -- or a deck they face, which `add_to_field` files in their
+# own field (D47). Unsure, it asks (D49).
+
+LIST_MARK = "⟦list {}⟧"
+_MARK = re.compile(r"⟦list ([A-Z]{1,2})⟧")
+# D48: "the same deck" is 50 or more of 60 main-deck cards in common, copies
+# counted. Measured on Chris's first Arena log (2026-10-16): his Arena "Jeskai
+# Control" is deck 211 at 55/60, and his Izzet "[H] affinity v2" sits at 26/60
+# against 217 -- a different deck that shares an artifact package.
+SAME_DECK = 50 / 60
+
+
+def _label(n: int) -> str:
+    """The n-th list's label: 0 -> A ... 25 -> Z, 26 -> AA."""
+    s, n = "", n + 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _list_rows(conn, deck_id: int) -> dict[str, dict]:
+    """This build's pasted lists by label, oldest first."""
+    out: dict[str, dict] = {}
+    for r in conn.execute("SELECT * FROM brew_list WHERE deck_id=? ORDER BY id", (deck_id,)):
+        out[r["label"]] = {**dict(r), "cards": _loads(r["cards"], []),
+                           "unresolved": _loads(r["unresolved"], [])}
+    return out
+
+
+def _held_by_zone(cards: list[dict], zone: str) -> int:
+    return sum(c["quantity"] for c in cards if c["zone"] == zone)
+
+
+def list_out(conn, l: dict) -> dict:
+    """BrewPastedList: one pasted list as the page shows it."""
+    saved = field = None
+    if l.get("deck_ref"):
+        r = conn.execute("SELECT id, name FROM deck WHERE id=?", (l["deck_ref"],)).fetchone()
+        saved = {"deck_id": r["id"], "name": r["name"]} if r else None
+    if l.get("field_ref"):
+        r = conn.execute("SELECT id, name FROM field_deck WHERE id=?",
+                         (l["field_ref"],)).fetchone()
+        field = {"id": r["id"], "name": r["name"]} if r else None
+    zones = {"main": 0, "side": 1}
+    cards = sorted(l["cards"], key=lambda c: (zones.get(c["zone"], 2), c["name"]))
+    return {"label": l["label"], "name": l["name"],
+            "main": _held_by_zone(l["cards"], "main"),
+            "side": _held_by_zone(l["cards"], "side"),
+            "unresolved": l["unresolved"], "role": l["role"],
+            "saved": saved, "field": field,
+            "cards": [{"name": c["name"], "qty": c["quantity"], "zone": c["zone"]}
+                      for c in cards]}
+
+
+def _list_status(conn, l: dict) -> str:
+    """Where a list stands, for the model: placed, or still to be read."""
+    o = list_out(conn, l)
+    if o["saved"]:
+        return f"saved as the player's deck \"{o['saved']['name']}\" and started from"
+    if o["field"]:
+        return f"in the player's field as \"{o['field']['name']}\""
+    return "not placed yet"
+
+
+def _list_line(conn, l: dict) -> str:
+    """What the model reads where a list was pasted."""
+    main, side = _held_by_zone(l["cards"], "main"), _held_by_zone(l["cards"], "side")
+    bits = [f"{main} main" + (f", {side} sideboard" if side else "")]
+    if l["unresolved"]:
+        n = len(l["unresolved"])
+        bits.append(f"{n} name{'s' if n != 1 else ''} not read: "
+                    + ", ".join(l["unresolved"][:8]))
+    name = f" \"{l['name']}\"" if l["name"] else ""
+    return (f"[PASTED LIST {l['label']}{name}: {'; '.join(bits)}; {_list_status(conn, l)}. "
+            f"Read it with pasted_list(\"{l['label']}\").]")
+
+
+def _for_model(conn, deck_id: int, text: str, rows: dict | None = None) -> str:
+    """A stored message as the model reads it: each marker -> its summary."""
+    if "⟦list" not in (text or ""):
+        return text
+    rows = _list_rows(conn, deck_id) if rows is None else rows
+    return _MARK.sub(lambda m: _list_line(conn, rows[m.group(1)])
+                     if m.group(1) in rows else m.group(0), text)
+
+
+def _drop_orphan_lists(conn, deck_id: int) -> None:
+    """Lists read for a turn that never landed (a provider failure, a Stop):
+    the message was not saved, so nothing points at them. Unplaced ones only."""
+    said = "\n".join((_loads(r[0], {}) or {}).get("text") or "" for r in conn.execute(
+        "SELECT content FROM brew_turn WHERE deck_id=? AND role='user'", (deck_id,)))
+    for lid, label in conn.execute(
+            "SELECT id, label FROM brew_list WHERE deck_id=? AND role IS NULL",
+            (deck_id,)).fetchall():
+        if LIST_MARK.format(label) not in said:
+            conn.execute("DELETE FROM brew_list WHERE id=?", (lid,))
+
+
+def take_lists(conn, deck_id: int, fmt: str, message: str) -> tuple[str, list[str], list[dict]]:
+    """Read every decklist in `message` into `brew_list`. Returns the message
+    with a marker where each list was, the new labels, and the runs that
+    looked like a list but did not read (`edit.find_lists`'s `near`)."""
+    from . import edit as E
+    found = E.find_lists(conn, message, fmt)
+    if not found["lists"]:
+        return message, [], found["near"]
+    n = conn.execute("SELECT COUNT(*) FROM brew_list WHERE deck_id=?", (deck_id,)).fetchone()[0]
+    labels, at = [], _now()
+    for i, l in enumerate(found["lists"]):
+        label = _label(n + i)
+        while conn.execute("SELECT 1 FROM brew_list WHERE deck_id=? AND label=?",
+                           (deck_id, label)).fetchone():
+            n += 1
+            label = _label(n + i)
+        conn.execute(
+            """INSERT INTO brew_list (deck_id, label, at, text, cards, unresolved, name)
+               VALUES (?,?,?,?,?,?,?)""",
+            (deck_id, label, at, l["text"], json.dumps(l["cards"]),
+             json.dumps(l["unresolved"]), l["name"] or None))
+        labels.append(label)
+    text = "\n\n".join(p["text"] if "text" in p else LIST_MARK.format(labels[p["list"]])
+                       for p in found["parts"])
+    return text, labels, found["near"]
+
+
+def same_deck(conn, cards: list[dict], exclude: set[int] | frozenset = frozenset()
+              ) -> dict | None:
+    """D48: the member's deck nearest to `cards`, by main-deck copies in
+    common: {deck_id, name, format, common, size, same}. A tie goes to an
+    original over its brew -- after an Apply the two hold one list (217 and
+    218 on 2026-10-16), and the deck a player means is the one on their Decks
+    list (brew-apply D43)."""
+    from collections import Counter
+    want: Counter = Counter()
+    for c in cards:
+        if c["zone"] == "main":
+            want[c["oracle_id"]] += c["quantity"]
+    size = sum(want.values())
+    if not size:
+        return None
+    brews = {r[0] for r in conn.execute("SELECT deck_id FROM brew")}
+    decks: dict[int, list] = {}
+    for did, name, fmt, oid, q in conn.execute(
+            """SELECT d.id, d.name, d.format, c.oracle_id, c.quantity FROM deck d
+               JOIN deck_card c ON c.deck_id = d.id WHERE c.zone = 'main'"""):
+        if did not in exclude:
+            decks.setdefault(did, [name, fmt, Counter()])[2][oid] += q
+    best = None
+    for did, (name, fmt, have) in decks.items():
+        common = sum((want & have).values())
+        key = (common, did not in brews, -did)
+        if best is None or key > best[0]:
+            best = (key, {"deck_id": did, "name": name, "format": fmt,
+                          "common": common, "size": size})
+    if best is None or not best[1]["common"]:
+        return None
+    return best[1] | {"same": best[1]["common"] >= size * SAME_DECK}
+
+
+def pasted(conn, deck_id: int, label: str) -> dict:
+    """The `pasted_list` lookup: one pasted list's cards, where it stands, and
+    the player's deck nearest to it (D48) -- the evidence for whose it is."""
+    from .tools import ToolError
+    rows = _list_rows(conn, deck_id)
+    key = str(label or "").strip().upper()
+    l = rows.get(key)
+    if l is None:
+        raise ToolError(f"no pasted list {label!r} in this build"
+                        + (f"; there are: {', '.join(rows)}" if rows else
+                           "; nothing has been pasted"))
+    o = list_out(conn, l)
+    near = same_deck(conn, l["cards"], exclude={deck_id})
+    return {"label": key, "name": o["name"], "main": o["main"], "side": o["side"],
+            "unresolved": o["unresolved"], "where": _list_status(conn, l),
+            "cards": [{"card": c["name"], "qty": c["qty"], "zone": c["zone"]}
+                      for c in o["cards"]],
+            "closest_deck": near,
+            "note": ("closest_deck is the player's deck with the most main-deck cards "
+                     "in common; `same` means 50 of 60 or more, i.e. it IS that deck. "
+                     "compare(\"list:" + key + "\", ...) measures it against the draft "
+                     "or any deck.")}
+
+
+def field_lists(conn, fmt: str) -> list[dict]:
+    """The member's own field in `fmt` (D47), newest first: named lists, never
+    shares -- a handful of decks is not a population (MIN_DECKS)."""
+    out = []
+    for r in conn.execute(
+            """SELECT * FROM field_deck WHERE format=?
+                ORDER BY seen_at DESC, id DESC LIMIT 30""", (fmt,)):
+        cards = _loads(r["cards"], [])
+        e = {"id": r["id"], "name": r["name"], "seen": (r["seen_at"] or "")[:10],
+             "source": r["source"], "complete": bool(r["complete"]), "note": r["note"]}
+        if r["complete"]:
+            e["cards"] = _held_by_zone(cards, "main")
+        else:
+            # D54: a named deck is its name and the cards that anchor it.
+            e["key_cards"] = [c["name"] for c in cards]
+            e["mentions"] = r["mentions"]
+        out.append(e)
+    return out
+
+
 # ------------------------------------------------------------------- create
+
+def _still_placeholder(name: str, seed: dict) -> bool:
+    """Is the build still called what it was called before anyone knew what
+    it was? A start with a pasted list is named from its WORDS (`placeholder`),
+    not from the first five words of a decklist."""
+    want = seed.get("placeholder")
+    if want:
+        return name == want or re.fullmatch(re.escape(want) + r" \(\d+\)", name) is not None
+    return _is_idea_name(name, seed.get("text") or "")
+
 
 def _is_idea_name(name: str, text: str) -> bool:
     """Is `name` still `_idea_name(text)`, or the "(2)" that `unique_deck_name`
@@ -668,7 +921,27 @@ def create(conn: sqlite3.Connection, seed: dict, fmt: str, bo: int = 3,
         if not text:
             raise ValueError("say what the idea is")
         fallback = _idea_name(text)
+        # A pasted decklist in the one box (D45): named from the words around
+        # it, or the list's own About name -- "Deck 4 Ornithopter 4 Memnite…"
+        # is not a name. Kept on the seed so `_finish` still knows it for the
+        # placeholder once `start_from` names the build properly.
+        found = E.find_lists(conn, text, fmt)
+        if found["lists"]:
+            prose = " ".join(p["text"] for p in found["parts"] if "text" in p).strip()
+            fallback = (_idea_name(prose) if prose
+                        else found["lists"][0]["name"] or "Pasted list")
+            seed["placeholder"] = fallback
+            # The words alone, for THE BUILD SO FAR: the opening is repeated
+            # there every turn, and a 75-line export would ride along each time.
+            seed["words"] = prose
 
+    # D53: a best-of-one build keeps a sideboard that fits a wishboard; a
+    # bigger one is a Bo3 board and stays where it came from, counted on the
+    # seed so the first turn hears about it.
+    side = sum(q for (_, z), q in copy.items() if z == "side")
+    if bo == 1 and side > WISHBOARD:
+        copy = {k: q for k, q in copy.items() if k[1] != "side"}
+        seed["side_left_out"] = side
     deck_name = E.unique_deck_name(conn, (name or "").strip() or fallback or "New brew")
     deck_id = E.create_deck(conn, deck_name, fmt, source="brew")
     if copy:
@@ -841,11 +1114,17 @@ def _base(conn, deck_id: int) -> dict | None:
             "label": row["label"], "cards": _loads(row["cards"], [])}
 
 
-def _zones(bo: int) -> tuple[str, ...]:
-    """What Apply writes (D40): a Bo3 brew its main deck and sideboard, a Bo1
-    brew its main deck only. A Bo1 build has no sideboard to offer, so wiping
-    the original's would be a loss nobody asked for."""
-    return ("main",) if bo == 1 else ("main", "side")
+def _zones(bo: int, wishboard: int = 0) -> tuple[str, ...]:
+    """What Apply writes (D40, revised by D53): a Bo3 brew its main deck and
+    sideboard; a Bo1 brew its main deck, and its sideboard too when it holds
+    a wishboard. A Bo1 brew with none still leaves the original's sideboard
+    alone -- wiping it would be the loss nobody asked for that D40 was about."""
+    return ("main", "side") if bo != 1 or wishboard else ("main",)
+
+
+def _side_count(conn, deck_id: int) -> int:
+    return conn.execute("SELECT COALESCE(SUM(quantity), 0) FROM deck_card "
+                        "WHERE deck_id=? AND zone='side'", (deck_id,)).fetchone()[0]
 
 
 def _rows(conn, deck_id: int) -> list[dict]:
@@ -882,7 +1161,7 @@ def preview(conn: sqlite3.Connection, deck_id: int) -> dict:
     if not ref:
         raise ValueError("this brew did not start from one of your decks, so there "
                          "is nothing to apply it to")
-    zones = _zones(b["bo"])
+    zones = _zones(b["bo"], _side_count(conn, deck_id))
     mine, theirs = _rows(conn, deck_id), _rows(conn, ref["id"])
     keep = lambda cards: [c for c in cards if c["zone"] in zones]
     moves = C.card_moves(conn, keep(theirs), keep(mine))
@@ -905,7 +1184,7 @@ def preview(conn: sqlite3.Connection, deck_id: int) -> dict:
         waiting += [{"sign": sign, "name": e["name"], "qty": e["qty"], "zone": e["zone"]}
                     for sign, key in (("+", "add"), ("-", "remove")) for e in x[key]
                     if (e["oracle_id"], e["zone"]) not in struck]
-    return {"original": ref, "bo": b["bo"], "applied": False,
+    return {"original": ref, "bo": b["bo"], "side": "side" in zones, "applied": False,
             "changes": {"in": moves["in"], "out": moves["out"]},
             "changed": max(sum(c["qty"] for c in moves["in"]),
                            sum(c["qty"] for c in moves["out"])),
@@ -936,7 +1215,7 @@ def apply(conn: sqlite3.Connection, deck_id: int, force: bool = False) -> dict:
     if out["conflict"] and not force:
         return out
     b = _brew(conn, deck_id)
-    orig, zones = out["original"]["id"], _zones(b["bo"])
+    orig, zones = out["original"]["id"], _zones(b["bo"], _side_count(conn, deck_id))
     mine = _rows(conn, deck_id)
     moved = E.replace_from_cards(conn, orig, mine, zones,
                                  f"before applying {b['name']}", commit=False)
@@ -1125,13 +1404,19 @@ def _messages(conn, deck_id, common: list[dict] | None = None) -> list[dict]:
     batches = {b["id"]: b for b in _batches(conn, deck_id)}
     turns = _turns(conn, deck_id)
     idx = N.index(conn) if any(r["role"] == "tool" for t in turns for r in t["rest"]) else {}
+    pasted_ = _list_rows(conn, deck_id)
     out: list[dict] = []
     for t in turns:
         u = t["user"]
         if u:
+            said = u["msg"].get("text") or ""
+            # D45: the page draws each marker in `text` as the list it stands
+            # for -- what was pasted, read, and where it went.
             out.append({"id": u["id"], "at": u["at"], "role": "user",
-                        "text": u["msg"].get("text") or "", "tools": [], "batch_id": None,
-                        "unwritten": False, "cards": []})
+                        "text": said, "tools": [], "batch_id": None,
+                        "unwritten": False, "cards": [],
+                        "lists": [list_out(conn, pasted_[k]) for k in _MARK.findall(said)
+                                  if k in pasted_]})
         said = [r for r in t["rest"] if r["role"] == "assistant"]
         if not said:
             continue
@@ -1153,7 +1438,7 @@ def _messages(conn, deck_id, common: list[dict] | None = None) -> list[dict]:
                     "text": "\n\n".join(x for x in texts if x), "tools": tools,
                     "batch_id": bid,
                     "unwritten": any(bool(r["msg"].get("unwritten")) for r in said),
-                    "cards": cards})
+                    "cards": cards, "lists": []})
     return out
 
 
@@ -1170,9 +1455,14 @@ def _history(conn, deck_id) -> list[dict]:
     provider without its result, whatever window the cut lands in.
     """
     msgs: list[dict] = []
+    pasted_ = None
     for t in _turns(conn, deck_id):
         if t["user"]:
-            msgs.append({"role": "user", "text": t["user"]["msg"].get("text") or ""})
+            said = t["user"]["msg"].get("text") or ""
+            if "⟦list" in said:
+                pasted_ = _list_rows(conn, deck_id) if pasted_ is None else pasted_
+                said = _for_model(conn, deck_id, said, pasted_)
+            msgs.append({"role": "user", "text": said})
         # D30's re-ask splits an answer in two, and goes back between them as
         # the user-side turn it was sent as: "I took the Ornithopters" then
         # "nothing changed yet" reads as a contradiction without it. Only
@@ -1224,7 +1514,9 @@ def _guide(cards: list[dict], thesis: dict, fmt: str, bo: int, wc: dict,
         "side": sum(c["quantity"] for c in cards if c["zone"] == "side"),
         "lands": sum(c["quantity"] for c in main if c["is_land"]),
         "size": f.deck_size,
-        "sideboard": f.sideboard if bo == 3 else 0,
+        # Bo1: the wishboard's cap (D53), a ceiling rather than a target --
+        # none at all is the usual Bo1 deck.
+        "sideboard": f.sideboard if bo == 3 else (WISHBOARD if f.sideboard else 0),
         "drift": drift,
     }
 
@@ -1301,10 +1593,11 @@ def update(conn: sqlite3.Connection, deck_id: int, **fields) -> bool:
     """bo, effort, status (draft|done), thesis (a partial Thesis; the person may
     write any field, including job.mine), and clear_side.
 
-    `clear_side` empties the sideboard. Bo1 has none, but `bo` alone never
-    touches the cards: going Bo3 -> Bo1 with fifteen built is a question for
-    the person ("clear the 15?"), and the page asks it and sends this with
-    `bo: 1` only on a yes. Returns whether any card moved, so the caller
+    `clear_side` empties the sideboard. `bo` alone never touches the cards:
+    Bo1 keeps up to WISHBOARD of them for cards that fetch from outside the
+    game (D53), so going Bo3 -> Bo1 with more than that built is a question
+    for the person ("clear the 15?"), and the page asks it and sends this
+    with `bo: 1` only on a yes. Returns whether any card moved, so the caller
     knows to re-audit."""
     b = _brew(conn, deck_id)
     sets: dict[str, object] = {}
@@ -1634,7 +1927,9 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
     out = ["THE BUILD SO FAR -- the engine's record of this draft. It is the "
            "long-term memory: older conversation is dropped, this never is.",
            f"DECK: {b['name']} — {f.name}, best-of-{b['bo']}"
-           + (", no sideboard" if b["bo"] == 1 else f", {f.sideboard}-card sideboard")
+           + (f", no sideboarding between games; a wishboard of up to {WISHBOARD} for "
+              "cards fetched from outside the game" if b["bo"] == 1
+              else f", {f.sideboard}-card sideboard")
            + f", status {b['status']}"]
     newer = _newer_sets(conn, b["format"])
     if newer:
@@ -1642,11 +1937,29 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
     if seed:
         what = seed.get("card") or seed.get("archetype") or (
             f"their deck {seed['deck']}" if seed.get("deck") else "")
+        opening = seed["words"] if "words" in seed else seed.get("text") or ""
+        if "words" in seed:
+            opening = (opening + " " if opening else "") + "[with a pasted list]"
         out.append(f"STARTED FROM ({seed.get('kind')}): "
-                   + " — ".join(x for x in (what, seed.get("text") or "") if x))
+                   + " — ".join(x for x in (what, opening) if x))
         if seed.get("unresolved"):
             out.append("  names in the starting list the engine could not read: "
                        + ", ".join(seed["unresolved"][:20]))
+        if seed.get("side_left_out"):
+            out.append(f"  {seed['side_left_out']} sideboard cards were left out: more than "
+                       f"a best-of-one wishboard holds ({WISHBOARD}). Wish targets among "
+                       "them can be proposed into the side.")
+    pasted_ = _list_rows(conn, deck_id)
+    if pasted_:
+        # D45/D46: every list this build has been given, and where each went.
+        # The conversation is cut to its last 20 messages; this is not.
+        out.append("PASTED LISTS (read one with pasted_list; compare it as \"list:<label>\"):")
+        for l in pasted_.values():
+            out.append(f"- {l['label']}" + (f" \"{l['name']}\"" if l["name"] else "")
+                       + f": {_held_by_zone(l['cards'], 'main')} main"
+                       + (f", {_held_by_zone(l['cards'], 'side')} sideboard"
+                          if _held_by_zone(l["cards"], "side") else "")
+                       + f" — {_list_status(conn, l)}")
 
     out.append("\nTHESIS" + ("" if thesis["intent"] and thesis["win_cons"]
                             else " (intent and how it wins are not both settled yet)") + ":")
@@ -1692,7 +2005,9 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
     drift = _drift(conn, deck_id)
     g = _guide(cards, thesis, b["format"], b["bo"], wc, drift)
     out.append(f"\nTHE DRAFT: {g['main']} main of {g['size']} ({g['lands']} lands)"
-               + (f", {g['side']} side of {g['sideboard']}" if b["bo"] == 3 else "")
+               + (f", {g['side']} side of {g['sideboard']}" if b["bo"] == 3
+                  else f", wishboard {g['side']} of up to {g['sideboard']}" if g["side"]
+                  else "")
                + (f"; since {drift['from']}: {_drift_words(drift)} changed"
                   if drift and drift["changed"] else "")
                + ". ✎ marks a card still pencilled in.")
@@ -1760,6 +2075,19 @@ def turn_setup(conn: sqlite3.Connection, deck_id: int, message: str) -> dict:
         raise ValueError("say something to the build")
     b = _brew(conn, deck_id)
     seed = _loads(b["seed"], {}) or {}
+    # D45/D46: a decklist in the message is read here, once, before anything
+    # is built from it. `said` is what is saved and shown (a marker where each
+    # list was); `heard` is what the model reads (a summary there instead).
+    _drop_orphan_lists(conn, deck_id)
+    said, _labels, near = take_lists(conn, deck_id, b["format"], message)
+    heard = _for_model(conn, deck_id, said)
+    for n in near:
+        heard += ("\n\n[Something in this message looked like a decklist but was not "
+                  f"read: only {n['read']} of its {n['lines']} lines are cards the "
+                  "engine knows"
+                  + (f" (not read: {', '.join(n['unresolved'][:8])})" if n["unresolved"]
+                     else "")
+                  + ". Tell the player, and ask them to check the names.]")
     since = _applied_since(conn, deck_id) + _since(conn, deck_id)
     conn.execute("""UPDATE brew_batch SET status='kept' WHERE deck_id=?
                      AND status IN ('pencilled', 'reopened')""", (deck_id,))
@@ -1775,7 +2103,7 @@ def turn_setup(conn: sqlite3.Connection, deck_id: int, message: str) -> dict:
         {"type": "text", "text": _context(conn, deck_id, since + lines, m)},
     ]
     return {"deck_id": deck_id, "format": b["format"], "bo": b["bo"],
-            "effort": b["effort"], "message": message, "system": system,
+            "effort": b["effort"], "message": heard, "said": said, "system": system,
             "history": _history(conn, deck_id), "reraised": raised,
             "seed_card": card, "seed_oid": _resolve(conn, card) if card else None}
 
@@ -1795,6 +2123,11 @@ def _summary(name: str, args: dict, conn=None, fmt: str = "") -> str:
         if kind == "deck" and n.isdigit() and conn is not None:
             row = conn.execute("SELECT name FROM deck WHERE id=?", (int(n),)).fetchone()
             return row[0] if row else f"deck {n}"
+        if kind == "list":
+            return f"pasted list {n.upper()}"
+        if kind == "field" and n.isdigit() and conn is not None:
+            row = conn.execute("SELECT name FROM field_deck WHERE id=?", (int(n),)).fetchone()
+            return f"{row[0]} from your field" if row else f"field deck {n}"
         return f"version {n}" if kind == "version" else r
 
     if name == "card":
@@ -1825,7 +2158,18 @@ def _summary(name: str, args: dict, conn=None, fmt: str = "") -> str:
     elif name == "my_decks":
         s = "looking through your decks"
     elif name == "start_from":
-        s = "starting from your deck " + ref(f"deck:{a.get('deck_id')}")
+        if a.get("list"):
+            s = f"saving pasted list {str(a['list']).upper()} to your decks and starting from it"
+        else:
+            s = "starting from your deck " + ref(f"deck:{a.get('deck_id')}")
+    elif name == "pasted_list":
+        s = f"reading pasted list {str(a.get('label') or '').upper()}".strip()
+    elif name == "add_to_field":
+        if a.get("list"):
+            s = (f"adding pasted list {str(a.get('list') or '').upper()} to your field"
+                 + (f" as {a['name']}" if a.get("name") else ""))
+        else:
+            s = f"adding {a.get('name') or 'a deck you named'} to your field"
     elif name == "deck":
         s = "reading your deck " + ref(f"deck:{a.get('id')}")
     elif name == "compare":
@@ -2105,6 +2449,16 @@ def _check_propose(conn, plan: dict, pending: dict, args: dict) -> dict:
             return default
 
     adds, removes, refused = [], [], []
+    # D53's cap counts the wishboard as this turn leaves it, adds as they go,
+    # less what this same call takes out: a swap at seven ("-1 Cage, +1
+    # Hearse") is one card in and one out, not an eighth.
+    side_held = sum(q for (_, z), q in held.items() if z == "side")
+    for e in (args.get("remove") or []):
+        if isinstance(e, dict) and e.get("zone") == "side":
+            oid = N.resolve_in(idx, str(e.get("card") or "").strip())
+            have = held.get((oid, "side"), 0) if oid else 0
+            n = qty_of(e, have)
+            side_held -= have if n <= 0 else min(n, have)
     for e in (args.get("add") or []):
         if not isinstance(e, dict):
             continue
@@ -2115,14 +2469,20 @@ def _check_propose(conn, plan: dict, pending: dict, args: dict) -> dict:
         if not oid:
             refused.append({"card": cname or "(no name)",
                             "reason": "no card by that name exists in the corpus"})
-        elif zone == "side" and plan["bo"] == 1:
-            refused.append({"card": cname, "reason": "best-of-one has no sideboard"})
+        elif zone == "side" and plan["bo"] == 1 and side_held + qty > WISHBOARD:
+            # D53: Bo1's sideboard is a wishboard, for cards fetched from
+            # outside the game, and Arena caps it.
+            refused.append({"card": cname, "reason": (
+                f"a best-of-one wishboard holds {WISHBOARD} cards, a companion "
+                f"included; it already holds {side_held}")})
         elif qty < 0:
             refused.append({"card": cname, "reason": "a negative count: use remove"})
         elif qty == 0 and held.get((oid, zone), 0) <= 0:
             refused.append({"card": cname, "reason": "qty 0 re-files a card already in "
                                                      "the draft, and this one is not"})
         else:
+            if zone == "side":
+                side_held += qty
             adds.append({"oracle_id": oid, "name": cname, "qty": qty, "zone": zone,
                          "package": str(e.get("package") or "").strip() or None,
                          "kind": e.get("kind") if e.get("kind") in KINDS else "other",
@@ -2343,8 +2703,11 @@ def _check_start(conn, plan: dict, out: dict, args: dict) -> dict:
     rows = [tuple(r) for r in conn.execute(
         """SELECT oracle_id, zone, quantity FROM deck_card
             WHERE deck_id=? AND zone IN ('main', 'side')""", (did,))]
-    dropped = sum(q for _, z, q in rows if z == "side") if plan["bo"] == 1 else 0
-    rows = [r for r in rows if r[1] == "main" or plan["bo"] == 3]
+    # D53: a Bo1 build keeps a sideboard that fits a wishboard; a bigger one
+    # is a Bo3 board, left on the deck for the model to pick wish targets from.
+    side = sum(q for _, z, q in rows if z == "side")
+    dropped = side if plan["bo"] == 1 and side > WISHBOARD else 0
+    rows = [r for r in rows if r[1] == "main" or not dropped]
     if not rows:
         return {"error": f"{row['name']} has no main deck or sideboard cards to start from"}
     probs = LG.problems(conn, plan["format"], [
@@ -2358,9 +2721,170 @@ def _check_start(conn, plan: dict, out: dict, args: dict) -> dict:
                    "pencilled: they are the player's own list. Propose changes on "
                    "top of it in this turn if they asked for any."}
     if dropped:
-        res["side_left_out"] = f"{dropped} sideboard cards: this build is best-of-one"
+        res["side_left_out"] = (
+            f"{dropped} sideboard cards stay on the deck: more than a best-of-one "
+            f"wishboard holds ({WISHBOARD}). If some are fetched from outside the game "
+            "(Karn, the Great Creator; wishes), propose those into the side.")
     if probs:
         res["not_legal_here"] = [p["detail"] for p in probs][:20]
+    return res
+
+
+def _pasted_row(conn, plan: dict, args: dict) -> tuple[dict | None, dict | None]:
+    """(the pasted list `args["list"]` names, or None and the error to send)."""
+    rows = _list_rows(conn, plan["deck_id"])
+    key = str(args.get("list") or "").strip().upper()
+    if key not in rows:
+        return None, {"error": f"no pasted list {args.get('list')!r} in this build"
+                      + (f"; there are: {', '.join(rows)}" if rows else "")}
+    return rows[key], None
+
+
+def _check_start_list(conn, plan: dict, out: dict, args: dict) -> dict:
+    """`start_from(list=...)`, checked WITHOUT writing: the player pasted their
+    own deck to rebuild (D45). When the turn ends the list is saved to their
+    Decks FIRST -- a real original, so Compare, versions and Apply all work as
+    they do for a deck imported on the Decks page, the two-hop route brew 218
+    took (217 imported 15:53, brewed 15:55) -- and then started from, kept.
+
+    A list that IS one of their decks (D48, 50 of 60) does not make a copy:
+    the model hears which deck it matched and asks (D49), the same continue-
+    rather-than-copy rule D42 set for `start_from(deck_id)`."""
+    from . import legality as LG
+    l, err = _pasted_row(conn, plan, args)
+    if err:
+        return err
+    if out["start_from"] is not None:
+        return {"error": "this turn already starts from a deck"}
+    if l["role"] == "theirs":
+        return {"error": f"list {l['label']} is in the player's field as a deck they "
+                         "face; ask before treating it as theirs to rebuild"}
+    if l["role"] == "mine":
+        return {"error": f"list {l['label']} was already saved and started from"}
+    if conn.execute("SELECT 1 FROM deck_card WHERE deck_id=? LIMIT 1",
+                    (plan["deck_id"],)).fetchone() or out["batch"]["add"]:
+        return {"error": "the draft already has cards, so there is nothing to start: "
+                         "compare the list with the draft, or propose changes instead"}
+    near = same_deck(conn, l["cards"], exclude={plan["deck_id"]})
+    if near and near["same"] and not args.get("separate"):
+        return {"not_started": True, "same_as": near,
+                "note": f"Not started. List {l['label']} is the player's deck "
+                        f"\"{near['name']}\" ({near['common']} of {near['size']} main-deck "
+                        f"cards in common). Ask whether to carry on with \"{near['name']}\" "
+                        f"(start_from deck_id {near['deck_id']}) or to save this list as "
+                        "a separate deck (start_from list with separate: true). Do not "
+                        "guess."}
+    full = [(c["oracle_id"], c["zone"], c["quantity"]) for c in l["cards"]
+            if c["zone"] in ("main", "side")]
+    side = sum(q for _, z, q in full if z == "side")
+    dropped = side if plan["bo"] == 1 and side > WISHBOARD else 0      # D53
+    rows = [r for r in full if r[1] == "main" or not dropped]
+    if not rows:
+        return {"error": f"list {l['label']} has no main deck or sideboard cards"}
+    wanted = (str(args.get("name") or "").strip() or l["name"] or "Pasted list")
+    probs = LG.problems(conn, plan["format"], [
+        {"oracle_id": o, "name": "", "quantity": q, "zone": z} for o, z, q in full])
+    out["start_from"] = {"deck_id": None, "name": wanted, "cards": rows,
+                         "list": l["label"], "list_id": l["id"], "save": full}
+    out["batch"]["base"] = rows
+    res = {"ok": True, "list": l["label"], "saves_as": wanted,
+           "main": sum(q for _, z, q in rows if z == "main"),
+           "side": sum(q for _, z, q in rows if z == "side"),
+           "note": f"When this turn ends the list is saved to the player's Decks as "
+                   f"\"{wanted}\" (renamed if the name is taken), and its cards come "
+                   "into the draft KEPT, not pencilled: it is their own list. Propose "
+                   "changes on top of it in this turn if they asked for any."}
+    if near and not near["same"]:
+        res["closest_deck"] = near
+    if dropped:
+        res["side_left_out"] = (
+            f"{dropped} sideboard cards stay on the saved deck, not in this draft: "
+            f"more than a best-of-one wishboard holds ({WISHBOARD}). If some are "
+            "fetched from outside the game, propose those into the side.")
+    if probs:
+        res["not_legal_here"] = [p["detail"] for p in probs][:20]
+    return res
+
+
+def _check_field(conn, plan: dict, out: dict, args: dict) -> dict:
+    """`add_to_field(list, name)`, checked WITHOUT writing: the pasted list is a
+    deck the player faces (D45), filed in THEIR field (D47) when the turn ends,
+    dated today. It is one named list, never a share: a field of a handful of
+    lists is anecdote by the engine's own floor (MIN_DECKS).
+
+    With no `list`, it is a deck the player NAMES (D54), with the key cards
+    that anchor the name if they gave any: "Goblins" means a deck on its own,
+    "Jund" does not, and a name only means what the deck holds."""
+    if args.get("list") in (None, ""):
+        return _check_field_named(conn, plan, out, args)
+    l, err = _pasted_row(conn, plan, args)
+    if err:
+        return err
+    if l["role"] == "mine":
+        return {"error": f"list {l['label']} was saved as the player's own deck"}
+    if l["role"] == "theirs" or any(f["list_id"] == l["id"] for f in out["field"]):
+        return {"error": f"list {l['label']} is already in the player's field"}
+    if out["start_from"] and out["start_from"].get("list_id") == l["id"]:
+        return {"error": f"this turn starts from list {l['label']} as the player's own"}
+    name = str(args.get("name") or "").strip() or l["name"]
+    if not name:
+        return {"error": "name the deck it is, as a player would: \"Goblins\", "
+                         "\"Rakdos Midrange\""}
+    out["field"].append({"list_id": l["id"], "label": l["label"], "name": name[:80],
+                         "note": (str(args.get("note") or "").strip() or None),
+                         "cards": l["cards"]})
+    return {"ok": True, "name": name[:80],
+            "note": "It joins the player's field when this turn ends, dated today, and "
+                    "field() lists it under `yours`. It is one named list, not a share "
+                    "of the field. Next, work out which of their decks meets it: ask "
+                    "which, unless they already said."}
+
+
+def _check_field_named(conn, plan: dict, out: dict, args: dict) -> dict:
+    """`add_to_field(name, cards?)` with no list (D54), checked WITHOUT
+    writing. Chris, 2026-10-16: "names are relative to what they contain and
+    can change much over time. BUT some do not, like elves, goblins, or weenie
+    white." So the name goes in as the player said it, with whatever cards
+    they named to pin it down; a second report of the same name is the same
+    deck seen again (`mentions`), not a second deck."""
+    from . import names as N
+    name = " ".join(str(args.get("name") or "").split())[:80]
+    if not name:
+        return {"error": "name the deck as the player did: \"Goblins\", \"Elves\""}
+    raw = args.get("cards") or []
+    if isinstance(raw, str):
+        raw = [raw]
+    idx = N.index(conn)
+    keys, unread = [], []
+    for c in raw:
+        cname = str(c or "").strip()
+        oid = N.resolve_in(idx, cname) if cname else None
+        if oid:
+            keys.append(oid)
+        elif cname:
+            unread.append(cname)
+    if unread:
+        return {"error": "no card called " + ", ".join(repr(u) for u in unread)
+                         + "; check the names, or file the deck by name alone"}
+    keys = list(dict.fromkeys(keys))
+    real = _card_names(conn, keys)
+    if any(f.get("said") and f["name"].lower() == name.lower() for f in out["field"]):
+        return {"error": f"{name} is already being added this turn"}
+    out["field"].append({"list_id": None, "label": None, "name": name, "said": True,
+                         "note": (str(args.get("note") or "").strip() or None),
+                         "cards": [{"oracle_id": o, "name": real[o], "zone": "main",
+                                    "quantity": 0} for o in keys]})
+    seen = conn.execute(
+        """SELECT mentions, seen_at FROM field_deck WHERE format=? AND source='said'
+            AND lower(name)=lower(?)""", (plan["format"], name)).fetchone()
+    res = {"ok": True, "name": name, "key_cards": [real[o] for o in keys],
+           "note": "It goes into the player's field when this turn ends, dated today: "
+                   "a deck they named, not a list, so it is never a share. "
+                   + ("" if keys else "With no key cards it rests on its name: right for "
+                      "a tribe or a colour-and-style name, too loose for a name that "
+                      "drifts -- ask for the cards that define it.")}
+    if seen:
+        res["seen_before"] = {"mentions": seen["mentions"], "last": (seen["seen_at"] or "")[:10]}
     return res
 
 
@@ -2427,7 +2951,7 @@ def _wrote(out: dict) -> bool:
     whole is no write -- nothing was pencilled."""
     b = out["batch"]
     return bool(b["add"] or b["remove"] or out["thesis"] or out["risks"]
-                or out["checkpoints"] or out["start_from"])
+                or out["checkpoints"] or out["start_from"] or out.get("field"))
 
 
 def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
@@ -2455,10 +2979,12 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
     schemas = AD.tool_schemas(provider)
     user = {"role": "user", "text": plan["message"]}
     msgs = list(plan["history"]) + [user]
-    new = [user]
+    # Saved as the player wrote it, a marker where each pasted list sat; the
+    # model above reads the summaries instead (`turn_setup`, D45).
+    new = [{"role": "user", "text": plan.get("said", plan["message"])}]
     out = {"messages": new, "batch": pending, "thesis": {}, "reached": {},
-           "start_from": None, "risks": [], "checkpoints": [], "capped": False,
-           "truncated": False}
+           "start_from": None, "field": [], "risks": [], "checkpoints": [],
+           "capped": False, "truncated": False}
     measured: dict = {}
     base: dict = {}
 
@@ -2525,6 +3051,8 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
                        "target": rules.deck_size}
         if plan["bo"] == 3:
             res["size"]["side"] = [size(was, "side"), size(now, "side")]
+        elif size(was, "side") or size(now, "side"):
+            res["size"]["wishboard"] = [size(was, "side"), size(now, "side"), WISHBOARD]
         # 6c: the deck's distance from where it started, and any pairing the
         # change leaves unfed (-4 Ornithopter: Retrofitter Foundry's Thopters).
         if checked["add"] or checked["remove"]:
@@ -2546,7 +3074,11 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
         if name == "thesis":
             return _check_thesis(conn, plan, pending, out, args)
         if name == "start_from":
+            if args.get("list") not in (None, ""):
+                return _check_start_list(conn, plan, out, args)
             return _check_start(conn, plan, out, args)
+        if name == "add_to_field":
+            return _check_field(conn, plan, out, args)
         if name == "risk":
             if args.get("worse_if") not in ("lower", "higher"):
                 return {"error": "worse_if is lower or higher"}
@@ -2669,6 +3201,31 @@ def _finish(conn, plan: dict, res: dict) -> Iterator[dict]:
     conn.commit()
 
     started = res.get("start_from")
+    if started and started.get("list"):
+        # D45: the player's own pasted list becomes one of their decks FIRST --
+        # the original this build is a brew of -- with its whole sideboard,
+        # even when a best-of-one draft leaves a too-big one out (D53).
+        # Audited like any import, so it does not sit unmeasured.
+        from . import edit as E
+        new_id = E.create_deck(conn, E.unique_deck_name(conn, started["name"]),
+                               plan["format"])
+        merged: dict[tuple[str, str], int] = {}
+        for o, z, q in started["save"]:
+            merged[(o, z)] = merged.get((o, z), 0) + q
+        conn.executemany(
+            "INSERT INTO deck_card (deck_id, oracle_id, zone, quantity) VALUES (?,?,?,?)",
+            [(new_id, o, z, q) for (o, z), q in merged.items()])
+        conn.execute("UPDATE brew_list SET role='mine', deck_ref=? WHERE id=?",
+                     (new_id, started["list_id"]))
+        conn.commit()
+        started["deck_id"] = new_id
+        started["name"] = conn.execute("SELECT name FROM deck WHERE id=?",
+                                       (new_id,)).fetchone()[0]
+        from . import audit as A
+        try:
+            A.persist(conn, new_id, A.audit(conn, new_id))
+        except Exception as e:      # a saved deck must not fail the turn on its audit
+            print(f"[brew] audit of pasted deck {new_id} failed: {e}", flush=True)
     if started:
         from . import edit as E
         conn.executemany(
@@ -2682,14 +3239,50 @@ def _finish(conn, plan: dict, res: dict) -> Iterator[dict]:
         # 218 stayed "Check out my historic azorious…" all session. Renamed
         # by the list-seed convention, and only while it is the placeholder.
         # An UPDATE here, not `edit.rename_deck`, which commits on its own.
-        if _is_idea_name(b["name"], seed.get("text") or ""):
+        if _still_placeholder(b["name"], seed):
             conn.execute("UPDATE deck SET name=? WHERE id=?",
                          (E.unique_deck_name(conn, f"{started['name']} (brew)",
                                              exclude_id=deck_id), deck_id))
         seed |= {"kind": "list", "deck_id": started["deck_id"], "deck": started["name"]}
+        if started.get("list"):
+            seed["list"] = started["list"]
         conn.execute("UPDATE brew SET seed=? WHERE deck_id=?", (json.dumps(seed), deck_id))
         # D31: the start version, BEFORE this turn's own batch lands on top.
         V.snapshot(conn, deck_id, "start", f"start: {started['name']}")
+        conn.commit()
+
+    for f in res.get("field") or []:
+        if f.get("said"):
+            # D54: a named deck. The same name again is the same deck seen
+            # again -- dated, counted, its key cards added to -- not a second.
+            row = conn.execute(
+                """SELECT id, cards FROM field_deck WHERE format=? AND source='said'
+                    AND lower(name)=lower(?)""", (plan["format"], f["name"])).fetchone()
+            if row:
+                have = {c["oracle_id"]: c for c in _loads(row["cards"], [])}
+                for c in f["cards"]:
+                    have.setdefault(c["oracle_id"], c)
+                conn.execute(
+                    """UPDATE field_deck SET seen_at=?, mentions=mentions+1, cards=?,
+                              note=COALESCE(?, note), brew_id=? WHERE id=?""",
+                    (at, json.dumps(list(have.values())), f["note"], deck_id, row["id"]))
+            else:
+                conn.execute(
+                    """INSERT INTO field_deck (format, name, seen_at, source, complete,
+                                               cards, brew_id, note) VALUES (?,?,?,?,?,?,?,?)""",
+                    (plan["format"], f["name"], at, "said", 0, json.dumps(f["cards"]),
+                     deck_id, f["note"]))
+            continue
+        # D47: the member's own field, in their file. Dated by the day it was
+        # pasted -- what a ladder looked like THEN, which moves (bo1-field).
+        cur = conn.execute(
+            """INSERT INTO field_deck (format, name, seen_at, source, complete, cards,
+                                       brew_id, note) VALUES (?,?,?,?,?,?,?,?)""",
+            (plan["format"], f["name"], at, "paste", 1, json.dumps(f["cards"]),
+             deck_id, f["note"]))
+        conn.execute("UPDATE brew_list SET role='theirs', field_ref=? WHERE id=?",
+                     (cur.lastrowid, f["list_id"]))
+    if res.get("field"):
         conn.commit()
 
     batch = _apply_batch(conn, deck_id, turn_id, _merge_batch(res["batch"]))

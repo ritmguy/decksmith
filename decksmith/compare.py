@@ -31,6 +31,46 @@ def parse_ref(ref: str) -> tuple[str, int]:
     return kind, int(num)
 
 
+def _pasted_side(conn: sqlite3.Connection, ref: str, draft: int | None
+                 ) -> tuple[dict, list, dict] | None:
+    """A list that is not a deck (plans/brew-import.md D46/D47): "list:A", a
+    list pasted into this Brew build, or "field:7", a deck in the member's own
+    field. Measured as if it were the draft's list (`measure_cards`), so its
+    numbers line up leaf by leaf with the draft's -- the only deck there is to
+    lend a format and archetype. None for any other ref."""
+    import json
+    kind, sep, key = (ref or "").strip().partition(":")
+    kind, key = kind.strip().lower(), key.strip()
+    if not sep or kind not in ("list", "field"):
+        return None
+    if draft is None:
+        raise M.NotFound(f"\"{kind}:\" only means something inside a Brew build")
+    if kind == "list":
+        row = conn.execute("SELECT * FROM brew_list WHERE deck_id=? AND label=?",
+                           (draft, key.upper())).fetchone()
+        if not row:
+            raise M.NotFound(f"no pasted list {key!r} in this build")
+        name = row["name"] or f"pasted list {row['label']}"
+        head = {"ref": f"list:{row['label']}", "name": name, "at": row["at"],
+                "deck_id": draft, "label": row["label"], "reason": "pasted"}
+    else:
+        row = conn.execute("SELECT * FROM field_deck WHERE id=?",
+                           (int(key) if key.isdigit() else -1,)).fetchone()
+        if not row:
+            raise M.NotFound(f"no deck {key!r} in the player's field")
+        if not row["complete"]:
+            # D54: a named deck is its name and a few key cards, not a list;
+            # measured, it would read as a ten-card deck.
+            names = ", ".join(c["name"] for c in json.loads(row["cards"] or "[]")) or "none"
+            raise M.NotFound(f"{row['name']} in the player's field is a deck they named, "
+                             f"not a list, so it cannot be measured (key cards: {names})")
+        head = {"ref": f"field:{row['id']}", "name": row["name"], "at": row["seen_at"],
+                "deck_id": draft, "label": row["name"], "reason": "field"}
+    cards = [{"oracle_id": c["oracle_id"], "zone": c["zone"], "quantity": c["quantity"]}
+             for c in json.loads(row["cards"] or "[]") if c["zone"] in ("main", "side")]
+    return head, cards, M.measure_cards(conn, draft, cards)
+
+
 def _side(conn: sqlite3.Connection, ref: str, draft: int | None,
           pending: dict | None = None) -> tuple[dict, list, dict]:
     """(header, cards, measurement) for one ref. Raises NotFound (a
@@ -51,6 +91,9 @@ def _side(conn: sqlite3.Connection, ref: str, draft: int | None,
             return (head, brew._draft_cards(conn, draft, pending),
                     brew.measure_draft(conn, draft, pending))
         ref = f"deck:{draft}"
+    pasted = _pasted_side(conn, ref, draft)
+    if pasted is not None:
+        return pasted
     kind, n = parse_ref(ref)
     if kind == "deck":
         row = M._deck_row(conn, n)
