@@ -52,6 +52,14 @@
      status hues; Chris picks on the preview. */
   --accent:#5B49A8; --accent-2:#8C7FD0; --link:#5B49A8;
   --accent-bg:#EFECF8; --on-accent:#FFFFFF;
+  /* Section heads by what the section shows (H1, Chris 2026-11-05, option A):
+     yours keeps the app accent above; the field -- the population you are
+     measured against or play into -- is teal; reference data is plum. Picked
+     from what was left: teal 176° and plum 320° sit >=30° from blue 212°
+     (below the band), green 146° and red 356°, and from violet 251°. Each is
+     5.4 / 6.1:1 on its own tint (light). */
+  --head-field:#1D6B66; --head-field-bg:#E3F0EE;
+  --head-ref:#8B3A6F; --head-ref-bg:#F6E9F1;
   /* Command Zone's band fill. It was `--accent`, and a non-grey accent would
      have turned every band violet -- competing with the blue/amber that now
      means direction (M1). */
@@ -101,6 +109,9 @@
     /* White on #A698E8 is 2.3:1, so text on an accent fill is the ground. */
     --accent:#A698E8; --accent-2:#7C6FC2; --link:#A698E8;
     --accent-bg:#24213A; --on-accent:#131519;
+    /* 6.7 / 6.5:1 on their tints. */
+    --head-field:#5FBAB1; --head-field-bg:#15282A;
+    --head-ref:#D98CBE; --head-ref-bg:#2C1B27;
     --band:#393E47;
     --bar:#7FA8D9;
   }
@@ -254,8 +265,6 @@ button.navlink:disabled{opacity:.45;cursor:default}
   linear-gradient(90deg,color-mix(in srgb,var(--accent) 45%,rgba(20,18,14,.65)),
     rgba(20,18,14,.18) 55%,rgba(20,18,14,.42)),
   linear-gradient(0deg,rgba(15,14,12,.72),rgba(15,14,12,.08) 55%)}
-.banner .btext{position:absolute;left:1.1rem;right:1.1rem;bottom:.85rem;
-  color:#F6F4EF}
 .banner .eyebrow{color:rgba(246,244,239,.75);margin-bottom:.4rem}
 .banner .eyebrow a{color:rgba(246,244,239,.75)}
 /* The banner is a fixed dark surface in BOTH themes, so nothing on it may use
@@ -397,7 +406,10 @@ button.navlink:disabled{opacity:.45;cursor:default}
    `.rolerow` (same specificity, defined later) and the row kept its grid, at
    which point a `min-width` on the last span overflowed the 4rem track by 5px
    and put a horizontal scrollbar on the page. Work with the grid. */
-.rolerow.freshrow{grid-template-columns:12rem 13rem 1fr auto}
+/* The last track is fixed, not `auto`: each row is its own grid, so `auto`
+   sized per row and the age column's right edge went ragged with the width
+   of "no older than 2 days" against "no older than 45 days" (2026-11-05). */
+.rolerow.freshrow{grid-template-columns:12rem 13rem 1fr 9.5rem}
 /* Source names are words now ("Card text", "Modern tournament decks"), not
    engine keys, so they take the reading face -- in Plex Mono the 25
    characters of "Standard tournament decks" overran an 11rem track. The count
@@ -406,7 +418,8 @@ button.navlink:disabled{opacity:.45;cursor:default}
 .freshrow .rname{font:500 var(--t-s)/1.25 "Alegreya Sans",sans-serif}
 .freshrow .funit{font:400 var(--t-xs)/1 "Alegreya Sans",sans-serif;color:var(--ink-3);
   margin-left:.3em}
-.freshrow .fage{font:400 var(--t-xs)/1.4 "IBM Plex Mono",monospace;color:var(--ink-2);
+/* "today", "4 days ago": words, so the reading face (was Plex Mono). */
+.freshrow .fage{font:400 var(--t-s)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2);
   text-align:right}
 .freshrow .flimit{font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3);
   text-align:right;white-space:nowrap}
@@ -515,6 +528,19 @@ button.navlink:disabled{opacity:.45;cursor:default}
   color:var(--link);white-space:nowrap}
 .layerhead .line,.fmthead .line{flex:1;height:1px;background:var(--rule)}
 .layerhead .n,.fmthead .n{font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+/* H1 (2026-11-05): a head's colour says what its section shows. With one
+   violet on all ~22 heads, colour said nothing -- "the reuse of purple
+   headers is prevalent" (Chris). A head with no kind is YOURS (the accent,
+   above); `kind-field` is the field, `kind-ref` reference data. The kind is
+   written on the head where the page knows it, never read from its words.
+   Command Zone, Sideboard and Brew mix two kinds; a one-kind page stays one
+   colour. The head's ⓘ takes the head's colour. */
+.layerhead.kind-field{background:var(--head-field-bg)}
+.layerhead.kind-field h2,.layerhead.kind-field .info{color:var(--head-field)}
+.layerhead.kind-ref{background:var(--head-ref-bg)}
+.layerhead.kind-ref h2,.layerhead.kind-ref .info{color:var(--head-ref)}
+.layerhead.kind-field .info:hover,.layerhead.kind-ref .info:hover{
+  background:color-mix(in srgb,currentColor 12%,transparent)}
 /* The Decks page's format headings: the same device, its own margins. */
 .fmthead{margin:var(--s4) -.6rem var(--s2)}
 .fmthead:first-of-type{margin-top:var(--s3)}
@@ -619,11 +645,6 @@ td.num{font-family:"IBM Plex Mono",monospace}
   .f-body th{white-space:normal;letter-spacing:.06em}
   .f-body td:nth-child(2){white-space:normal}
 }
-/* The trend table's header is two rows -- month, then the deck count that
-   month's shares were computed on -- so the rule belongs under the pair. */
-table.trend thead th{border-bottom:0}
-table.trend thead .subhead td{border-bottom:1px solid var(--rule);
-  padding-top:0;font:400 var(--t-xs)/1.4 "IBM Plex Mono",monospace;color:var(--ink-3)}
 table.trend td.delta{color:var(--ink-2)}
 
 /* --------------------------------------------- evidence: the band meter */
@@ -727,14 +748,6 @@ table.trend td.delta{color:var(--ink-2)}
 .cardtext{flex:1;min-width:0;max-width:44rem}
 .ctype{font:500 var(--t-xs)/1.4 "IBM Plex Mono",monospace;color:var(--ink-2);
   margin:.15rem 0 .4rem}
-.cardrow{padding:.6rem 0;border-bottom:1px dotted var(--rule)}
-.cardrow:last-child{border-bottom:0}
-.cardhead{display:flex;gap:.6rem;align-items:baseline;flex-wrap:wrap}
-/* /corpus/<role> on a phone: `.cname{flex:1}` has a zero basis, so the mono
-   type-line chip claimed its intrinsic width first and the name was crushed
-   to 26px across the pips (5a finding 22). A real basis makes the name win
-   the first line; the type line wraps under it. */
-.cardhead .cname{flex:1 1 14rem}
 .oracle{font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
   margin:.2rem 0 0;white-space:pre-wrap}
 .views{display:flex;gap:.35rem}
@@ -1316,12 +1329,6 @@ table.trend td.delta{color:var(--ink-2)}
 .cmscan{border-radius:4%/2.87%}
 
 /* ---- P6: entry pages ---- */
-/* The colour-identity rule, on EVERY deck tile. It existed on the deck page
-   and nowhere else, so a device meant to be read at a glance had exactly one
-   place to be learned in (5a finding 23). Full-bleed under the art, no margin
-   and no rounding -- on a tile it is a seam between two panels, not a rule
-   floating in a column, and the pips underneath still carry the letters. */
-.tile .identity-rule{display:block;height:3px;margin:0;border-radius:0}
 
 /* Which formats can be measured is the one fact the select has to carry
    BEFORE the paste (D3), so the group labels are readable prose rather than
@@ -1345,14 +1352,6 @@ table.trend td.delta{color:var(--ink-2)}
    three other pages could not carry a 16px track on a 390px phone. */
 .stat .verdict{font:500 var(--t-xs)/1.25 "Alegreya Sans",sans-serif;color:var(--ink-2);
   white-space:nowrap}
-/* One caption for the whole strip, as visible text. It lived in a hover
-   `title` (5a finding 7), and a hover does not exist on the phone this app
-   is read on at a table -- so the provenance the project is built on was
-   simply unobtainable where it is needed most. The negative top margin pulls
-   it under `.stats`, which owns a var(--s4) bottom margin of its own. */
-.popline{margin:calc(var(--s4) * -1 + .5rem) 0 var(--s4);
-  font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-3);
-  max-width:44rem}
 /* The sideboard DESCRIBES, it does not judge (D11) -- so it is a line, not a
    second strip of cells: cells would promise a baseline that does not exist.
    Sits tight under the strip, above the caption. */
@@ -1365,7 +1364,6 @@ table.trend td.delta{color:var(--ink-2)}
 /* On a phone the line breaks after two segments, and a separator leading the
    second line reads as a stray mark; whitespace does the separating there. */
 @media(max-width:40rem){.sbstats .dot{display:none}.sbstats{gap:.2rem 1rem}}
-.sbstats+.popline{margin-top:0}
 /* Upgrades: the cards that FIT, under the picks that FIX. A heading of its own
    so the two are not read as one ranked list -- they are not ranked together. */
 .fitshead{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.5rem;
@@ -1392,7 +1390,8 @@ table.trend td.delta{color:var(--ink-2)}
 .theme[open] summary::before{content:"−"}
 .theme summary:focus-visible{outline:2px solid var(--info);outline-offset:2px}
 .theme .tname{font:600 var(--t-m)/1.3 "Alegreya Sans",sans-serif;flex:0 0 11rem}
-.theme .tnum{font:400 var(--t-xs)/1.4 "IBM Plex Mono",monospace;color:var(--ink);
+.theme .tnum{font:400 var(--t-s)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.theme .tnum .n{font:500 var(--t-xs)/1.4 "IBM Plex Mono",monospace;color:var(--ink);
   font-variant-numeric:tabular-nums}
 .theme .tpop{font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3)}
 .theme .tverdict{font:500 var(--t-xs)/1 "Alegreya Sans",sans-serif;letter-spacing:.01em}
@@ -1467,8 +1466,8 @@ a.lbl:focus-visible{outline:2px solid var(--info);outline-offset:2px}
 .importform .popnote.unmeasured{border-left-color:var(--info);color:var(--ink-2)}
 
 /* ---- P5: reference pages ---- */
-/* Corpus, the role page, Command Zone and Sideboard. `.popline` is P3's and
-   is reused here as-is; nothing below redefines an existing rule. */
+/* Corpus, the role page, Command Zone and Sideboard. Nothing below redefines
+   an existing rule. */
 
 /* The statistics gloss. `MICRO F1 0.908 / PRECISION 0.86 / RECALL 0.95` were
    shown to a pod of Magic players with no definition anywhere in the frontend
@@ -1514,8 +1513,7 @@ a.lbl:focus-visible{outline:2px solid var(--info);outline-offset:2px}
 /* Partial months in the trend table. 2026-09 was 257 decks against ~3,100 for
    a full month and drew at the same weight as a real column (5a finding 23).
    Greyed AND headed "to date" -- colour never carries the signal alone. */
-table.trend th.partial,table.trend td.partial,
-table.trend .subhead td.partial{color:var(--ink-3);opacity:.72}
+table.trend th.partial,table.trend td.partial{color:var(--ink-3);opacity:.72}
 .todate{display:block;font:400 var(--t-xs)/1.3 "Alegreya Sans",sans-serif;
   font-weight:400;letter-spacing:.03em;text-transform:none;color:var(--ink-3)}
 
@@ -2064,8 +2062,11 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 /* A brew is a deck, and a deck's name is set in Cinzel everywhere. */
 .brewrname{flex:1 1 14rem;min-width:0;font:600 var(--t-m)/1.35 "Cinzel",Georgia,serif;
   letter-spacing:.02em}
+/* Words in the reading face, the count in mono: "Historic · main 60 ·
+   finished · 21d ago" was all Plex Mono until 2026-11-05. */
 .brewrmeta{display:flex;flex-wrap:wrap;gap:.4rem;align-items:baseline;
-  font:400 var(--t-xs)/1.4 "IBM Plex Mono",monospace;color:var(--ink-3)}
+  font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+.brewrmeta .n{font-family:"IBM Plex Mono",monospace;color:var(--ink-2)}
 .brewrmeta .dot{color:var(--rule-2)}
 .brewdone{color:var(--info)}
 .layerhead.brewstarthead{margin-top:var(--s4)}
@@ -2079,7 +2080,6 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 .brewfield textarea{resize:vertical}
 .brewfield input:focus-visible,.brewfield select:focus-visible,
 .brewfield textarea:focus-visible{outline:2px solid var(--info);outline-offset:1px}
-.brewfield .brewinline{margin:0}
 .brewsetrow{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s3);align-items:end}
 .brewsetrow .brewfield{flex:0 1 auto}
 .brewsetrow select{min-width:10rem}
@@ -2559,16 +2559,13 @@ table.difftable th.diffgroup{padding-top:var(--s3)}
   .brewrow{min-height:44px}
 }
 
-/* Continuation (P6, after P5's notes): the Brew start form's measured
-   openers, and the one control a slow edit is waiting on. */
-.brewopeners{display:flex;flex-wrap:wrap;gap:var(--s1)}
-.brewopeners .btn.opener[aria-pressed=true]{border-color:var(--ink);background:var(--panel-2)}
+/* Continuation (P6, after P5's notes): the one control a slow edit is
+   waiting on. */
 /* A strike or a status change re-audits the deck (~2.5s, P5). While it runs
    every draft control is disabled, so the one that was PRESSED keeps full
    weight and says what it is doing -- otherwise the whole pane greys out and
    nothing says which tap is being answered. */
 .btn.waiting:disabled{opacity:1;cursor:progress;border-color:var(--info);color:var(--info)}
-@media(max-width:720px){.brewopeners .btn{min-height:44px}}
 
 /* Screenshot-caught (P6, 2026-10-08), at 390px: a `·` left hanging at the
    end of a wrapped line reads as a stray mark -- the sideboard line's lesson
@@ -2690,8 +2687,6 @@ button.brewchip:disabled{opacity:.45;cursor:progress}
    and the bill's owned / to-craft split (D58). No page of its own: Chris did
    not want one, so these are quiet additions to pages that already exist. */
 .mtga{margin:0 0 var(--s4)}
-.mtgawhy{margin:0 0 var(--s2);max-width:62ch;font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;
-  color:var(--ink-2)}
 .mtgarow{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s2);align-items:center}
 /* The real input is hidden and the button opens it: a bare file input draws
    the browser's own "Choose Files / no file chosen", in the browser's font. */
@@ -2700,8 +2695,6 @@ button.brewchip:disabled{opacity:.45;cursor:progress}
 .mtgawhere{font:400 var(--t-xs)/1.45 "Alegreya Sans",sans-serif;color:var(--ink-3);min-width:0}
 .mtgapath{font:400 var(--t-xs)/1.45 "IBM Plex Mono",monospace;color:var(--ink-2);overflow-wrap:anywhere}
 .formmsg.mtgamsg{margin:var(--s1) 0 0;font:400 var(--t-xs)/1.45 "Alegreya Sans",sans-serif}
-.mtgaresult{margin:var(--s2) 0 0;display:grid;gap:.45rem}
-.mtgaresult>p{margin:0}
 .mtgahead{font:500 var(--t-s)/1.45 "Alegreya Sans",sans-serif;color:var(--ink)}
 .mtgahead .mtgaquiet{margin-left:.35rem}
 .mtgaquiet{font:400 var(--t-xs)/1.45 "Alegreya Sans",sans-serif;color:var(--ink-3);margin:0}
@@ -2711,7 +2704,6 @@ p.mtgaquiet{max-width:62ch}
 .mtgalist li{display:grid;grid-template-columns:minmax(0,7.5rem) minmax(0,1fr) auto;
   gap:.15rem var(--s2);align-items:baseline;padding:.45rem 0;border-bottom:1px solid var(--rule)}
 .mtgasub .mtgalist li{grid-template-columns:minmax(0,1fr) auto}
-.mtgasub .mtgalist li.mtganame{grid-template-columns:minmax(0,5rem) minmax(0,1fr) auto}
 .mtgawhen{font:400 var(--t-xs)/1.45 "IBM Plex Mono",monospace;color:var(--ink-2);white-space:nowrap}
 .mtgawhen small{display:block;font-size:var(--t-xs);color:var(--ink-3);white-space:normal}
 .mtgadeck,.mtgacards{min-width:0;font:400 var(--t-xs)/1.45 "Alegreya Sans",sans-serif;color:var(--ink)}
@@ -2722,15 +2714,8 @@ p.mtgaquiet{max-width:62ch}
 .mtgares{grid-column:3;grid-row:1;font:500 var(--t-xs)/1.45 "IBM Plex Mono",monospace;color:var(--ink);
   text-align:right;white-space:nowrap}
 .mtgahand{display:flex;flex-wrap:wrap;gap:.3rem .6rem;align-items:baseline}
-.mtganameform{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
-/* 16px: iOS zooms the page on focusing anything smaller. */
-.mtganameform input{font:400 var(--t-m)/1.3 "Alegreya Sans",sans-serif;color:var(--ink);
-  background:var(--panel);border:1px solid var(--rule-2);border-radius:var(--radius);
-  padding:.35rem .5rem;width:11rem;max-width:100%}
-.mtganameform input:focus-visible{outline:2px solid var(--info);outline-offset:1px}
-.mtganameform .btn{padding:.4rem .7rem}
 @media(max-width:40rem){
-  .mtgalist li,.mtgasub .mtgalist li.mtganame{grid-template-columns:minmax(0,1fr) auto}
+  .mtgalist li{grid-template-columns:minmax(0,1fr) auto}
   .mtgalist li>.mtgawhen{grid-column:1}
   .mtgalist li>.mtgares{grid-column:2;grid-row:1}
   .mtgalist li>.mtgadeck,.mtgalist li>.mtgacards,.mtgalist li>.mtgaopp,
@@ -3050,6 +3035,10 @@ table.mx thead .dk{width:12rem}
 table.mx tbody .dk{text-transform:none;letter-spacing:0}
 table.mx thead th{text-align:center;vertical-align:bottom;white-space:normal;
   padding:.2rem .15rem .35rem;border:0;line-height:1.2;hyphens:auto;overflow-wrap:break-word}
+/* A role's name opens its role page, as it did on the bare band bars this
+   table replaced (2026-11-05): the label's ink with the dotted rule `a.lbl`
+   gives every role link, not a run of link-coloured caps. */
+table.mx thead th a.lbl{color:inherit}
 table.mx .bd,table.heat .bd{display:block;margin-top:.25rem;letter-spacing:0;text-transform:none;
   font:400 var(--t-xs)/1.2 "IBM Plex Mono",monospace;color:var(--ink-3)}
 /* The row head carries the deck's colours down its left edge, as the deck
@@ -3280,7 +3269,14 @@ table.heat tbody tr:last-child td.ch.fa{border-bottom-color:color-mix(in srgb,va
    band of its colours (one stripe each, decoration -- the pips carry the
    letters), lands and avg cost in the data face, the archetype line only
    where the engine names one, and the verdict chips. */
-.tile .idband{display:flex;height:.55rem}
+/* The band closes every tile (2026-11-05). A tile is a column and its body
+   takes the slack, so the band sits on the tile's bottom edge: tiles in a row
+   stretch to the tallest, and Fangs of the Conclave's two-line commander
+   line left its neighbours ~20px short -- a band in flow floated that far
+   above their edge. */
+.tile:not(.newdeck){display:flex;flex-direction:column}
+.tile .tbody{flex:1 1 auto}
+.tile .idband{display:flex;flex:none;height:.55rem}
 .tile .idband .idc{flex:1}
 .tile .tfacts{flex-basis:100%;display:flex;flex-wrap:wrap;gap:.2rem .9rem;
   font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2)}

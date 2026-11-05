@@ -145,7 +145,7 @@
     which card.</p>
 
   <section class="layer">
-    <div class="layerhead"><h2>Cards</h2><span class="line"></span>
+    <div class="layerhead kind-ref"><h2>Cards</h2><span class="line"></span>
       <span class="n">{data.total.toLocaleString()} matching</span></div>
 
     <form class="controls" onsubmit={e => e.preventDefault()}>

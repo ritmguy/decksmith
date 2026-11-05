@@ -93,7 +93,7 @@
   </header>
 
   <section class="layer">
-    <div class="layerhead"><h2>Change password</h2><span class="line"></span></div>
+    <div class="layerhead kind-ref"><h2>Change password</h2><span class="line"></span></div>
     <form class="authform acctform" onsubmit={change} novalidate>
       <!-- Password managers file a changed password under a username; with no
            username field on the form they guess, or offer to save a new
@@ -128,7 +128,7 @@
 
   {#if me.admin}
     <section class="layer">
-      <div class="layerhead"><h2>Admin</h2><span class="line"></span></div>
+      <div class="layerhead kind-ref"><h2>Admin</h2><span class="line"></span></div>
       <p class="acctnote">Who has an account, and how much of the model each
         member has used.</p>
       <a class="btn" href="/admin" use:link>Members and usage</a>
@@ -136,7 +136,7 @@
   {/if}
 
   <section class="layer">
-    <div class="layerhead"><h2>Sign out</h2><span class="line"></span></div>
+    <div class="layerhead kind-ref"><h2>Sign out</h2><span class="line"></span></div>
     <p class="acctnote">Signs out this device only. Changing your password, above,
       signs out all the others.</p>
     <button class="btn" type="button" onclick={signOut} disabled={leaving}>Sign out</button>

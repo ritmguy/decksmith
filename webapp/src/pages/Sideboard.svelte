@@ -140,11 +140,11 @@
     <div class="stat"><dt>archetypes</dt>
       <dd>{data.field.length}<span class="base">shown</span></dd></div>
     <div class="stat"><dt>matches</dt>
-      <dd>{data.matchups.matches}<span class="base">{data.matchups.pairings} pairings</span></dd></div>
+      <dd>{data.matchups.matches.toLocaleString()}<span class="base">{data.matchups.pairings.toLocaleString()} pairings</span></dd></div>
   </dl>
 
   <section class="layer">
-    <div class="layerhead"><h2>The field</h2><Info bind:open={fieldWhy}
+    <div class="layerhead kind-field"><h2>The field</h2><Info bind:open={fieldWhy}
       controls="sb-field-why" /><span class="line"></span>
       <span class="n">who you'll sit across from</span></div>
     <div class="infonote" id="sb-field-why" hidden={!fieldWhy}>
@@ -167,7 +167,7 @@
 
   {#if data.trend.months.length > 1}
     <section class="layer">
-      <div class="layerhead"><h2>How it is moving</h2><Info bind:open={trendWhy}
+      <div class="layerhead kind-field"><h2>How it is moving</h2><Info bind:open={trendWhy}
         controls="sb-trend-why" /><span class="line"></span>
         <span class="n">share by month</span></div>
       <!-- What a share is, why the month still filling is greyed, and what
@@ -243,7 +243,7 @@
 
   {#if data.staples.length}
     <section class="layer">
-      <div class="layerhead"><h2>What the field plays</h2><Info bind:open={staplesWhy}
+      <div class="layerhead kind-field"><h2>What the field plays</h2><Info bind:open={staplesWhy}
         controls="sb-staples-why" /><span class="line"></span>
         <span class="n">maindeck, lands excluded</span></div>
       <div class="infonote" id="sb-staples-why" hidden={!staplesWhy}>
@@ -272,7 +272,7 @@
   {/if}
 
   <section class="layer">
-    <div class="layerhead"><h2>What sideboards want</h2><Info bind:open={demandWhy}
+    <div class="layerhead kind-field"><h2>What sideboards want</h2><Info bind:open={demandWhy}
       controls="sb-demand-why" /><span class="line"></span>
       <span class="n">share of role-tagged slots</span></div>
     <div class="infonote" id="sb-demand-why" hidden={!demandWhy}>

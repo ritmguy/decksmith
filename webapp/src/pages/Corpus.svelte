@@ -150,7 +150,7 @@
        upgrade costs what it says it costs. -->
   {#if data.freshness?.length}
     <section class="layer">
-      <div class="layerhead"><h2>Sources</h2><Info bind:open={srcWhy}
+      <div class="layerhead kind-ref"><h2>Sources</h2><Info bind:open={srcWhy}
         controls="cd-src-why" /><span class="line"></span>
         <span class="n">when each last refreshed</span></div>
       <div class="infonote" id="cd-src-why" hidden={!srcWhy}>
@@ -213,7 +213,7 @@
     <!-- Every row is a link to its role, and looked exactly like the Sources
          rows above, which are not: the only cue was the name darkening on
          hover, which a phone does not have (first-look C3). -->
-    <div class="layerhead"><h2>Roles</h2><Info bind:open={rolesWhy}
+    <div class="layerhead kind-ref"><h2>Roles</h2><Info bind:open={rolesWhy}
       controls="cd-roles-why" /><span class="line"></span>
       <span class="n">tap a role to see its cards</span></div>
     <!-- The amber threshold and the striped bar were explained only in the

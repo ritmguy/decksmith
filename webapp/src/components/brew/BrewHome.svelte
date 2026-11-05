@@ -90,7 +90,7 @@
             <span class="brewrname">{titleCase(b.name)}</span>
             <span class="brewrmeta">
               <span>{names[b.format] ?? titleCase(b.format)}</span><span class="dot">·</span>
-              <span>main {b.main}</span><span class="dot">·</span>
+              <span>main <span class="n">{b.main}</span></span><span class="dot">·</span>
               <span class:brewdone={b.status === 'done'}>{b.status === 'done' ? 'finished' : 'draft'}</span>
               <span class="dot">·</span><span>{ago(b.updated_at)}</span>
             </span>

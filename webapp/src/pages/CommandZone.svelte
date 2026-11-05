@@ -97,8 +97,8 @@
   }
 
   // The page's two explanations, each behind the ⓘ of the section it explains
-  // (R3 b): whose numbers the strip is, and what a band is. They were 140 words
-  // of 13px grey under 48 band rows.
+  // (R3 b): whose numbers the strip is, and what a band is (on the table's head
+  // since 2026-11-05). They were 140 words of 13px grey under 48 band rows.
   let stripWhy = $state(false)
   let bandsWhy = $state(false)
 
@@ -125,7 +125,7 @@
          "my decks? my average?", and SALT 27.4 as a score out of 100 -- the
          strip is the MIDDLE deck of the populations the caption names, in the
          guide's own words (first-look L8). -->
-    <div class="layerhead"><h2>The middle Commander deck runs</h2><Info
+    <div class="layerhead kind-field"><h2>The middle Commander deck runs</h2><Info
       bind:open={stripWhy} controls="cz-strip-why" /><span class="line"></span></div>
     <!-- Whose middle deck, and why three of its numbers are the players' and
          not the precons': the strip's caption and the page's footnote, once,
@@ -163,19 +163,19 @@
          finding 7). -->
   {/if}
 
+  <!-- "What a Commander deck runs" -- eight bare band bars -- stood here until
+       2026-11-05. Once the table below carried each band under its role's
+       name (Stage 3), the bars said the same eight ranges a second time, a
+       third of a screen above the table. Chris agreed to drop them. Their ⓘ
+       moved to this head, and their role links to the table's column heads. -->
   <section class="layer">
-    <div class="layerhead"><h2>What a Commander deck runs</h2><Info
+    <div class="layerhead"><h2>Your decks against it</h2><Info
       bind:open={bandsWhy} controls="cz-bands-why" /><span class="line"></span>
-      <span class="n">{data.bands.length} roles</span></div>
-    <div class="infonote" id="cz-bands-why" hidden={!bandsWhy}>
-      <p>Each band is {data.bands[0]?.source ?? 'the middle of the population'},
-        so a deck outside one is unusual, not wrong.</p></div>
-    <BandsShape p={{ rows: data.bands }} bare={true} />
-  </section>
-
-  <section class="layer">
-    <div class="layerhead"><h2>Your decks against it</h2><span class="line"></span>
       <span class="n">{plural(data.decks.length, 'deck')}</span></div>
+    <div class="infonote" id="cz-bands-why" hidden={!bandsWhy}>
+      <p>The range under each role's name is its band: {data.bands[0]?.source ?? 'the middle of the population'}.
+        A deck outside one is unusual, not wrong. Press a role's name to see what counts
+        as that role, and every card that carries it.</p></div>
     {#if data.decks.length}
       <!-- What the table adds up to, before the table: computed from the rows
            below, never written in (lib/headlines.ts). -->
@@ -192,7 +192,8 @@
           <caption class="vh">Your Commander decks against {data.bands[0]?.source ?? 'the middle of the population'}, by role</caption>
           <thead><tr><th scope="col" class="dk">deck<span class="bd">band</span></th>
             {#each data.bands as b (b.role)}
-              <th scope="col">{roleName(b.role)}<span class="bd">{b.low}–{b.high}</span></th>
+              <th scope="col"><a class="lbl" href="/corpus/{b.role}" use:link>{roleName(b.role)}</a><span
+                class="bd">{b.low}–{b.high}</span></th>
             {/each}</tr></thead>
           <tbody>
             {#each data.decks as d (d.id)}

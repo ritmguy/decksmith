@@ -1,5 +1,5 @@
 <!--
-  DeckTile -- one deck on the Decks page: art, identity rule, name, commander
+  DeckTile -- one deck on the Decks page: art, name, commander
   (and "made with Build"), pips, age, card count, and the verdict words.
 
   Lifted out of `Decks.svelte` for the guide's `:::example tiles`, which has to
@@ -27,20 +27,6 @@
 {#snippet body()}
   {#if d.art}
     <span class="artcrop"><img src={d.art} alt="" loading="lazy" decoding="async" /></span>
-    <!-- On EVERY tile, not only the ones without art. The device only
-         becomes learnable if it is always in the same place meaning the
-         same thing (5a finding 23); previously it lived on the deck page
-         and on nothing else, so nobody could learn it. The pips below
-         still carry the letters -- this is the redundant encoding, not
-         the only one. -->
-    <span class="identity-rule"></span>
-  {:else}
-    <!-- No commander, no art -- every constructed deck. It was a grey plate
-         with the format's name across it, so Historic, Standard and Modern
-         read as rows of empty boxes (UI revamp Stage 5). Now a band in the
-         deck's colours, one stripe each, and the facts below lead. -->
-    <span class="idband" aria-hidden="true">{#each d.identity.length ? d.identity : ['C'] as c (c)}<span
-      class="idc" style="background:{COLOR[c] ?? 'var(--ink-4)'}"></span>{/each}</span>
   {/if}
   <span class="tbody">
     <span class="tname">{titleCase(d.name)}</span>
@@ -53,9 +39,12 @@
       <span class="tcmdr">{d.commander ?? ''}{#if d.source === 'llm'}<span class="tsrc"
         >{d.commander ? ' · ' : ''}made with Build</span>{:else if d.source === 'brew'}<span
         class="tsrc">{d.commander ? ' · ' : ''}made with Brew</span>{/if}</span>
-    {:else}
+    {:else if d.archetype || d.source === 'llm' || d.source === 'brew'}
       <!-- What the engine reads it as, where it names one; the archetype
-           line is absent rather than "unknown" when nothing matched. -->
+           line is absent rather than "unknown" when nothing matched. ABSENT,
+           not empty: an empty span kept its min-height, so a pasted Historic
+           deck (no archetype -- Historic is never classified -- and no "made
+           with") showed a blank line under its name (2026-11-05). -->
       <span class="tcmdr">{#if d.archetype}plays like {nice(arch(d.archetype))}{/if}{#if d.source === 'llm'
         }{d.archetype ? ' · ' : ''}made with Build{:else if d.source === 'brew'}{d.archetype ? ' · ' : ''}made with Brew{/if}</span>
     {/if}
@@ -97,6 +86,16 @@
       {:else}<span class="sev">not checked yet</span>{/if}
     </span>
   </span>
+  <!-- The deck's colours, one stripe each, closing EVERY tile (2026-11-05,
+       Chris). It was a 3px gradient rule under the art on a Commander tile
+       and a stripe band ON TOP of a constructed one -- two devices for one
+       fact, in two places. A Commander tile's top is its art, so the one
+       band goes to the foot, and the constructed tiles moved with it: the
+       device is only learnable if it is always in the same place meaning
+       the same thing (5a finding 23). Decoration: the pips carry the
+       letters. -->
+  <span class="idband" aria-hidden="true">{#each d.identity.length ? d.identity : ['C'] as c (c)}<span
+    class="idc" style="background:{COLOR[c] ?? 'var(--ink-4)'}"></span>{/each}</span>
 {/snippet}
 
 {#if to}

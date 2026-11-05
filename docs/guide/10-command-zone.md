@@ -10,23 +10,19 @@ The **Command Zone** page shows what your Commander decks are compared with, the
 
 The strip at the top, headed **The middle Commander deck runs**, shows lands, ramp, mana sources, avg cost, tutors and salt. Press the **ⓘ** beside the heading to see where each comes from, like "190 Commander precons for mana, and 814 player decks for avg cost, salt and tutors", and why avg cost, salt and tutors are the players' numbers rather than the precons'.
 
-## What a Commander deck runs
+## Your decks against it
 
-Eight roles, each with a band: the range the middle 60% of player-built decks fall in.
+Your decks are measured on eight roles:
 
 - **ramp** and **card advantage**
 - **spot removal** (one target at a time) and **board wipes**
 - **protection**, **recursion** (getting cards back from the graveyard), **tutors**, and **anthems** (pumping your whole team)
 
-Before a deck is laid against it, the numbers at the right are the band, like 5–10. Tap a role's name to see exactly what counts as that role, and every card that carries it.
-
-As the **ⓘ** beside the heading says, a deck outside a band is "unusual, not wrong".
-
-## Your decks against it
+Each role has a band: the range the middle 60% of player-built decks fall in. As the **ⓘ** beside the heading says, a deck outside a band is "unusual, not wrong".
 
 First, one sentence says what your decks add up to, like "Your decks lean on anthems and spot removal", with a line under it naming which decks run more or less of what. Whetstone works it out from the table below every time the page opens.
 
-Then a table: one row per deck, one column per role, with the band under each role's name, like **10–21**. Each square is that deck's count.
+Then a table: one row per deck, one column per role, with the band under each role's name, like **10–21**. Each square is that deck's count. Tap a role's name to see exactly what counts as that role, and every card that carries it.
 
 - A **blue** square with **▼** is below the band. An **amber** square with **▲** is above it. A plain square is inside.
 - Colour shows which way, not good or bad: outside the band is unusual, not wrong.

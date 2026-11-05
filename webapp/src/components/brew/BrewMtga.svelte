@@ -105,7 +105,7 @@
 </script>
 
 <section class="mtga" aria-labelledby="mtga-head">
-  <div class="layerhead">
+  <div class="layerhead kind-field">
     <h2 id="mtga-head">MTGA</h2><Info bind:open={why} controls="mtga-why" /><span class="line"></span>
     {#if status?.last}
       <span class="n">last added {day(status.last.at)} · {matches(status.matches)}

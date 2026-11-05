@@ -37,6 +37,7 @@
     v == null ? null : Math.min(99, Math.floor(v * 100))
   // A card is "1 payoff"; the engine's `counted` is already plural.
   const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
+  const word = (k: number, one: string, many: string) => k === 1 ? one : many
   // A type theme's second list is every card of that type -- 34 enchantments
   // on deck 192, a wall on a phone, and all of them are in the sheet below.
   const CAP = 14
@@ -58,7 +59,11 @@
         <details class="theme">
           <summary>
             <span class="tname">{th.label}</span>
-            <span class="tnum">{n(th.payoffs, th.payoff_words[0], th.payoff_words[1])}{#if th.counted && th.counted_one}{' · '}{n(th.enablers, th.counted_one, th.counted)}{/if}</span>
+            <!-- The counts are numbers, the words are words: "13 payoffs" was
+                 all Plex Mono, against the house rule (mono for numbers and
+                 data only), 2026-11-05. -->
+            <span class="tnum"><span class="n">{th.payoffs}</span> {word(th.payoffs, th.payoff_words[0], th.payoff_words[1])}{#if th.counted && th.counted_one}{' · '}<span
+              class="n">{th.enablers}</span> {word(th.enablers, th.counted_one, th.counted)}{/if}</span>
             {#if pct(th.more_than) != null}
               <span class="tpop">more than {pct(th.more_than)}% of decks</span>
             {/if}
