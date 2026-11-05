@@ -51,8 +51,14 @@
   <header class="pagehead">
     <p class="eyebrow"><span>{data.user}</span></p>
     <!-- "Decks" is a category word, not a name; Cinzel stays on the deck names
-         in the tiles below (5a finding 23). -->
-    <h1 class="title plain">Decks</h1>
+         in the tiles below (5a finding 23). Import sits beside it: its only way
+         in was the last tile, under every deck -- ten tiles down on Chris's
+         account, two phone screens on a member with more (2026-10-16). The
+         tile stays for the reader who has scrolled there anyway. -->
+    <div class="headrow">
+      <h1 class="title plain">Decks</h1>
+      {#if decks.length}<a class="btn" href="/import" use:link>Import a deck</a>{/if}
+    </div>
     <p class="meta">{plural(decks.length, 'deck')}
       <span class="dot">·</span> {cards.toLocaleString()} cards
       {#if errs || wrns}<span class="dot">·</span>

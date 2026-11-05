@@ -1,8 +1,9 @@
 <script lang="ts">
   import { get } from '../lib/api'
   import { link } from '../lib/router.svelte'
-  import { plural, titleCase } from '../lib/util'
+  import { COLOR, plural, titleCase } from '../lib/util'
   import BandsShape from '../components/BandsShape.svelte'
+  import Info from '../components/Info.svelte'
   import State from '../components/State.svelte'
 
   // The Commander yardstick, made inspectable. Deliberately NOT a metagame
@@ -61,6 +62,22 @@
   // The deck whose panel carries the bands key: the first that draws bands at
   // all, since a deck with no tagged cards gets a sentence instead of a panel.
   const firstBands = $derived(data?.decks.findIndex((d: any) => d.usable) ?? -1)
+
+  // The page's two explanations, each behind the ⓘ of the section it explains
+  // (R3 b): whose numbers the strip is, and what a band is. They were 140 words
+  // of 13px grey under 48 band rows.
+  let stripWhy = $state(false)
+  let bandsWhy = $state(false)
+
+  // A deck block's edge in the deck's own colours (R1 c): first and last of
+  // its identity, the pair the deck tile's rule already uses. Decoration only;
+  // the name beside it stays in ink.
+  const edge = (d: any) => {
+    const id: string[] = d.identity ?? []
+    return id.length
+      ? `--accent:${COLOR[id[0]]};--accent-2:${COLOR[id[id.length - 1]]}`
+      : '--accent:var(--ink-4);--accent-2:var(--ink-4)'
+  }
 </script>
 
 {#if data}
@@ -75,7 +92,32 @@
          "my decks? my average?", and SALT 27.4 as a score out of 100 -- the
          strip is the MIDDLE deck of the populations the caption names, in the
          guide's own words (first-look L8). -->
-    <div class="layerhead"><h2>The middle Commander deck runs</h2><span class="line"></span></div>
+    <div class="layerhead"><h2>The middle Commander deck runs</h2><Info
+      bind:open={stripWhy} controls="cz-strip-why" /><span class="line"></span></div>
+    <!-- Whose middle deck, and why three of its numbers are the players' and
+         not the precons': the strip's caption and the page's footnote, once,
+         under the head they explain. -->
+    <div class="infonote" id="cz-strip-why" hidden={!stripWhy}>
+      <p>Measured against {data.baseline.label}.</p>
+      {#if C}
+        <!-- "The middle deck", not "the median": every figure in `comparison` is
+             a median over its population, and the reader is a Magic player, not
+             someone who writes predicates (audit.py:361-368). -->
+        <p>Precons are a designed product line, not a field, and they
+          do not run like a pod's decks. Against the {C.precon_n.toLocaleString()}
+          Commander precons, the middle deck of the {C.player_n.toLocaleString()}
+          player decks measured here comes in {d1(mvGap)}
+          {mvGap >= 0 ? 'cheaper' : 'dearer'} in avg cost, {d1(saltGap)} points
+          {saltGap >= 0 ? 'saltier' : 'less salty'}, and {tutorPhrase} — so avg
+          cost, salt and tutors above are the player figure, and describe a pod
+          rather than the product line. The mana axes — lands, ramp and mana
+          sources — landed within {d1(manaGap)} cards of each other, so those three
+          read the same whichever population you had in mind. The role bands come
+          from the {C.annotated_n.toLocaleString()} of those player decks with every
+          card's roles tagged: a deck with cards still untagged cannot place a role,
+          so it sits out.</p>
+      {/if}
+    </div>
     <dl class="stats">
       {#each STRIP as [label, val] (label)}
         <div class="stat"><dt>{label}</dt><dd>{val}</dd></div>
@@ -86,15 +128,16 @@
          than the number it annotated — six identical paragraphs read as a
          rendering bug, so the provenance got discounted as filler (5a
          finding 7). -->
-    <p class="popline">{data.baseline.label}</p>
   {/if}
 
   <section class="layer">
-    <div class="layerhead"><h2>What a Commander deck runs</h2><span class="line"></span>
+    <div class="layerhead"><h2>What a Commander deck runs</h2><Info
+      bind:open={bandsWhy} controls="cz-bands-why" /><span class="line"></span>
       <span class="n">{data.bands.length} roles</span></div>
+    <div class="infonote" id="cz-bands-why" hidden={!bandsWhy}>
+      <p>Each band is {data.bands[0]?.source ?? 'the middle of the population'},
+        so a deck outside one is unusual, not wrong.</p></div>
     <BandsShape p={{ rows: data.bands }} bare={true} />
-    <p class="note">Each band is {data.bands[0]?.source ?? 'the middle of the population'},
-      so a deck outside one is unusual, not wrong.</p>
   </section>
 
   <section class="layer">
@@ -102,13 +145,13 @@
       <span class="n">{plural(data.decks.length, 'deck')}</span></div>
     {#if data.decks.length}
       {#each data.decks as d, i (d.id)}
-        <div class="upblock">
+        <div class="upblock deckblock" style={edge(d)}>
           <h3><a href="/deck/{d.id}" use:link>{titleCase(d.name)}</a>
             <!-- "avg 2.95 · 63/63 annotated" asked "avg of what?" and
                  "annotated how?" -- the strip calls it avg cost, and the count
                  is how many nonland cards have roles Whetstone can place
                  (first-look L7). -->
-            <span style="color:var(--ink-3)">{d.stats.lands} lands ·
+            <span class="dbstats">{d.stats.lands} lands ·
               avg cost {d.stats.avg_mv.toFixed(2)} ·
               roles known for {d.coverage} of {d.nonland} nonland cards</span></h3>
           {#if d.usable}
@@ -130,24 +173,6 @@
     {/if}
   </section>
 
-  {#if C}
-    <!-- "The middle deck", not "the median": every figure in `comparison` is
-         a median over its population, and the reader is a Magic player, not
-         someone who writes predicates (audit.py:361-368). -->
-    <p class="note">Precons are a designed product line, not a field, and they
-      do not run like a pod's decks. Against the {C.precon_n.toLocaleString()}
-      Commander precons, the middle deck of the {C.player_n.toLocaleString()}
-      player decks measured here comes in {d1(mvGap)}
-      {mvGap >= 0 ? 'cheaper' : 'dearer'} in avg cost, {d1(saltGap)} points
-      {saltGap >= 0 ? 'saltier' : 'less salty'}, and {tutorPhrase} — so avg
-      cost, salt and tutors above are the player figure, and describe a pod
-      rather than the product line. The mana axes — lands, ramp and mana
-      sources — landed within {d1(manaGap)} cards of each other, so those three
-      read the same whichever population you had in mind. The role bands come
-      from the {C.annotated_n.toLocaleString()} of those player decks with every
-      card's roles tagged: a deck with cards still untagged cannot place a role,
-      so it sits out.</p>
-  {/if}
 {:else if failed}
   <State kind="failed" text="Couldn't reach Whetstone."
          action={{ label: 'Try again', onclick: retry }} />

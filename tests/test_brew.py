@@ -1821,8 +1821,12 @@ def test_a_deck_named_in_words_goes_in_the_field_and_counts_mentions(conn, engin
         assert len(rows) == 1 and rows[0]["mentions"] == 2
         assert [c["name"] for c in json.loads(rows[0]["cards"])] == ["Llanowar Elves"]
         ctx = tools.Ctx(conn=conn, deck_id=did, fmt="historic", bo=3)
+        # `.get`: MTGA-log opponents come grouped by name (D56, `brew.log_groups`)
+        # and carry no id. This ran on a copy of a user file with no log rows
+        # until Chris's first upload on 2026-11-05 put 7 Historic matches in it,
+        # and `f["id"]` raised KeyError on the first group.
         mine = [f for f in tools.call(ctx, "field", {}).get("yours", [])
-                if f["id"] == rows[0]["id"]]
+                if f.get("id") == rows[0]["id"]]
         assert mine and mine[0]["key_cards"] == ["Llanowar Elves"]
         assert mine[0]["mentions"] == 2 and "cards" not in mine[0]
         # A named deck is not a list: compare refuses rather than measure 1 card.

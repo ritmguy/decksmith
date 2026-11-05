@@ -26,11 +26,15 @@
   import { matcher } from '../lib/cardrefs'
   import type { BrewCardRef } from '../lib/types'
 
-  let { text, cursor = false, cards, oncard }: {
+  let { text, cursor = false, cards, oncard, onlit }: {
     text: string
     cursor?: boolean
     cards?: BrewCardRef[]
     oncard?: (oracle_id: string) => void
+    /** Which card a link is pointed at -- hover or focus -- and null when it
+     *  is let go. The deck page's panel lights that card's row in the list
+     *  beside it (plans/deck-panel.md F1). */
+    onlit?: (oracle_id: string | null) => void
   } = $props()
 
   const names = $derived(oncard ? matcher(cards) : null)
@@ -40,7 +44,14 @@
     | { k: 'p' | 'h'; toks: Tok[] }
     | { k: 'ul'; items: Tok[][] }
 
-  const INLINE = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g
+  // Emphasis NESTS, one level each way: italic inside bold, bold inside
+  // italic. Brew 218 wrote `**Bowmasters triggers on *your* extra draws**`,
+  // and the old `\*\*[^*]+\*\*` could not span the inner stars, so the page
+  // printed a stray `*`, an italic, a plain "your", an italic and another `*`
+  // (2026-10-16). An italic may not close on a star that opens a bold
+  // (`(?!\*)`), or `*a **b** c*` ends at `*a *`. `tests/test_prose_inline.py`
+  // reads this line.
+  const INLINE = /(\*\*(?:[^*]|\*[^*\n]+\*)+?\*\*|`[^`]+`|\*(?:[^*\n]|\*\*[^*\n]+\*\*)+?\*(?!\*))/g
   // One run of symbols, kept whole so `{2}{U}{U}` is one cost, not three.
   // Generic, coloured, hybrid, Phyrexian, X, snow, tap: what Mana.svelte draws.
   const SYM = String.raw`\{(?:[WUBRGCSXYZTQE]|\d{1,2}|[WUBRGC2]/[WUBRGP])\}`
@@ -93,13 +104,17 @@
 
 {#snippet said(s: string)}
   {#each words(s) as w}{#if isMana(w)}<Mana cost={w} />{:else if names}{#each names.split(w) as pc}{#if pc.ref}{@const r = pc.ref}<button
-    class="cardref" type="button" onclick={() => oncard?.(r.oracle_id)}>{pc.text}</button>{:else}{pc.text}{/if}{/each}{:else}{w}{/if}{/each}
+    class="cardref" type="button" onclick={() => oncard?.(r.oracle_id)}
+    onmouseenter={() => onlit?.(r.oracle_id)} onmouseleave={() => onlit?.(null)}
+    onfocus={() => onlit?.(r.oracle_id)} onblur={() => onlit?.(null)}>{pc.text}</button>{:else}{pc.text}{/if}{/each}{:else}{w}{/if}{/each}
 {/snippet}
 
+<!-- Bold and italic re-read their own words, so the one level of nesting
+     INLINE allows renders as nesting rather than as literal stars. -->
 {#snippet run(toks: Tok[])}
   {#each toks as tk}
-    {#if tk.t === 'b'}<strong>{@render said(tk.s)}</strong>
-    {:else if tk.t === 'i'}<em>{@render said(tk.s)}</em>
+    {#if tk.t === 'b'}<strong>{@render run(inline(tk.s))}</strong>
+    {:else if tk.t === 'i'}<em>{@render run(inline(tk.s))}</em>
     {:else if tk.t === 'code'}<code>{tk.s}</code>
     {:else}{@render said(tk.s)}{/if}
   {/each}

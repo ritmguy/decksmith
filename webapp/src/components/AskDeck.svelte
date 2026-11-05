@@ -1,12 +1,26 @@
 <script lang="ts">
+  // Renamed: `send` has its own `tick`, the one-second clock interval.
+  import { tick as settled } from 'svelte'
   import { askbus, focus } from '../lib/askbus.svelte'
   import Prose from './Prose.svelte'
+  import CardModal from './CardModal.svelte'
   import { readSse } from '../lib/stream'
+  import { matcher } from '../lib/cardrefs'
+  import { deckmarks } from '../lib/deckmarks.svelte'
+  import type { BrewCardRef } from '../lib/types'
 
   // `scope` is the deck's identity, not its id -- ids are recycled, and a
   // recycled one let a deleted deck's conversation surface under its
   // replacement. See askbus.svelte.ts.
-  let { deckId, scope }: { deckId: number; scope: string } = $props()
+  //
+  // `cards` is the deck's own list (plans/deck-panel.md F5). Ask's answers had
+  // no card links (brew-polish D37: "Brew-only for now"); given the deck's
+  // cards, every exact mention of one is a link that opens it, and pointing at
+  // it lights its row in the list beside the panel. Only the deck's own cards:
+  // the exact-match rules of `cardrefs.ts` are unchanged, and a card the
+  // answer suggests from outside the deck stays plain text.
+  let { deckId, scope, cards = [] }:
+    { deckId: number; scope: string; cards?: BrewCardRef[] } = $props()
 
   // At init, so the conversation is scoped before the first render can show
   // another deck's log even for a frame...
@@ -24,6 +38,31 @@
   let askSince = $state(0)
   let now = $state(0)
   const waited = $derived(askSince ? Math.floor((now - askSince) / 1000) : 0)
+
+  // The card viewer over the cards ONE answer names, in the order it names
+  // them -- the Brew conversation's rule (D35), so ‹ › reads the answer.
+  let viewing = $state<{ cards: (BrewCardRef & { mana_cost: null })[]; i: number } | null>(null)
+  function openCard(text: string, oid: string) {
+    const refs = matcher(cards)?.order(text) ?? []
+    const i = refs.findIndex(c => c.oracle_id === oid)
+    if (i >= 0) viewing = { cards: refs.map(c => ({ ...c, mana_cost: null })), i }
+  }
+  const lit = (oid: string | null) => (deckmarks.lit = oid ?? '')
+  $effect(() => () => { deckmarks.lit = '' })
+
+  // In the panel the log is its own scroller, and it opens at the newest
+  // QUESTION rather than the end of the answer (the mockup's choice, 2026-10-16):
+  // a long answer is read from its top. A no-op on the tab, where the page
+  // scrolls and the log never overflows itself.
+  let logEl = $state<HTMLElement | null>(null)
+  function toQuestion() {
+    const log = logEl
+    if (!log || log.scrollHeight <= log.clientHeight) return
+    const qs = log.querySelectorAll<HTMLElement>('.msg.user')
+    const q = qs[qs.length - 1]
+    if (q) log.scrollTop += q.getBoundingClientRect().top - log.getBoundingClientRect().top - 8
+  }
+  $effect(() => { if (logEl) settled().then(toQuestion) })
 
   const STARTERS = [
     "What's this deck's game plan?",
@@ -43,6 +82,7 @@
     // would write to the raw copy and nothing would render.
     const reply = askbus.messages[askbus.messages.push({ role: 'assistant', content: '' }) - 1]
     askbus.busy = true
+    settled().then(toQuestion)
     // Same clock as the builder, same reason: opus-5 thinks before it writes
     // and returns its reasoning signed but empty, so until the first word
     // arrives the elapsed time is the only true thing to show.
@@ -110,6 +150,9 @@
 </script>
 
 <div class="chat">
+  <!-- `chatscroll` has no style on the tab. In the deck page's panel it is the
+       one region that scrolls, so the box stays pinned under it. -->
+  <div class="chatscroll" bind:this={logEl}>
   {#if askbus.messages.length === 0}
     <div class="chatstart">
       <p class="invite">What do you want to know about this deck?</p>
@@ -140,12 +183,14 @@
           {#if askbus.busy && !m.content && i === askbus.messages.length - 1 && waited >= 2}
             <p class="thinkfeed waitonly">thinking… <span class="waited">{waited}s</span></p>
           {/if}
-          <Prose text={m.content} cursor={askbus.busy && i === askbus.messages.length - 1} />
+          <Prose text={m.content} cursor={askbus.busy && i === askbus.messages.length - 1}
+                 {cards} oncard={oid => openCard(m.content, oid)} onlit={lit} />
         {:else}{m.content}{/if}
       </div>
     {/each}
   </div>
   {#if askbus.error}<p class="note" style="color:var(--error)">{askbus.error}</p>{/if}
+  </div>
   <form class="chatinput" onsubmit={e => { e.preventDefault(); send() }}>
     <!-- A textarea, so a question can be as long as it needs to be. Enter
          still sends, because this reads as a chat box and a reader who wants a
@@ -170,3 +215,9 @@
     </div>
   </form>
 </div>
+
+{#if viewing}
+  <CardModal cards={viewing.cards} index={viewing.i} group="card"
+             onIndex={i => viewing && (viewing = { ...viewing, i })}
+             onClose={() => (viewing = null)} />
+{/if}

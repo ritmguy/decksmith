@@ -4,14 +4,15 @@ summary: What the numbers, words and tabs on a deck page mean.
 pages: /deck/*
 ---
 
-Every deck page has the same shape: the name, a row of numbers, the tabs, and the card sheet.
+Every deck page has the same shape: the name and what the check found, a row of numbers, the tabs, and the card sheet.
 
 ## The top of the page
 
-- Commander decks show the commander's art behind the deck name. The small line above the name says whose deck it is and its format.
+- Commander decks show a strip of the commander's art above the deck name. The small line above the name says whose deck it is and its format.
 - **rename** sits beside the name. See [Editing a deck](#editing-a-deck).
-- The line under the art shows the colours, the commander, the bracket Whetstone reads from the list — **bracket 1-2** when it can't tell those two apart — and the card count. See [Brackets and salt](#brackets-and-salt).
+- The line under the name shows the colours, the commander, the bracket Whetstone reads from the list — **bracket 1-2** when it can't tell those two apart — and the card count. See [Brackets and salt](#brackets-and-salt).
 - Modern and Standard decks show the split instead, like **60 maindeck · 15 sideboard**, and the archetype the deck was matched to, like **archetype: Boros Energy · change**. They carry no bracket and no salt: both are Commander ideas.
+- Beside the name (under it on a phone), a box says what the check found, in the Findings tab's own words, like **Nothing broken. 2 things worth a look.** Under it is one line for each thing **to fix** or **worth a look**, four at most. **Open Findings** opens the full list.
 
 ## The stat strip
 
@@ -20,8 +21,8 @@ Each box is one number about your deck, a word saying where it sits, and the num
 :::example strip
 
 - The big number is your deck.
-- **typical** means your number sits where most comparable decks sit. **▲ above** and **▼ below** mean it's outside that range. The word is the signal; the arrow only repeats it.
-- The small line underneath is what the middle deck of the group you're compared with runs. **middle precon 38** means the middle precon runs 38. **middle player 3.09** means the middle player-built deck. On a Modern or Standard deck it reads like **middle deck 23**: the middle tournament deck of your archetype, or of the whole format. The sentence under the strip says which.
+- **typical** means your number sits where most comparable decks sit. **▲ above** and **▼ below** mean it's outside that range, and the box is tinted: blue below, amber above. Neither colour means wrong. The word is the signal; the arrow and the colour only repeat it.
+- The small line underneath is what the middle deck of the group you're compared with runs. **middle precon 38** means the middle precon runs 38. **middle player 3.09** means the middle player-built deck. On a Modern or Standard deck it reads like **middle deck 23**: the middle tournament deck of your archetype, or of the whole format. The **ⓘ** under the strip says which.
 
 What each box counts:
 
@@ -35,7 +36,7 @@ What each box counts:
 
 ### Who you're compared with
 
-The sentence under the strip names it every time.
+Press the **ⓘ** under the strip and a sentence names it every time, with **how to read this** to open this section.
 
 - **Commander:** "Measured against 190 Commander precons for mana, and 814 player decks for avg cost, salt and tutors." Lands, ramp and mana sources are compared with WotC's precons, which are a steady yardstick for mana. Avg cost, tutors and salt are compared with player-built decks, because precons are built to a price, while real pods run cheaper curves, more tutors and more salt.
 - **Modern and Standard:** every box is compared with tournament decks of **your own archetype**, once at least 30 of them have been matched — "Measured against 426 Modern Boros Energy tournament decks". A control deck and a burn deck want different amounts of mana, so the whole format's range is too wide to say anything. Without enough decks of your archetype, the comparison falls back to the whole format and the caption says so.
@@ -45,7 +46,7 @@ The sentence under the strip names it every time.
 
 ## What this deck is doing
 
-Under the strip is a short list of what the deck is built around. Nobody picks it: Whetstone reads it off the cards.
+Under the strip is a short list of what the deck is built around. Nobody picks it: Whetstone reads it off the cards. The **ⓘ** beside the heading says how many decks yours is compared with.
 
 - Each line is a **theme**: something several of your cards care about, like **the graveyard**, **creatures dying**, **+1/+1 counters**, **creature tokens**, **attacking**, **Equipment** or **Angels**.
 - **payoffs** are your cards that get better the more of that thing you have. Blood Artist is a payoff for creatures dying. Emry is a payoff for artifacts, even though she isn't one.
@@ -67,13 +68,24 @@ Cards printed after mid-September 2026 aren't read, and the list says how many o
 - If nothing matched, you'll see **archetype not matched** and a **set it** button. Until you set it, role counts aren't compared.
 - The **sideboard** line under the strip describes your 15 cards but doesn't judge them. Everything else on the page is about the maindeck.
 
+## On MTGA
+
+If you add your MTGA logs on the [Brew](#brew-your-mtga-log) page, a deck you've played on MTGA gets an **on MTGA** line under the strip: **1 match, won 1**.
+
+- Whetstone matches what you played to this deck when at least 50 of the 60 main-deck cards are the same, or the same as one of its older versions.
+- **MTGA has an older list** means the list you played on MTGA isn't this deck as it is now, like when you've applied a brew here but haven't updated the deck in MTGA. To bring MTGA up to date, use **Export** on this page and import the list in MTGA.
+- Press **matches** to see each one: the date, best of one or three, on the play or the draw, how many turns, and what your opponent showed.
+- A **win rate** only shows once a deck has 25 games. Before that the line counts wins and losses, because a percentage from a handful of games would swing by 20 points either way and mean nothing.
+
 ## The tabs
 
 - **Cards** — the curve and the card sheet, below.
 - **Findings** — what the check found. The number counts findings, and a **!** means some want attention. See [Findings](#findings).
 - **Upgrades** — cards worth buying or swapping in. See [Upgrades](#upgrades).
 - **Ask** — a chat with the AI about this deck. See [Ask](#ask).
-- **Export**, **Update from list** and **Delete deck** sit to the right of the tabs. See [Editing a deck](#editing-a-deck).
+- **Export**, **Compare** and **Update from list** sit together to the right of the tabs, with **Delete deck…** in red after them. See [Editing a deck](#editing-a-deck).
+
+On a laptop or a bigger screen, **Upgrades** and **Ask** leave the tab row and sit in a panel to the right of the deck, so an answer or a pick is in view beside your cards. The **›** at the top of the panel hides it and brings the two tabs back; the **‹ Ask · Upgrades** handle on the right edge shows it again. Whetstone remembers your choice on that browser. Phones keep the tabs.
 
 ## The mana curve
 
@@ -90,6 +102,6 @@ Cards are grouped the way you'd lay out a deck sheet: Commander, Creatures, Plan
 - Tap a card's name to see its art, rules text, set and price, and what it does in this deck ("In this deck for: ramp"). Use ‹ and › to flip through the rest of that group.
 - A card you own says **your copy** there.
 - On a phone, a row of group names at the top jumps straight to a group.
-- The **− 1 +** and **⇄ swap** controls on each row change the deck. See [Editing a deck](#editing-a-deck).
+- The **− 1 +** and **⇄ swap** controls change the deck. On a computer they show on the row you point at; on a phone, press **Edit cards** above the list. See [Editing a deck](#editing-a-deck).
 
 Card images and prices come from Scryfall.

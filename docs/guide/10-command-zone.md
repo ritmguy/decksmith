@@ -8,7 +8,7 @@ The **Command Zone** page shows what your Commander decks are compared with, the
 
 ## The middle deck
 
-The strip at the top, headed **The middle Commander deck runs**, shows lands, ramp, mana sources, avg cost, tutors and salt. The line under it says where each comes from, like "190 Commander precons for mana, and 814 player decks for avg cost, salt and tutors".
+The strip at the top, headed **The middle Commander deck runs**, shows lands, ramp, mana sources, avg cost, tutors and salt. Press the **ⓘ** beside the heading to see where each comes from, like "190 Commander precons for mana, and 814 player decks for avg cost, salt and tutors", and why avg cost, salt and tutors are the players' numbers rather than the precons'.
 
 ## What a Commander deck runs
 
@@ -20,7 +20,7 @@ Eight roles, each with a band: the range the middle 60% of player-built decks fa
 
 Before a deck is laid against it, the numbers at the right are the band, like 5–10. Tap a role's name to see exactly what counts as that role, and every card that carries it.
 
-As the page says, a deck outside a band is "unusual, not wrong".
+As the **ⓘ** beside the heading says, a deck outside a band is "unusual, not wrong".
 
 ## Your decks against it
 

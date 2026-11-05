@@ -21,9 +21,15 @@
   which is how a guard on the one press that matters gets worn away. So a
   decrement with copies left is immediate, and only the press that would take
   the card OUT of the deck arms first.
+
+  **When they show is CSS, not markup** (UI revamp R4, 2026-11-05; app.css
+  "2.5"): on a computer the stepper and swap come with hover or Tab focus, on
+  a phone with `DeckCards`' "Edit cards" toggle. The count, name and pips
+  always show, and an armed `remove?` never hides.
 -->
 <script lang="ts">
   import Mana from './Mana.svelte'
+  import { deckmarks } from '../lib/deckmarks.svelte'
   import type { Card } from '../lib/types'
 
   let { card, onOpen, onRemove, onAdd, onSwap }: {
@@ -68,7 +74,10 @@
   }
 </script>
 
-<li class="crow">
+<!-- `lit` / `out`: pointed at, or about to come out, from the panel beside
+     the list (deckmarks). Shown on the row, never moving it. -->
+<li class="crow" class:lit={!!deckmarks.lit && deckmarks.lit === card.oracle_id}
+    class:out={!!deckmarks.out && deckmarks.out === card.oracle_id}>
   <span class="qstep" class:armed>
     <button class="btn rm" class:armed type="button" onclick={rm}
             onblur={disarm}

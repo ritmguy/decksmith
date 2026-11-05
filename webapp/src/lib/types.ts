@@ -287,6 +287,10 @@ export type DeckBundle = Base & {
    *  itself. A deck a brew started from: itself against its latest brew.
    *  Any other deck: `a` null and `b` itself, so the picker opens with b set. */
   compare: { a: string | null; b: string }
+  /** The deck's results on MTGA, from the player's uploaded logs (D57, D59):
+   *  the "on MTGA" line under the stat strip. Null when no match MTGA played
+   *  is this deck (D48 against the deck and every version). */
+  mtga: DeckMtga | null
 }
 
 export type BrewChip = {
@@ -506,6 +510,14 @@ export type PayloadCard = {
   price?: number
   detail?: string
   note?: string
+  /** Upgrades rows only (plans/deck-panel.md B1): the card, so the row can
+   *  open it and Add can add it. Absent on a finding's rows. */
+  oracle_id?: string
+  /** A paired swap's cut, by name and id (B2): Add starts with it chosen. */
+  cut?: string
+  cut_oracle_id?: string
+  /** On a brew: this build took the card out in a kept batch (B3). */
+  brew_cut?: { qty: number; at: string }
 }
 
 /** What `Finding.svelte` can PROBE before it knows the shape. It tests
@@ -784,8 +796,13 @@ export type BrewState = Base & {
   risks: BrewRisk[]
   messages: BrewMessage[]
   guide: BrewGuide
-  /** Arena formats only (Historic); null for paper formats, which show `price`. */
+  /** Arena formats only (Historic); null for paper formats, which show `price`.
+   *  The WHOLE draft's cost, as if nothing were owned: kept because the
+   *  engine's `measure.wildcards` keys are stored in risk metrics (D13). */
   wildcards: Wildcards | null
+  /** D58: what the draft still needs crafted, after what the player is known
+   *  to own. Arena formats only; null for paper formats. */
+  bill: CraftBill | null
   price: number | null
 }
 
@@ -841,3 +858,122 @@ export type Comparison = {
   cards: { in: CompareCard[]; out: CompareCard[] }
   measures: { metric: string; a: number | null; b: number | null; delta: number | null }[]
 }
+
+// ------------------------------------------------------------------ MTGA log
+// plans/brew-import.md D50, D51, D55-D59. The log is uploaded on the Brew page
+// (D59), read, and thrown away; what is kept is in the member's own file.
+// Card ids are Arena's; every name here is already resolved server-side.
+
+export type WildcardCounts = { mythic: number; rare: number; uncommon: number; common: number }
+
+/** Wildcards on hand, from the latest upload (O5). Dated: it moves every session. */
+export type MtgaInventory = WildcardCounts & { gems: number | null; gold: number | null; at: string }
+
+/** D58: the bill split into owned and to-craft. A card counts as owned up to
+ *  the most copies any ONE of the player's other Historic / Pioneer / Modern
+ *  decks, or any list MTGA played, holds. Cards an Apply wrote into a deck do
+ *  not count until a log shows them played. So `to_craft` is an upper bound,
+ *  and the page says "at most". */
+export type CraftBill = {
+  to_craft: Wildcards
+  /** Card by card, so it can be acquired: never dropped from the draft (D16).
+   *  Only cards with `need` > 0, rarest first. Basic lands never appear. */
+  cards: { name: string; rarity: 'mythic' | 'rare' | 'uncommon' | 'common' | null;
+           in_draft: number; owned: number; need: number }[]
+  /** Copies in the draft counted as owned, for "48 of 60 owned". */
+  owned_copies: number
+  draft_copies: number
+  /** Null before the first upload. */
+  on_hand: MtgaInventory | null
+}
+
+/** One match on the deck page's list (newest first, at most 20). */
+export type MtgaMatch = {
+  match_id: string
+  played_at: string | null
+  bo: 1 | 3
+  won: boolean | null
+  /** Game one's: null when the log never said. */
+  on_play: boolean | null
+  turns: number
+  /** The version label MTGA's list equals ("before applying …"), or null for
+   *  the deck's current list. */
+  version_label: string | null
+  /** The opponent's placed name, "Unplaced", or null when they showed nothing. */
+  opponent: string | null
+  /** What they showed, names, a floor and not a count. */
+  opp_cards: string[]
+}
+
+export type DeckMtga = {
+  matches: number
+  games: number
+  /** MATCHES won and lost, not games (`games` counts games). */
+  wins: number
+  losses: number
+  /** A GAME win rate, only from `min_games` games (D57, the MIN_DECKS
+   *  posture); else null. */
+  win_rate: number | null
+  reliable: boolean
+  min_games: number
+  on_play: { games: number; wins: number }
+  on_draw: { games: number; wins: number }
+  /** One row per version MTGA played, the current list as `current: true`. */
+  versions: { version_id: number | null; current: boolean; exact: boolean; label: string | null;
+              at: string | null; matches: number; games: number; wins: number; losses: number }[]
+  /** Set when the list MTGA played most recently is NOT this deck's current
+   *  list: "MTGA still has the list from before your Apply". */
+  behind: { label: string; at: string | null } | null
+  recent: MtgaMatch[]
+}
+
+/** `POST /api/mtga/log` body. The page reads each file's TEXT and sends it as
+ *  JSON (no multipart: no new dependency). Several files at once. */
+export type MtgaLogBody = { files: { name: string; text: string }[] }
+
+/** `POST /api/mtga/log` answer: what one upload added. */
+export type MtgaUpload = {
+  /** Matches new to this member's file, and ones already there (keyed on
+   *  MTGA's match id, so a second upload of the same file adds nothing). */
+  added: number
+  already: number
+  /** Matches the log ended in the middle of: the next upload completes them. */
+  unfinished: number
+  record: { won: number; lost: number; unknown: number }
+  matches: { match_id: string; played_at: string | null; format: string | null; bo: 1 | 3;
+             won: boolean | null; deck_name: string | null;
+             deck: { deck_id: number; name: string; version_label: string | null; exact: boolean } | null;
+             opponent: string | null }[]
+  /** D51: lists MTGA played or saved that are not in Decks. "Bring in" posts
+   *  `text` (a decklist) to the existing `/api/import`: nothing is imported
+   *  without that press. */
+  bring_in: { arena_id: string; name: string; format: string | null; main: number; text: string;
+              closest: { deck_id: number; name: string; common: number } | null }[]
+  /** Opponents no list placed: named once with `POST /api/mtga/opponent/{field_id}`. */
+  unplaced: MtgaUnplaced[]
+  /** Card ids no source names yet; they heal on a later refresh (D55). */
+  unread: number
+  inventory: MtgaInventory | null
+  /** True when this log is from a different MTGA account than earlier ones. */
+  account_changed: boolean
+  /** Plain-language problems, e.g. no game data because Detailed Logs is off,
+   *  or a file that is not an MTGA log. Empty when all went well. */
+  warnings: string[]
+}
+
+export type MtgaUnplaced = { field_id: number; played_at: string | null; cards: string[] }
+
+/** `GET /api/mtga`: the Brew page's line under "Add your MTGA log". */
+export type MtgaStatus = {
+  last: { at: string; added: number } | null
+  matches: number
+  record: { won: number; lost: number }
+  unplaced: MtgaUnplaced[]
+  inventory: MtgaInventory | null
+}
+
+/** `POST /api/mtga/opponent/{field_id}` body and answer. Naming one also places
+ *  later matches whose cards fit it (D56). */
+export type MtgaNameBody = { name: string }
+export type MtgaNamed = { field_id: number; name: string; placed: number }
+

@@ -20,6 +20,7 @@
   import { ago, plural, titleCase } from '../../lib/util'
   import State from '../State.svelte'
   import BrewStart from './BrewStart.svelte'
+  import BrewMtga from './BrewMtga.svelte'
   import type { BrewSummary } from '../../lib/types'
 
   let llm = $state<boolean | null>(null)
@@ -71,6 +72,12 @@
 {:else if llm === null}
   <State kind="loading" text="Opening your brews…" />
 {:else}
+  <!-- First on the page, above the brews (D59 revised 2026-11-04). It sat at
+       the foot as "a chore after a session"; Chris, the first time he came to
+       use it: "I don't like it hidden on the bottom of the page." Idle it is
+       one heading and one row, so it costs the list below almost nothing. -->
+  <BrewMtga />
+
   {#if list?.length}
     <div class="layerhead">
       <h2>Your brews</h2><span class="line"></span>

@@ -216,11 +216,17 @@ def _archetype_cores(conn: sqlite3.Connection, fmt: str) -> dict[str, tuple]:
     return out
 
 
-def nearest_archetype(conn: sqlite3.Connection, deck_id: int, fmt: str) -> dict | None:
+def nearest_archetype(conn: sqlite3.Connection, deck_id: int, fmt: str, *,
+                      own: str | None) -> dict | None:
     """{name, decks, lands, overlap, reliable}: the field archetype in the
     deck's format, any colours, whose core -- the cards in at least half of
     its lists -- holds the most of this deck's nonland copies; None under
     `NEAREST_MIN_OVERLAP` or with no field.
+
+    `own` is the deck's own archetype when it classified confidently
+    ("archetype" or "declared"), else None. It wins an exact tie and nothing
+    else. Required, so a caller cannot fall back to the deck-count tie-break
+    without saying so: that fallback is what named Mardu Energy for deck 194.
 
     Said BESIDE the land estimate, never used for it. Historic has no
     archetype definitions, so every Historic deck classifies `unavailable`
@@ -247,15 +253,26 @@ def nearest_archetype(conn: sqlite3.Connection, deck_id: int, fmt: str) -> dict 
     # 194 (Boros Energy, 461 decks) read 97% inside Mardu Energy's core --
     # Mardu plays every Boros card and its black ones too -- and the black
     # half it lacks is what the second factor sees.
+    #
+    # Ties are exact, not rare. Measured 2026-11-05: Boros Energy (521 decks)
+    # and Mardu Energy (985) have the SAME 11-card core, so deck 194 scored
+    # 0.974 against both, bit for bit, and the deck-count tie-break named
+    # Mardu -- which runs 22 lands to Boros's 23 -- for a deck that classifies
+    # as Boros. (The cores match because 870 of Mardu's 985 lists cast no black
+    # maindeck spell: a sideboard Surgical Extraction, {B/P}, puts black in
+    # their colour identity, and `archetypes.assign` names the colours.) So on a
+    # tie in score the deck's own archetype wins; otherwise overlap, then deck
+    # count, as before.
     scored = []
     for arch, (n, core, lands) in cores.items():
         overlap = sum(q for o, q in mine if o in core) / total
         held = len(core & have) / len(core) if core else 0.0
-        scored.append((overlap * held, overlap, n, arch, lands))
+        scored.append((overlap * held, own is not None and arch == own,
+                       overlap, n, arch, lands))
     best = max(scored, default=None)
-    if not best or best[1] < NEAREST_MIN_OVERLAP:
+    if not best or best[2] < NEAREST_MIN_OVERLAP:
         return None
-    _, overlap, n, arch, lands = best
+    _, _, overlap, n, arch, lands = best
     return {"name": arch, "decks": n, "lands": int(round(lands)),
             "overlap": round(overlap, 2), "reliable": n >= role_budget.MIN_FIELD_N}
 
@@ -306,7 +323,9 @@ def land_count(conn: sqlite3.Connection, deck_id: int) -> dict:
         why = (f"no spells yet, so the median of {base['label']}" if n
                else "no spells and no field yet, so the middle of 18-26")
         basis, reliable = "format", False
-    near = nearest_archetype(conn, deck_id, fmt) if has_spells else None
+    # The same two kinds that may read the archetype's median above.
+    own = cls["archetype"] if cls["kind"] in ("archetype", "declared") else None
+    near = nearest_archetype(conn, deck_id, fmt, own=own) if has_spells else None
     if near and not (arch and cls.get("archetype") == near["name"]):
         why += (f"; the nearest field archetype, {near['name']} ({near['decks']} "
                 f"decks, {near['overlap']:.0%} overlap), runs {near['lands']}")

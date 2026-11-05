@@ -31,14 +31,18 @@
   import Mana from '../Mana.svelte'
   import CardModal from '../CardModal.svelte'
   import { KIND, isOpen, isStruck, wildcardParts, type Mark, type Row } from '../../lib/brew'
-  import type { BrewBatch, BrewPackage, PackageKind, Wildcards } from '../../lib/types'
+  import { day } from '../../lib/util'
+  import type { BrewBatch, BrewPackage, CraftBill, PackageKind, Wildcards } from '../../lib/types'
 
   type Group = { name: string; kind: PackageKind | null; n: number; rows: Row[] }
 
-  let { packages, batches, wildcards, price, disabled, pending = '', onstrike }: {
+  let { packages, batches, wildcards, bill = null, price, disabled, pending = '', onstrike }: {
     packages: BrewPackage[]
     batches: BrewBatch[]
     wildcards: Wildcards | null
+    /** D58: the bill after what the player is known to own. When it is set
+     *  it replaces the whole-draft `wildcards`, which stays as the fallback. */
+    bill?: CraftBill | null
     price: number | null
     disabled: boolean
     /** The draft edit in flight; `strike:<row key>` is one of these rows. */
@@ -113,6 +117,13 @@
   const whyOf = (rows: Row[]) => (oid: string) => rows.find(r => r.oracle_id === oid)?.why ?? null
 
   const wc = $derived(wildcards ? wildcardParts(wildcards) : [])
+  // D58. "at most": a card owned but never in one of the player's decks or a
+  // list MTGA played is not known to be owned, so the true bill can only be
+  // smaller than this. Nothing is dropped from the draft for costing.
+  const craft = $derived(bill ? wildcardParts(bill.to_craft) : [])
+  const hand = $derived(bill?.on_hand ? wildcardParts({ ...bill.on_hand, unknown: 0 }) : [])
+  let showCraft = $state(false)
+  const RARITY = { mythic: 'M', rare: 'R', uncommon: 'U', common: 'C' } as const
 </script>
 
 <section class="brewsec" id="brew-packages" aria-labelledby="bp-head">
@@ -171,7 +182,47 @@
                onClose={closeCard} />
   {/if}
 
-  {#if wc.length || (wildcards && wildcards.unknown) || price !== null}
+  {#if bill}
+    <!-- The bill (D58): what is left to craft after what the player owns,
+         then the wildcards they hold, dated by the log they came from. -->
+    <p class="brewbill">
+      <span class="brewlabel">to craft</span>
+      {#if craft.length}
+        <span class="brewwcnote">at most</span>
+        {#each craft as p (p.letter)}<span class="brewwc" title={p.word}
+          aria-label={`${p.n} ${p.word}`}>{p.n}{p.letter}</span>{/each}
+      {:else}<span class="brewwc">nothing</span>{/if}
+      <span class="brewwcnote">· {bill.owned_copies} of {bill.draft_copies} owned</span>
+      {#if bill.to_craft.unknown}<span class="brewwcnote">· {bill.to_craft.unknown} with no Arena rarity on file</span>{/if}
+      {#if bill.cards.length}
+        <button class="archbtn" type="button" aria-expanded={showCraft}
+                onclick={() => (showCraft = !showCraft)}>which cards</button>
+      {/if}
+    </p>
+    {#if bill.on_hand}
+      <p class="brewbill brewhand">
+        <span class="brewlabel">on hand</span>
+        {#each hand as p (p.letter)}<span class="brewwc" title={p.word}
+          aria-label={`${p.n} ${p.word}`}>{p.n.toLocaleString()}{p.letter}</span>{/each}
+        <span class="brewwcnote">from your MTGA log, {day(bill.on_hand.at)}</span>
+      </p>
+    {/if}
+    {#if showCraft && bill.cards.length}
+      <ul class="brewcraft">
+        {#each bill.cards as c (c.name)}
+          <li>
+            <span class="qty">{c.need}</span>
+            <span class="brewcraftname">{c.name}</span>
+            <span class="brewwc" title={c.rarity ?? 'no Arena rarity on file'}>{c.rarity ? RARITY[c.rarity] : '?'}</span>
+            <span class="brewwcnote">{c.owned ? `you own ${c.owned} of ${c.in_draft}` : `${c.in_draft} in the draft`}</span>
+          </li>
+        {/each}
+      </ul>
+      <p class="note brewcraftnote">Owned means in another of your Historic, Pioneer or
+        Modern decks, or in a list MTGA played. Cards you own but haven't put in a deck
+        here can't be seen, so this is the most it could take.</p>
+    {/if}
+  {:else if wc.length || (wildcards && wildcards.unknown) || price !== null}
     <!-- The bill, under the list it pays for: wildcards on Arena (D16, no
          ceiling yet), dollars on paper. -->
     <p class="brewbill">

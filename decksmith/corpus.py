@@ -50,8 +50,13 @@ def _key(conn: sqlite3.Connection, ver: int):
 # A full `source` key overrides its family: `metagame:historic` is magic.gg,
 # ingested weekly because its events are weeks apart, so the family's 3 days
 # would show it stale four days in seven.
+#
+# `arena-ids` is daily beside `printings` (plans/brew-import.md D55): a new set
+# lands on Arena before Scryfall gives its cards an `arena_id` -- 268 FRA cards
+# had none on 2026-10-15 -- and an unread id in an uploaded log is a card the
+# member's field silently loses.
 FRESH_DAYS = {
-    "oracle": 2, "printings": 2, "precons": 45, "combos": 14,
+    "oracle": 2, "printings": 2, "arena-ids": 2, "precons": 45, "combos": 14,
     "metagame": 3, "metagame:historic": 8, "archetypes": 14,
 }
 
@@ -93,7 +98,7 @@ def freshness(conn: sqlite3.Connection) -> list[dict]:
             rows[key] = {"source": key, "detail": bulk, "rows": cnt,
                          "last": fin}
     out = []
-    for src in ("oracle", "printings", "precons", "combos",
+    for src in ("oracle", "printings", "arena-ids", "precons", "combos",
                 *sorted(k for k in tried if k.startswith(("metagame:", "archetypes:")))):
         r = rows.get(src) or {"source": src, "detail": None, "rows": None,
                               "last": None}
@@ -120,7 +125,7 @@ def freshness(conn: sqlite3.Connection) -> list[dict]:
 # of `crontab` writes. `magnitude` is absent on purpose: it logs too, but only
 # a person running `ingest magnitude` / `ingest all` ever writes it.
 # `test_freshness` holds this against the crontab so the two cannot drift.
-SCHEDULED = ("oracle", "printings", "precons", "combos")
+SCHEDULED = ("oracle", "printings", "arena-ids", "precons", "combos")
 SCHEDULED_PREFIXES = ("metagame:", "archetypes:")
 
 # Daily jobs run between 04:15 and 05:45 New York time, so a live cron logs an

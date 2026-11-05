@@ -24,9 +24,12 @@
 -->
 <script lang="ts">
   import HelpLink from './HelpLink.svelte'
+  import Info from './Info.svelte'
   import type { Themes } from '../lib/types'
 
   let { t }: { t: Themes } = $props()
+  // Whose decks the percentages are of, behind an ⓘ (R3 b).
+  let why = $state(false)
 
   // "more than 90%": floored, so 0.899 never rounds up into a claim, and
   // capped at 99 because "more than 100% of decks" is not a thing.
@@ -45,10 +48,11 @@
 {#if t.reliable}
   <section class="themes" aria-label="What this deck is doing">
     <div class="thead">
-      <h3>What this deck is doing</h3>
-      <span class="what">from its own cards, against {t.population.toLocaleString()} {t.population_label}</span>
-      <HelpLink at="reading-a-deck-what-this-deck-is-doing" />
+      <h3>What this deck is doing</h3><Info bind:open={why} controls="themes-why" />
     </div>
+    <div class="infonote" id="themes-why" hidden={!why}>
+      <p>Read from its own cards, against {t.population.toLocaleString()} {t.population_label}.{' '}<HelpLink
+        at="reading-a-deck-what-this-deck-is-doing" /></p></div>
     {#if t.themes.length}
       {#each t.themes as th (th.subject)}
         <details class="theme">

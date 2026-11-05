@@ -3,11 +3,15 @@
   import { link } from '../lib/router.svelte'
   import { roleName } from '../lib/roles'
   import State from '../components/State.svelte'
+  import Info from '../components/Info.svelte'
   import type { RoleScore } from '../lib/types'
 
   let data = $state<any | null>(null)
   let failed = $state(false)
   let tries = $state(0)
+  // The two sections' footnotes, behind the ⓘ in their heads (R3 b).
+  let srcWhy = $state(false)
+  let rolesWhy = $state(false)
   $effect(() => {
     document.title = 'card data · Whetstone'
     tries                        // read, so `retry()` re-runs the fetch
@@ -67,6 +71,9 @@
     precons: ['Commander precons', 'decks'],
     combos: ['Combos', 'combos'],
     magnitude: ['Card quantities', 'cards'],
+    // MTGA's own card numbers, so an uploaded log names its cards (brew-import
+    // D55): Scryfall's, then 17Lands' list for the ones Scryfall lacks.
+    'arena-ids': ['MTGA card ids', 'ids'],
   }
   const fmtName = (f: string) => f.charAt(0).toUpperCase() + f.slice(1)
   function source(key: string): { name: string; unit: string } {
@@ -143,8 +150,13 @@
        upgrade costs what it says it costs. -->
   {#if data.freshness?.length}
     <section class="layer">
-      <div class="layerhead"><h2>Sources</h2><span class="line"></span>
+      <div class="layerhead"><h2>Sources</h2><Info bind:open={srcWhy}
+        controls="cd-src-why" /><span class="line"></span>
         <span class="n">when each last refreshed</span></div>
+      <div class="infonote" id="cd-src-why" hidden={!srcWhy}>
+        <p>These update on their own every night (New York time). An
+          age in amber is older than that source should be. “never recorded” means
+          it hasn't updated since tracking began — the data is still there.</p></div>
       <!-- The server's call, printed (S17): no scheduled job has succeeded in
            36 hours. A stopped `cron` service is otherwise silent -- it was
            down 2026-09-04..12, 37 jobs missed, while every row below went on
@@ -188,9 +200,12 @@
           {/if}
         {/each}
       </div>
-      <p class="note">These update on their own every night (New York time). An
-        age in amber is older than that source should be. “never recorded” means
-        it hasn't updated since tracking began — the data is still there.</p>
+      <!-- CC BY 4.0 asks for credit where the data is used (brew-import D52,
+           D55; licence read 2026-10-16). This is the page that names sources. -->
+      <p class="note">MTGA card ids from <a href="https://www.17lands.com/public_datasets"
+        target="_blank" rel="noreferrer">17Lands</a> (17lands.com), under
+        <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank"
+        rel="noreferrer">CC BY 4.0</a>.</p>
     </section>
   {/if}
 
@@ -198,8 +213,19 @@
     <!-- Every row is a link to its role, and looked exactly like the Sources
          rows above, which are not: the only cue was the name darkening on
          hover, which a phone does not have (first-look C3). -->
-    <div class="layerhead"><h2>Roles</h2><span class="line"></span>
+    <div class="layerhead"><h2>Roles</h2><Info bind:open={rolesWhy}
+      controls="cd-roles-why" /><span class="line"></span>
       <span class="n">tap a role to see its cards</span></div>
+    <!-- The amber threshold and the striped bar were explained only in the
+         guide and in a `title="not measurable"` no phone can show (C4). -->
+    <div class="infonote" id="cd-roles-why" hidden={!rolesWhy}>
+      <p>How often the AI agrees with the hand check — not proof
+      it's right. Amber is under {WEAK.toFixed(2)}, the roles to trust least.
+      {#if late.length}A striped bar reads <b>n/a</b>: {and(late)}
+        {late.length === 1 ? 'was' : 'were'} added after the hand check was done,
+        so there's nothing to score {late.length === 1 ? 'it' : 'them'} against.{/if}
+      {#if thin.length}{and(thin)} {thin.length === 1 ? 'has' : 'have'} too few
+        cards checked by hand to score fairly.{/if}</p></div>
     <div class="upblock">
       <!-- Two numbers per row and the heading used to name one (C4). Column
            heads on the row's own grid, so each number sits under its name at
@@ -230,15 +256,6 @@
         </a>
       {/each}
     </div>
-    <!-- The amber threshold and the striped bar were explained only in the
-         guide and in a `title="not measurable"` no phone can show (C4). -->
-    <p class="note">How often the AI agrees with the hand check — not proof
-      it's right. Amber is under {WEAK.toFixed(2)}, the roles to trust least.
-      {#if late.length}A striped bar reads <b>n/a</b>: {and(late)}
-        {late.length === 1 ? 'was' : 'were'} added after the hand check was done,
-        so there's nothing to score {late.length === 1 ? 'it' : 'them'} against.{/if}
-      {#if thin.length}{and(thin)} {thin.length === 1 ? 'has' : 'have'} too few
-        cards checked by hand to score fairly.{/if}</p>
   </section>
 {:else if failed}
   <State kind="failed" text="Couldn't reach Whetstone."

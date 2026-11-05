@@ -4,7 +4,7 @@ summary: Chatting with the AI about one deck — what it knows, good questions t
 pages: /deck/*
 ---
 
-The **Ask** tab is a chat about the deck you're looking at. The AI has read this deck's check before you type a word, so it answers from Whetstone's measurements rather than general advice.
+The **Ask** tab is a chat about the deck you're looking at. The AI has read this deck's check before you type a word, so it answers from Whetstone's measurements rather than general advice. On a laptop or a bigger screen it sits in a panel beside the deck instead of in the tab row, so your cards stay in view while you read.
 
 If a deck page has no Ask tab, the AI isn't switched on for your Whetstone.
 
@@ -14,6 +14,7 @@ If a deck page has no Ask tab, the AI isn't switched on for your Whetstone.
 - Or tap a starter: **What's this deck's game plan?**, **What should I cut?** or **Why is my mana struggling?** It goes into the box, not straight to the AI, so you can change it first. Press **Ask** to send it.
 - The AI thinks before it writes, so you may see "thinking…" and a timer for a little while before the answer appears.
 - Each question costs a few cents to answer, in real money. Ask freely, but keep it to real questions.
+- A card from your deck named in an answer is a link: tap it to see the card. Beside the deck, pointing at one lights its row in your list.
 
 ## What it knows
 

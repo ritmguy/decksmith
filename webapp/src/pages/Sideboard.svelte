@@ -6,6 +6,7 @@
   import Shares from '../components/Shares.svelte'
   import State from '../components/State.svelte'
   import HelpLink from '../components/HelpLink.svelte'
+  import Info from '../components/Info.svelte'
   import type { SideboardPayload, TrendMonth } from '../lib/types'
 
   // The constructed metagame. Commander is NOT here and must not arrive: it
@@ -14,6 +15,12 @@
   let failed = $state(false)
   let tries = $state(0)
   let showAll = $state(false)
+  // Each section's footnote, behind the ⓘ in its head (R3 b). They were four
+  // paragraphs of 13px grey, 42% of the page's text under 4.5:1.
+  let fieldWhy = $state(false)
+  let trendWhy = $state(false)
+  let staplesWhy = $state(false)
+  let demandWhy = $state(false)
   // `format`, matching the API and the POST bodies -- but `fmt` is still READ,
   // because a bookmark saved before 2026-09-12 carries it and silently showing
   // Modern instead is the exact failure the rename exists to remove. Only
@@ -101,8 +108,15 @@
   </dl>
 
   <section class="layer">
-    <div class="layerhead"><h2>The field</h2><span class="line"></span>
+    <div class="layerhead"><h2>The field</h2><Info bind:open={fieldWhy}
+      controls="sb-field-why" /><span class="line"></span>
       <span class="n">who you'll sit across from</span></div>
+    <div class="infonote" id="sb-field-why" hidden={!fieldWhy}>
+      <p>Shares are of every deck in the format. Piles that matched no
+        archetype definition are bucketed as “&lt;Colour&gt; Unknown”, marked ?, and
+        ranked in rather than dropped — which is why these sum to less than 100%.
+        Winning records is the share of that archetype's decks that finished with a
+        winning record — decks, not games.</p></div>
     <!-- "WIN RATE" was never a win rate, and every player read 45% as "loses
          more than half" when the truth is closer to the opposite (5a finding
          23). The column counts DECKS with a winning record. -->
@@ -111,19 +125,26 @@
     </div>
     <Shares rows={data.field} valueKey="decks" labelKey="archetype"
             unit="decks" rateKey="win_rate" />
-    <p class="note">Shares are of every deck in the format. Piles that matched no
-      archetype definition are bucketed as “&lt;Colour&gt; Unknown”, marked ?, and
-      ranked in rather than dropped — which is why these sum to less than 100%.
-      Winning records is the share of that archetype's decks that finished with a
-      winning record — decks, not games.</p>
   </section>
 
   {#if data.trend.months.length > 1}
     <section class="layer">
-      <div class="layerhead"><h2>How it is moving</h2><span class="line"></span>
-        <!-- What a share is, why the month still filling is greyed, and what
-             "pts" are measured from: more than a column head holds (H3). -->
-        <span class="n">share by month · <HelpLink at="sideboard-how-it-is-moving" /></span></div>
+      <div class="layerhead"><h2>How it is moving</h2><Info bind:open={trendWhy}
+        controls="sb-trend-why" /><span class="line"></span>
+        <span class="n">share by month</span></div>
+      <!-- What a share is, why the month still filling is greyed, and what
+           "pts" are measured from: more than a column head holds (H3). The
+           "how to read this" link moved in here with the note it extends. -->
+      <div class="infonote" id="sb-trend-why" hidden={!trendWhy}>
+        <p>The biggest {plural(data.trend.rows.length, 'archetype')} overall,
+          by share of the decks that matched a definition in each month — so a column
+          sums to 100% across the whole field, not across these rows.
+          The change is in percentage points, from {firstMonth} to {lastComplete}.
+          <span class="phoneonly">Only the last two months and the change fit on a phone, so the
+            change starts from a month you can't see here; earlier months show on a wider screen.</span>
+          {#if partialMonth}{partialMonth} is greyed because it is still filling,
+            which is why the change stops at {lastComplete}, the last complete month.
+          {/if}{' '}<HelpLink at="sideboard-how-it-is-moving" /></p></div>
       <div class="tblwrap">
         <table class="trend">
           <thead>
@@ -151,22 +172,20 @@
           </tbody>
         </table>
       </div>
-      <p class="note">The biggest {plural(data.trend.rows.length, 'archetype')} overall,
-        by share of the decks that matched a definition in each month — so a column
-        sums to 100% across the whole field, not across these rows.
-        The change is in percentage points, from {firstMonth} to {lastComplete}.
-        <span class="phoneonly">Only the last two months and the change fit on a phone, so the
-          change starts from a month you can't see here; earlier months show on a wider screen.</span>
-        {#if partialMonth}{partialMonth} is greyed because it is still filling,
-          which is why the change stops at {lastComplete}, the last complete month.
-        {/if}</p>
     </section>
   {/if}
 
   {#if data.staples.length}
     <section class="layer">
-      <div class="layerhead"><h2>What the field plays</h2><span class="line"></span>
+      <div class="layerhead"><h2>What the field plays</h2><Info bind:open={staplesWhy}
+        controls="sb-staples-why" /><span class="line"></span>
         <span class="n">maindeck, lands excluded</span></div>
+      <div class="infonote" id="sb-staples-why" hidden={!staplesWhy}>
+        <p>Every deck runs lands, so lands are excluded — otherwise this
+          is a basic-land census. “In winning decks” is the share of the
+          {data.winner_pool.toLocaleString()} decks with a <em>strictly</em> winning record
+          that run the card — compare it with the share beside it. A 3-3 finish is not
+          counted, and decks whose result never parsed are left out entirely.</p></div>
       <div class="tblwrap">
         <table>
           <thead><tr><th>card</th><th class="num">copies</th>
@@ -182,20 +201,17 @@
           </tbody>
         </table>
       </div>
-      <p class="note">Every deck runs lands, so lands are excluded — otherwise this
-        is a basic-land census. “In winning decks” is the share of the
-        {data.winner_pool.toLocaleString()} decks with a <em>strictly</em> winning record
-        that run the card — compare it with the share beside it. A 3-3 finish is not
-        counted, and decks whose result never parsed are left out entirely.</p>
     </section>
   {/if}
 
   <section class="layer">
-    <div class="layerhead"><h2>What sideboards want</h2><span class="line"></span>
+    <div class="layerhead"><h2>What sideboards want</h2><Info bind:open={demandWhy}
+      controls="sb-demand-why" /><span class="line"></span>
       <span class="n">share of role-tagged slots</span></div>
+    <div class="infonote" id="sb-demand-why" hidden={!demandWhy}>
+      <p>Weighted by copies, so four Leylines count four times. A card with
+        several roles counts under each, so the column does not sum to 100%.</p></div>
     <Shares rows={data.demand.roles} valueKey="slots" labelKey="role" unit="slots" />
-    <p class="note">Weighted by copies, so four Leylines count four times. A card with
-      several roles counts under each, so the column does not sum to 100%.</p>
   </section>
 
   <section class="layer">

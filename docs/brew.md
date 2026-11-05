@@ -564,6 +564,48 @@ original, 216 of the 216 Historic-legal ones get a rarity. `unknown` counts
 copies with no Arena printing on record, never guessed. The median AC12 deck
 costs 12 mythic, 38 rare, 15 uncommon and 5 common wildcards.
 
+**What is left to craft** (`wildcards.bill`, D58) sits beside that whole-draft
+cost as `BrewState.bill`. Arena keeps the collection to itself (Wizards took it
+out of the log in 2021), so "owned" is inferred: a card counts as owned up to
+the most copies any ONE of the member's other Historic, Pioneer or Modern decks
+holds (not a brew, not this deck), or any list MTGA played (Arena will not
+start a match with a card you do not own). A deck an Apply wrote to counts each
+card at the smaller of its current copies and its oldest "before applying"
+version: without that, brew 218 read as fully owned through deck 217, which
+holds 218's own changes. With it, 218 owes at most 1 mythic, 10 rare and 3
+uncommon of a whole-draft 7 / 30 / 15 / 8 (2026-10-16). Every card stays in the
+draft and is listed by name; wildcards on hand come from the latest MTGA log.
+`measure.wildcards` keeps the whole-draft cost, because risk metrics store its
+keys (D13).
+
+### The MTGA log (`arenalog.py`, `arenacards.py`)
+
+A member adds MTGA's `Player.log` (and `Player-prev.log`, and any dated log) on
+the Brew page (D59). The page reads each file's text and posts it as JSON;
+`arenalog.parse` reads it in memory and it is dropped (D50). What is kept, in
+the member's own file: one `arena_match` per match (keyed on MTGA's match id,
+so the same file twice adds nothing), one `arena_upload` per upload (counts,
+wildcards on hand, a 12-hex hash of the account id), and one `field_deck` row
+(`source='log'`) per opponent who showed a card. No account id, player name,
+session id or raw line is kept or answered back.
+
+Card ids stay raw (Arena's `grpId`) and are named at read time through the
+corpus's `arena_card` (D55: Scryfall's `arena_id`, then 17lands' `cards.csv`,
+then Arena's own card database by hand), so an id the corpus cannot name today
+is named after a refresh. A played list is matched to the member's deck by D48
+against the deck AND every saved version, which is how deck 217's "before
+applying" list was recognised; an opponent is placed against the field's lists,
+the member's pasted lists and the decks they named, or left "Unplaced" until
+the member (or Brew, asking) names it once. Results show a win rate only from
+25 games (`MIN_GAMES`).
+
+Brew's context carries an MTGA block every turn (`brew._mtga_lines`): the
+record, the original's results by version, "MTGA STILL HAS AN OLDER LIST" when
+the last match was played with a saved version, opponents met, unplaced
+opponents to ask about, and the bill. The `field` tool groups log opponents by
+name (`brew.log_groups`), so 30 matches a week do not crowd pasted and named
+decks out of its 30. Ask's `deck_context` carries the deck's own results.
+
 ### The Historic field (`magicgg.py`)
 
 Arena has no other source (see `docs/SOURCES.md`). magic.gg had 122 decklist
@@ -604,6 +646,17 @@ re-import with no model involved, and the compare page works without the AI
 | `POST /api/deck/{id}/versions` | `{label?}` (body optional) → the `DeckVersion` as listed |
 | `GET /api/compare?a=&b=` | `Comparison`; a ref is `deck:<id>` or `version:<id>`. One that doesn't parse is 400, one this member doesn't hold is 404 |
 
+The MTGA log's routes are **not** behind the provider gate: reading a log costs
+no model call, and the deck page's "on MTGA" line must work with the AI off.
+Shapes are the MTGA section of `webapp/src/lib/types.ts`.
+
+| Route | Does |
+|---|---|
+| `POST /api/mtga/log` | `{files: [{name, text}]}` → `MtgaUpload`: added, already, unfinished, the record, each match's deck and opponent, D51's `bring_in` (a full list in Historic or Standard that is not a deck here, as decklist text `/api/import` reads), unplaced opponents, wildcards on hand, plain-language `warnings`. 400 for no files or a non-text one; 413 past 40 files or 60 MB of text |
+| `GET /api/mtga` | `MtgaStatus`: the last upload, the match count and record, unplaced opponents, wildcards on hand |
+| `POST /api/mtga/opponent/{field_id}` | `{name}` → `MtgaNamed`; the name is also filed as a deck the member named (D54), and every unplaced opponent it fits is placed. 404 for a row that is not this member's log row |
+| `GET /api/deck/{id}` | the bundle's `mtga` (`DeckMtga`): the deck's results by version, `behind`, the last 20 matches; null when no match is this deck |
+
 A batch id is checked to belong to **this** brew (404 otherwise), and another
 member's brew is a 404 like any deck. `state` runs `measure` only when a risk
 needs its `now`, because it is the answer to every strike and most drafts have
@@ -625,9 +678,14 @@ kept byte-identical by a test):
 | `deck_card_note` | PK `(deck_id, oracle_id, zone)`: `package`, `kind`, `why`, `batch_id`. Removed with the card |
 | `brew_risk` | `note`, `metric`, `value`, `worse_if`, `raised_at`, `overruled_at`, `reraised_at` |
 | `deck_version` | `reason` replace, checkpoint or manual, `label` (120 characters), `cards` JSON. For any deck |
+| `field_deck` | The member's own field (D47): `source` paste, said or log; a log row is one opponent's cards seen (`complete` 0, `quantity` 0, basics left out) |
+| `arena_match` | One per MTGA match: `match_id` PK, `played_at`, `event`, `format`, `bo`, `won`, `games` JSON, `deck_cards` JSON (raw Arena ids, main and side), `deck_id`/`version_id` (D48), `opp_cards` JSON (raw ids), `field_ref`, `upload_id` |
+| `arena_upload` | One per upload: `files` JSON (name, size, marker, counts), `matches_new`/`matches_dup`, `account` (12-hex hash), `inventory` JSON |
 
-In the corpus: `printing.games` (`sql/014_printing_games.sql`), and magic.gg's
-events under `meta_event.source = 'magic.gg'`, with wins and losses NULL.
+In the corpus: `printing.games` (`sql/014_printing_games.sql`), magic.gg's
+events under `meta_event.source = 'magic.gg'`, with wins and losses NULL, and
+`arena_card` (`sql/016_arena_card.sql`, D55), Arena id to card, refreshed daily
+by `decksmith ingest arena-ids`.
 
 ## Configuration
 
@@ -721,6 +779,8 @@ Test counts are test functions; parametrised tests run more cases.
 | `tests/test_compare.py` (8), `test_versions.py` (9), `test_wildcards.py` (12), `test_magicgg.py` (23) | diffs and paths; snapshots; wildcards; the magic.gg parser and ingest |
 | `tests/test_web_brew.py` (24), `test_web.py` | routes, 503s, tenancy, pinning under 4 concurrent turns; Build's D22 400 |
 | `tests/test_brew_integration.py` (4) | seams found at integration: the Historic field, `winning_decks: None`, colour sources from the face you cast |
+| `decksmith/arenalog.py`, `arenacards.py` | the MTGA log: parse, ingest, D48 matching, placement, results, the routes' shapes; Arena ids |
+| `tests/test_arenalog.py` (27), `test_arenacards.py` (13), `test_mtga.py` (14) | parse on synthetic and real logs, privacy, ingest; the id table; routes, the deck line, D58's bill, the field grouping, the model's MTGA block |
 
 Design record: `plans/brew.md` (local, untracked). Related:
 `docs/ask-and-builder.md` (the seam, the SSE contract, the guardrails),

@@ -1,7 +1,8 @@
 # Data sources
 
 Probed 2026-08-31; Arena re-probed 2026-09-04; `magic.db` added 2026-09-11;
-magic.gg probed for discovery and ingested by code from 2026-10-08.
+magic.gg probed for discovery and ingested by code from 2026-10-08; Arena's
+card ids (17lands, Arena's own database) probed and ingested 2026-10-16 (H).
 **Last verified against the code: 2026-09-15** (the refresh table and C's
 magic.gg rows: 2026-10-08).
 
@@ -21,6 +22,7 @@ Only the `cron` compose service refreshes anything on its own (supercronic, uid
 |---|---|---|
 | `ingest oracle` | daily 04:15 | Scryfall `oracle_cards` (text, **legality**) |
 | `ingest printings` | daily 04:40 | Scryfall `default_cards` (prices, rarity, `games`) |
+| `ingest arena-ids` | daily 04:55 | Scryfall `arena_id` (the dump `printings` fetched) + 17lands `cards.csv` (H) |
 | `meta ingest modern` / `standard` | daily 05:10 / 05:25 | MTGODecklistCache, current month |
 | `meta classify modern` / `standard` | daily 05:40 / 05:45 | MTGOFormatData, re-fetched every run |
 | `meta ingest historic` | Sun 05:50 | magic.gg event decklists, last 12 months (C) |
@@ -35,8 +37,9 @@ printing whose card does not exist yet; the old order gave a new card no
 rarity, price or Arena flag until the next night.
 
 Nothing else is scheduled. `magic.db` has no upstream (D), the Archidekt sample
-is frozen on purpose (E), and AtomicCards, the Scryfall catalogs and the
-scanner assets were one-off fetches (A, F).
+is frozen on purpose (E), Arena's own card database is uploaded by hand
+(`ingest arena-db`, H), and AtomicCards, the Scryfall catalogs and the scanner
+assets were one-off fetches (A, F).
 
 **A stopped `cron` is now visible.** `corpus.cron_health()` returns
 `{last_ok_at, stale}` in `/api/corpus`, stale meaning no `ok` row from a
@@ -305,6 +308,30 @@ bind mount.
   this box is a host job, outside this repo, and it wants DATED copies: a
   slowly-corrupted table would otherwise overwrite the good copy within a week.
 
+## H. Arena card ids — what a Player.log's numbers are (probed 2026-10-16)
+
+A Player.log names every card by Arena's `grpId` and nothing else
+(`plans/brew-import.md` D52, D55). `arena_card` (sql/016, corpus) holds one
+row per id; `decksmith/arenacards.py` builds it and its docstring holds the
+rules. Names go through `names.py` like any pasted name; a name that does not
+resolve keeps its row with `oracle_id` NULL and heals on a later refresh. In
+order of trust:
+
+| Source | Status | Use |
+|---|---|---|
+| Scryfall `arena_id` on `default_cards` | 200 (A) | **Ingested**, daily by `ingest arena-ids`, from the dump `ingest printings` already downloaded. Its oracle_id is taken as given. On the 2026-10-15 dump it named 19,807 ids but had none for 747 Historic-legal Arena cards (268 FRA), nor for Ancient Den or Drix Interlacer. Token printings carry arena ids too and are skipped. |
+| 17lands `https://17lands-public.s3.amazonaws.com/analysis_data/cards/cards.csv` | 200, 1.7 MB, 26,907 rows, `Last-Modified` 2026-10-16 12:23 GMT | **Ingested**, daily by `ingest arena-ids`, cached as `data/raw/17lands-cards-<date>.csv` (the newest 3 kept). Columns `id,expansion,name,rarity,color_identity,mana_value,types,is_booster`; `id` is the Arena id. **It lists tokens beside cards** (1,287 rows, set code `T` + a set: `TMH2`, `TAKR`, `TOM1`) and Arena event objects (48, `ARENASUP`); both are left out, because 91 token rows otherwise resolved to real cards (an eternalize token is named "Adorned Pouncer"). It also lists 336 `A-` rebalances; 53 the corpus never held read as their originals. **Licence: CC BY 4.0** — see *Legal*. |
+| Arena's `Raw_CardDatabase_*.mtga` (SQLite, 260 MB, in the client's `Downloads/Raw`) | read 2026-10-16 from Chris's copy | **By hand only**: `decksmith ingest arena-db <file>`. Opened read-only, reduced to rows for ids the daily sources lack, never copied or kept. 25,823 non-token ids; it added 203 the other two lack (OM1's renamed printings among them). |
+
+Measured 2026-10-16 on a copy of the corpus after all three: **25,747 of
+Arena's 25,823 non-token ids are named** (Scryfall 19,801, 17lands 5,743,
+Arena's database 203). 23 are names the corpus does not hold yet (Alchemy
+`106xxx` cards, Arena-only starter cards, "Start", ability templates) and 53
+are Arena objects that are not cards (`ArenaSUP` 49, `WC` 4). **All 153 ids in
+Chris's first Player.log are named** (Scryfall 136, 17lands 17) — the 17 it
+left unread, his own Ancient Den, Drix Interlacer and SLD basics among them,
+with no database upload needed.
+
 ## Legal
 Card data/text usable under WotC Fan Content Policy; card **images** are restricted.
 Review before anything public or commercial. Specifically:
@@ -312,6 +339,12 @@ Review before anything public or commercial. Specifically:
 - The page hotlinks Scryfall's scans and says so ("Card images and prices come
   from Scryfall.", `webapp/src/components/DeckCards.svelte:220`). No Fan Content
   Policy notice appears anywhere in `webapp/src`.
+- **17lands' public datasets are CC BY 4.0** (checked 2026-10-16): the Public
+  Data page, rendered by JavaScript and read from its bundle, says *"Unless
+  otherwise noted, these data sets are licensed under a Creative Commons
+  Attribution 4.0 International License"*, and its "Card Lists" section, where
+  `cards.csv` is listed, notes no exception. Attribution: card ids from
+  17Lands (17lands.com), CC BY 4.0. Only ids and names are taken (H).
 - MTGODecklistCache declares no licence (C). The licences of MTGOFormatData,
   Commander Spellbook's export and Archidekt's API have not been checked.
 - `magic.db` is a co-worker's private artifact. Do not redistribute it.

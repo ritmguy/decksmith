@@ -171,3 +171,28 @@ CREATE TABLE IF NOT EXISTS field_deck (
     note        TEXT,
     mentions    INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS arena_match (
+    match_id    TEXT PRIMARY KEY,
+    played_at   TEXT,
+    event       TEXT,
+    format      TEXT,
+    bo          INTEGER NOT NULL DEFAULT 1,
+    won         INTEGER,
+    games       TEXT NOT NULL,
+    deck_name   TEXT,
+    deck_cards  TEXT NOT NULL,
+    deck_id     INTEGER,
+    version_id  INTEGER,
+    opp_cards   TEXT NOT NULL,
+    field_ref   INTEGER,
+    upload_id   INTEGER
+);
+CREATE TABLE IF NOT EXISTS arena_upload (
+    id          INTEGER PRIMARY KEY,
+    at          TEXT NOT NULL,
+    files       TEXT NOT NULL,
+    matches_new INTEGER NOT NULL DEFAULT 0,
+    matches_dup INTEGER NOT NULL DEFAULT 0,
+    account     TEXT,
+    inventory   TEXT
+);

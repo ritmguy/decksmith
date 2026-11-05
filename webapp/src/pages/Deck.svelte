@@ -15,17 +15,65 @@
   import PasteModal from '../components/PasteModal.svelte'
   import HelpDrawer from '../components/HelpDrawer.svelte'
   import HelpLink from '../components/HelpLink.svelte'
+  import Info from '../components/Info.svelte'
   import DeckVersions from '../components/DeckVersions.svelte'
+  import DeckMtga from '../components/DeckMtga.svelte'
+  import DeckPanel from '../components/DeckPanel.svelte'
   import BrewApply from '../components/brew/BrewApply.svelte'
   import { DECK_TAB_SECTIONS } from '../lib/guide'
   import { chipText } from '../lib/brew'
   import { askbus, scopeOf } from '../lib/askbus.svelte'
-  import type { DeckBundle, Finding, Run } from '../lib/types'
+  import { clearMarks } from '../lib/deckmarks.svelte'
+  import type { BrewCardRef, Card, DeckBundle, Finding, Run } from '../lib/types'
 
   let { id }: { id: number } = $props()
   let bundle = $state<DeckBundle | null>(null)
   let tab = $state('cards')
+
+  // ---- The panel (plans/deck-panel.md F7): Ask and Upgrades beside the deck,
+  // in the width that sat empty. 75rem is where it fits next to a card list
+  // still worth reading -- two columns of it; three need ~61rem of their own
+  // (`.cardcols`, 19rem each). Narrower, the two stay tabs, as on a phone.
+  const WIDE = '(min-width: 75rem)'
+  let wide = $state(matchMedia(WIDE).matches)
+  $effect(() => {
+    const mq = matchMedia(WIDE)
+    const on = () => (wide = mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  })
+  // Hidden or shown is a per-viewer convenience, so localStorage -- and it can
+  // throw or come back empty (a private window), which reads as "shown".
+  const PANEL_KEY = 'ws_deck_panel'
+  function readPanel(): boolean {
+    try { return localStorage.getItem(PANEL_KEY) !== 'hidden' } catch { return true }
+  }
+  let panelOpen = $state(readPanel())
+  function setPanel(open: boolean) {
+    panelOpen = open
+    try { localStorage.setItem(PANEL_KEY, open ? 'shown' : 'hidden') } catch { /* stays for this page */ }
+  }
+  const panel = $derived(wide && panelOpen && !!bundle)
+  let pview = $state<'ask' | 'upgrades'>('ask')
+  // Graceful absence: with no AI provider the panel is Upgrades alone.
+  $effect(() => { if (bundle && !bundle.llm) pview = 'upgrades' })
+  // A tab the panel now holds hands its view over to it.
+  $effect(() => {
+    if (panel && (tab === 'ask' || tab === 'upgrades')) { pview = tab; tab = 'cards' }
+  })
+  // The page makes room on the right while the panel is fixed there.
+  $effect(() => {
+    document.body.classList.toggle('withpanel', panel)
+    return () => document.body.classList.remove('withpanel')
+  })
+  // Marks are oracle ids, and ids are global: one must not follow the reader.
+  $effect(() => { void id; clearMarks() })
   let stamp = $state(0)
+  // Upgrades, kept for the page's life (deck-panel polish, UI revamp 2.6):
+  // every Ask <-> Upgrades switch remounted Upgrade and re-ran the server's
+  // knapsack. Keyed by deck, stamp, budget and ceiling inside Upgrade, so an
+  // edit (a new stamp) still reads fresh. Plain, not $state: nothing renders it.
+  const upCache = new Map<string, unknown>()
   let error = $state('')
   // A 404 on LOAD is "not yours", not "the engine is down". Decks are private
   // since 2026-09-15 and ids are per member, so a deck link one member sends
@@ -54,9 +102,24 @@
   // "Explain this" fires from a finding; the chat lives in another tab. The
   // question waits on the bus, and AskDeck puts it in its box when it mounts
   // here -- in the box, not sent: only Ask spends a turn (first-look D2).
-  $effect(() => { if (askbus.pending) tab = 'ask' })
+  // With the panel showing, Ask is there instead, beside the finding.
+  $effect(() => {
+    if (!askbus.pending) return
+    if (panel) pview = 'ask'
+    else tab = 'ask'
+  })
 
   function fresh(b: DeckBundle) { bundle = b; stamp += 1 }
+
+  // The deck's own cards, for the panel: an Add's cut is chosen from the main
+  // deck, and Ask links any card the deck holds -- the commander included.
+  const allCards = $derived<Card[]>(bundle?.groups.flatMap(g => g.cards) ?? [])
+  const mainCards = $derived(allCards.filter(c => c.zone === 'main'))
+  const refs = $derived.by<BrewCardRef[]>(() => {
+    const seen = new Set<string>()
+    return allCards.filter(c => !seen.has(c.oracle_id) && !!seen.add(c.oracle_id))
+                   .map(c => ({ oracle_id: c.oracle_id, name: c.name }))
+  })
 
   // A lone `b` opens the picker with this deck already on that side.
   const compareHref = $derived.by(() => {
@@ -198,6 +261,19 @@
   // sentence moved to `util` when the build page started needing it too.
   const sevline = $derived(severityLine(nErr, nWarn))
 
+  // The verdict above the strip (UI revamp 2.1): what is to fix, then what is
+  // worth a look, one line each. Notes stay on the tab. Four lines at most --
+  // deck 219 has six, and a verdict that is a list is the tab again.
+  const flagged = $derived((bundle?.findings ?? [])
+    .filter((f: Finding) => f.severity === 'error' || f.severity === 'warn')
+    .sort((a: Finding, b: Finding) => (a.severity === 'error' ? 0 : 1) - (b.severity === 'error' ? 0 : 1)))
+  const VSHOW = 4
+  let tabsEl = $state<HTMLElement | null>(null)
+  function openFindings() {
+    tab = 'findings'
+    tabsEl?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
+
   // Hoisted out of the markup: TypeScript's narrowing of `bundle` does not
   // survive into a nested callback, so `.find(r => ... bundle.current)` read
   // as possibly-null even inside `{#if bundle}`.
@@ -209,6 +285,8 @@
   // primary face, and history is something a few will look for, not
   // something everyone should have to scroll past.
   let showVersions = $state(false)
+  // The strip's caption, behind its ⓘ (R3 b). Collapsed on every load.
+  let stripWhy = $state(false)
 
   // A brew updates the deck it came from (plans/brew-apply.md). On the
   // ORIGINAL, the meta line says how many brews it has (D43: they left the
@@ -265,29 +343,24 @@
 {:else if !bundle}
   <State kind="loading" text="Measuring this deck…" />
 {:else}
-  <div style="--accent:{a1};--accent-2:{a2}">
+  <div class="deckpage" style="--accent:{a1};--accent-2:{a2}">
+    <!-- The commander's art is a strip now (UI revamp 2.2): it was ~318px of a
+         1000px screen at 1600px, with the name painted on it, and the answer
+         to "is this deck OK?" was a tab away. At most ~150px, decoration only,
+         and the name moves under it in Cinzel where it reads in either theme.
+         A deck with no commander has no strip and is otherwise unchanged. -->
     {#if bundle.cmdr?.print}
-      <header class="banner">
+      <div class="banner">
         <span class="artcrop">
-          <img src={bundle.cmdr.print.image_normal} alt={bundle.cmdr.name} decoding="async" />
+          <img src={bundle.cmdr.print.image_normal} alt="" decoding="async" />
         </span>
         <span class="wash"></span>
-        <div class="btext">
-          <p class="eyebrow"><a href="/" use:link>{bundle.user}</a>
-            <span class="sep">/</span><span>{bundle.deck.format}</span></p>
-          {#if renaming}
-            <input class="title titleedit" bind:this={nameEl} bind:value={nameDraft}
-              onkeydown={renameKey} onblur={commitRename} disabled={renameBusy}
-              maxlength="120" aria-label="Deck name" />
-          {:else}
-            <h1 class="title">{titleCase(bundle.deck.name)}<button
-              class="renamebtn" onclick={openRename} title="Rename this deck"
-              aria-label="Rename this deck">rename</button></h1>
-          {/if}
-        </div>
-      </header>
-    {:else}
-      <header class="pagehead">
+      </div>
+    {/if}
+    <!-- Name on the left, the verdict beside it on a wide screen (2.1), so the
+         answer joins the first screen without pushing the cards lower. -->
+    <div class="decktopwrap"><div class="decktop">
+      <header class="pagehead deckhead">
         <p class="eyebrow"><a href="/" use:link>{bundle.user}</a>
           <span class="sep">/</span><span>{bundle.deck.format}</span></p>
         {#if renaming}
@@ -299,76 +372,95 @@
             class="renamebtn" onclick={openRename} title="Rename this deck"
             aria-label="Rename this deck">rename</button></h1>
         {/if}
-        <div class="identity-rule"></div>
+        {#if !bundle.cmdr?.print}<div class="identity-rule"></div>{/if}
+        <p class="meta deckmeta">
+          <Pips identity={bundle.identity} />
+          {#if bundle.cmdr}<span>{bundle.cmdr.name}</span><span class="dot">·</span>{/if}
+          <!-- The server's label (S9): a deck detected at 1 reads "1-2", the same
+               words the upgrade warning and the advisor use. -->
+          {#if bundle.bracket?.label}<span>bracket {bundle.bracket.label}</span><span class="dot">·</span>{/if}
+          <!-- The split, not arithmetic the player has to do (D11). `stats.size`
+               is the maindeck now, so "75 cards" beside "avg cost 1.83" was two
+               numbers counting different things. -->
+          {#if bundle.sideboard}
+            <span>{bundle.stats.size} maindeck</span><span class="dot">·</span>
+            <span>{bundle.sideboard.size} sideboard</span>
+          {:else}
+            <span>{bundle.stats.size} cards</span>
+          {/if}
+          {#if arch && arch.kind !== 'unavailable'}
+            <span class="dot archdot">·</span>
+            <!-- `archetype:` names what the name IS (first-look L1). Bare, deck
+                 194 read "Boros Energy change" -- a deck itself NAMED Boros
+                 Energy, one line under `rename` -- and `change` read as a second
+                 rename rather than as the population every number above is
+                 compared with. The unmatched label already says "archetype". -->
+            <span class="arch">
+              {#if arch.kind === 'archetype' || arch.kind === 'declared'}<span
+                class="archword">archetype:</span>{/if}
+              <span class:unmatched={arch.kind !== 'archetype' && arch.kind !== 'declared'}
+                >{archLabel}</span>
+              {#if arch.kind === 'declared'}<span class="said">you said</span>{/if}
+              <span class="dot">·</span>
+              <button class="archbtn" onclick={openArch}
+                >{arch.kind === 'archetype' || arch.kind === 'declared' ? 'change' : 'set it'}</button>
+            </span>
+          {/if}
+          <span class="dot verdot">·</span>
+          <button class="archbtn" aria-expanded={showVersions}
+                  onclick={() => (showVersions = !showVersions)}>versions</button>
+          <!-- Back into the build (brew-polish item 2): "Your brews" opens the
+               deck now, so the build is one tap from here, and the chip says
+               where it stands. Absent with no AI -- the workspace would be a 503. -->
+          {#if bundle.brew && bundle.llm}
+            {@const c = chipText(bundle.brew)}
+            <a class="brewchip {c.tone}" href="/brew/{id}" use:link
+               title="Open the build this deck came from">{c.text}</a>
+            {#if bundle.brew.original}
+              <button class="archbtn" aria-expanded={applying}
+                      onclick={() => (applying = !applying)}
+                >apply to {titleCase(bundle.brew.original.name)}</button>
+            {/if}
+          {/if}
+          {#if bundle.brews.length}
+            <span class="dot brewsdot">·</span>
+            <button class="archbtn" aria-expanded={showBrews}
+                    onclick={() => (showBrews = !showBrews)}>{plural(bundle.brews.length, 'brew')}</button>
+          {/if}
+          {#if canBrew}
+            {#if openBrew}
+              <a class="brewchip" href="/brew/{openBrew.deck_id}" use:link
+                 title="Open {titleCase(openBrew.name)}">Continue brew</a>
+              <button class="archbtn" onclick={startBrew} disabled={starting}
+                >{starting ? 'starting…' : 'start a separate one'}</button>
+            {:else}
+              <button class="brewchip" onclick={startBrew} disabled={starting}
+                >{starting ? 'Starting…' : 'Brew this deck'}</button>
+            {/if}
+          {/if}
+        </p>
       </header>
-    {/if}
 
-    <p class="meta" style="margin:0 0 var(--s3)">
-      <Pips identity={bundle.identity} />
-      {#if bundle.cmdr}<span>{bundle.cmdr.name}</span><span class="dot">·</span>{/if}
-      <!-- The server's label (S9): a deck detected at 1 reads "1-2", the same
-           words the upgrade warning and the advisor use. -->
-      {#if bundle.bracket?.label}<span>bracket {bundle.bracket.label}</span><span class="dot">·</span>{/if}
-      <!-- The split, not arithmetic the player has to do (D11). `stats.size`
-           is the maindeck now, so "75 cards" beside "avg cost 1.83" was two
-           numbers counting different things. -->
-      {#if bundle.sideboard}
-        <span>{bundle.stats.size} maindeck</span><span class="dot">·</span>
-        <span>{bundle.sideboard.size} sideboard</span>
-      {:else}
-        <span>{bundle.stats.size} cards</span>
-      {/if}
-      {#if arch && arch.kind !== 'unavailable'}
-        <span class="dot archdot">·</span>
-        <!-- `archetype:` names what the name IS (first-look L1). Bare, deck
-             194 read "Boros Energy change" -- a deck itself NAMED Boros
-             Energy, one line under `rename` -- and `change` read as a second
-             rename rather than as the population every number above is
-             compared with. The unmatched label already says "archetype". -->
-        <span class="arch">
-          {#if arch.kind === 'archetype' || arch.kind === 'declared'}<span
-            class="archword">archetype:</span>{/if}
-          <span class:unmatched={arch.kind !== 'archetype' && arch.kind !== 'declared'}
-            >{archLabel}</span>
-          {#if arch.kind === 'declared'}<span class="said">you said</span>{/if}
-          <span class="dot">·</span>
-          <button class="archbtn" onclick={openArch}
-            >{arch.kind === 'archetype' || arch.kind === 'declared' ? 'change' : 'set it'}</button>
-        </span>
-      {/if}
-      <span class="dot verdot">·</span>
-      <button class="archbtn" aria-expanded={showVersions}
-              onclick={() => (showVersions = !showVersions)}>versions</button>
-      <!-- Back into the build (brew-polish item 2): "Your brews" opens the
-           deck now, so the build is one tap from here, and the chip says
-           where it stands. Absent with no AI -- the workspace would be a 503. -->
-      {#if bundle.brew && bundle.llm}
-        {@const c = chipText(bundle.brew)}
-        <a class="brewchip {c.tone}" href="/brew/{id}" use:link
-           title="Open the build this deck came from">{c.text}</a>
-        {#if bundle.brew.original}
-          <button class="archbtn" aria-expanded={applying}
-                  onclick={() => (applying = !applying)}
-            >apply to {titleCase(bundle.brew.original.name)}</button>
+      <!-- Verdict first (2.1): the Findings tab's own sentence and chips, so
+           the page answers before it measures. The tab keeps the full rows;
+           this lists only what is to fix or worth a look, one line each. -->
+      <section class="deckverdict" class:err={!!nErr} class:wrn={!nErr && !!nWarn}
+               class:ok={!nErr && !nWarn && !!bundle.runs.length} aria-label="What the check found">
+        <p class="vline"><b>{bundle.runs.length ? sevline : 'Not checked yet.'}</b>
+          <button class="archbtn" type="button" onclick={openFindings}
+            >{flagged.length > VSHOW ? `all ${flagged.length} in Findings` : 'Open Findings'}</button></p>
+        {#if flagged.length}
+          <ul class="vlist">
+            {#each flagged.slice(0, VSHOW) as f (f.code + f.claim)}
+              <li><span class="chip {f.severity === 'error' ? 'fix' : 'look'}"
+                >{f.severity === 'error' ? 'fix this' : 'worth a look'}</span><span
+                class="vclaim" title={f.claim}>{f.claim}</span></li>
+            {/each}
+          </ul>
         {/if}
-      {/if}
-      {#if bundle.brews.length}
-        <span class="dot brewsdot">·</span>
-        <button class="archbtn" aria-expanded={showBrews}
-                onclick={() => (showBrews = !showBrews)}>{plural(bundle.brews.length, 'brew')}</button>
-      {/if}
-      {#if canBrew}
-        {#if openBrew}
-          <a class="brewchip" href="/brew/{openBrew.deck_id}" use:link
-             title="Open {titleCase(openBrew.name)}">Continue brew</a>
-          <button class="archbtn" onclick={startBrew} disabled={starting}
-            >{starting ? 'starting…' : 'start a separate one'}</button>
-        {:else}
-          <button class="brewchip" onclick={startBrew} disabled={starting}
-            >{starting ? 'Starting…' : 'Brew this deck'}</button>
-        {/if}
-      {/if}
-    </p>
+      </section>
+    </div></div>
+
     {#if brewError}<p class="formmsg err">{brewError}</p>{/if}
 
     {#if applying && bundle.brew?.original}
@@ -440,22 +532,36 @@
          is maindeck-only by design, so there is no sideboard population and
          inventing one would be exactly the noise the house rule refuses. It
          exists because these 15 cards vanished from every number above. -->
-    {#if bundle.sideboard}
-      <p class="sbstats"><span class="sblabel">sideboard</span>
-        <span class="seg"><span class="dot">·</span> {bundle.sideboard.size} cards</span>
-        <span class="seg"><span class="dot">·</span> avg cost {bundle.sideboard.avg_mv.toFixed(2)}</span>
-        <!-- No salt (S11). A sideboard only exists in a format with no
-             commander, and nothing judges salt there. -->
-      </p>
+    <!-- The strip's link (first-look H3): "typical" and "middle precon 38" are
+         positions in a population, which a label names but cannot explain.
+         Behind an ⓘ since R3 (b): the caption is the explanation, so the
+         strip's foot holds the ⓘ -- at the end of the sideboard line when
+         there is one -- and the sentence opens under it. -->
+    {#if bundle.sideboard || bundle.baseline?.n}
+      <div class="stripfoot">
+        <div class="striprow">
+          {#if bundle.sideboard}
+            <p class="sbstats"><span class="sblabel">sideboard</span>
+              <span class="seg"><span class="dot">·</span> {bundle.sideboard.size} cards</span>
+              <span class="seg"><span class="dot">·</span> avg cost {bundle.sideboard.avg_mv.toFixed(2)}</span>
+              <!-- No salt (S11). A sideboard only exists in a format with no
+                   commander, and nothing judges salt there. -->
+            </p>
+          {/if}
+          {#if bundle.baseline?.n}<Info bind:open={stripWhy} controls="strip-why" />{/if}
+        </div>
+        {#if bundle.baseline?.n}
+          <div class="infonote" id="strip-why" hidden={!stripWhy}>
+            <p>Measured against {bundle.baseline.label}.{' '}{#if bundle.sideboard}The
+              sideboard row has no population to be measured against.{' '}{/if}<HelpLink
+              at="reading-a-deck-the-stat-strip" /></p></div>
+        {/if}
+      </div>
     {/if}
 
-    {#if bundle.baseline?.n}
-      <!-- The strip's link (first-look H3): "typical" and "middle precon 38" are
-           positions in a population, which a label names but cannot explain. -->
-      <p class="popline">Measured against {bundle.baseline.label}.{' '}{#if bundle.sideboard}The
-        sideboard row has no population to be measured against.{' '}{/if}<HelpLink
-        at="reading-a-deck-the-stat-strip" /></p>
-    {/if}
+    <!-- The deck's results on MTGA (brew-import D57, D59), from the player's
+         own logs. After the caption, which belongs to the strip. -->
+    {#if bundle.mtga}<DeckMtga m={bundle.mtga} />{/if}
 
     <!-- Above the tabs with the strip, not inside one: like the strip it is about
          the whole deck, and it is the Commander counterpart of the archetype
@@ -463,10 +569,16 @@
          line per theme; a deck has one or two (median 1, 90th percentile 3). -->
     <Themes t={bundle.themes} />
 
-    <nav class="tabs">
-      <button class="tab" class:active={tab === 'cards'} onclick={() => (tab = 'cards')}>
+    <nav class="tabs" bind:this={tabsEl}>
+      <!-- The tabs are a tablist, so a screen reader hears which one is open
+           (they said so only by an underline until 2026-10-16). The action
+           buttons stay outside it: they do things, they are not views. -->
+      <span class="tabset" role="tablist" aria-label="Deck views">
+      <button class="tab" role="tab" aria-selected={tab === 'cards'}
+              class:active={tab === 'cards'} onclick={() => (tab = 'cards')}>
         Cards <span class="tn">{nCards}</span></button>
-      <button class="tab" class:active={tab === 'findings'} onclick={() => (tab = 'findings')}>
+      <button class="tab" role="tab" aria-selected={tab === 'findings'}
+              class:active={tab === 'findings'} onclick={() => (tab = 'findings')}>
         Findings <span class="tn">{bundle.findings.length}</span>
         <!-- A glyph, not a 7px dot (D5): severity was carried by hue alone in
              the one place that decides what a player does next, and the dot's
@@ -475,18 +587,30 @@
         {:else if nWarn}<span class="bang wrn" role="img"
           aria-label={`${nWarn} worth a look`}>!</span>{/if}
       </button>
-      <button class="tab" class:active={tab === 'upgrades'} onclick={() => (tab = 'upgrades')}>
-        Upgrades</button>
-      {#if bundle.llm}
-        <button class="tab" class:active={tab === 'ask'} onclick={() => (tab = 'ask')}>
-          Ask</button>
+      <!-- Beside the deck while the panel shows, so not tabs as well. -->
+      {#if !panel}
+        <button class="tab" role="tab" aria-selected={tab === 'upgrades'}
+                class:active={tab === 'upgrades'} onclick={() => (tab = 'upgrades')}>
+          Upgrades</button>
+        {#if bundle.llm}
+          <button class="tab" role="tab" aria-selected={tab === 'ask'}
+                  class:active={tab === 'ask'} onclick={() => (tab = 'ask')}>
+            Ask</button>
+        {/if}
       {/if}
+      </span>
       <!-- What you DO with the deck, right of what you LOOK at. They live in
            the tab row because it is the one strip on this page that is always
            in reach -- it is sticky -- and the delete they replace sat under a
            100-card list, four phone screens down. `.btn`, not more text in a
            row of text: a tab changes the view, these two do something. -->
+      <!-- One group for one job -- the list going out and coming back (2.3):
+           Export, Compare and Update from list were four identical boxes with
+           Delete. Delete is quiet red text set apart at the end, and its
+           confirm is unchanged: there is no undo, and a deck is somebody's
+           evening. -->
       <span class="tabacts">
+        <span class="btngroup" role="group" aria-label="The list">
         <button class="btn" onclick={() => (exporting = true)}>Export</button>
         <!-- D36: Compare, preset to the pair this deck means -- a brew against
              its start, a deck against the brew made from it -- so it opens
@@ -498,8 +622,10 @@
              comes back IN here; before this it could only come back as a
              second deck. -->
         <button class="btn" onclick={() => (pasting = true)}>Update from list</button>
-        <button class="btn danger" onclick={() => (confirming = true)}
-          >Delete deck</button>
+        </span>
+        <span class="actsep" aria-hidden="true"></span>
+        <button class="btn danger quiet" onclick={() => (confirming = true)}
+          >Delete deck…</button>
         <button class="helpbtn" type="button" bind:this={helpBtn}
                 aria-label="Help" aria-haspopup="dialog" aria-expanded={helping}
                 aria-controls={helping ? 'help-drawer' : undefined}
@@ -607,9 +733,22 @@
            that would raise it, and the consequence is made impossible to
            miss instead. A format with no commander gets no ceiling (S11). -->
       <Upgrade deckId={id} {stamp} bracket={bundle.bracket ?? null}
-               ceiling={hasCommander === true} />
+               ceiling={hasCommander === true} cards={mainCards} onBundle={fresh}
+               brewHref={bundle.brew ? `/brew/${id}` : undefined} cache={upCache} />
     {:else}
-      <AskDeck deckId={id} scope={scopeOf(id, bundle.deck.created_at)} />
+      <AskDeck deckId={id} scope={scopeOf(id, bundle.deck.created_at)} cards={refs} />
+    {/if}
+
+    {#if panel}
+      <DeckPanel {bundle} bind:view={pview} {stamp} ceiling={hasCommander === true}
+                 cards={mainCards} {refs} onBundle={fresh} onHide={() => setPanel(false)}
+                 {upCache} />
+    {:else if wide}
+      <!-- Hidden, the panel leaves a handle at the edge it went to: the tabs are
+           back in the row, but this is how the panel itself comes back. -->
+      <button class="dpshow" type="button" onclick={() => setPanel(true)}
+              aria-label="Show the {bundle.llm ? 'Ask and Upgrades' : 'Upgrades'} panel"><span
+        class="dpchev" aria-hidden="true">‹</span> {bundle.llm ? 'Ask · Upgrades' : 'Upgrades'}</button>
     {/if}
   </div>
 {/if}

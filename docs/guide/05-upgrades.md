@@ -17,6 +17,14 @@ It doesn't suggest general "better card" swaps, like a stronger removal spell. F
 
 If there's nothing to suggest, you'll see "Nothing to add to this deck."
 
+## Adding a card
+
+Tap a card's name to see it. **Add** puts it in your deck.
+
+When your deck is full, as every finished Commander deck is, the button says **Add…** and asks which card comes out. Type a few letters of one of your cards and pick it. If Whetstone has a cut of its own for that pick, it's already filled in. Beside the deck, the card you picked is marked in your list. Nothing changes until you press **Swap in**, and **Cancel** leaves the deck as it was.
+
+On a brew, a card the build took out says so, like "the brew cut 2 on Oct 13". **see why** opens the brew, where the conversation explains it.
+
 ## The line at the top
 
 It reads like "your deck is full — for each card you add, take one out · $7.81 for all 5 · impact 38 of 50 (up to 10 a pick)".

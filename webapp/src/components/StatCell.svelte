@@ -33,9 +33,14 @@
   const who = $derived(WHO[s.who] ?? s.who)
 </script>
 
-<div class="stat">
+<!-- Four lines, one job each (UI revamp 1.4): label, number, verdict word,
+     middle deck. A cell with no band (combos) has only the first two. Off the
+     band, the whole cell takes its direction's colour (2.4) -- blue below,
+     amber above, never red, because outside is unusual, not wrong -- and the
+     arrow and the word stay, so the meaning never rests on colour alone. -->
+<div class="stat {s.verdict ?? ''}">
   <dt>{s.label}</dt>
-  <dd>{s.value}{#if s.verdict}<span class="verdict {s.verdict}"
-    >{ARROW[s.verdict]} {s.verdict}</span>{/if}<span class="base"
-    >{#if s.base !== null}middle <span class="nw">{who} {s.base}</span>{:else}{' '}{/if}</span></dd>
+  <dd><span class="v">{s.value}</span>{#if s.verdict}<span class="verdict {s.verdict}"
+    >{ARROW[s.verdict]} {s.verdict}</span>{/if}{#if s.base !== null}<span class="base"
+    >middle {who} <span class="n">{s.base}</span></span>{/if}</dd>
 </div>

@@ -1,6 +1,6 @@
 ---
 title: Brew
-summary: Building a 60-card deck together with the AI — starting one, the status bar, pencilled cards and striking, the thesis, why it pushes back, Bo1 or Bo3, effort, what it costs, and applying a brew to the deck it came from.
+summary: Building a 60-card deck together with the AI — starting one, the status bar, pencilled cards and striking, the thesis, why it pushes back, Bo1 or Bo3, effort, what it costs, applying a brew to the deck it came from, and adding your MTGA log.
 pages: /brew /brew/*
 ---
 
@@ -117,7 +117,10 @@ The draft is grouped by what cards do for the deck, not by card type: a package 
 
 Under the packages is what the deck costs:
 
-- **Historic:** **wildcards**, like **8M 16R 6U**: mythic, rare and uncommon wildcards to craft it on Arena. Basic lands are free, and no card counts more than four. "with no Arena rarity on file" counts cards Whetstone can't price in wildcards. There's no budget limit.
+- **Historic:** **to craft**, like **at most 1M 11R 3U · 45 of 60 owned**: the wildcards you'd still need on MTGA. A card counts as yours when another of your Historic, Pioneer or Modern decks here has it, or when it was in a deck your [MTGA log](#brew-your-mtga-log) shows you playing, up to the most copies any one of those decks has. Whetstone can't see cards you own but haven't put in a deck here, so this is the most it could take, never less. Press **which cards** for the list, so you know what to craft. Basic lands are free, and no card counts more than four. Nothing is left out of the deck because of what it costs: there's no budget limit.
+  - **on hand** under it is the wildcards you had at your last MTGA log, with its date.
+  - Cards a brew's **Apply** wrote into one of your decks don't count as owned until a log shows you playing them, because applying doesn't craft anything on MTGA.
+  - "with no Arena rarity on file" counts cards Whetstone can't price in wildcards.
 - **Other formats:** the **paper price** of the cheapest printings.
 
 ## The thesis
@@ -195,9 +198,34 @@ While a brew is a draft and still short of 60 cards, its deck page holds back th
 - **Modern and Standard:** thousands of recent tournament decks.
 - **Historic:** the only tournament lists published in the last year are the **109 decks from Arena Championship 12** (May 2026), from magic.gg. No Historic archetype has enough decks to be sure about, so take what the AI says about the Historic field as a sketch of what strong players brought, not a full picture. It's told to say so. There are no best-of-one lists anywhere.
 - **Your own decks:** it can read any deck in your account and compare them with the brew.
-- **Your field:** the decks you face, each dated the day you added it: lists you've pasted, and decks you've only named. Say "I keep seeing Elves" and Elves goes in by name. A name that can mean different decks, like "Jund", goes in with the cards that make it that deck, and the AI asks you for them. Naming a deck again counts it as seen again. For best of one it's the only field there is. The AI treats them as decks you've met, not as a share of the whole field: a handful of decks can't say what everyone plays.
+- **Your MTGA log:** your matches, what you played and what your opponents showed. See [Your MTGA log](#brew-your-mtga-log).
+- **Your field:** the decks you face, each dated the day you added it: lists you've pasted, decks you've only named, and the opponents in your MTGA logs. Say "I keep seeing Elves" and Elves goes in by name. A name that can mean different decks, like "Jund", goes in with the cards that make it that deck, and the AI asks you for them. Naming a deck again counts it as seen again. For best of one it's the only field there is. The AI treats them as decks you've met, not as a share of the whole field: a handful of decks can't say what everyone plays.
 
 At a natural point, like a thesis agreed or a core settled, the AI saves a **checkpoint**, a version of the deck you can compare with later. See [Versions and Compare](#versions-and-compare).
+
+## Your MTGA log
+
+MTG Arena writes a log of what happens in your games. Add it to Whetstone after you play, and Brew, Ask and your deck pages learn what you faced and how your decks did. For best of one it's the only record there is of what people actually play. Adding a log doesn't use the AI and costs nothing.
+
+**Before your first one:** in MTGA, open **Options**, then **Account**, and turn on **Detailed Logs (Plugin Support)**. Then quit MTGA and start it again. Games played before that aren't in the log.
+
+**Adding it:**
+
+1. At the top of the **Brew** page, under **MTGA**, press **Add your MTGA log**.
+2. Pick **Player.log** and **Player-prev.log**. You can pick both at once. On a Mac they're in `~/Library/Logs/Wizards Of The Coast/MTGA/`, and Finder hides that folder, so you can't click your way to it. Pressing the button copies the folder for you: in the window that opens, press **⌘⇧G**, then **⌘V** and **Return**.
+3. Whetstone reads them and says what came in: **Added 3 matches: you won 2, lost 1**, with each match, the deck you played and the wildcards you had.
+
+**Add them every other day you play.** MTGA keeps only your last two sessions: **Player.log** is this one and **Player-prev.log** the one before. Each time MTGA starts, the oldest is gone. Adding the same log twice is fine: matches already in are counted once.
+
+**After a log goes in:**
+
+- **On MTGA, not in your decks** lists decks you played, queued or saved in MTGA that aren't in your Whetstone decks. Press **bring it in** to add one. Nothing is added unless you press it.
+- **Opponents no list could place** are opponents whose cards don't match any deck Whetstone knows. Type what deck it was, like "Goblins", and press **Name it**. You only name a deck once: later matches with the same cards get the name too. The AI may also ask you what one was.
+- A match that was still going when the log ended comes in with your next log.
+
+**What's kept, and what isn't.** Whetstone keeps your matches: when you played, won or lost, on the play or the draw, mulligans and turns, the deck you played, the cards your opponents showed, and your wildcards. The log file itself is thrown away as soon as it's read, along with every name in it, yours and your opponents', and your account. Like your decks, what's kept is only yours.
+
+**Cards they showed** are the ones that hit the table or were revealed. A card they never drew is never seen, so "Thoughtseize in 3 of 20 matches" means at least 3.
 
 ## When an answer goes wrong
 

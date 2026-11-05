@@ -1,9 +1,13 @@
 """decksmith command line.
 
-    decksmith ingest [oracle|printings|precons|combos|magnitude|mechanics|all]
-                     [--force]
+    decksmith ingest [oracle|printings|arena-ids|precons|combos|magnitude
+                      |mechanics|all] [--force]
                                              --force: replace the precons even
                                              when the fetch came back thin
+    decksmith ingest arena-db <Raw_CardDatabase_*.mtga>
+                                             Arena's own card ids, for the few
+                                             17lands and Scryfall lack; the
+                                             file is read, never kept
     decksmith import <manabox.csv>
     decksmith commander <deck_id> "<card name>"
     decksmith decks
@@ -125,6 +129,36 @@ def _ingest(args):
     if what in ("printings", "all"):
         p, u = scryfall.download("default_cards")
         run("printings", lambda: scryfall.ingest_printings(conn, p), "default_cards", u)
+    if what in ("arena-ids", "all"):
+        # After `printings`: it reads the dump that run downloaded, plus
+        # 17lands' card list. What a Player.log's card ids are (D55); 17 of
+        # the 153 in Chris's first log had no Scryfall `arena_id`.
+        from . import arenacards
+        got = {}
+
+        def arena_ids():
+            got.update(arenacards.refresh(conn))
+            return got["rows"]
+        run("arena-ids", arena_ids, "17lands cards.csv + scryfall arena_id")
+        if got:
+            print(f"    {got['rows']:,} ids, {got['unresolved']:,} not resolved; "
+                  + ", ".join(f"{s} {v['rows']:,}" for s, v in got["by_source"].items()))
+    if what == "arena-db":
+        # By hand, never cron: the 260 MB file is on the player's machine.
+        if len(args) < 2:
+            print("usage: decksmith ingest arena-db <Raw_CardDatabase_*.mtga>")
+            return 1
+        from . import arenacards
+        got = {}
+
+        def arena_db():
+            got.update(arenacards.ingest_db(conn, Path(args[1])))
+            return got["read"]
+        run("arena-db", arena_db, Path(args[1]).name[:60])
+        if got:
+            print(f"    {got['read']:,} cards read: {got['added']:,} new ids, "
+                  f"{got['improved']:,} now named, {got['already_named']:,} already "
+                  f"named, {got['unresolved']:,} not resolved")
     if what in ("precons", "all"):
         # No DELETE here any more: `ingest_precons` fetches everything first and
         # replaces the population in one transaction, or refuses (see its
@@ -312,6 +346,12 @@ def _corpus(args):
     if "retired_at" in cols:
         print(f"  {'retired cards':<22}{one('SELECT COUNT(*) FROM card WHERE retired_at IS NOT NULL'):,}"
               "   (no longer on Scryfall; kept for old lists)")
+    from .arenacards import status as arena_status
+    ar = arena_status(conn)
+    if ar is not None:
+        print(f"  {'arena card ids':<22}{ar['rows']:,}   ("
+              + ", ".join(f"{s} {v['rows']:,}" for s, v in ar["by_source"].items())
+              + f"; {ar['unresolved']:,} not resolved)")
     from .corpus import name_collisions
     clash = name_collisions(conn)
     print(f"  {'name collisions':<22}{len(clash):,}"

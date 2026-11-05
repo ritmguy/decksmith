@@ -1,7 +1,8 @@
 """One corpus, one file per user, and the trap that arrangement creates.
 
-`deck` and `deck_card` exist in BOTH databases -- the corpus holds the 190
-precons that `role_budget` derives its bands from, the user's file holds their own
+`deck` and `deck_card` exist in BOTH databases -- the corpus holds the precons
+(190, then 198 from the 2026-11-01 refresh) that `role_budget` derives its
+bands from, the user's file holds their own
 decks. SQLite resolves an unqualified name against `main` first, so bare `deck`
 is always the user's, and a precon query that forgets `corpus.` returns nothing
 at all rather than failing.
@@ -57,11 +58,27 @@ def test_corpus_tables_resolve_without_qualification():
     assert conn.execute("SELECT COUNT(*) FROM card_predicate").fetchone()[0] > 0
 
 
+def _precons(conn) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM corpus.deck WHERE source='mtgjson_precon'").fetchone()[0]
+
+
 def test_precons_live_in_the_corpus_and_only_there():
+    """Every precon the last good refresh wrote, and no fewer.
+
+    This pinned 190, and went 190 -> 198 on the 2026-11-01 refresh (+5 FDC,
+    +2 SLD, +1 FRC, none removed): a test about WHERE precons live had become
+    a test about how many MTGJSON publishes. It reads the count from the
+    refresh's own `ingest_log` row instead, while `mtgjson.ingest_precons`
+    refuses a refresh that would leave under 90% of the current population
+    (`MIN_SHARE`, test_mtgjson.py), and a corpus holding fewer than the
+    refresh wrote still fails here."""
     conn = db.connect()
-    assert conn.execute(
-        "SELECT COUNT(*) FROM corpus.deck WHERE source='mtgjson_precon'"
-    ).fetchone()[0] == 190
+    logged = conn.execute(
+        """SELECT row_count FROM corpus.ingest_log WHERE source='precons'
+             AND status='ok' ORDER BY id DESC LIMIT 1""").fetchone()
+    assert logged and logged[0] > 0, "no successful precon refresh is logged"
+    assert _precons(conn) == logged[0]
 
 
 # ------------------------------------------------------------------ the trap
@@ -74,7 +91,9 @@ def test_baselines_read_the_precons_not_the_user(capsys=None):
     """
     real = audit.baselines(db.connect(), "commander")
     empty = audit.baselines(_empty_user_conn(), "commander")
-    assert empty["n"] == 190, empty
+    # Every precon in the corpus, not a literal: 190 -> 198 on the 2026-11-01
+    # refresh, and `n` is what this guard says survives the empty user file.
+    assert empty["n"] == _precons(db.connect()), empty
     assert empty["lands"] > 0, (
         "precon baselines went to zero for a user with no decks -- "
         "a precon query is reading bare `deck_card` instead of corpus.deck_card")

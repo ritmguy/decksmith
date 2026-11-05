@@ -73,9 +73,19 @@ KINDS = {
 SEVERITY_ORDER = {"error": 0, "warn": 1, "info": 2}
 
 
-def _card(name, price=None, owned=None, tag=None, detail=None) -> dict:
-    return {"name": name, "price": price, "owned": owned,
-            "tag": tag, "detail": detail}
+def _card(name, price=None, owned=None, tag=None, detail=None,
+          oracle_id=None, cut=None) -> dict:
+    """One row of a `card_list`. `oracle_id` and `cut` ride only when known, so
+    a finding's payload is byte-for-byte what it was: they are for the
+    Upgrades rows, which a player can now open and add (plans/deck-panel.md
+    B1/B2), and an Add needs the card's id, not its name."""
+    out = {"name": name, "price": price, "owned": owned,
+           "tag": tag, "detail": detail}
+    if oracle_id:
+        out["oracle_id"] = oracle_id
+    if cut:
+        out["cut"] = cut
+    return out
 
 
 def _spellbook(tag: str | None) -> str | None:
@@ -411,7 +421,8 @@ def fit_lists(suggestions: list[dict]) -> list[dict]:
                     n = c["peers"]
                     why += (f"{' · ' if why else ''}in {n:,} {th.get('archetype') or 'similar'}"
                             f" deck{'' if n == 1 else 's'}")
-                cards.append(_card(c["name"], c["price"], c["owned"], None, why or None))
+                cards.append(_card(c["name"], c["price"], c["owned"], None, why or None,
+                                   oracle_id=c.get("oracle_id")))
             shown, of = len(cards), l["of"]
             if not cards:
                 continue
@@ -450,8 +461,11 @@ def upgrade_lists(plan: dict) -> list[dict]:
         if x.get("bracket") and (mine is None or x["bracket"] > mine):
             floor = f"takes this deck to bracket {x['bracket']}"
             why = f"{why} · {floor}" if why else floor
+        # The engine's cut as DATA too, not only inside the sentence, so Add can
+        # start with it filled in (B2). `_YOUR_CALL` is a remark, not a card.
         return _card(x.get("add"), x.get("cost", x.get("price")), x.get("owned"),
-                     x.get("kind"), why or None)
+                     x.get("kind"), why or None,
+                     cut=cut if cut and cut is not _YOUR_CALL else None)
 
     out = []
     if plan.get("swaps") or plan.get("unpaired_picks"):

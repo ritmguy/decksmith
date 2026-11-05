@@ -421,6 +421,43 @@ def _history_of(conn, deck_id) -> tuple[dict[str, str], dict[str, str]]:
     return names, left
 
 
+def kept_cuts(conn, deck_id) -> dict[str, dict]:
+    """{oracle_id: {"qty", "at"}} for every maindeck card this build took out
+    in a batch the person KEPT, where no later kept batch put it back. Empty
+    for a deck that is not a brew.
+
+    For the Upgrades panel, which suggests cards with no idea a build cut them
+    on purpose (plans/deck-panel.md B3). Brew 218's batch 6, kept 2026-10-13,
+    removed two Krang, Master Mind and two Thoughtcast as top-end affinity only
+    sometimes discounts; on 2026-10-16 Upgrades offered both straight back.
+    `_history_of` reads the same batches but counts a pencilled proposal as a
+    cut and says it in words; this counts only what was kept, in copies."""
+    rows = conn.execute("SELECT * FROM brew_batch WHERE deck_id=? ORDER BY id",
+                        (deck_id,)).fetchall()
+    return _net_cuts([_batch_out(r) for r in rows])
+
+
+def _net_cuts(batches: list[dict]) -> dict[str, dict]:
+    """`kept_cuts`' fold, pure so it can be tested on batches made by hand. A
+    struck removal never happened; a pencilled batch is a proposal, not a cut;
+    a sideboard removal is not a reason to withhold a maindeck suggestion."""
+    out: dict[str, dict] = {}
+    for b in batches:
+        if b.get("status") != "kept":
+            continue
+        struck = {(s.get("oracle_id"), s.get("zone")) for s in b.get("struck") or []
+                  if isinstance(s, dict)}
+        for e in b.get("add") or []:
+            if (e["oracle_id"], e["zone"]) not in struck:
+                out.pop(e["oracle_id"], None)
+        for e in b.get("remove") or []:
+            if e["zone"] != "main" or (e["oracle_id"], e["zone"]) in struck:
+                continue
+            had = out.get(e["oracle_id"], {}).get("qty", 0)
+            out[e["oracle_id"]] = {"qty": had + (e.get("qty") or 0), "at": b["at"]}
+    return out
+
+
 def _named(text: str, pool: dict[str, str]) -> list[str]:
     """The cards of `pool` a sentence names, by full name, by either face, or
     by the short name before a comma ("Kaito" for Kaito, Bane of Nightmares)
@@ -781,10 +818,17 @@ def pasted(conn, deck_id: int, label: str) -> dict:
 
 def field_lists(conn, fmt: str) -> list[dict]:
     """The member's own field in `fmt` (D47), newest first: named lists, never
-    shares -- a handful of decks is not a population (MIN_DECKS)."""
+    shares -- a handful of decks is not a population (MIN_DECKS).
+
+    Pasted and named decks are listed one by one, up to 30. Opponents from the
+    MTGA log (D56) are GROUPED by the name they were placed or named as: Chris
+    plays 30+ matches a week, so one row per match would push every deck he
+    pasted or named out of the 30 inside a week. A group says how often it was
+    met, when last, the record against it, and the cards seen "in N of M" of
+    those matches -- a floor, since a card never drawn is never seen."""
     out = []
     for r in conn.execute(
-            """SELECT * FROM field_deck WHERE format=?
+            """SELECT * FROM field_deck WHERE format=? AND source <> 'log'
                 ORDER BY seen_at DESC, id DESC LIMIT 30""", (fmt,)):
         cards = _loads(r["cards"], [])
         e = {"id": r["id"], "name": r["name"], "seen": (r["seen_at"] or "")[:10],
@@ -796,6 +840,36 @@ def field_lists(conn, fmt: str) -> list[dict]:
             e["key_cards"] = [c["name"] for c in cards]
             e["mentions"] = r["mentions"]
         out.append(e)
+    return out + log_groups(conn, fmt)
+
+
+def log_groups(conn, fmt: str, limit: int = 15) -> list[dict]:
+    """The MTGA log's opponents in `fmt`, one entry per name (see field_lists):
+    {name, source: "log", matches, seen, won, lost, cards_seen: [{name, in}]},
+    most met first. "Unplaced" is one group: those are the ones to ask about."""
+    try:
+        rows = conn.execute(
+            """SELECT f.name, f.seen_at, f.cards, m.won FROM field_deck f
+                 LEFT JOIN arena_match m ON m.field_ref = f.id
+                WHERE f.format=? AND f.source='log'""", (fmt,)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    from collections import Counter
+    groups: dict[str, dict] = {}
+    for r in rows:
+        g = groups.setdefault(r["name"], {"name": r["name"], "source": "log", "matches": 0,
+                                          "seen": "", "won": 0, "lost": 0, "_c": Counter()})
+        g["matches"] += 1
+        g["seen"] = max(g["seen"], (r["seen_at"] or "")[:10])
+        g["won"] += r["won"] == 1
+        g["lost"] += r["won"] == 0
+        for c in {c["name"] for c in _loads(r["cards"], [])}:
+            g["_c"][c] += 1
+    out = []
+    for g in sorted(groups.values(), key=lambda g: (-g["matches"], g["name"]))[:limit]:
+        c = g.pop("_c")
+        g["cards_seen"] = [{"name": n, "in": k} for n, k in c.most_common(12)]
+        out.append(g)
     return out
 
 
@@ -1529,6 +1603,14 @@ def _wildcards(conn, deck_id) -> dict | None:
         return None
 
 
+def _bill(conn, deck_id) -> dict | None:
+    from . import wildcards as W
+    try:
+        return W.bill(conn, deck_id)
+    except NotImplementedError:
+        return None
+
+
 def _price(conn, deck_id) -> float | None:
     """Paper cost of main and side at each card's cheapest printing, copies
     counted. None when no card in the deck has a price at all."""
@@ -1583,6 +1665,8 @@ def state(conn: sqlite3.Connection, deck_id: int) -> dict:
         "messages": _messages(conn, deck_id, common),
         "guide": _guide(cards, thesis, b["format"], b["bo"], wc, _drift(conn, deck_id)),
         "wildcards": _wildcards(conn, deck_id) if arena else None,
+        # D58: what is left to craft once what the player owns is set aside.
+        "bill": _bill(conn, deck_id) if arena else None,
         "price": None if arena else _price(conn, deck_id),
     }
 
@@ -1906,6 +1990,101 @@ def _newer_sets(conn, fmt: str) -> str | None:
             + ". Look their cards up with `card`, or `search` with `set`.")
 
 
+def _plural(n: int, word: str) -> str:
+    """"1 Historic match", "3 Historic matches"."""
+    return f"{n} {word}" + ("" if n == 1 else "es" if word.endswith(("ch", "s")) else "s")
+
+
+def _mtga_lines(conn, deck_id: int, fmt: str) -> list[str]:
+    """What the player's own MTGA logs say, in this build's format (D57-D59).
+
+    The log is the only best-of-one data there is, and it is HIS: so the
+    record, how this build's original did on MTGA by version, and who he met,
+    go to the model every turn rather than behind a tool it might not call.
+    The one fact the live test turned up is said in capitals: on 2026-10-16
+    MTGA still held deck 217's list from BEFORE the Apply of 10/14, so "your
+    changes" had not been played there at all.
+
+    Unplaced opponents are listed with the cards they showed, because the model
+    may ask what deck that was (D49) -- and a name said back is filed (D54) and
+    places them (`arenalog.rematch` after the turn). Then D58's bill: what is
+    left to craft once what he owns is set aside, and the wildcards on hand.
+    """
+    from . import arenalog as AL
+    from . import formats as FM
+    out: list[str] = []
+    try:
+        r = AL.results(conn, fmt)
+    except sqlite3.OperationalError:
+        r = None
+    if r and r["matches"]:
+        out.append(
+            f"\nMTGA -- the player's own uploaded logs, matches they played: "
+            f"{_plural(r['matches'], FM.get(fmt).name + ' match')}, won {r['wins']}, "
+            f"lost {r['losses']}"
+            + ("" if r["games"] >= r["min_games"] else
+               f" (a win rate only from {r['min_games']} games; say \"too few games\" "
+               "rather than a percentage)") + ".")
+        orig = _original_ref(conn, deck_id)
+        mine = {deck_id} | ({orig["id"]} if orig else set())
+        for d in r["decks"]:
+            if d["deck_id"] not in mine:
+                continue
+            vers = "; ".join(f"{v['label']}: {v['matches']} played, won {v['wins']}"
+                             for v in d["versions"])
+            out.append(f"- {d['name']}"
+                       + (" (this build's original)" if orig and d["deck_id"] == orig["id"]
+                          else "") + f" on MTGA: {_plural(d['matches'], 'match')}, won {d['wins']}, "
+                       f"lost {d['losses']} -- {vers}")
+            fd = AL.for_deck(conn, d["deck_id"])
+            if fd and fd["behind"]:
+                out.append(f"  MTGA STILL HAS AN OLDER LIST: the most recent match was played "
+                           f"with \"{fd['behind']['label']}\", not the deck as it stands. "
+                           "Changes made since have not been played on MTGA yet.")
+        others = [d for d in r["decks"] if d["deck_id"] not in mine][:4]
+        rest = [f"{d['name']} {d['matches']} (won {d['wins']})" for d in others]
+        rest += [f"\"{e['deck_name'] or 'unnamed'}\" {e['matches']} (won {e['wins']}, not in "
+                 "their decks)" for e in r["elsewhere"][:4]]
+        if rest:
+            out.append("- their other lists played: " + ", ".join(rest))
+        if r["opponents"]:
+            out.append("- opponents met (matches, their record against): " + ", ".join(
+                f"{o['name']} {o['matches']} (won {o['wins']})" for o in r["opponents"][:10]))
+        if r["cards_seen"]:
+            out.append(f"- cards opponents showed, in N of {r['of']} matches (a floor: a "
+                       "card never drawn is never seen): " + ", ".join(
+                           f"{c['name']} {c['matches']}" for c in r["cards_seen"][:12]))
+        un = AL._unplaced(conn, limit=5, fmt=fmt)
+        if un:
+            out.append("- UNPLACED opponents (no known list matched what they showed). If it "
+                       "helps the build, ask the player what deck it was. File their answer "
+                       "with add_to_field: the name, and the cards that opponent showed as "
+                       "its key cards; the log's matches it fits are then placed:")
+            out += [f"    {(u['played_at'] or '')[:10]}: " + (", ".join(u["cards"][:8]) or "?")
+                    for u in un]
+    if fmt in _ARENA:
+        from . import wildcards as W
+        try:
+            bl = W.bill(conn, deck_id)
+        except (NotImplementedError, sqlite3.OperationalError):
+            bl = None
+        if bl:
+            need = " ".join(f"{bl['to_craft'][k]} {k}" for k in (*W.RARITIES, "unknown")
+                            if bl["to_craft"].get(k))
+            line = (f"- wildcards to craft this draft, at most: {need or 'none'} "
+                    f"({bl['owned_copies']} of {bl['draft_copies']} non-basic copies are "
+                    "owned: in their other Historic/Pioneer/Modern decks or a list MTGA played)")
+            if bl["cards"]:
+                line += "; to craft: " + ", ".join(
+                    f"{c['name']} x{c['need']} ({c['rarity'] or '?'})" for c in bl["cards"][:12])
+            if bl["on_hand"]:
+                h = bl["on_hand"]
+                line += (f". Wildcards on hand ({(h['at'] or '')[:10]}): {h['mythic']} mythic, "
+                         f"{h['rare']} rare, {h['uncommon']} uncommon, {h['common']} common")
+            out.append(line + ". Shown, never a limit (D16).")
+    return out
+
+
 def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
     """THE BUILD SO FAR: the long-term memory, sent in full every turn.
 
@@ -1960,6 +2139,8 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
                        + (f", {_held_by_zone(l['cards'], 'side')} sideboard"
                           if _held_by_zone(l["cards"], "side") else "")
                        + f" — {_list_status(conn, l)}")
+
+    out += _mtga_lines(conn, deck_id, b["format"])
 
     out.append("\nTHESIS" + ("" if thesis["intent"] and thesis["win_cons"]
                             else " (intent and how it wins are not both settled yet)") + ":")
@@ -3284,6 +3465,16 @@ def _finish(conn, plan: dict, res: dict) -> Iterator[dict]:
                      (cur.lastrowid, f["list_id"]))
     if res.get("field"):
         conn.commit()
+        # A deck just named or pasted is a new place for the MTGA log's
+        # unplaced opponents to go (D56): "that Goblins deck" said here places
+        # the Goblin Warchief match from the log without being asked twice.
+        # Never at the turn's expense: the filing above has landed already.
+        try:
+            from . import arenalog as AL
+            AL.rematch(conn)
+        except Exception as e:
+            print(f"[brew] rematching the MTGA log after a field filing failed: {e}",
+                  flush=True)
 
     batch = _apply_batch(conn, deck_id, turn_id, _merge_batch(res["batch"]))
     conn.commit()

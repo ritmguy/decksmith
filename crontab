@@ -26,6 +26,12 @@
 # printing.
 40 4 * * *   python -m decksmith ingest printings
 
+# ARENA CARD IDS (plans/brew-import.md D55): what an uploaded Player.log's card
+# numbers are. AFTER printings, whose dump it reads, plus 17lands' card list
+# (CC BY 4.0), which names the ids Scryfall has not caught up with -- 268 FRA
+# cards on 2026-10-15, and Chris's own Ancient Den and Drix Interlacer.
+55 4 * * *   python -m decksmith ingest arena-ids
+
 # Tournament data lands continuously. `meta ingest` with no date means the
 # current month, so this line does not rot when the month rolls over.
 # Classification follows the ingest because a new deck with no archetype is

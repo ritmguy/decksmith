@@ -6,7 +6,7 @@ pages: /sideboard
 
 The **Sideboard** page is for Modern and Standard players. It reads thousands of recent tournament decks and shows you the field: what's popular, what's winning, what's rising, and what people bring in after game one.
 
-Switch formats with **modern** and **standard** under the title. The page is the same for every member.
+Switch formats with **modern** and **standard** under the title. The page is the same for every member. Each section's **ⓘ**, beside its heading, says how its numbers were counted.
 
 ## Where the decks come from
 

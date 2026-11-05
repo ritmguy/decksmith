@@ -395,6 +395,46 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     brew_id     INTEGER,
     note        TEXT,
     mentions    INTEGER NOT NULL DEFAULT 1
+)""",
+# --- The Arena log (plans/brew-import.md D50, D56, D57). One row per match
+# Arena played, from an uploaded Player.log, in the member's own file. The log
+# itself is never kept: these are derived facts. Card ids stay RAW (Arena's
+# grpId, JSON) because on 2026-10-16 17 of the 153 ids in Chris's first log had
+# no name here -- the corpus's `arena_card` heals them on a later refresh (D55),
+# which a stored name could not. Keyed on Arena's match id, so uploading the
+# same file twice adds nothing. `deck_id` / `version_id` are D48's match and
+# the version it equals (Arena held 217's PRE-Apply list), and `field_ref` the
+# opponent's `field_deck` row; none of them a foreign key, since a match
+# outlives the deck it was played with. `games` is JSON, one entry per game:
+# won, on the play, mulligans, turns.
+"""CREATE TABLE IF NOT EXISTS arena_match (
+    match_id    TEXT PRIMARY KEY,
+    played_at   TEXT,
+    event       TEXT,
+    format      TEXT,
+    bo          INTEGER NOT NULL DEFAULT 1,
+    won         INTEGER,
+    games       TEXT NOT NULL,
+    deck_name   TEXT,
+    deck_cards  TEXT NOT NULL,
+    deck_id     INTEGER,
+    version_id  INTEGER,
+    opp_cards   TEXT NOT NULL,
+    field_ref   INTEGER,
+    upload_id   INTEGER
+)""",
+# One row per upload: what came in, and the wildcards on hand at that moment
+# (O5; the collection itself is not in the log, removed by Wizards in 2021).
+# `account` is a short hash of Arena's account id, never the id (D50): it is
+# there to notice a log from a different account, nothing else.
+"""CREATE TABLE IF NOT EXISTS arena_upload (
+    id          INTEGER PRIMARY KEY,
+    at          TEXT NOT NULL,
+    files       TEXT NOT NULL,
+    matches_new INTEGER NOT NULL DEFAULT 0,
+    matches_dup INTEGER NOT NULL DEFAULT 0,
+    account     TEXT,
+    inventory   TEXT
 )""")
 
 

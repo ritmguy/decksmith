@@ -97,7 +97,7 @@ def _state(deck_id: int) -> dict:
                       "win_cons": {"conditions": 0, "cards": 0, "copies": 0},
                       "core": {"cards": 0, "packages": 0}, "main": 0, "side": 0,
                       "lands": 0, "size": 60, "sideboard": 15, "drift": None},
-            "wildcards": None, "price": None}
+            "wildcards": None, "bill": None, "price": None}
 
 
 class Engine:

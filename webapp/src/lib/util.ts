@@ -50,6 +50,16 @@ export function when(iso: string, seconds = false): string {
     ...(seconds ? { second: '2-digit' } : {}) })
 }
 
+/** `Oct 16`: a day and no time, for things dated by the day they happened --
+ *  a match MTGA played, the wildcards on hand at an upload. `when`'s clock
+ *  time would be the log's, which MTGA writes in the player's own locale. */
+export function day(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const t = new Date(iso.includes('Z') || iso.includes('+') ? iso : iso + 'Z')
+  if (isNaN(t.getTime())) return ''
+  return t.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
 /** `when` for a LIST, with seconds only on the labels that would otherwise
  *  read the same. A re-audit of every deck lands its runs inside one minute:
  *  deck 211's five older checks were three chips reading "Sep 12, 9:00 PM"

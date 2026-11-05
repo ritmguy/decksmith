@@ -47,10 +47,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from decksmith import (advisor, archetypes as AR, audit as A, auth,  # noqa: E402
-                       brew, compare, upgrade as B, role_budget as BU,
+from decksmith import (advisor, archetypes as AR, arenalog as AL,  # noqa: E402
+                       audit as A, auth, brew, compare, upgrade as B, role_budget as BU,
                        corpus as CO, db, edit as E, findings as F,
-                       formats as FM, mechanics as ME, metagame as MG,
+                       formats as FM, mechanics as ME, metagame as MG, names as N,
                        scanner as SC, sheet, sideboard as S, usage, versions)
 
 
@@ -580,6 +580,11 @@ def _deck_bundle(conn, user, deck_id: int, run: str | None = None,
         # is the one way back to them.
         "brews": brew.brews_of(conn, deck_id),
         "compare": _compare_preset(conn, deck_id),
+        # The "on MTGA" line (D57, D59): this deck's results from the member's
+        # uploaded logs, by the version MTGA played. Not behind the provider:
+        # a result needs no AI. Null when no match is this deck, and at once
+        # for a member with none -- every edit answers with this bundle.
+        "mtga": AL.for_deck(conn, deck_id),
     })
 
 
@@ -1083,9 +1088,45 @@ def api_upgrade(deck_id: int, user: str = Depends(_me),
     # Cards that fit what the deck is DOING (`mechanics.suggest`), beside the
     # picks that fix what it LACKS. The budget is a ceiling on them and never
     # their order: Chris, choosing this, "budget is less a factor".
-    return _j({"plan": plan, "blocks": F.upgrade_lists(plan),
-               "fits": F.fit_lists(ME.suggest(conn, deck_id, max_price=budget)),
+    blocks = F.upgrade_lists(plan)
+    fits = F.fit_lists(ME.suggest(conn, deck_id, max_price=budget))
+    _actionable(conn, deck_id, blocks + fits)
+    return _j({"plan": plan, "blocks": blocks, "fits": fits,
                "budget": budget, "bracket": bracket})
+
+
+def _actionable(conn, deck_id: int, lists: list[dict]) -> None:
+    """Give every Upgrades row what the page needs to ACT on it, in place
+    (plans/deck-panel.md B1-B3). Until 2026-10-16 the rows were text: a player
+    read "Basking Broodscale" and typed it into the Cards tab by hand.
+
+    - `oracle_id`, so the row opens the card and Add can add it. The theme
+      suggestions arrive with one; the plan's picks carry only a name (`add`),
+      so those resolve here, through the same index a pasted list uses.
+    - `cut_oracle_id` beside a paired swap's `cut`, so Add starts with the
+      engine's cut chosen.
+    - `brew_cut` ({qty, at}) on a brew, for a card the build took out in a
+      kept batch -- so the panel can say so instead of offering it back blind.
+    """
+    idx = None
+    def resolve(name):
+        nonlocal idx
+        if idx is None:
+            idx = N.index(conn)
+        return N.resolve_in(idx, name)
+    cuts = brew.kept_cuts(conn, deck_id)
+    for b in lists:
+        for c in b.get("cards") or []:
+            if not c.get("oracle_id") and c.get("name"):
+                oid = resolve(c["name"])
+                if oid:
+                    c["oracle_id"] = oid
+            if c.get("cut") and not c.get("cut_oracle_id"):
+                oid = resolve(c["cut"])
+                if oid:
+                    c["cut_oracle_id"] = oid
+            if c.get("oracle_id") in cuts:
+                c["brew_cut"] = cuts[c["oracle_id"]]
 
 
 @app.get("/api/card/{oracle_id}")
@@ -1797,6 +1838,60 @@ def api_brew_apply(deck_id: int, body: dict | None = Body(None),
     return _j(_brew_state(conn, user, deck_id) | {"apply": done})
 
 
+# --------------------------------------------------------------- MTGA log
+#
+# plans/brew-import.md D50, D51, D56-D59. The member's Player.log comes in on
+# the Brew page, is read here and dropped: only derived facts are kept, in
+# their own file. NOT behind the provider gate -- reading a log costs no model
+# call, and the deck page's "on MTGA" line has to work with the AI off.
+# Shapes: the MTGA section of webapp/src/lib/types.ts.
+
+@app.post("/api/mtga/log")
+def api_mtga_log(body: dict = Body(...), user: str = Depends(_me)):
+    """MtgaLogBody -> MtgaUpload. The page reads each file's TEXT and posts it
+    as JSON: multipart would need `python-multipart`, a new dependency. The
+    text is never written, logged or answered back (D50); an error names the
+    file, never its contents."""
+    files = body.get("files")
+    if not isinstance(files, list) or not files:
+        raise HTTPException(400, "Choose Player.log (and Player-prev.log) to add.")
+    if len(files) > AL.MAX_UPLOAD_FILES:
+        raise HTTPException(413, f"That's {len(files)} files at once. Add up to "
+                                 f"{AL.MAX_UPLOAD_FILES} logs at a time.")
+    pairs = []
+    for f in files:
+        if not (isinstance(f, dict) and isinstance(f.get("text"), str)
+                and isinstance(f.get("name", ""), str)):
+            raise HTTPException(400, "Each log has to be sent as text: choose the .log "
+                                     "files themselves.")
+        pairs.append((f.get("name") or "Player.log", f["text"]))
+    if sum(len(t) for _, t in pairs) > AL.MAX_UPLOAD_CHARS:
+        raise HTTPException(413, "That's more than 60 MB of logs at once. Add Player.log "
+                                 "and Player-prev.log on their own, or older logs a few "
+                                 "at a time.")
+    return _j(AL.upload(_conn(user), pairs))
+
+
+@app.get("/api/mtga")
+def api_mtga(user: str = Depends(_me)):
+    """MtgaStatus: the line under "Add your MTGA log"."""
+    return _j(AL.status(_conn(user)))
+
+
+@app.post("/api/mtga/opponent/{field_id}")
+def api_mtga_name(field_id: int, body: dict = Body(...), user: str = Depends(_me)):
+    """MtgaNameBody -> MtgaNamed: an unplaced opponent named once (D56)."""
+    name = body.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise HTTPException(400, "Say what deck it was.")
+    try:
+        return _j(AL.named(_conn(user), field_id, name))
+    except KeyError:
+        raise HTTPException(404, f"no opponent {field_id} from your MTGA log")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 # ---------------------------------------------------- versions and compare
 #
 # D25/D26. For ANY deck, not only Brew's, and NOT behind the provider gate:
@@ -1963,6 +2058,9 @@ def api_command_zone(user: str = Depends(_me)):
         ev = BU.evaluate(conn, row["id"])
         decks.append({
             "id": row["id"], "name": row["name"],
+            # The block's edge is drawn in the deck's colours (UI revamp R1 c),
+            # the same identity the deck tile and deck page read.
+            "identity": A.deck_colours(conn, row["id"], row["format"]),
             "stats": A.deck_stats(conn, row["id"], fmt=row["format"]),
             "coverage": ev["coverage"], "nonland": ev["nonland"],
             "usable": ev["usable"],

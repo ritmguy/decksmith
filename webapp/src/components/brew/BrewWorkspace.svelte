@@ -398,6 +398,7 @@
                  onsave={job => saveThesis({ job })} />
       {/if}
       <BrewPackages packages={st.packages} batches={st.batches} wildcards={st.wildcards}
+                    bill={st.bill}
                     price={st.price} disabled={locked} {pending} onstrike={strike} />
       {#if st.risks.length}<BrewRisks risks={st.risks} {fresh} />{/if}
       {#if st.batches.length}<BrewBatches batches={st.batches} disabled={locked} {pending}

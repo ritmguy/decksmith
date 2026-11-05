@@ -202,7 +202,65 @@ def test_no_nearest_archetype_under_a_quarter_overlap(conn, made, bear_field):
 def test_a_deck_in_its_own_archetype_is_not_told_it_twice(conn):
     """Deck 194 classifies as Boros Energy; its nearest is the same, and the
     estimate already says so. Overlap alone would have named Mardu Energy,
-    whose core holds every Boros card and its black ones too."""
+    whose core holds every Boros card and its black ones too. Since 2026-11-05
+    the two cores are identical and this is a tie (the test below)."""
     out = MB.land_count(conn, MODERN)
     assert out["estimates"]["nearest"]["name"] == "Boros Energy"
     assert "nearest field archetype" not in out["why"]
+
+
+TIE_EVENT = "manabase-probe/tie"
+BEARS = (("Grizzly Bears", 4), ("Runeclaw Bear", 4), ("Island", 17))
+
+
+@pytest.fixture
+def tied_bear_field(conn, bear_field):
+    """`bear_field` (two 'Probe Bears' lists) plus three 'Probe Big Bears'
+    lists card for card the same, so the two cores are identical and any deck
+    scores exactly the same against both; and one 'Probe Elves' list sharing
+    nothing with either, to be an archetype a deck can be that is not tied."""
+    conn.execute("INSERT INTO corpus.meta_event (id, source, format, name, date, deck_count)"
+                 " VALUES (?, 'magic.gg', 'historic', 'Probe Tie Open', '2026-09-01', 4)",
+                 (TIE_EVENT,))
+    lists = [("c", "Probe Big Bears", BEARS), ("d", "Probe Big Bears", BEARS),
+             ("e", "Probe Big Bears", BEARS),
+             ("f", "Probe Elves", (("Elvish Mystic", 4), ("Forest", 17)))]
+    for player, arch, cards in lists:
+        cur = conn.execute("INSERT INTO corpus.meta_deck (event_id, player, archetype,"
+                           " archetype_kind) VALUES (?, ?, ?, 'archetype')",
+                           (TIE_EVENT, player, arch))
+        for name, n in cards:
+            conn.execute("INSERT INTO corpus.meta_deck_card (deck_id, card_name, oracle_id,"
+                         " zone, count) SELECT ?, name, oracle_id, 'main', ? FROM corpus.card"
+                         " WHERE name = ?", (cur.lastrowid, n, name))
+    conn.commit()
+    yield
+    conn.execute("DELETE FROM corpus.meta_deck_card WHERE deck_id IN "
+                 "(SELECT id FROM corpus.meta_deck WHERE event_id=?)", (TIE_EVENT,))
+    conn.execute("DELETE FROM corpus.meta_deck WHERE event_id=?", (TIE_EVENT,))
+    conn.execute("DELETE FROM corpus.meta_event WHERE id=?", (TIE_EVENT,))
+    conn.commit()
+
+
+def test_a_tie_in_score_goes_to_the_decks_own_archetype_then_the_bigger(conn, made,
+                                                                        tied_bear_field):
+    """Measured 2026-11-05: deck 194 classifies as Boros Energy, whose 11-card
+    core is now identical to Mardu Energy's, so it scored 0.974 against both
+    and `max()` fell through to deck count -- Mardu, 985 decks to Boros's 521,
+    which runs 22 lands to Boros's 23. A tie in score goes to the deck's own
+    archetype when that is one of the tied; otherwise to the bigger, as before.
+    Own is not a bonus: it never beats a better score."""
+    from decksmith import archetypes as AR
+    text = "4 Grizzly Bears\n4 Runeclaw Bear\n4 Savannah Lions"
+    plain, mine, elsewhere = (made("historic", text) for _ in range(3))
+    AR.declare(conn, mine, "Probe Bears", "historic")
+    AR.declare(conn, elsewhere, "Probe Elves", "historic")
+
+    def nearest(did):
+        n = MB.land_count(conn, did)["estimates"]["nearest"]
+        return n["name"], n["decks"], n["overlap"]
+
+    # 8 of 12 copies inside each core, which each deck holds whole: 0.67 x 1.0.
+    assert nearest(mine) == ("Probe Bears", 2, 0.67)           # its own, of the tied
+    assert nearest(plain) == ("Probe Big Bears", 3, 0.67)      # no own: the bigger
+    assert nearest(elsewhere) == ("Probe Big Bears", 3, 0.67)  # own not tied: the bigger

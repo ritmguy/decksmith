@@ -1021,6 +1021,33 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
                        + (f" — {b['note']}" if b.get("note") else "") + ":")
             out += _payload_text(b["kind"], b, pad="  ")
 
+    # The deck's results from the member's own MTGA logs (plans/brew-import.md
+    # D57, D59): the deck page's "on MTGA" line, said to Ask as well, so "how
+    # is this deck doing?" is answered from what was played, by version.
+    from . import arenalog as AL
+    try:
+        mt = AL.for_deck(conn, deck_id)
+    except sqlite3.OperationalError:
+        mt = None
+    if mt:
+        n = mt["matches"]
+        out.append(f"\nON MTGA (the player's own uploaded logs): {n} match{'es' if n != 1 else ''}, "
+                   f"won {mt['wins']}, lost {mt['losses']}"
+                   + (f"; game win rate {mt['win_rate'] * 100:.0f}%" if mt["reliable"] else
+                      f" -- too few games for a win rate (it needs {mt['min_games']})"))
+        for v in mt["versions"]:
+            out.append(f"- as {v['label']}: {v['matches']} played, won {v['wins']}")
+        if mt["behind"]:
+            out.append(f"- MTGA STILL HAS AN OLDER LIST: last played as "
+                       f"\"{mt['behind']['label']}\"; changes since have not been played there.")
+        met: dict[str, int] = {}
+        for r in mt["recent"]:
+            if r["opponent"]:
+                met[r["opponent"]] = met.get(r["opponent"], 0) + 1
+        if met:
+            out.append("- opponents in its recent matches: "
+                       + ", ".join(f"{k} {v}" for k, v in sorted(met.items(), key=lambda kv: -kv[1])))
+
     out.append("\nCARDS:")
     for g in groups(cards):
         out.append(f"{g['label']} ({g['n']}):")

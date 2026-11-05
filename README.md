@@ -133,7 +133,8 @@ The image holds only code; the corpus lives on a **bind mount** of `./data`, sha
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 
 decksmith corpus status                     # live counts -- the numbers this file won't carry
-decksmith ingest all                        # Scryfall + precons + combos + magnitudes
+decksmith ingest all                        # Scryfall + Arena card ids + precons + combos + magnitudes
+decksmith ingest arena-db <Raw_CardDatabase_*.mtga>  # by hand: Arena's own ids, for the few the daily sources lack
 decksmith meta ingest 2026 8 standard       # one month of a field; no date = this month
 decksmith meta classify standard            # archetype definitions + labels
 decksmith sideboard field                   # what the metagame is
@@ -248,9 +249,10 @@ nothing. `tests/test_tenancy.py` fails loudly if one is left unqualified.
 
 ### Not everything in the corpus is rebuildable
 
-`decksmith ingest` rebuilds cards, printings, prices, precons and combos. It
-cannot rebuild the following, and deleting `corpus.sqlite` on the strength of
-"it is rebuildable" loses them:
+`decksmith ingest` rebuilds cards, printings, prices, Arena card ids, precons
+and combos (the ~200 Arena ids that came from an uploaded card database need
+that file again: `ingest arena-db`). It cannot rebuild the following, and
+deleting `corpus.sqlite` on the strength of "it is rebuildable" loses them:
 
 - **`card_predicate`, the role annotations.** The hand pass (version 2) was done
   conversationally and is reproducible by nothing; the corpus runs were paid for.

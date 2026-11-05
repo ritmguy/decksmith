@@ -10,7 +10,12 @@ You can change a deck right on its page. Every change is saved at once and the d
 
 ## One card at a time
 
-On the **Cards** tab, every row has **− 1 +** on the left and **⇄ swap** on the right.
+On the **Cards** tab, every row can show **− 1 +** on the left and **⇄ swap** on the right. The count, the name and the mana cost always show; the controls wait until you want them, so a 100-card list doesn't read as 100 buttons.
+
+- **On a computer**, they appear on the row you point at, or reach with Tab.
+- **On a phone**, press **Edit cards** above the list to show them on every row, and press it again when you're done.
+
+Then:
 
 - **+** adds another copy.
 - **−** removes one copy. On the last copy it turns into **remove?**, and you press it again within a few seconds to take the card out.
@@ -73,7 +78,7 @@ Press **rename** beside the deck name, type the new name, and press Enter. Tappi
 
 ## Delete
 
-Press **Delete deck**. Whetstone asks "Delete … and its 100 cards? This cannot be undone." Press **Yes, delete it**, or **Keep it** to back out. If you started brews from the deck, it adds that they stay, as decks of their own: they come back into your deck list. See [Brew](#brew-where-brews-of-your-decks-live).
+Press **Delete deck…**, the red words after **Update from list**. Whetstone asks "Delete … and its 100 cards? This cannot be undone." Press **Yes, delete it**, or **Keep it** to back out. If you started brews from the deck, it adds that they stay, as decks of their own: they come back into your deck list. See [Brew](#brew-where-brews-of-your-decks-live).
 
 ## What you can't change
 

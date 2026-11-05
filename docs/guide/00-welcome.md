@@ -31,6 +31,8 @@ Whetstone reads a decklist and tells you how it measures up. It compares your de
 
 > On a phone, the menu along the top scrolls sideways; a **›** at the right edge means there's more. Only **?** and your name stay put. **Sign out** lives on your account page — tap your name to get there.
 
+An **ⓘ** beside a heading or under a number opens a sentence or two saying how to read it, like which decks yours is being compared with. Press it again to close it. Where there's more to say, the sentence ends with **how to read this**, which opens this guide at the right spot.
+
 ## Around the app
 
 - [Build](/build) makes a new Commander deck with the AI, or takes a pasted or scanned deck of any format.

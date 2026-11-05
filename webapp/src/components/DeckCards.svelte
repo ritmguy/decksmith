@@ -32,6 +32,13 @@
   // a pasted list reports its unresolved lines.
   let scanNote = $state('')
 
+  // R4 (Chris, 2026-11-04), the phone half. Every − and + saves at once with
+  // no undo (only dropping to 0 asks), and a hover cannot hide anything on a
+  // touch screen -- so there the stepper and swap wait for this toggle. Page
+  // state, not remembered: a list opens to be read. On a computer they come
+  // with the pointer instead (app.css, "card rows"), and this toggle is hidden.
+  let editing = $state(false)
+
   /** Names in, cards on this deck out. The scanner does not know it is doing
       this -- it emits names and the caller decides where they go (D2). */
   async function landScan(names: string[]) {
@@ -145,6 +152,8 @@
       <span class="lens" aria-hidden="true"></span>Scan a card</button>
   {/if}
   <span class="summary"><b>{total}</b> cards · {distinct} different</span>
+  <button class="btn editcards" type="button" aria-pressed={editing}
+          onclick={() => (editing = !editing)}>Edit cards</button>
 </form>
 
 {#if scanning}
@@ -205,7 +214,7 @@
   </nav>
 {/if}
 
-<div class:busy>
+<div class="sheet" class:busy class:editing>
   <Curve curve={bundle.curve} maindeck={!!bundle.sideboard} />
   <div class="cardcols">
     {#each bundle.groups as g (g.label)}
