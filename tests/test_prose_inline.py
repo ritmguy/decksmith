@@ -66,3 +66,46 @@ def test_the_cases_that_already_worked_are_unchanged():
     # Underscore italics stay unsupported on purpose: finding codes.
     assert tokens("ANTI_SYNERGY_SHROUD") == [("text", "ANTI_SYNERGY_SHROUD")]
     assert tokens("cast {U}{U} on turn four") == [("text", "cast {U}{U} on turn four")]
+
+
+# ------------------------------------------------- B1: first mention only
+#
+# UI revamp B1 (Chris, 2026-11-04): in a Brew answer only the FIRST mention of
+# each card is a link; later ones are plain words. Brew 218's three turns drew
+# 52 links (measured on the page), so a dense turn read as a list of links --
+# 33 once each card links once per answer. The rule is `cut()` in the
+# component: one `seen` set per answer, filled in reading order, emphasis and
+# bullets included. Ported here as the walk it is.
+
+def links(text: str, names: list[str]) -> list[str]:
+    """The card names `Prose` draws as buttons for `text`, in order."""
+    pat = re.compile("(?<![\\w])(" + "|".join(re.escape(n) for n in
+                     sorted(names, key=len, reverse=True)) + ")(?![\\w])")
+    seen, out = set(), []
+
+    def walk(toks):
+        for kind, v in toks:
+            if kind in ("b", "i"):
+                walk(v)
+            elif kind == "text":
+                for m in pat.finditer(v):
+                    if m.group(1) not in seen:
+                        seen.add(m.group(1))
+                        out.append(m.group(1))
+    for line in text.split("\n"):
+        walk(tokens(re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line)))
+    return out
+
+
+def test_only_the_first_mention_of_a_card_is_a_link():
+    src = SRC.read_text()
+    assert re.search(r"const seen = new Set<string>\(\)\s*\n\s*return blocks\.map", src), \
+        "one `seen` set per answer, filled in reading order"
+    assert "!seen.has(pc.ref.oracle_id)" in src
+    text = ("**Kappa Cannoneer** is the finisher. Ward 4 makes *Kappa Cannoneer* hard "
+            "to answer.\n- Emry recurs Ornithopter.\n- Kappa Cannoneer again, and "
+            "Ornithopter again.")
+    assert links(text, ["Kappa Cannoneer", "Ornithopter", "Emry"]) == \
+        ["Kappa Cannoneer", "Emry", "Ornithopter"]
+    # Code spans never link, so they never use up a card's one link either.
+    assert links("`Ornithopter` then Ornithopter", ["Ornithopter"]) == ["Ornithopter"]

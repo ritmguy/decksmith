@@ -23,6 +23,7 @@ Each box is one number about your deck, a word saying where it sits, and the num
 - The big number is your deck.
 - **typical** means your number sits where most comparable decks sit. **▲ above** and **▼ below** mean it's outside that range, and the box is tinted: blue below, amber above. Neither colour means wrong. The word is the signal; the arrow and the colour only repeat it.
 - The small line underneath is what the middle deck of the group you're compared with runs. **middle precon 38** means the middle precon runs 38. **middle player 3.09** means the middle player-built deck. On a Modern or Standard deck it reads like **middle deck 23**: the middle tournament deck of your archetype, or of the whole format. The **ⓘ** under the strip says which.
+- On a phone each number is one row, with the word and the middle deck beside it, and the word "middle" is left out to fit: **37 typical · precon 38** means the middle precon runs 38, and **2 typical · player 1** means the middle player-built deck runs 1.
 
 What each box counts:
 

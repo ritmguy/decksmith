@@ -12,13 +12,21 @@
   The file is read HERE and its text sent as JSON (no multipart, so no new
   dependency); the server keeps the matches and throws the file away (D50).
   No AI turn: adding a log costs nothing.
+
+  UI revamp U6 (2026-11-05): what an upload brings in, the opponents to name
+  and the member's field moved into a dialog (MtgaModal). Chris: "All that
+  info is not going to work on the brew page above the actual body/form".
+  The page keeps the MTGA line, the button with its ⌘⇧G hint, and an "N to
+  name" link; after an upload, one sentence and "See what came in". The
+  dialog never opens by itself. The explanation for a first-timer is behind
+  an ⓘ (R3).
 -->
 <script lang="ts">
   import { get, post } from '../../lib/api'
-  import { link } from '../../lib/router.svelte'
-  import { day, plural, titleCase } from '../../lib/util'
-  import { wildcardParts } from '../../lib/brew'
-  import type { MtgaInventory, MtgaNamed, MtgaStatus, MtgaUnplaced, MtgaUpload } from '../../lib/types'
+  import { day, plural } from '../../lib/util'
+  import Info from '../Info.svelte'
+  import MtgaModal from './MtgaModal.svelte'
+  import type { MtgaStatus, MtgaUpload } from '../../lib/types'
 
   // Where a Mac keeps them. A Mac file window's ⌘⇧G ("Go to Folder") takes
   // this as typed.
@@ -60,7 +68,6 @@
   let error = $state('')
   let result = $state<MtgaUpload | null>(null)
   let picker = $state<HTMLInputElement>()
-  let naming = $state(false)
 
   async function refresh() {
     // A status that does not load costs the line under the heading, never
@@ -79,7 +86,6 @@
       const body = { files: await Promise.all(
         files.map(async f => ({ name: f.name, text: await f.text() }))) }
       result = await post('/api/mtga/log', body)
-      naming = true
       await refresh()
     } catch (err: any) {
       error = String(err?.message ?? err)
@@ -90,68 +96,28 @@
     }
   }
 
-  // D51: one press per deck, and the press is the yes. Through the same
-  // `/api/import` every pasted deck takes, so a card that does not read is
-  // reported the way a typo is.
-  type Brought = { deck_id: number; name: string } | 'busy' | { error: string }
-  let brought = $state<Record<string, Brought>>({})
-  async function bringIn(b: MtgaUpload['bring_in'][number]) {
-    if (!b.format) return
-    brought[b.arena_id] = 'busy'
-    try {
-      const r = await post('/api/import', { name: b.name, format: b.format, decklist: b.text })
-      brought[b.arena_id] = { deck_id: r.deck_id, name: r.name }
-    } catch (err: any) {
-      brought[b.arena_id] = { error: String(err?.message ?? err) }
-    }
-  }
-
-  // D56: an opponent no list placed is named once; the server then places
-  // later matches whose cards fit the name.
-  type Named = MtgaNamed | 'busy' | { error: string }
-  let drafts = $state<Record<number, string>>({})
-  let named = $state<Record<number, Named>>({})
-  async function nameIt(u: MtgaUnplaced, e: SubmitEvent) {
-    e.preventDefault()
-    const name = (drafts[u.field_id] ?? '').trim()
-    if (!name) return
-    named[u.field_id] = 'busy'
-    try {
-      named[u.field_id] = await post(`/api/mtga/opponent/${u.field_id}`, { name })
-    } catch (err: any) {
-      named[u.field_id] = { error: String(err?.message ?? err) }
-    }
-  }
-
-  // The refreshed status holds every opponent still unnamed, this upload's
-  // included; the upload's own list is the fallback when the status failed.
-  const unplaced = $derived(status?.unplaced ?? result?.unplaced ?? [])
-  const inventory = $derived<MtgaInventory | null>(result?.inventory ?? status?.inventory ?? null)
-  const hand = $derived(inventory ? wildcardParts({ ...inventory, unknown: 0 }) : [])
-  const isDone = (n: Named | undefined): n is MtgaNamed => !!n && typeof n === 'object' && 'placed' in n
-  const isErr = (x: unknown): x is { error: string } => !!x && typeof x === 'object' && 'error' in x
-  const SHOWN = 8
-  // "Unplaced" is the engine's name for an opponent no list placed (D56); as
-  // "vs Unplaced" it read like a deck called that.
-  const vs = (o: string) => (o === 'Unplaced' ? 'a deck not named yet' : o)
+  // The dialog (U6): opened by a press, never by itself.
+  let modal = $state<null | 'in' | 'name' | 'field'>(null)
+  let why = $state(false)
+  const toName = $derived(status?.to_name ?? status?.unplaced.length ?? 0)
   // `plural` adds an s, and "matchs" is not a word.
   const matches = (n: number) => `${n} ${n === 1 ? 'match' : 'matches'}`
 </script>
 
 <section class="mtga" aria-labelledby="mtga-head">
   <div class="layerhead">
-    <h2 id="mtga-head">MTGA</h2><span class="line"></span>
+    <h2 id="mtga-head">MTGA</h2><Info bind:open={why} controls="mtga-why" /><span class="line"></span>
     {#if status?.last}
       <span class="n">last added {day(status.last.at)} · {matches(status.matches)}
         · you won {status.record.won}</span>
     {/if}
   </div>
-
-  {#if !status?.last && !result}
-    <p class="mtgawhy">Add your MTGA logs after you play, and Brew and your deck pages
-      learn what you faced and how your decks did. Turn on <b>Detailed Logs</b> in
-      MTGA first: Options, then Account.</p>
-  {/if}
+  <!-- What the log is for, and the one setting it needs: an explanation,
+       so behind the ⓘ (R3), where it used to sit above the button. -->
+  <div class="infonote" id="mtga-why" hidden={!why}>
+    <p>Add your MTGA logs after you play, and Brew and your deck pages learn what you
+      faced and how your decks did. Turn on <b>Detailed Logs</b> in MTGA first: Options,
+      then Account. Adding a log costs nothing: no AI is called.</p></div>
 
   <div class="mtgarow">
     <input class="mtgafile" type="file" multiple accept=".log,text/plain"
@@ -173,120 +139,24 @@
     <p class="formmsg err mtgamsg">That log didn't go in: {error}</p>
   {/if}
 
-  {#if result}
-    <div class="archpick mtgaresult" role="status">
-      <p class="mtgahead">
-        {#if result.added}
-          Added {matches(result.added)}: you won {result.record.won},
-          lost {result.record.lost}{#if result.record.unknown}, {result.record.unknown} unknown{/if}.
-        {:else}
-          No new matches.
-        {/if}
-        {#if result.already}<span class="mtgaquiet">{matches(result.already)} already here.</span>{/if}
-      </p>
-      {#if result.unfinished}
-        <p class="mtgaquiet">{result.unfinished === 1 ? 'One match was' : `${result.unfinished} matches were`}
-          still going when the log ended. It comes in with your next log.</p>
+  {#if result || toName || status?.last}
+    <p class="mtgaline" role="status">
+      {#if result}
+        <span class="mtgahead">{#if result.added}Added {matches(result.added)}: you won
+          {result.record.won}.{:else}No new matches.{/if}</span>
+        <button class="btn" type="button" onclick={() => (modal = 'in')}>See what came in</button>
       {/if}
-      {#each result.warnings as w}<p class="formmsg mtgamsg">{w}</p>{/each}
-      {#if result.account_changed}
-        <p class="formmsg mtgamsg">This log is from a different MTGA account than the ones
-          you added before.</p>
+      {#if toName}
+        <button class="archbtn" type="button" onclick={() => (modal = 'name')}
+          >{toName} to name</button>
       {/if}
-
-      {#if result.matches.length}
-        <ul class="mtgalist">
-          {#each result.matches.slice(0, SHOWN) as m (m.match_id)}
-            <li>
-              <span class="mtgawhen">{day(m.played_at)}{m.bo === 3 ? ' · Bo3' : ''}</span>
-              <span class="mtgadeck">
-                {#if m.deck}
-                  <a href="/deck/{m.deck.deck_id}" use:link>{titleCase(m.deck.name)}</a>
-                  {#if m.deck.version_label}<span class="mtgaquiet">played as “{m.deck.version_label}”</span>{/if}
-                {:else}
-                  {m.deck_name ?? 'a deck'} <span class="mtgaquiet">not in your decks</span>
-                {/if}
-              </span>
-              <span class="mtgaopp">{m.opponent ? `vs ${vs(m.opponent)}` : 'they showed nothing'}</span>
-              <span class="mtgares">{m.won === null ? '?' : m.won ? 'won' : 'lost'}</span>
-            </li>
-          {/each}
-        </ul>
-        {#if result.matches.length > SHOWN}
-          <p class="mtgaquiet">and {result.matches.length - SHOWN} more.</p>
-        {/if}
+      {#if status?.last && !result}
+        <button class="archbtn" type="button" onclick={() => (modal = 'field')}>your field</button>
       {/if}
-
-      {#if hand.length}
-        <p class="mtgahand"><span class="brewlabel">wildcards on hand</span>
-          {#each hand as p (p.letter)}<span class="brewwc" title={p.word}
-            aria-label={`${p.n} ${p.word}`}>{p.n.toLocaleString()}{p.letter}</span>{/each}
-          <span class="mtgaquiet">{day(inventory?.at)}</span></p>
-      {/if}
-      {#if result.unread}
-        <p class="mtgaquiet">{plural(result.unread, 'card')} MTGA named that Whetstone can't
-          read yet. They fill in on their own when the card data next updates.</p>
-      {/if}
-
-      {#if result.bring_in.length}
-        <div class="mtgasub">
-          <p class="brewlabel">on MTGA, not in your decks</p>
-          <ul class="mtgalist">
-            {#each result.bring_in as b (b.arena_id)}
-              {@const s = brought[b.arena_id]}
-              <li>
-                <span class="mtgadeck">{b.name}
-                  <span class="mtgaquiet">{b.main} main{b.closest ? ` · closest: ${titleCase(b.closest.name)}, ${b.closest.common} in common` : ''}</span></span>
-                {#if s && s !== 'busy' && !isErr(s)}
-                  <a class="archbtn" href="/deck/{s.deck_id}" use:link>open {titleCase(s.name)}</a>
-                {:else if !b.format}
-                  <span class="mtgaquiet">its MTGA format isn't one Whetstone reads</span>
-                {:else}
-                  <button class="archbtn" type="button" disabled={s === 'busy'}
-                          onclick={() => bringIn(b)}>{s === 'busy' ? 'bringing it in…' : 'bring it in'}</button>
-                {/if}
-                {#if isErr(s)}<span class="formmsg err mtgamsg">{s.error}</span>{/if}
-              </li>
-            {/each}
-          </ul>
-        </div>
-      {/if}
-    </div>
-  {/if}
-
-  {#if unplaced.length}
-    <div class="mtgasub">
-      {#if !naming}
-        <p class="mtgaquiet">{unplaced.length === 1 ? 'One opponent' : `${unplaced.length} opponents`}
-          no list could place.
-          <button class="archbtn" type="button" onclick={() => (naming = true)}>name them</button></p>
-      {:else}
-        <p class="brewlabel">opponents no list could place</p>
-        <p class="mtgaquiet">Say what deck it was, once. Later matches with the same cards
-          get the name too.</p>
-        <ul class="mtgalist">
-          {#each unplaced as u (u.field_id)}
-            {@const n = named[u.field_id]}
-            <li class="mtganame">
-              <span class="mtgawhen">{day(u.played_at)}</span>
-              <span class="mtgacards">{u.cards.join(', ')}</span>
-              {#if isDone(n)}
-                <span class="mtgaquiet">named {n.name}{n.placed ? `, and ${n.placed} more ${n.placed === 1 ? 'match' : 'matches'} with it` : ''}</span>
-              {:else}
-                <form class="mtganameform" onsubmit={e => nameIt(u, e)}>
-                  <input type="text" maxlength="60" placeholder="e.g. Goblins"
-                         aria-label={`What deck was it? They showed ${u.cards.slice(0, 3).join(', ')}`}
-                         bind:value={drafts[u.field_id]} disabled={n === 'busy'} />
-                  <button class="btn" type="submit"
-                          disabled={n === 'busy' || !(drafts[u.field_id] ?? '').trim()}
-                    >{n === 'busy' ? 'Saving…' : 'Name it'}</button>
-                </form>
-                {#if isErr(n)}<span class="formmsg err mtgamsg">{n.error}</span>{/if}
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
+    </p>
   {/if}
 </section>
+
+{#if modal}
+  <MtgaModal {result} {status} start={modal} onClose={() => (modal = null)} onchanged={refresh} />
+{/if}

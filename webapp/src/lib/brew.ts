@@ -2,7 +2,7 @@
 // its panes share. No fetching here -- that is `api.ts` -- and no state but
 // `firstTurn`, which exists precisely because it must outlive a component.
 
-import type { BrewBatch, BrewChip, BrewGuide, BrewRisk, PackageKind, Wildcards } from './types'
+import type { BrewBatch, BrewChip, BrewGuide, BrewRisk, PackageKind, Wildcards, FieldEdit } from './types'
 import { plural } from './util'
 
 /** The first turn of a brew that was just created, carried across the
@@ -78,8 +78,10 @@ export function guideParts(g: BrewGuide, bo: 1 | 3, intent: boolean, wins: boole
   ]
   // Once applied, "how far from my main deck" is from what the main deck now
   // holds (brew-apply D41), and the chip says which baseline it reads.
+  // "nothing changed", not "0 changed": the strip reads as a sentence now
+  // (UI revamp Stage 4), and a zero there read as a count to worry about.
   if (g.drift)
-    out.push({ key: 'drift', text: `${g.drift.changed} changed since ${
+    out.push({ key: 'drift', text: `${g.drift.changed ? `${g.drift.changed} changed` : 'nothing changed'} since ${
       g.drift.kind === 'applied' ? 'you applied' : g.drift.kind}` })
   if (pencil) out.push({ key: 'waiting', text: `✎ ${pencil} waiting` })
   return out
@@ -180,6 +182,8 @@ export type LocalTurn = {
   stopped: boolean
   /** A batch, thesis or risk arrived -- the end-of-turn writes happened. */
   applied: boolean
+  /** Field tidy-ups this turn proposed (U6), drawn as buttons under it. */
+  field_edits: FieldEdit[]
 }
 
 const same = (a: { oracle_id: string; zone: string }, b: { oracle_id: string; zone: string }) =>

@@ -3,6 +3,7 @@
   import { roleName } from '../lib/roles'
   import { link } from '../lib/router.svelte'
   import HelpLink from './HelpLink.svelte'
+  import { tip } from '../lib/tip'
   import type { BandRow, BandsPayload, Magnitude } from '../lib/types'
   // The band meter: a value against the p20-p80 of 190 precons, drawn so being
   // out of band reads as distance rather than a number to compare.
@@ -85,6 +86,9 @@
       : { main: '', rest: parts.join(' · ') }
   }
 
+  // Where the needle sits, for the track's hover note.
+  const WHERE: Record<string, string> = { high: 'above the band', low: 'below the band', ok: 'in the band' }
+
   const anyOver = $derived(!bare && p.rows.some((b: BandRow) => b.value > top))
 
   function geom(b: BandRow) {
@@ -116,7 +120,9 @@
       {:else}
         <span class="lbl">{nice(b.label)}</span>
       {/if}
-      <span class="track">
+      <!-- What the row says, in words, on hover or focus of its track. -->
+      <span class="track" use:tip={bare ? `${b.role ? roleName(b.role) : nice(b.label)}: band ${b.low}–${b.high}`
+        : `${b.role ? roleName(b.role) : nice(b.label)} ${b.value}, band ${b.low}–${b.high}, ${WHERE[b.status] ?? 'in the band'}`}>
         <span class="range" style="left:{g.left}%;width:{g.width}%"></span>
         {#if !bare}
           {#if g.over}
@@ -128,7 +134,12 @@
           {/if}
         {/if}
       </span>
-      <span class="val">{bare ? `${b.low}–${b.high}` : b.value}</span>
+      <!-- Direction rides on a glyph as well as the colour (blue below,
+           amber above since UI revamp Stage 3; both were amber), so a
+           red-green or greyscale reader still gets it. -->
+      <span class="val">{bare ? `${b.low}–${b.high}` : b.value}{#if !bare && b.status === 'high'}<span
+        class="g" aria-hidden="true">▲</span><span class="vh"> above the band</span>{:else if !bare && b.status === 'low'}<span
+        class="g" aria-hidden="true">▼</span><span class="vh"> below the band</span>{/if}</span>
       <!-- The engine measured how much, not just how many -- but only for the
            roles with a mechanical counterpart, and only for the cards whose
            quantity was not assumed. `unknown` is printed BESIDE the total on
@@ -151,7 +162,7 @@
      what the band is. -->
 {#if !bare && legend && p.rows.length}
   <p class="bandkey">shaded: where most decks sit · line and number: this
-    deck, amber when outside{#if anyOver}{' '}· »: past the end of the scale{/if}
+    deck, ▼ blue below the band and ▲ amber above it{#if anyOver}{' '}· »: past the end of the scale{/if}
     <!-- The key names the marks; what a band IS -- the middle of which decks,
          and why outside is not a grade -- is a paragraph (first-look H3). -->
     <HelpLink at="command-zone-your-decks-against-it" sep=" · " /></p>

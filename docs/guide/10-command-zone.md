@@ -24,14 +24,24 @@ As the **ⓘ** beside the heading says, a deck outside a band is "unusual, not w
 
 ## Your decks against it
 
-Each of your Commander decks gets a row for every role.
+First, one sentence says what your decks add up to, like "Your decks lean on anthems and spot removal", with a line under it naming which decks run more or less of what. Whetstone works it out from the table below every time the page opens.
+
+Then a table: one row per deck, one column per role, with the band under each role's name, like **10–21**. Each square is that deck's count.
+
+- A **blue** square with **▼** is below the band. An **amber** square with **▲** is above it. A plain square is inside.
+- Colour shows which way, not good or bad: outside the band is unusual, not wrong.
+- Point at a square, or tap it on a phone, to read it in words, like "Meren of Clan Nel Toth: recursion 13, band 2–7, above the band".
+- Two decks with the same name are told apart by their saved version's label, if they have one, or else by their avg cost.
+- Press a deck's name to open its bars below the table.
+
+Under the table, each deck has a row you can open for its bars, one per role:
 
 :::example bands
 
 - The shaded part of the bar is the band.
 - The line is your deck, and the number at the right is your count.
-- An amber line and number mean you're outside the band. **»** means you're so far over it runs off the end.
-- The short key under the bars says the same thing: "shaded: where most decks sit · line and number: this deck, amber when outside".
+- A blue line and number with **▼** mean you're below the band, and an amber one with **▲** means above it. **»** means you're so far over it runs off the end.
+- The short key under the bars says the same thing: "shaded: where most decks sit · line and number: this deck, ▼ blue below the band and ▲ amber above it".
 - Under ramp, card advantage and anthems, a small line says how much. "6 cards make 9 mana · 7 ramp another way" means six of your ramp cards add 9 mana between them, and seven more ramp another way, like fetching lands or making Treasure. "1 couldn't be measured" means that card's amount isn't known, so the real total is at least what's shown.
 - The line beside each deck's name shows its lands, avg cost, and how many cards have roles tagged, like "37 lands · avg cost 2.95 · roles known for 62 of 63 nonland cards". An untagged card can't be counted, so a deck with many untagged cards reads low.
 

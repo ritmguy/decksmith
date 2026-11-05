@@ -4,6 +4,7 @@
   import { roleName } from '../lib/roles'
   import Mana from '../components/Mana.svelte'
   import State from '../components/State.svelte'
+  import Info from '../components/Info.svelte'
 
   let { role }: { role: string } = $props()
   let data = $state<any | null>(null)
@@ -76,6 +77,8 @@
     all: 'every card the AI tagged with this role',
   }
   const name = $derived(roleName(role))
+  // The words for the two hand-check terms, behind the ⓘ beside the numbers.
+  let why = $state(false)
 </script>
 
 {#if data}
@@ -83,6 +86,48 @@
     <p class="eyebrow"><a href="/corpus" use:link>card data</a></p>
     <h1 class="title plain">{name}</h1>
   </header>
+
+  {#if data.summary}
+    {@const sm = data.summary}
+    <!-- The sentence first (UI revamp Stage 5): what the numbers MEAN, so the
+         strip under it can shrink to the three that judge the AI. A role page
+         was 8.3 screens of 13px oracle text under five stat cells. "Puts a
+         card under", not "tags a card": the player names are plural count
+         nouns (D4), and "tags a card anthems" does not parse. -->
+    {#if sm.scored}
+      <p class="rsum">The AI put <b>{sm.count.toLocaleString()}</b> cards under {name}, and a
+        person checking by hand put <b>{sm.baseline.toLocaleString()}</b> there. When the AI says
+        {name}, the hand check agrees {pc(sm.precision)} of the time, and the AI finds
+        {pc(sm.recall)} of the cards the hand check put there.</p>
+      <div class="rmetricsrow">
+        <dl class="rmetrics">
+          <div><dt>precision</dt><dd>{sm.precision.toFixed(2)}<small>{sm.fp} disputed</small></dd></div>
+          <div><dt>recall</dt><dd>{sm.recall.toFixed(2)}<small>{sm.fn} missed</small></dd></div>
+          <div><dt>F1</dt><dd>{f1 == null ? 'n/a' : f1.toFixed(2)}<small>the two, balanced</small></dd></div>
+        </dl>
+        <Info bind:open={why} controls="cr-why" />
+      </div>
+      <!-- Corpus ranks roles by F1, and nothing in the app defined the three
+           (5a finding 12): the definitions, behind the ⓘ (R3). -->
+      <div class="infonote" id="cr-why" hidden={!why}>
+        <p><b>Precision</b> is how often the hand check agrees when the AI puts a card under
+          {name}. <b>Recall</b> is how many of the hand check's cards the AI caught. <b>F1</b>
+          is the balance of the two. The disputed and missed counts are those same
+          disagreements card by card, and the tabs below list them.</p></div>
+    {:else if sm.post_baseline}
+      <!-- "by construction" said the right thing in a statistician's words: a
+           role the hand check never looked for makes every AI tag a
+           "disagreement", right or not (theft reads 0.18 precision on v18). -->
+      <p class="rsum">The AI put <b>{sm.count.toLocaleString()}</b> cards under {name}. This
+        role was added after the hand check was done, so there is nothing to score it
+        against: every card the AI tags would count as a mistake, right or not.</p>
+    {:else}
+      <!-- The other reason `role_summary` leaves a role unscored: under 25
+           hand-checked cards is too few for a precision to mean anything. -->
+      <p class="rsum">The AI put <b>{sm.count.toLocaleString()}</b> cards under {name}. Too
+        few were checked by hand ({sm.support}) to score it fairly.</p>
+    {/if}
+  {/if}
 
   <!-- Verbatim, and framed. Rendered bare, the instruction reads as rules text
        that is inexplicably shouting; named as what it is, the CAPS are
@@ -99,52 +144,6 @@
   <p class="note tellus">If a card below looks wrong, tell whoever runs Whetstone
     which card.</p>
 
-  {#if data.summary}
-    <dl class="stats">
-      <div class="stat"><dt>tagged</dt>
-        <dd>{data.summary.count.toLocaleString()}<span class="base">by the AI</span></dd></div>
-      <!-- `baseline` / `hand-annotated` was two engine words for one number:
-           the cards the hand check gave this role (`corpus.role_summary`). -->
-      <div class="stat"><dt>hand check</dt>
-        <dd>{data.summary.baseline.toLocaleString()}<span class="base">cards a person tagged</span></dd></div>
-      <div class="stat"><dt>precision</dt>
-        <dd>{data.summary.scored ? data.summary.precision.toFixed(2) : 'n/a'}
-          <span class="base">{data.summary.fp} disputed</span></dd></div>
-      <div class="stat"><dt>recall</dt>
-        <dd>{data.summary.scored ? data.summary.recall.toFixed(2) : 'n/a'}
-          <span class="base">{data.summary.fn} missed</span></dd></div>
-      <div class="stat"><dt>F1</dt>
-        <dd>{f1 == null ? 'n/a' : f1.toFixed(2)}
-          <span class="base">the two, balanced</span></dd></div>
-    </dl>
-
-    <!-- Corpus ranks roles by F1 and this page showed precision and recall and
-         no F1, and nothing in the app defined any of the three (5a finding 12).
-         Same three numbers, same sentence, both pages. -->
-    {#if data.summary.scored}
-      <!-- "Puts a card under", not "tags a card": the player names are plural
-           count nouns (D4), and "tags a card anthems" does not parse. -->
-      <p class="gloss">When the AI puts a card under <b>{name}</b>, the hand
-        check agrees {pc(data.summary.precision)} of the time — that is
-        <b>precision</b>. It catches {pc(data.summary.recall)} of the cards the
-        hand check put there — that is <b>recall</b>. <b>F1</b> is the
-        balance of the two. The disputed and missed counts are those same
-        disagreements card by card, and the tabs below list them.</p>
-    {:else if data.summary.post_baseline}
-      <!-- "by construction" said the right thing in a statistician's words: a
-           role the hand check never looked for makes every AI tag a
-           "disagreement", right or not (theft reads 0.18 precision on v18). -->
-      <p class="gloss">This role was added after the hand check was done, so
-        there is nothing to score it against. The hand check never looked for
-        it, so every card the AI tags would count as a mistake, right or not.</p>
-    {:else}
-      <!-- The other reason `role_summary` leaves a role unscored: under 25
-           hand-checked cards is too few for a precision to mean anything. -->
-      <p class="gloss">Too few cards were checked by hand for this role
-        ({data.summary.support}) to score the AI fairly.</p>
-    {/if}
-  {/if}
-
   <section class="layer">
     <div class="layerhead"><h2>Cards</h2><span class="line"></span>
       <span class="n">{data.total.toLocaleString()} matching</span></div>
@@ -160,24 +159,35 @@
         <input type="search" value={q} placeholder="e.g. sacrifice this"
                style="width:13rem" oninput={typed} />
       </label>
-      <span class="summary">{HINTS[view]}</span>
+      <span class="summary">{HINTS[view]} · tap a card for its text</span>
     </form>
 
     {#if data.cards.length}
-      <div class="upblock">
+      <!-- Two lines and one line of rules text a card, the rest a tap away
+           (Stage 5): ramp's first 60 cards were 8.3 screens. The type line is
+           words, not an outlined mono box; the role this page is about is the
+           tinted chip, and the others link to their own pages once opened. -->
+      <div class="crows">
         {#each data.cards as c (c.name)}
-          <div class="cardrow">
-            <div class="cardhead">
-              <span class="cname">{c.name}</span>
-              <span class="price"><Mana cost={c.mana_cost} /></span>
-              <span class="tag">{c.type_line}</span>
-            </div>
-            <!-- The other roles a card carries are the shortest path to the
-                 next definition, and were plain text: the reference pages had
-                 no links between them at all (5a finding 23). -->
-            {#if c.roles?.length}<p class="note roles">{#each c.roles as rk, i (rk)}{#if i}<span aria-hidden="true">&nbsp;·&nbsp;</span>{/if}<a href="/corpus/{rk}" use:link>{roleName(rk)}</a>{/each}</p>{/if}
-            <p class="oracle">{c.oracle_text || '(no rules text)'}</p>
-          </div>
+          <details class="crole">
+            <summary>
+              <span class="crname">{c.name}</span>
+              <span class="crcost"><Mana cost={c.mana_cost} /></span>
+              <!-- One flex line, not two grid columns: in a column the roles
+                   took their full width first, and on a phone a card with four
+                   roles crushed "Abzan Devotee" to 60px. Here the type line
+                   claims its room and the roles wrap under it. -->
+              <span class="crmeta"><span class="crtype">{c.type_line}</span>
+                <span class="crroles">{#each c.roles ?? [] as rk (rk)}<span class="crrole"
+                  class:this={rk === role}>{roleName(rk)}</span>{/each}</span></span>
+              <span class="crtext">{c.oracle_text || '(no rules text)'}</span>
+            </summary>
+            {#if (c.roles ?? []).some((rk: string) => rk !== role)}
+              <!-- The other roles a card carries are the shortest path to the
+                   next definition (5a finding 23). -->
+              <p class="note roles crlinks">also: {#each (c.roles ?? []).filter((rk: string) => rk !== role) as rk, i (rk)}{#if i}<span aria-hidden="true">&nbsp;·&nbsp;</span>{/if}<a href="/corpus/{rk}" use:link>{roleName(rk)}</a>{/each}</p>
+            {/if}
+          </details>
         {/each}
       </div>
       {#if data.total > data.limit}

@@ -37,7 +37,7 @@ Each deck tile sums up its findings in one badge:
 - **1 to fix** — at least one finding says fix this.
 - **3 worth a look** — findings to read that aren't broken.
 - A deck with both shows both, like "3 to fix · 3 worth a look", so the tiles add up to the count at the top of the Decks page.
-- **nothing broken** — nothing to fix and nothing worth a look. Notes don't count.
+- **nothing flagged** — nothing to fix and nothing worth a look, in green. Notes don't count.
 - **not checked yet** — the deck has never been checked. Open it, go to Findings and press **Check this deck**.
 
 ## Findings you'll see often

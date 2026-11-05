@@ -14,7 +14,7 @@
 -->
 <script lang="ts">
   import { link } from '../lib/router.svelte'
-  import { COLOR, ago, titleCase } from '../lib/util'
+  import { COLOR, ago, arch, nice, titleCase } from '../lib/util'
   import Pips from './Pips.svelte'
   import type { DeckSummary } from '../lib/types'
 
@@ -25,22 +25,23 @@
 </script>
 
 {#snippet body()}
-  <span class="artcrop">
-    {#if d.art}
-      <img src={d.art} alt="" loading="lazy" decoding="async" />
-    {:else}
-      <!-- Every constructed deck lacks a commander by definition, so
-           this is the normal case there, not an edge case. -->
-      <span class="fallback fmt">{titleCase(d.format)}</span>
-    {/if}
-  </span>
-  <!-- On EVERY tile, not only the ones without art. The device only
-       becomes learnable if it is always in the same place meaning the
-       same thing (5a finding 23); previously it lived on the deck page
-       and on nothing else, so nobody could learn it. The pips below
-       still carry the letters -- this is the redundant encoding, not
-       the only one. -->
-  <span class="identity-rule"></span>
+  {#if d.art}
+    <span class="artcrop"><img src={d.art} alt="" loading="lazy" decoding="async" /></span>
+    <!-- On EVERY tile, not only the ones without art. The device only
+         becomes learnable if it is always in the same place meaning the
+         same thing (5a finding 23); previously it lived on the deck page
+         and on nothing else, so nobody could learn it. The pips below
+         still carry the letters -- this is the redundant encoding, not
+         the only one. -->
+    <span class="identity-rule"></span>
+  {:else}
+    <!-- No commander, no art -- every constructed deck. It was a grey plate
+         with the format's name across it, so Historic, Standard and Modern
+         read as rows of empty boxes (UI revamp Stage 5). Now a band in the
+         deck's colours, one stripe each, and the facts below lead. -->
+    <span class="idband" aria-hidden="true">{#each d.identity.length ? d.identity : ['C'] as c (c)}<span
+      class="idc" style="background:{COLOR[c] ?? 'var(--ink-4)'}"></span>{/each}</span>
+  {/if}
   <span class="tbody">
     <span class="tname">{titleCase(d.name)}</span>
     <!-- Provenance rides with the commander, in the reading face: it is a
@@ -48,9 +49,16 @@
          first chip row, and "made with Build" (S19) is too long to share
          that row with four pips and an age -- it wrapped under the pips on
          every three-colour built deck. -->
-    <span class="tcmdr">{d.commander ?? ''}{#if d.source === 'llm'}<span class="tsrc"
-      >{d.commander ? ' · ' : ''}made with Build</span>{:else if d.source === 'brew'}<span
-      class="tsrc">{d.commander ? ' · ' : ''}made with Brew</span>{/if}</span>
+    {#if d.art || d.commander}
+      <span class="tcmdr">{d.commander ?? ''}{#if d.source === 'llm'}<span class="tsrc"
+        >{d.commander ? ' · ' : ''}made with Build</span>{:else if d.source === 'brew'}<span
+        class="tsrc">{d.commander ? ' · ' : ''}made with Brew</span>{/if}</span>
+    {:else}
+      <!-- What the engine reads it as, where it names one; the archetype
+           line is absent rather than "unknown" when nothing matched. -->
+      <span class="tcmdr">{#if d.archetype}plays like {nice(arch(d.archetype))}{/if}{#if d.source === 'llm'
+        }{d.archetype ? ' · ' : ''}made with Build{:else if d.source === 'brew'}{d.archetype ? ' · ' : ''}made with Brew{/if}</span>
+    {/if}
     <span class="trow">
       <Pips identity={d.identity} />
       <!-- No format tag: the heading above the group already says it,
@@ -63,6 +71,10 @@
            250px tile and the count dropped to a third line on some tiles
            only. -->
       <span class="sub">{d.cards} cards</span>
+      {#if !d.art && d.lands != null}
+        <span class="tfacts"><span><b>{d.lands}</b> lands</span>{#if d.avg_mv != null}<span>avg cost
+          <b>{d.avg_mv.toFixed(2)}</b></span>{/if}</span>
+      {/if}
       <!-- A deliberate break. Line one is what the deck is, line two is how
            it is doing -- so a tile's second line holds its verdict words and
            nothing else, and never wraps on some tiles and not others. -->
@@ -79,7 +91,9 @@
              words side by side need no dot between them. -->
         {#if d.errors}<span class="sev err">{d.errors} to fix</span>{/if}
         {#if d.warns}<span class="sev wrn">{d.warns} worth a look</span>{/if}
-        {#if !d.errors && !d.warns}<span class="sev ok">nothing broken</span>{/if}
+        <!-- "nothing flagged" in the positive colour (Stage 5): a clean deck
+             wore the same blue a note does. -->
+        {#if !d.errors && !d.warns}<span class="sev good">nothing flagged</span>{/if}
       {:else}<span class="sev">not checked yet</span>{/if}
     </span>
   </span>

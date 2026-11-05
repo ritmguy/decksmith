@@ -75,15 +75,17 @@ PLAYED_BY_SHOWN = 12
 # ("decks running at least 4 copies of blue spells"), and identity puts a deck
 # in a colour for a single shock land's sake. Measured on Modern: Esper
 # Belcher reads mono-blue (its white and black are 0-3 copies of a splash),
-# and Yore Blink reads Esper -- its red is in the lands alone (1% of decks).
+# and Esper Blink reads Esper -- its red is in the lands alone (1% of decks).
+# (It was "Yore Blink" until 2026-11-05: the archetype classifier read the
+# sideboard, and found High Noon there.)
 COLOUR_COPIES = 4
 
 # An archetype is a HOME for the card -- a deck it could slot into today -- when
 # most of its decks already play cards like it AND its median mana casts the
 # card on time. The two filters are separate (the sketch's finding: Esper
-# Belcher passes on mana and fails on job), and Yore Blink is why the second
-# one matters: 94% of its 529 decks run Teferi, Time Raveler, at 13 blue
-# sources, which casts UU on turn 4 70% of the time.
+# Belcher passes on mana and fails on job), and Esper Blink is why the second
+# one matters: 96% of its 591 decks run Teferi, Time Raveler, at 13 blue
+# sources, which casts UU on turn 4 70% of the time (2026-11-05).
 HOME_PLAYING = 0.5
 
 SEARCH_MAX = 40

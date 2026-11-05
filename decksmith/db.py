@@ -237,6 +237,11 @@ _USER_COLUMNS = (
     # 2026-10-13, which reads as stale and is refreshed once.
     ("deck_run", "engine", "TEXT"),
     ("deck_run", "checked_at", "TEXT"),
+    # "Don't know" (UI revamp U6, 2026-11-05): an MTGA opponent the member
+    # could not name is never asked about again and listed nowhere, while its
+    # match stays in the record. A mark, not a delete, so the match keeps the
+    # cards that opponent showed.
+    ("field_deck", "dropped_at", "TEXT"),
 )
 
 # Kept honest by TRIGGERS, not by remembering to call a helper. Nine separate
@@ -394,7 +399,8 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     cards       TEXT NOT NULL,
     brew_id     INTEGER,
     note        TEXT,
-    mentions    INTEGER NOT NULL DEFAULT 1
+    mentions    INTEGER NOT NULL DEFAULT 1,
+    dropped_at  TEXT
 )""",
 # --- The Arena log (plans/brew-import.md D50, D56, D57). One row per match
 # Arena played, from an uploaded Player.log, in the member's own file. The log

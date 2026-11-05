@@ -62,8 +62,9 @@ def test_splash_blue_decks_are_flagged_short_on_uu(theorist):
             assert r["castable"] < 0.9 and not r["home"], r
         if u >= need + 1:
             assert r["castable"] >= 0.9, r
-    # Yore Blink is the case the mana filter exists for: an Esper deck that
-    # plays Teferi, Time Raveler at splash-blue sources.
+    # Esper Blink (Yore Blink before 2026-11-05) is the case the mana filter
+    # exists for: an Esper deck that plays Teferi, Time Raveler at splash-blue
+    # sources.
     short = [r for r in theorist["played_by"] if r["castable"] < 0.9]
     assert short, "every blue deck in Modern casting UU on time is not the field"
 

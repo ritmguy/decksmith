@@ -851,7 +851,8 @@ def rematch(conn, *, resolve=None) -> dict:
     resolve = _resolver(conn, resolve)
     rows = conn.execute(
         """SELECT m.match_id, m.played_at, m.format, m.deck_cards, m.deck_id, m.version_id,
-                  m.opp_cards, m.field_ref, f.name AS opp_name, f.cards AS opp_stored
+                  m.opp_cards, m.field_ref, f.name AS opp_name, f.cards AS opp_stored,
+                  f.dropped_at
              FROM arena_match m LEFT JOIN field_deck f ON f.id = m.field_ref""").fetchall()
     if not rows:
         return {"decks": 0, "placed": 0}
@@ -889,7 +890,9 @@ def rematch(conn, *, resolve=None) -> dict:
                          (fid, r["match_id"]))
             placed += p["name"] != UNPLACED
             continue
-        if r["field_ref"] is None or r["opp_name"] != UNPLACED or not r["format"]:
+        # "Don't know" (U6) stays as the member left it: not re-placed, not asked.
+        if (r["field_ref"] is None or r["opp_name"] != UNPLACED or not r["format"]
+                or r["dropped_at"]):
             continue
         theirs = _their_cards(json.loads(r["opp_cards"]), oid, cards)
         # Never trade evidence for less. Until the corpus has `arena_card`
@@ -1117,21 +1120,33 @@ def latest_inventory(conn) -> dict | None:
 
 
 def _unplaced(conn, ids=None, limit: int = 10, fmt: str | None = None) -> list[dict]:
-    """MtgaUnplaced: log opponents no list placed, newest first, to be named once."""
-    q = "SELECT id, seen_at, cards FROM field_deck WHERE source='log' AND name=?"
+    """MtgaUnplaced: log opponents no list placed, newest first, to be named once.
+
+    With the match each one came from -- your deck, the result, the format --
+    because one is named by remembering the game, not the card list (U6:
+    "the date, your deck and result, and what they showed"). An opponent the
+    member said they don't know (`dropped_at`) is never put to them again."""
+    q = """SELECT f.id, f.seen_at, f.cards, f.format, m.won, m.bo, m.deck_id, m.deck_name,
+                  d.name AS deck
+             FROM field_deck f LEFT JOIN arena_match m ON m.field_ref = f.id
+             LEFT JOIN deck d ON d.id = m.deck_id
+            WHERE f.source='log' AND f.name=? AND f.dropped_at IS NULL"""
     args: list = [UNPLACED]
     if fmt:
-        q += " AND format=?"
+        q += " AND f.format=?"
         args.append(fmt)
     if ids is not None:
         ids = [int(i) for i in ids]
         if not ids:
             return []
-        q += f" AND id IN ({','.join('?' * len(ids))})"
+        q += f" AND f.id IN ({','.join('?' * len(ids))})"
         args += ids
-    q += " ORDER BY seen_at DESC, id DESC LIMIT ?"
+    q += " ORDER BY f.seen_at DESC, f.id DESC LIMIT ?"
     return [{"field_id": r[0], "played_at": r[1],
-             "cards": [c["name"] for c in json.loads(r[2] or "[]")]}
+             "cards": [c["name"] for c in json.loads(r[2] or "[]")],
+             "format": r[3], "won": None if r[4] is None else bool(r[4]), "bo": r[5],
+             "deck": {"deck_id": r[6], "name": r[8]} if r[6] and r[8] else None,
+             "deck_name": r[7]}
             for r in conn.execute(q, (*args, limit))]
 
 
@@ -1140,9 +1155,12 @@ def status(conn) -> dict:
     last = conn.execute("SELECT at, matches_new FROM arena_upload ORDER BY id DESC LIMIT 1").fetchone()
     n, won, lost = conn.execute(
         "SELECT COUNT(*), SUM(won = 1), SUM(won = 0) FROM arena_match").fetchone()
+    to_name = conn.execute("""SELECT COUNT(*) FROM field_deck WHERE source='log'
+                               AND name=? AND dropped_at IS NULL""", (UNPLACED,)).fetchone()[0]
     return {"last": {"at": last[0], "added": last[1]} if last else None,
             "matches": n, "record": {"won": won or 0, "lost": lost or 0},
-            "unplaced": _unplaced(conn), "inventory": latest_inventory(conn)}
+            "unplaced": _unplaced(conn), "to_name": to_name,
+            "inventory": latest_inventory(conn)}
 
 
 def _version_label(w: dict | None, labels: dict) -> str | None:

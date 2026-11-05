@@ -25,7 +25,10 @@ HTTP routes (P5), all behind the session, all 503 when no provider can do tools:
 
 The turn's SSE stream adds four events to the six in docs/ask-and-builder.md:
 `{"tool": name, "summary": str}`, `{"batch": BrewBatch}`, `{"thesis": Thesis}`,
-`{"risk": BrewRisk}`. Usage is logged under route `brew`.
+`{"risk": BrewRisk}`, and `{"field_edit": FieldEdit}` (UI revamp U6: a rename,
+merge or forget of the member's field that Brew PROPOSES; the page draws it as
+a button and the server applies it only on that press, through `/api/field`).
+Usage is logged under route `brew`.
 
 **Errors, for the routes.** `LookupError` means there is no such brew (404);
 `ValueError` means the request was wrong (400). A failed TURN arrives inside
@@ -151,6 +154,11 @@ How a build goes:
   one copy or a playset, as this deck's plan and mechanics call for.
 - When the player names a deck they keep meeting, `add_to_field` it by name
   too (no list needed), with the cards that define it if the name could drift.
+- Their field's names stand as they typed them. When they ask to rename,
+  merge or forget a deck in it, or `field()` lists a `likely_same` pair,
+  `propose_field_edit` it: they see a button and decide. You never edit the
+  field yourself, so never say it is done -- say what you proposed. Ask
+  about a likely pair before proposing a merge, unless they asked for one.
 - What the player reports from their own games IS field data, and the best
   you have for best-of-one. Write it into the thesis `field` first, with the
   date, and build to it.
@@ -851,7 +859,8 @@ def log_groups(conn, fmt: str, limit: int = 15) -> list[dict]:
         rows = conn.execute(
             """SELECT f.name, f.seen_at, f.cards, m.won FROM field_deck f
                  LEFT JOIN arena_match m ON m.field_ref = f.id
-                WHERE f.format=? AND f.source='log'""", (fmt,)).fetchall()
+                WHERE f.format=? AND f.source='log' AND f.dropped_at IS NULL""",
+            (fmt,)).fetchall()
     except sqlite3.OperationalError:
         return []
     from collections import Counter
@@ -1488,7 +1497,7 @@ def _messages(conn, deck_id, common: list[dict] | None = None) -> list[dict]:
             # for -- what was pasted, read, and where it went.
             out.append({"id": u["id"], "at": u["at"], "role": "user",
                         "text": said, "tools": [], "batch_id": None,
-                        "unwritten": False, "cards": [],
+                        "unwritten": False, "cards": [], "field_edits": [],
                         "lists": [list_out(conn, pasted_[k]) for k in _MARK.findall(said)
                                   if k in pasted_]})
         said = [r for r in t["rest"] if r["role"] == "assistant"]
@@ -1512,7 +1521,9 @@ def _messages(conn, deck_id, common: list[dict] | None = None) -> list[dict]:
                     "text": "\n\n".join(x for x in texts if x), "tools": tools,
                     "batch_id": bid,
                     "unwritten": any(bool(r["msg"].get("unwritten")) for r in said),
-                    "cards": cards, "lists": []})
+                    "cards": cards, "lists": [],
+                    "field_edits": _edits_out(conn, [e for r in said
+                                                     for e in r["msg"].get("field_edits") or []])})
     return out
 
 
@@ -3069,6 +3080,90 @@ def _check_field_named(conn, plan: dict, out: dict, args: dict) -> dict:
     return res
 
 
+# ------------------------------------------- field edits, proposed (U6)
+#
+# Chris, 2026-11-05, on two spellings of one deck in his field: could Brew
+# rename, merge or delete them? It may PROPOSE: the proposal is a typed turn
+# result drawn as a button under the answer, and `/api/field` applies it only
+# when the member presses it. Nothing here writes.
+
+FIELD_ACTIONS = ("rename", "merge", "forget")
+
+
+def _check_field_edit(conn, plan: dict, out: dict, args: dict) -> dict:
+    """`propose_field_edit(action, ids, name?)`, checked WITHOUT writing. The
+    entries must be the member's own pasted or named decks in this build's
+    format -- the ids `field()` lists under `yours` -- and the edit must be
+    one the field module would accept."""
+    action = str(args.get("action") or "")
+    if action not in FIELD_ACTIONS:
+        return {"error": "action is rename, merge or forget"}
+    raw = args.get("ids") or []
+    try:
+        ids = [int(i) for i in (raw if isinstance(raw, list) else [raw])]
+    except (TypeError, ValueError):
+        return {"error": "ids are the numbers field() lists under `yours`"}
+    want = 2 if action == "merge" else 1
+    if len(ids) != want or len(set(ids)) != want:
+        return {"error": f"{action} takes {'two different ids' if want == 2 else 'one id'}"}
+    rows = {r["id"]: r for r in conn.execute(
+        f"""SELECT id, name, format FROM field_deck WHERE source IN ('said','paste')
+             AND id IN ({','.join('?' * len(ids))})""", ids)}
+    missing = [i for i in ids if i not in rows or rows[i]["format"] != plan["format"]]
+    if missing:
+        return {"error": f"no deck {missing[0]} in the player's {plan['format']} field; "
+                         "field() lists theirs under `yours`, with ids"}
+    name = " ".join(str(args.get("name") or "").split())[:80]
+    names = [rows[i]["name"] for i in ids]
+    if action == "rename":
+        if not name:
+            return {"error": "rename needs the new name"}
+        if name == names[0]:
+            return {"error": f"it is already called {name}"}
+    if action == "merge":
+        name = name or names[0]
+    if action == "forget":
+        name = ""
+    key = (action, tuple(ids), name.lower())
+    if any((e["action"], tuple(e["ids"]), (e["name"] or "").lower()) == key
+           for e in out["field_edits"]):
+        return {"error": "that edit is already proposed in this turn"}
+    out["field_edits"].append({"action": action, "ids": ids, "names": names,
+                               "name": name or None, "format": plan["format"]})
+    return {"ok": True, "proposed": _edit_text(action, names, name),
+            "note": "The player sees this as a button under your answer, and nothing "
+                    "changes until they press it. Say what you proposed and why; "
+                    "never say it is done."}
+
+
+def _edit_text(action: str, names: list[str], name: str | None) -> str:
+    q = lambda n: f"“{n}”"
+    if action == "rename":
+        return f"Rename {q(names[0])} to {q(name)}"
+    if action == "merge":
+        return f"Merge {q(names[0])} and {q(names[1])} as {q(name or names[0])}"
+    return f"Forget {q(names[0])}"
+
+
+def _edits_out(conn, edits: list[dict]) -> list[dict]:
+    """FieldEdit[] for the page: the proposal, its words, and `stale` when the
+    field no longer holds what it was about -- pressed already, or tidied by
+    hand since -- so a reload never offers a button that can only fail."""
+    out = []
+    for e in edits:
+        ids = [int(i) for i in e.get("ids") or []]
+        now = {r[0]: r[1] for r in conn.execute(
+            f"""SELECT id, name FROM field_deck WHERE source IN ('said','paste')
+                 AND id IN ({','.join('?' * len(ids)) or 'NULL'})""", ids)} if ids else {}
+        stale = (any(i not in now for i in ids)
+                 or any(now[i] != n for i, n in zip(ids, e.get("names") or []) if i in now))
+        out.append({"action": e["action"], "ids": ids, "names": e.get("names") or [],
+                    "name": e.get("name"), "format": e.get("format"),
+                    "text": _edit_text(e["action"], e.get("names") or [""], e.get("name")),
+                    "stale": stale})
+    return out
+
+
 # ------------------------------------------- a change claimed is a change made
 #
 # D30. Brew 218's turn 3 said "I took the Ornithopters" and turn 4 "That's 20
@@ -3132,7 +3227,8 @@ def _wrote(out: dict) -> bool:
     whole is no write -- nothing was pencilled."""
     b = out["batch"]
     return bool(b["add"] or b["remove"] or out["thesis"] or out["risks"]
-                or out["checkpoints"] or out["start_from"] or out.get("field"))
+                or out["checkpoints"] or out["start_from"] or out.get("field")
+                or out.get("field_edits"))
 
 
 def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
@@ -3164,8 +3260,8 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
     # model above reads the summaries instead (`turn_setup`, D45).
     new = [{"role": "user", "text": plan.get("said", plan["message"])}]
     out = {"messages": new, "batch": pending, "thesis": {}, "reached": {},
-           "start_from": None, "field": [], "risks": [], "checkpoints": [],
-           "capped": False, "truncated": False}
+           "start_from": None, "field": [], "field_edits": [], "risks": [],
+           "checkpoints": [], "capped": False, "truncated": False}
     measured: dict = {}
     base: dict = {}
 
@@ -3260,6 +3356,8 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
             return _check_start(conn, plan, out, args)
         if name == "add_to_field":
             return _check_field(conn, plan, out, args)
+        if name == "propose_field_edit":
+            return _check_field_edit(conn, plan, out, args)
         if name == "risk":
             if args.get("worse_if") not in ("lower", "higher"):
                 return {"error": "worse_if is lower or higher"}
@@ -3373,6 +3471,13 @@ def _finish(conn, plan: dict, res: dict) -> Iterator[dict]:
     deck_id = plan["deck_id"]
     at = _now()
     turn_id = None
+    # A proposed field edit rides on the answer that proposed it, so the
+    # transcript can draw its button after a reload (`_messages`).
+    edits = res.get("field_edits") or []
+    if edits:
+        last = next((m for m in reversed(res["messages"]) if m["role"] == "assistant"), None)
+        if last is not None:
+            last["field_edits"] = edits
     for m in res["messages"]:
         stored = {k: v for k, v in m.items() if k != "raw"}
         cur = conn.execute("INSERT INTO brew_turn (deck_id, at, role, content) VALUES (?,?,?,?)",
@@ -3475,6 +3580,10 @@ def _finish(conn, plan: dict, res: dict) -> Iterator[dict]:
         except Exception as e:
             print(f"[brew] rematching the MTGA log after a field filing failed: {e}",
                   flush=True)
+
+    # U6: proposed, never applied. The member's press is the yes.
+    for e in _edits_out(conn, edits):
+        yield {"field_edit": e}
 
     batch = _apply_batch(conn, deck_id, turn_id, _merge_batch(res["batch"]))
     conn.commit()

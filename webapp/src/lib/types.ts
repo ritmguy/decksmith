@@ -328,6 +328,9 @@ export type FieldRow = {
   share: number
   winning: number
   win_rate: number
+  /** Share in the last complete month minus the first (as `TrendRow.change`);
+   *  null where the archetype has no monthly series. */
+  change: number | null
 }
 
 export type TrendMonth = { month: string; decks: number; partial: boolean }
@@ -414,6 +417,12 @@ export type DeckSummary = {
   /** The deck this one is a brew of (brew-apply D43), or null. The Decks
    *  page leaves these out; Compare's picker lists them after the main decks. */
   brew_of: number | null
+  /** What a tile without art leads with (UI revamp Stage 5): the main deck's
+   *  lands and avg cost, and the archetype the engine reads it as -- null
+   *  outside a field format, or when nothing matched. */
+  lands: number | null
+  avg_mv: number | null
+  archetype: string | null
 }
 
 export type DecksPayload = Base & {
@@ -545,7 +554,7 @@ export type BandsPayload = { rows: BandRow[]; note?: string | null }
 export type ShareRow = {
   kind?: string
   share?: number
-  [key: string]: string | number | undefined
+  [key: string]: string | number | null | undefined
 }
 
 // ----------------------------------------------------- landing a new deck
@@ -745,6 +754,8 @@ export type BrewMessage = {
   /** The decklists a person's message carried, one per `⟦list X⟧` marker in
    *  `text` (D45). Always empty on an answer. */
   lists: BrewPastedList[]
+  /** Field tidy-ups this answer proposed (U6). Always empty on a person's. */
+  field_edits: FieldEdit[]
 }
 
 /** How far the draft has moved from where it started (D31): its `start`
@@ -961,7 +972,9 @@ export type MtgaUpload = {
   warnings: string[]
 }
 
-export type MtgaUnplaced = { field_id: number; played_at: string | null; cards: string[] }
+/** An opponent no list placed, with the match it came from (U6): named by
+ *  remembering the game, so the date, your deck and the result travel with it. */
+export type MtgaUnplaced = { field_id: number; played_at: string | null; cards: string[]; format: string | null; won: boolean | null; bo: number | null; deck: { deck_id: number; name: string } | null; deck_name: string | null }
 
 /** `GET /api/mtga`: the Brew page's line under "Add your MTGA log". */
 export type MtgaStatus = {
@@ -969,6 +982,8 @@ export type MtgaStatus = {
   matches: number
   record: { won: number; lost: number }
   unplaced: MtgaUnplaced[]
+  /** Every opponent still to name -- `unplaced` is the newest ten. */
+  to_name: number
   inventory: MtgaInventory | null
 }
 
@@ -976,4 +991,35 @@ export type MtgaStatus = {
  *  later matches whose cards fit it (D56). */
 export type MtgaNameBody = { name: string }
 export type MtgaNamed = { field_id: number; name: string; placed: number }
+/** `POST /api/mtga/opponent/{field_id}/drop`: "Don't know" (U6). */
+export type MtgaDropped = { field_id: number; dropped: boolean }
+
+/** `GET /api/field`: one of the member's pasted or named decks (U6). `cards`
+ *  is a pasted list's main-deck count; a named deck has `key_cards`. */
+export type FieldEntry = {
+  id: number
+  format: string
+  name: string
+  source: 'said' | 'paste'
+  seen: string
+  mentions: number
+  /** MTGA log matches filed under this name. */
+  matches: number
+  key_cards: string[]
+  cards: number | null
+}
+
+/** A tidy-up of the field a Brew turn PROPOSED (U6, the `field_edit` event
+ *  and `BrewMessage.field_edits`). Applied only when the member presses it,
+ *  through `/api/field`. `stale` once the field no longer holds what it was
+ *  about -- pressed already, or tidied by hand since. */
+export type FieldEdit = {
+  action: 'rename' | 'merge' | 'forget'
+  ids: number[]
+  names: string[]
+  name: string | null
+  format: string
+  text: string
+  stale: boolean
+}
 

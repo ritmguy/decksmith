@@ -36,8 +36,11 @@ def test_every_tool_schema_is_well_formed():
     writes = {n for n, t in tools.TOOLS.items() if t.writes}
     # add_to_field: plans/brew-import.md D47 -- a pasted list filed in the
     # member's own field, applied at the end of the turn like every write.
+    # propose_field_edit: UI revamp U6 (2026-11-05) -- a rename, merge or
+    # forget of that field, PROPOSED as a typed turn result and applied only
+    # when the member presses its button.
     assert writes == {"propose", "thesis", "risk", "checkpoint", "start_from",
-                      "add_to_field"}
+                      "add_to_field", "propose_field_edit"}
 
 
 def test_read_tool_signatures_match_their_schemas():

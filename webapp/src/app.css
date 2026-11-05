@@ -37,7 +37,11 @@
   --low:#2F6CB3; --low-ink:#2A5E9C; --low-bg:#E6EEF8;
   --high:#B0600C; --high-ink:#8A4B0F; --high-bg:#F8ECDF;
   /* The five colours of Magic. A deck's own identity accents its page. */
-  --W:#D9CB8F; --U:#3B78C4; --B:#4D4A55; --R:#B8402F; --G:#2F7D52;
+  --W:#D9CB8F; --U:#3A76C1; --B:#4D4A55; --R:#B8402F; --G:#2F7D52;
+  /* The letter on a U/B/R/G pip, mana symbol or picked colour toggle. White
+     in light (U 4.6, G 5.0, R 5.5, B 8.7:1); the ground in dark, below. U
+     was #3B78C4, 4.497:1 with white -- a hair under the line (dark pass). */
+  --on-mana:#FFFFFF;
   /* The app accent (R1 c). `--accent`/`--accent-2` were var(--ink-2) and
      var(--ink-3): grey, on every page but the deck page. A deck page (and a
      deck tile) still overrides them with the deck's own colours, and W is
@@ -82,7 +86,15 @@
        separates a note from a fix (D5), not its brightness. */
     --error:#E4707A; --warn:#B6843C; --info:#7FA8D9;
     --error-bg:#2A1A1C; --warn-bg:#2A2317; --info-bg:#181F2A;
-    --W:#C9BC85; --U:#5A93D6; --B:#7C7889; --R:#CF5D4A; --G:#46996A;
+    /* Dark pass (UI revamp Stage 5): the pip letters were white on these, and
+       white on a colour light enough to show on a dark page fails -- U 3.2,
+       G 3.5, R 4.0, B 4.3:1, at 9px on every mana cost, and at 14px on the
+       Build page's colour toggles. The letter is the ground instead (U 5.7,
+       G 5.2, R 4.6:1), which is also how printed mana symbols do it: a light
+       circle, a dark glyph. B was #7C7889 (4.3:1 with either letter) and is
+       a step lighter for it, 5.2:1. */
+    --W:#C9BC85; --U:#5A93D6; --B:#8A8698; --R:#CF5D4A; --G:#46996A;
+    --on-mana:#131519;
     --good:#6DB383; --good-bg:#18261C;
     --low:#5A92D8; --low-ink:#7FAAE0; --low-bg:#172236;
     --high:#C27A30; --high-ink:#D9954F; --high-bg:#2D2114;
@@ -216,7 +228,7 @@ button.navlink:disabled{opacity:.45;cursor:default}
 .pip{width:14px;height:14px;border-radius:50%;display:inline-flex;
   align-items:center;justify-content:center;border:1px solid rgba(0,0,0,.22);
   font:600 9px/1 "IBM Plex Mono",monospace;color:#16181c}
-.pip[data-c=U],.pip[data-c=B],.pip[data-c=R],.pip[data-c=G]{color:#fff}
+.pip[data-c=U],.pip[data-c=B],.pip[data-c=R],.pip[data-c=G]{color:var(--on-mana)}
 
 /* -------------------------------------------- the commander leads a deck */
 /* The signature device. A deck IS its commander to the pod ("my Aurelia
@@ -470,13 +482,12 @@ button.navlink:disabled{opacity:.45;cursor:default}
    up, so at 1280px the strip is ~880px and seven cells of 126px wrapped
    "MANA SOURCES" and "middle player 3.09" -- while a 6.2rem flex basis broke
    it 6 + 1 at ~1200-1350px (deck-panel polish). Seven across, then 4 + 3,
-   then two a row on a phone; flex-grow fills each row, so a short last row
-   widens instead of leaving a dead slot. */
+   then one stat a row on a phone (Stage 5, below); flex-grow fills each row,
+   so a short last row widens instead of leaving a dead slot. */
 .stat{flex:1 1 0;min-width:0;background:var(--panel);padding:.7rem .85rem;
   border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);
   display:grid;gap:.2rem;align-content:start}
 @container (max-width:62rem){.stat{flex-basis:24%}}
-@container (max-width:30rem){.stat{flex-basis:45%}}
 .stat dt{font:500 var(--t-xs)/1.2 "Alegreya Sans",sans-serif;letter-spacing:.06em;
   text-transform:uppercase;color:var(--ink-2);margin:0}
 /* Stacked: label / number / verdict word / middle deck (Stage 1.4). At the
@@ -536,7 +547,10 @@ button.navlink:disabled{opacity:.45;cursor:default}
 .chip.note{color:var(--info);background:var(--info-bg);
   font:500 var(--t-xs)/1 "Alegreya Sans",sans-serif;margin:2px 0 0}
 .claim{flex:1;min-width:0}
-.chev{flex:none;color:var(--ink-4);font-size:var(--t-xs);transition:transform .15s}
+/* --ink-3, not --ink-4 (dark pass): the chevron is the only mark that a row
+   opens, so it is a state, not decoration -- and --ink-4 is 2.4:1 in light,
+   2.5:1 on a dark panel, under the 3:1 a state needs. */
+.chev{flex:none;color:var(--ink-3);font-size:var(--t-xs);transition:transform .15s}
 .finding[open] .chev{transform:rotate(90deg)}
 /* 7.25rem = the row's .9rem inset + the 5.6rem chip + the .75rem gap, so the
    evidence sits under the claim, not under the chip. */
@@ -636,7 +650,10 @@ table.trend td.delta{color:var(--ink-2)}
    turning the logo into a 2px black bar down the gutter. */
 .needle{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--ink);
   border-radius:1px}
-.band[data-status=low] .needle,.band[data-status=high] .needle{background:var(--warn)}
+/* Direction, not judgement (M1, UI revamp Stage 3): blue below the band,
+   amber above. Both were --warn, so "below" and "above" were one colour. */
+.band[data-status=low] .needle{background:var(--low)}
+.band[data-status=high] .needle{background:var(--high)}
 .band .val{font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;text-align:right}
 /* How MUCH, under how many. A sub-line rather than a fourth column: the track
    geometry is one shared scale across the panel (see BandsShape) and a column
@@ -645,9 +662,13 @@ table.trend td.delta{color:var(--ink-2)}
    words a person reads, not as mono data. */
 .band .mag{grid-column:2/4;font:400 var(--t-xs)/1.3 "Alegreya Sans",sans-serif;
   color:var(--ink-3);padding-top:.15rem}
-.band .mag .unk{color:var(--ink-3);opacity:.85}
+/* No opacity (dark pass): at .85 the sentence measured 3.9:1 in light and
+   4.7:1 in dark -- an opacity the contrast sweep cannot see. */
+.band .mag .unk{color:var(--ink-3)}
 @media(max-width:34rem){.band .mag{font-size:var(--t-xs)}}
-.band[data-status=low] .val,.band[data-status=high] .val{color:var(--warn)}
+.band[data-status=low] .val{color:var(--low-ink)}
+.band[data-status=high] .val{color:var(--high-ink)}
+.band .val .g{margin-left:.15em}
 /* The meter's key (first-look L2): one quiet line under the panel. */
 .bandkey{margin:.5rem 0 0;font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3)}
 
@@ -657,7 +678,7 @@ table.trend td.delta{color:var(--ink-2)}
   height:15px;border-radius:50%;font:600 9px/1 "IBM Plex Mono",monospace;
   font-style:normal;vertical-align:-2px;margin-right:1px;
   border:1px solid rgba(0,0,0,.16);color:#16181c}
-.ms-U,.ms-B,.ms-R,.ms-G{color:#fff}
+.ms-U,.ms-B,.ms-R,.ms-G{color:var(--on-mana)}
 .ms-W{background:var(--W)} .ms-U{background:var(--U)} .ms-B{background:var(--B)}
 .ms-R{background:var(--R)} .ms-G{background:var(--G)}
 .ms-C{background:var(--rule);color:var(--ink)}
@@ -782,7 +803,7 @@ table.trend td.delta{color:var(--ink-2)}
   background:var(--panel)}
 .cbox input:checked+span{background:var(--c);border-color:var(--c);color:#16181c}
 .cbox[data-c=U] input:checked+span,.cbox[data-c=B] input:checked+span,
-.cbox[data-c=R] input:checked+span,.cbox[data-c=G] input:checked+span{color:#fff}
+.cbox[data-c=R] input:checked+span,.cbox[data-c=G] input:checked+span{color:var(--on-mana)}
 .cbox input:focus-visible+span{outline:2px solid var(--info);outline-offset:2px}
 .results{max-height:19rem;overflow-y:auto;border:1px solid var(--rule);
   border-radius:var(--radius);background:var(--panel);padding:.2rem .8rem;
@@ -1432,7 +1453,9 @@ a.lbl:focus-visible{outline:2px solid var(--info);outline-offset:2px}
 /* Off the end of the track. A needle pinned at 100% reads as "at the top of
    the scale"; this says the scale ran out. */
 .track .over{position:absolute;right:2px;top:50%;transform:translateY(-50%);
-  font:600 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--warn)}
+  font:600 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--high-ink)}
+/* --high-ink, not the mark colour (Stage 5 contrast pass): "»" is a glyph, and
+   --high on the track's --panel-2 is 4.15:1. */
 /* Correction inside this same block: the note under the select is ALWAYS
    present, not only for unmeasured formats -- one slot that says what this
    deck will be measured against, or that nothing measures it yet. A collapsed
@@ -2975,3 +2998,359 @@ li.crow.out .cname{text-decoration:line-through;text-decoration-color:var(--warn
    unbroken ("Delete / deck…" wrapped inside its own button at 390px). */
 .btngroup .btn,.btn.danger.quiet{white-space:nowrap}
 @media(max-width:44rem){.tabacts{flex-wrap:wrap;row-gap:.4rem}.actsep{display:none}}
+
+/* =========================================== UI revamp, Stage 3 (2026-11-05)
+   Command Zone and Sideboard get new kinds of component: a decks x roles
+   table and a heat table, each led by a computed headline (lib/headlines.ts).
+   Target: ui-revamp/pages/metagame.html. Colour on both is DIRECTION (blue
+   below / falling, amber above / rising), never good or bad, and every cell
+   carries the arrow and words as well; text stays in ink. */
+
+/* Visually hidden, read aloud: the word behind an arrow. */
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);
+  white-space:nowrap}
+
+/* The hover / focus note (lib/tip.ts): one element, over the target. */
+.tip{position:fixed;z-index:30;max-width:19rem;padding:.45em .65em;
+  border-radius:var(--radius);background:var(--ink);color:var(--ground);
+  font:500 var(--t-xs)/1.35 "Alegreya Sans",sans-serif;pointer-events:none;
+  box-shadow:0 2px 8px rgba(0,0,0,.18)}
+
+/* What a section adds up to, before its numbers -- Findings' pattern. */
+.headline{margin:0 0 var(--s2);max-width:46rem;text-wrap:balance;
+  font:600 var(--t-l)/1.35 "Alegreya Sans",sans-serif;color:var(--ink)}
+.headline .headsub{display:block;margin-top:.35rem;text-wrap:pretty;
+  font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.headline.sm{font:500 var(--t-m)/1.45 "Alegreya Sans",sans-serif}
+
+/* The key under a headline: the swatches the table is coloured with. */
+.mxkey{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);align-items:center;
+  margin:0 0 var(--s2);font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.mxkey .sw{display:inline-flex;align-items:center;gap:.45em}
+.mxkey i{display:inline-grid;grid-auto-flow:column;place-items:center;min-width:2.2em;
+  height:1.6em;padding:0 .3em;border-radius:2px;font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;
+  font-style:normal;border:1px solid var(--rule);background:var(--panel);color:var(--ink)}
+.mxkey i b{font-weight:400;margin-left:.15em}
+.mxkey i.lo{background:var(--low-bg);color:var(--low-ink);border-color:color-mix(in srgb,var(--low) 45%,transparent)}
+.mxkey i.hi{background:var(--high-bg);color:var(--high-ink);border-color:color-mix(in srgb,var(--high) 45%,transparent)}
+.mxkey .ramp{display:inline-flex;gap:2px}
+.mxkey .ramp i{min-width:1.6em;border:0;background:color-mix(in srgb,var(--bar) var(--m),var(--panel))}
+
+/* ---- Command Zone: decks x roles (M2 b). A count per cell, separated by
+   ground rather than ruled, so the coloured cells read as a pattern. */
+/* Positioned, so the hidden words in the cells (`.vh`, absolute) take the
+   scroller as their containing block: against the page they widened a 390px
+   phone to 869px (screenshot-caught as page overflow). */
+.mxwrap{margin:0 0 var(--s3);position:relative}
+.heatwrap{position:relative}
+table.mx{border-collapse:separate;border-spacing:3px;width:100%;min-width:42rem;
+  table-layout:fixed}
+table.mx thead .dk{width:12rem}
+/* Row heads are names, not labels: the global `th` caps are undone. */
+table.mx tbody .dk{text-transform:none;letter-spacing:0}
+table.mx thead th{text-align:center;vertical-align:bottom;white-space:normal;
+  padding:.2rem .15rem .35rem;border:0;line-height:1.2;hyphens:auto;overflow-wrap:break-word}
+table.mx .bd,table.heat .bd{display:block;margin-top:.25rem;letter-spacing:0;text-transform:none;
+  font:400 var(--t-xs)/1.2 "IBM Plex Mono",monospace;color:var(--ink-3)}
+/* The row head carries the deck's colours down its left edge, as the deck
+   blocks do (R1 c), and stays put when the table scrolls on a phone. */
+table.mx .dk{text-align:left;position:sticky;left:0;z-index:1;background:var(--ground);
+  min-width:9.5rem;max-width:12rem;padding:.4rem .6rem .4rem .7rem;white-space:normal;
+  vertical-align:middle;border:0;box-shadow:inset 3px 0 0 var(--accent),inset 6px 0 0 var(--accent-2)}
+table.mx thead .dk{box-shadow:none;padding-left:0}
+table.mx tbody .dk a{font:600 var(--t-s)/1.25 "Alegreya Sans",sans-serif;color:var(--ink);
+  text-decoration:none}
+table.mx tbody .dk a:hover{color:var(--link);text-decoration:underline}
+table.mx .dk .sub{display:block;font:400 var(--t-xs)/1.35 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+td.mxc{text-align:center;padding:.75rem .25rem;border-radius:2px;border:1px solid var(--rule);
+  background:var(--panel);color:var(--ink);white-space:nowrap;cursor:default;
+  font:500 var(--t-s)/1 "IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}
+td.mxc.lo{background:var(--low-bg);color:var(--low-ink);border-color:color-mix(in srgb,var(--low) 45%,transparent)}
+td.mxc.hi{background:var(--high-bg);color:var(--high-ink);border-color:color-mix(in srgb,var(--high) 45%,transparent)}
+/* The arrow at the step under the count (an em fraction was 11px, off the scale). */
+td.mxc .g{font-weight:400;font-size:var(--t-xs);margin-left:.2em}
+td.mxc.none{color:var(--ink-3)}
+td.mxc:hover{outline:2px solid var(--ink-3);outline-offset:-1px}
+td.mxnone{padding:.75rem;border:1px dashed var(--rule-2);border-radius:2px;
+  font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2);white-space:normal}
+
+/* Each deck's bars, one click away. The `+`/`−` marker the themes list uses. */
+.deckbars{display:grid;gap:var(--s1)}
+.deckbars details.upblock{margin:0}
+.deckbars summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:.2rem .7rem;
+  cursor:pointer;list-style:none}
+.deckbars summary::-webkit-details-marker{display:none}
+.deckbars summary::before{content:"+";flex:none;width:.8rem;color:var(--link);
+  font:500 var(--t-s)/1 "IBM Plex Mono",monospace}
+.deckbars details[open] summary::before{content:"−"}
+.deckbars summary:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+.dbname{font:600 var(--t-s)/1.3 "Alegreya Sans",sans-serif;color:var(--ink)}
+.deckbars .dbstats{font-size:var(--t-xs)}
+.dbopen{margin:.4rem 0 0 1.5rem;font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif}
+.dbopen a{color:var(--link);text-underline-offset:2px}
+.deckbars .bands{margin-left:1.5rem}
+.deckbars .bandkey{margin-left:1.5rem}
+@media(max-width:40rem){.deckbars .bands,.deckbars .bandkey,.dbopen{margin-left:0}}
+
+/* ---- Sideboard: the heat table (the bar Chris set: "superb"). */
+.heatwrap{margin:0 0 var(--s2)}
+table.heat{border-collapse:separate;border-spacing:3px;width:100%;min-width:50rem;
+  font:400 var(--t-s)/1.3 "Alegreya Sans",sans-serif}
+table.heat thead th{text-align:right;vertical-align:bottom;white-space:normal;line-height:1.2;
+  padding:.2rem .5rem .35rem;border:0}
+table.heat thead th.spk{text-align:center}
+table.heat .ar{text-align:left;position:sticky;left:0;z-index:1;background:var(--ground);
+  min-width:9.5rem;padding:.4rem .7rem .4rem 0;border:0;letter-spacing:0;text-transform:none;
+  font:500 var(--t-s)/1.25 "Alegreya Sans",sans-serif;color:var(--ink)}
+table.heat thead .ar{font:500 var(--t-xs)/1.2 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2)}
+table.heat td{text-align:right;padding:.55rem .5rem;border:1px solid transparent;border-radius:2px;
+  color:var(--ink);cursor:default;font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}
+table.heat td.sh{background:color-mix(in srgb,var(--bar) var(--m),var(--panel))}
+/* The month still filling: dashed, "to date", out of the change. */
+table.heat td.pt{background:var(--ground);border:1px dashed var(--rule-2);color:var(--ink-3)}
+table.heat th.pt{color:var(--ink-3)}
+table.heat .todate{display:block;font:400 var(--t-xs)/1.2 "Alegreya Sans",sans-serif;
+  letter-spacing:0;text-transform:none;color:var(--ink-3)}
+table.heat td.ch{font-weight:500;white-space:nowrap;background:var(--panel)}
+table.heat td.ch.ri{background:color-mix(in srgb,var(--high) var(--m),var(--panel));
+  border-color:color-mix(in srgb,var(--high) 45%,transparent)}
+table.heat td.ch.fa{background:color-mix(in srgb,var(--low) var(--m),var(--panel));
+  border-color:color-mix(in srgb,var(--low) 45%,transparent)}
+/* The unit takes the cell's own ink (Stage 5 contrast pass): --ink-2 on the
+   strongest blue cell (#ACC4E1, light) was 4.35:1. The face and size keep it
+   quieter than the number. */
+table.heat td .u,.move .u{font:400 var(--t-xs)/1 "Alegreya Sans",sans-serif;color:inherit}
+table.heat td.sp{padding:.15rem .35rem;text-align:center}
+table.heat td:hover{outline:2px solid var(--ink-3);outline-offset:-1px}
+.spark{display:block;margin:0 auto;overflow:visible}
+.spark .sb{stroke:var(--rule-2);stroke-width:1}
+.spark .sl{fill:none;stroke:var(--bar);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.spark .pl{stroke:var(--ink-4);stroke-width:1.5;stroke-dasharray:2 3}
+.spark .pd{fill:var(--ground);stroke:var(--ink-3);stroke-width:1.5}
+.spark .se{fill:var(--bar);stroke:var(--ground);stroke-width:2}
+/* Phone: the line, the last complete month and the change. The line draws
+   every month, so nothing is lost but the figures. */
+@media(max-width:40rem){
+  table.heat{min-width:0}
+  table.heat .oldmo,table.heat .pt{display:none}
+  table.heat .ar{min-width:5.5rem;padding-right:.3rem}
+  table.heat td{padding:.5rem .35rem}
+  table.heat thead th{padding-left:.3rem;padding-right:.3rem}
+  .spark{width:56px;height:auto}
+  /* The matrix keeps its columns and scrolls sideways under a pinned deck
+     column; each role column keeps room for "ADVANTAGE" on one line. */
+  table.mx{min-width:55rem}
+  table.mx thead .dk{width:7rem}
+  table.mx .dk{min-width:0;padding-right:.35rem}
+}
+
+/* ---- The field: one hue for how big, blue / amber for which way (M1 b). */
+.share.rated.moved,.sharehead.moved{grid-template-columns:11rem 1fr 10rem 9rem 6.5rem}
+.sharehead.moved span:nth-child(5){text-align:right}
+.move{justify-self:end;white-space:nowrap;padding:.3rem .45rem;border-radius:2px;
+  border:1px solid transparent;color:var(--ink);cursor:default;
+  font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}
+.move.ri{background:color-mix(in srgb,var(--high) var(--m),var(--panel));
+  border-color:color-mix(in srgb,var(--high) 45%,transparent)}
+.move.fa{background:color-mix(in srgb,var(--low) var(--m),var(--panel));
+  border-color:color-mix(in srgb,var(--low) 45%,transparent)}
+.move.none{color:var(--ink-3);border:0;background:none}
+@media(max-width:34rem){
+  .share.rated.moved{grid-template-columns:1fr auto;row-gap:.15rem}
+  .share.rated.moved .lbl,.share.rated.moved .bartrack{grid-column:1/-1}
+  .share.rated.moved .amt{text-align:left}
+  .sharehead.moved{display:none}
+}
+/* The global `tr:last-child td{border-bottom:0}` took the bottom edge off
+   the last row's cells (screenshot-caught): put it back on these two tables. */
+table.mx tbody tr:last-child td.mxc{border-bottom:1px solid var(--rule)}
+table.mx tbody tr:last-child td.mxc.lo{border-bottom-color:color-mix(in srgb,var(--low) 45%,transparent)}
+table.mx tbody tr:last-child td.mxc.hi{border-bottom-color:color-mix(in srgb,var(--high) 45%,transparent)}
+table.mx tbody tr:last-child td.mxnone{border-bottom:1px dashed var(--rule-2)}
+table.heat tbody tr:last-child td{border-bottom:1px solid transparent}
+table.heat tbody tr:last-child td.pt{border-bottom:1px dashed var(--rule-2)}
+table.heat tbody tr:last-child td.ch.ri{border-bottom-color:color-mix(in srgb,var(--high) 45%,transparent)}
+table.heat tbody tr:last-child td.ch.fa{border-bottom-color:color-mix(in srgb,var(--low) 45%,transparent)}
+/* ============================================ end UI revamp, Stage 3 */
+
+/* =========================================== UI revamp, Stage 4 (2026-11-05)
+   Reading Brew and Ask (target ui-revamp/pages/brew.html), and the MTGA
+   dialog (U6). Later rules here override the Brew block above. */
+
+/* The measure: a turn reads at the Guide's width and size, ~40rem of 17px.
+   The Brew pane is narrower than that beside the draft; on a phone and a
+   wide two-pane screen the line stops where prose should. */
+.brewmsg .brewprose,.brewmsg .brewsaid,.brewmsg .brewbatchline,.brewedits{max-width:40rem}
+.chat .msg.assistant{max-width:40rem}
+.chat .msg.assistant p,.chat .msg.assistant li{line-height:1.6}
+
+/* The status strip as ONE sentence (it was six bordered mono chips of one
+   weight): "60 of 60 cards · 19 lands · …", numbers in the data face, each
+   part still the button that opens its panel. Only an over-count colours. */
+.brewgchips{display:block;padding:.35rem .7rem;line-height:1.9;
+  font:400 var(--t-s)/1.9 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.brewgchip{display:inline;white-space:nowrap;padding:.1rem .15rem;margin:0;border:0;
+  border-radius:2px;background:none;color:var(--ink);font:inherit;line-height:inherit}
+.brewgchip .n{font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}
+.brewgchip:hover{color:var(--ink);text-decoration:underline dotted var(--ink-3);
+  text-underline-offset:4px;border-color:transparent}
+.brewgchip.on{background:var(--accent-bg);color:var(--ink)}
+.brewgchip.off,.brewgchip.off .n{color:var(--warn);background:none;border:0}
+.brewgchip.off.on{box-shadow:none;background:var(--warn-bg)}
+.brewgsep{color:var(--ink-4);padding:0 .3rem}
+.brewapplybtn{font-size:var(--t-s)}
+.brewapplybtn.on{background:var(--link);border-color:var(--link);opacity:.88}
+@media(max-width:55.99rem){
+  .brewgchips{white-space:nowrap;overflow-x:auto}
+}
+/* inline-block, not inline-flex: a flex item trims the spaces around its
+   number spans ("60of60cards", screenshot-caught at 390px). */
+@media(max-width:720px){.brewgchip{display:inline-block;padding:.3rem .15rem}}
+
+/* The thesis pane: labels as R2 (above), prose at reading size, a win con's
+   cards as "4 Kappa Cannoneer" with only the count in the data face, and the
+   colours as pips. */
+.brewthesis .brewval{font-size:var(--t-m)}
+.brewwincards{font:400 var(--t-s)/1.45 "Alegreya Sans",sans-serif;color:var(--ink)}
+.brewwincard .qty{font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink-2);
+  margin-right:.15rem}
+.brewwinsum{font:400 var(--t-s)/1.45 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.brewwinsum .brewwincount{color:var(--ink)}
+.brewpips{display:inline-flex;align-items:center;gap:.3rem}
+.brewpips .pip{width:18px;height:18px;font-size:9px}
+
+/* A field tidy-up a turn proposed (U6): a line with its one button. */
+.brewedits{display:grid;gap:.35rem;margin:.55rem 0 0}
+.brewedit-line{margin:0;display:flex;flex-wrap:wrap;gap:.3rem .7rem;align-items:center;
+  padding:.45rem .7rem;border:1px solid var(--rule);border-left:3px solid var(--link);
+  border-radius:var(--radius);background:var(--panel)}
+.brewedit-what{font:400 var(--t-s)/1.4 "Alegreya Sans",sans-serif;color:var(--ink)}
+.brewedit-done{font:500 var(--t-s)/1.4 "Alegreya Sans",sans-serif;color:var(--good)}
+.brewedit-line .btn{margin-left:auto}
+
+/* ---- MTGA on the Brew page: the line and its links (U6). */
+.mtgaline{margin:var(--s2) 0 0;display:flex;flex-wrap:wrap;gap:.4rem var(--s2);align-items:center}
+.mtgaline .mtgahead{margin:0}
+
+/* ---- The MTGA dialog. The card dialog's surface, a little wider. */
+.mtgamodal{width:min(44rem,calc(100vw - 2rem));max-width:min(44rem,calc(100vw - 2rem))}
+.mtgamodal .cmpanel{height:min(40rem,calc(100dvh - 2rem))}
+.mmtabs{display:flex;gap:1.5rem;padding:0 1rem;border-bottom:1px solid var(--rule);flex:none}
+.mmtabs .tab.active{border-bottom-color:var(--link)}
+.mmbody{display:grid;gap:var(--s2);align-content:start}
+.mmbody > p{margin:0}
+.mmnext{margin-top:var(--s2)}
+.mmcard{display:grid;gap:var(--s2);padding:var(--s2) var(--s3);background:var(--panel);
+  border:1px solid var(--rule);border-left:3px solid var(--link);border-radius:var(--radius)}
+.mmcard p{margin:0}
+.mmwhen{display:flex;flex-wrap:wrap;gap:.3rem .8rem;align-items:baseline;
+  font:400 var(--t-m)/1.4 "Alegreya Sans",sans-serif}
+.mmwhen a{color:var(--link)}
+.mmwhen .mtgares{font:600 var(--t-m)/1.4 "Alegreya Sans",sans-serif;text-align:left}
+.mmshowed{font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;color:var(--ink)}
+.mmshowed .brewlabel{display:block;margin-bottom:.15rem}
+.mmform{display:grid;gap:.45rem}
+/* 16px+ in every box: iOS zooms the page on anything smaller. */
+.mmform input,.mmedit input,.mmedit select{font:400 var(--t-m)/1.3 "Alegreya Sans",sans-serif;
+  color:var(--ink);background:var(--ground);border:1px solid var(--rule-2);
+  border-radius:var(--radius);padding:.45rem .6rem;max-width:100%}
+.mmform input:focus-visible,.mmedit input:focus-visible,.mmedit select:focus-visible{
+  outline:2px solid var(--info);outline-offset:1px}
+.mmacts{display:flex;flex-wrap:wrap;gap:var(--s1)}
+.mmfmt{margin:var(--s2) 0 .2rem}
+.mmfield{list-style:none;margin:0;padding:0;border-top:1px solid var(--rule)}
+.mmfield li{padding:.5rem 0;border-bottom:1px solid var(--rule)}
+.mmrow{display:flex;flex-wrap:wrap;gap:.2rem .7rem;align-items:baseline}
+.mmname{font:500 var(--t-m)/1.3 "Alegreya Sans",sans-serif;color:var(--ink)}
+.mmrowacts{margin-left:auto;display:inline-flex;gap:.8rem}
+.mmrowacts .archbtn{font-size:var(--t-s)}
+.mmkeys{margin:.15rem 0 0}
+.mmedit{display:grid;gap:.4rem;margin:.5rem 0 .2rem;padding:var(--s2);background:var(--panel);
+  border:1px solid var(--rule-2);border-radius:var(--radius)}
+.mmedit p{margin:0}
+@media(max-width:720px){.mmacts .btn,.mmrowacts .archbtn{min-height:44px}
+  .mmtabs{gap:1rem;overflow-x:auto}}
+/* ============================================ end UI revamp, Stage 4 */
+
+/* =========================================== UI revamp, Stage 5 (2026-11-05)
+   The rest, page by page (S1 b). Target: ui-revamp/pages/rest.html. */
+
+/* -- 5.1 Decks home. A tile with no commander art leads with the deck: a
+   band of its colours (one stripe each, decoration -- the pips carry the
+   letters), lands and avg cost in the data face, the archetype line only
+   where the engine names one, and the verdict chips. */
+.tile .idband{display:flex;height:.55rem}
+.tile .idband .idc{flex:1}
+.tile .tfacts{flex-basis:100%;display:flex;flex-wrap:wrap;gap:.2rem .9rem;
+  font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.tile .tfacts b{font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink);
+  font-variant-numeric:tabular-nums}
+.sev.good{color:var(--good);border-color:var(--good);background:var(--good-bg)}
+/* The header's status row: counts in the data face, verdicts as chips. */
+.sumrow{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s2);margin:0;
+  font:400 var(--t-m)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.sumrow b{font:500 var(--t-m)/1 "IBM Plex Mono",monospace;color:var(--ink);
+  font-variant-numeric:tabular-nums}
+.sumrow .sev{font-size:var(--t-s)}
+
+/* -- 5.2 Card data, a role page. /corpus/ramp's first 60 cards were 8.3
+   screens of 13px rules text under a five-cell strip. Now: the sentence that
+   says what the numbers mean, the three that judge the AI, the definition,
+   then a card a row -- name and cost, type line and roles, one clamped line
+   of rules text -- that opens in place for the rest. */
+.rsum{margin:0 0 var(--s2);max-width:40rem;font:400 var(--t-m)/1.55 "Alegreya Sans",sans-serif;
+  color:var(--ink)}
+.rsum b{font:500 var(--t-m)/1 "IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}
+.rmetricsrow{display:flex;align-items:flex-start;gap:var(--s2);margin:0 0 var(--s3)}
+.rmetrics{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s4);margin:0}
+.rmetrics div{display:grid;gap:.2rem}
+.rmetrics dt{font:500 var(--t-xs)/1.2 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2)}
+.rmetrics dd{margin:0;font:500 var(--t-l)/1.1 "IBM Plex Mono",monospace;color:var(--ink);
+  font-variant-numeric:tabular-nums}
+.rmetrics dd small{font:400 var(--t-xs)/1 "Alegreya Sans",sans-serif;color:var(--ink-2);
+  margin-left:.4em}
+.rmetricsrow + .infonote{margin:calc(var(--s3) * -1 + .3rem) 0 var(--s3);max-width:40rem}
+.rsum + .instruction{margin-top:var(--s3)}
+.crows{border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel)}
+.crole{border-bottom:1px solid var(--rule)}
+.crole:last-child{border-bottom:0}
+.crole summary{list-style:none;cursor:pointer;display:grid;gap:.2rem .9rem;
+  padding:.6rem var(--s2);grid-template-columns:minmax(0,1fr) auto;
+  grid-template-areas:"name cost" "meta meta" "text text"}
+.crole summary::-webkit-details-marker{display:none}
+.crole summary:focus-visible{outline:2px solid var(--info);outline-offset:-2px}
+@media (hover:hover){.crole summary:hover{background:var(--panel-2)}}
+.crname{grid-area:name;font:600 var(--t-m)/1.3 "Alegreya Sans",sans-serif;color:var(--ink);
+  min-width:0}
+.crcost{grid-area:cost;justify-self:end;white-space:nowrap}
+.crmeta{grid-area:meta;display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .9rem}
+.crtype{flex:1 1 12rem;font:400 var(--t-s)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2);
+  min-width:0}
+.crroles{flex:0 1 auto;margin-left:auto;display:flex;gap:.35rem;flex-wrap:wrap;
+  justify-content:flex-end}
+.crrole{font:400 var(--t-xs)/1.3 "Alegreya Sans",sans-serif;color:var(--ink-2);
+  background:var(--panel-2);border-radius:var(--radius);padding:.1em .45em;white-space:nowrap}
+.crrole.this{color:var(--link);background:var(--accent-bg)}
+.crtext{grid-area:text;font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
+  display:-webkit-box;-webkit-line-clamp:1;line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;
+  max-width:46rem}
+.crole[open] .crtext{display:block;white-space:pre-wrap;color:var(--ink)}
+.crole .crlinks{margin:0;padding:0 var(--s2) .6rem}
+
+/* -- 5.4 Phone pass. The deck strip at 390px was two columns of four-line
+   cells: 413px of an 844px screen on deck 196, the verdict under the number
+   and "middle precon 38" under that. Now a list, one stat a row -- label,
+   number, then the verdict beside it and the middle deck after a dot, the
+   word "middle" left to the ? drawer (`.mid`). By the strip's own width (the
+   container query), so the guide's example strip does the same when narrow. */
+@container (max-width:30rem){
+  .stat{flex-basis:100%;grid-template-columns:7.6rem minmax(0,1fr);align-items:baseline;
+    gap:.5rem;padding:.5rem .75rem}
+  .stat dd{display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem .55rem;
+    font-size:var(--t-l)}
+  .stat dd .v{min-width:3.2rem}
+  .stat .base .mid{display:none}
+  .stat .verdict + .base::before{content:"· ";color:var(--ink-3)}
+}

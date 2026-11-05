@@ -49,7 +49,7 @@ from fastapi.staticfiles import StaticFiles
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import (advisor, archetypes as AR, arenalog as AL,  # noqa: E402
                        audit as A, auth, brew, compare, upgrade as B, role_budget as BU,
-                       corpus as CO, db, edit as E, findings as F,
+                       corpus as CO, db, edit as E, field as FD, findings as F,
                        formats as FM, mechanics as ME, metagame as MG, names as N,
                        scanner as SC, sheet, sideboard as S, usage, versions)
 
@@ -401,6 +401,24 @@ def _decks(conn):
         d["errors"] = counts.get("error", 0)
         d["warns"] = counts.get("warn", 0)
         d["audited"] = bool(counts)
+        # A tile with no commander art leads with what the deck IS (UI revamp
+        # Stage 5): its lands and avg cost, and -- in a format with a field --
+        # the archetype the engine reads it as. Four of Chris's ten decks were
+        # a grey box with the format's name across it.
+        d["lands"] = d["avg_mv"] = d["archetype"] = None
+        try:
+            # Only where a tile has no art to lead with: `deck_stats` is ~55ms a
+            # deck, and the six Commander tiles keep their commander's scan.
+            if FM.get(d["format"]).has_commander:
+                continue
+            st = A.deck_stats(conn, d["id"], fmt=d["format"])
+            d["lands"], d["avg_mv"] = st.get("lands"), st.get("avg_mv")
+            if FM.get(d["format"]).population == A.formats.FIELD:
+                cls = AR.classify_deck(conn, d["id"], d["format"])
+                if cls.get("kind") in ("archetype", "declared"):
+                    d["archetype"] = cls.get("archetype")
+        except Exception as e:      # a tile must not take the Decks page down
+            print(f"[decks] tile facts for deck {d['id']} failed: {e}", flush=True)
     # The commander's art is how a player recognises their deck -- one bounded
     # scan per deck, lazy-loaded, which keeps the Scryfall exception narrow.
     cmd: dict[int, tuple[str, str]] = {}
@@ -1892,6 +1910,69 @@ def api_mtga_name(field_id: int, body: dict = Body(...), user: str = Depends(_me
         raise HTTPException(400, str(e))
 
 
+@app.post("/api/mtga/opponent/{field_id}/drop")
+def api_mtga_drop(field_id: int, user: str = Depends(_me)):
+    """"Don't know" (UI revamp U6): this opponent is never asked about again,
+    and its match stays in the record."""
+    try:
+        return _j(FD.drop(_conn(user), field_id))
+    except LookupError:
+        raise HTTPException(404, f"no opponent {field_id} from your MTGA log")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+# ------------------------------------------------- your field, tidied (U6)
+#
+# Thin: `decksmith/field.py` holds the rules. Called from the MTGA dialog's
+# Your field tab, and from a Brew turn's proposal when the member presses it
+# -- the press is the yes; Brew never calls these itself.
+
+@app.get("/api/field")
+def api_field(format: str | None = Query(None), user: str = Depends(_me)):
+    """{entries: FieldEntry[], archetypes: string[]}: the member's pasted and
+    named decks, and -- for a format -- the archetype names the field knows,
+    which the MTGA dialog's name box offers beside the member's own (U6). The
+    box suggests; it never corrects what is typed."""
+    conn = _conn(user)
+    known = ([r["archetype"] for r in AR.breakdown(conn, format, 40)
+              if r["archetype"] and r.get("kind") != "unmatched"] if format else [])
+    return _j({"entries": FD.entries(conn, format), "archetypes": known})
+
+
+def _field_call(fn, *args):
+    try:
+        return _j(fn(*args))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/field/{field_id}/rename")
+def api_field_rename(field_id: int, body: dict = Body(...), user: str = Depends(_me)):
+    name = body.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise HTTPException(400, "Give the deck a name.")
+    return _field_call(FD.rename, _conn(user), field_id, name)
+
+
+@app.post("/api/field/{field_id}/merge")
+def api_field_merge(field_id: int, body: dict = Body(...), user: str = Depends(_me)):
+    other = body.get("other")
+    if not isinstance(other, int):
+        raise HTTPException(400, "Say which deck to merge it with.")
+    name = body.get("name")
+    if name is not None and not isinstance(name, str):
+        raise HTTPException(400, "The name has to be text.")
+    return _field_call(FD.merge, _conn(user), field_id, other, name)
+
+
+@app.post("/api/field/{field_id}/forget")
+def api_field_forget(field_id: int, user: str = Depends(_me)):
+    return _field_call(FD.forget, _conn(user), field_id)
+
+
 # ---------------------------------------------------- versions and compare
 #
 # D25/D26. For ANY deck, not only Brew's, and NOT behind the provider gate:
@@ -1993,9 +2074,16 @@ def api_sideboard(user: str = Depends(_me), format: str = Query("modern"),
     # claiming to be share-of-winners. The rate is derived instead, exactly as
     # the CLI does it: `winning` is a COUNT, never a rate.
     field = []
+    # Which way each archetype is moving, for the field bars' direction mark
+    # (UI revamp M1 b). `trend` already computes it -- first month to the last
+    # COMPLETE one -- but returns only the six rows its table shows, and the
+    # field lists fifteen. Read once more, wide; same names, same arithmetic.
+    moves = {t["archetype"]: t["change"]
+             for t in MG.trend(conn, fmt, 15)["rows"]}
     for r in AR.breakdown(conn, fmt, 15, winners_only=False):
         field.append(r | {"win_rate": r["winning"] / r["decks"]
-                          if r["decks"] else None})
+                          if r["decks"] else None,
+                          "change": moves.get(r["archetype"])})
 
     # Four months of ingest are otherwise visible only as a snapshot; this is
     # the one reading that says which way the format is moving.
@@ -2061,6 +2149,15 @@ def api_command_zone(user: str = Depends(_me)):
             # The block's edge is drawn in the deck's colours (UI revamp R1 c),
             # the same identity the deck tile and deck page read.
             "identity": A.deck_colours(conn, row["id"], row["format"]),
+            # The newest labelled version, to tell two decks of one name apart
+            # in the decks x roles table (UI revamp Stage 3): the pod has two
+            # called "Aurelia" (193, 195), same commander, same 37 lands. None
+            # when no version was ever labelled -- the page falls back to the
+            # deck's avg cost, the one number that differs.
+            "label": (conn.execute(
+                """SELECT label FROM deck_version WHERE deck_id = ?
+                   AND label IS NOT NULL AND label != '' ORDER BY at DESC, id DESC
+                   LIMIT 1""", (row["id"],)).fetchone() or [None])[0],
             "stats": A.deck_stats(conn, row["id"], fmt=row["format"]),
             "coverage": ev["coverage"], "nonland": ev["nonland"],
             "usable": ev["usable"],

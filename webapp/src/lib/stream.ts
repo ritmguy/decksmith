@@ -17,7 +17,7 @@
  * same way `api.ts` sends one -- one rule for "signed out", in one place.
  */
 import { ApiError, signedOut, never } from './api'
-import type { BrewBatch, BrewRisk, Thesis } from './types'
+import type { BrewBatch, BrewRisk, Thesis, FieldEdit } from './types'
 
 export type SseEvent = {
   delta?: string
@@ -31,6 +31,9 @@ export type SseEvent = {
   batch?: BrewBatch
   thesis?: Thesis
   risk?: BrewRisk
+  /** Brew only (UI revamp U6): a field tidy-up the turn PROPOSED; the page
+   *  draws it as a button and nothing changes until the member presses it. */
+  field_edit?: FieldEdit
   error?: string
   done?: boolean
   [k: string]: unknown

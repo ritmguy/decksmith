@@ -18,6 +18,7 @@
 -->
 <script lang="ts">
   import EditField from './EditField.svelte'
+  import Pips from '../Pips.svelte'
   import { winconParts } from '../../lib/brew'
   import type { ThesisPatch } from '../../lib/api'
   import type { Thesis, WinCons } from '../../lib/types'
@@ -35,6 +36,14 @@
   // The bar's phrase (D34): conditions written here, then the cards they name.
   const count = $derived(winconParts({ conditions: thesis.win_cons.length, cards: wincons.cards }))
   const pct = (p: number | undefined) => `${Math.round((p ?? 0) * 100)}%`
+  // Colours as pips, the way every deck in the app shows them (Stage 4):
+  // "WU" read as two letters. Only when the field IS colour letters; words
+  // ("Azorius, splashing red") stay words.
+  const pipsOf = (v: string | null) => {
+    const k = (v ?? '').replace(/[\s/,+-]/g, '').toUpperCase()
+    return /^[WUBRG]{1,5}$/.test(k) ? [...new Set(k.split(''))] : null
+  }
+  const colourPips = $derived(pipsOf(thesis.colours))
 </script>
 
 <section class="brewsec" aria-labelledby="bt-head">
@@ -88,7 +97,12 @@
     </dd>
     <dt>colours</dt>
     <dd><EditField value={thesis.colours} label="Colours" {disabled}
-                   onsave={v => onsave({ colours: v })} /></dd>
+                   onsave={v => onsave({ colours: v })}>
+      {#snippet shown()}
+        {#if colourPips}<span class="brewpips"><Pips identity={colourPips} /><span
+          class="vh">{thesis.colours}</span></span>{:else}{thesis.colours}{/if}
+      {/snippet}
+    </EditField></dd>
     <dt>in the field</dt>
     <dd><EditField value={thesis.field} label="Its place in the field" multiline {disabled}
                    empty="Where it sits among what people play, or the gap it fills"

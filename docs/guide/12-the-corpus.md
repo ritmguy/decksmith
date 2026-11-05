@@ -41,6 +41,8 @@ Tap a role to see its cards.
 
 ## A role's page
 
+It opens with one sentence: how many cards the AI put under the role, how many a person put there by hand, and how often the two agree. Under it are the three scores, **precision**, **recall** and **F1**, with how many cards are disputed and missed. The ⓘ beside them says what each one means.
+
 - **What counts as …** — the definition the AI tagged every card against. If a card below looks wrong, tell whoever runs Whetstone which card.
 - **tagged** — every card with the role.
 - **disputed** — the AI says yes, but the hand check said no.
@@ -48,7 +50,7 @@ Tap a role to see its cards.
 - **text contains** — search the rules text, like "sacrifice this".
 - **← previous** and **next →** page through the cards; **↑ top** and **← card data** get you back out.
 
-Each card lists all its roles. Tap one to jump to that role.
+Each card is one row: its name and cost, its type and roles, and the first line of its rules text, with the role you're looking at in colour. Tap a card to read all of its text; the other roles it plays are listed under it, and tapping one jumps to that role.
 
 ## Why it matters for your deck
 

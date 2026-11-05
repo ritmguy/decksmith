@@ -18,9 +18,12 @@
    * unclosed `{2` mid-stream stays text; `code` stays literal, as code should.
    *
    * Card names can be links (brew-polish item 12, D35): given `cards` and
-   * `oncard`, every exact mention of one in the words -- bold and emphasis
-   * included, code spans and mana pips never -- is a button that opens the
-   * card. Brew passes them; Ask does not yet (D37), so it renders as before.
+   * `oncard`, the FIRST exact mention of each card in the words -- bold and
+   * emphasis included, code spans and mana pips never -- is a button that
+   * opens the card. Later mentions in the same answer are plain words (UI
+   * revamp B1, 2026-11-05): brew 218's three turns drew 52 links, and a dense
+   * turn read as a list of links; once per card per answer is 33. Brew
+   * passes them; Ask does not yet (D37), so it renders as before.
    */
   import Mana from './Mana.svelte'
   import { matcher } from '../lib/cardrefs'
@@ -100,35 +103,67 @@
   }
 
   const blocks = $derived(parse(text))
+
+  // ---- B1: the words, cut into pieces once, in reading order, so "first
+  // mention" is decided by position in the answer rather than by whichever
+  // snippet happens to render first. One `seen` set per answer: each Prose
+  // is one answer (Brew's turn, Ask's reply).
+  type Piece = { mana: string } | { text: string; ref?: BrewCardRef }
+  type Node = { t: 'b' | 'i'; kids: Node[] } | { t: 'code'; s: string } | { t: 'words'; parts: Piece[] }
+  type Out = { k: 'p' | 'h'; nodes: Node[] } | { k: 'ul'; items: Node[][] }
+  function cut(toks: Tok[], seen: Set<string>): Node[] {
+    return toks.map((tk): Node => {
+      if (tk.t === 'b' || tk.t === 'i') return { t: tk.t, kids: cut(inline(tk.s), seen) }
+      if (tk.t === 'code') return { t: 'code', s: tk.s }
+      const parts: Piece[] = []
+      for (const w of words(tk.s)) {
+        if (isMana(w)) { parts.push({ mana: w }); continue }
+        if (!names) { parts.push({ text: w }); continue }
+        for (const pc of names.split(w)) {
+          if (pc.ref && !seen.has(pc.ref.oracle_id)) {
+            seen.add(pc.ref.oracle_id)
+            parts.push({ text: pc.text, ref: pc.ref })
+          } else parts.push({ text: pc.text })
+        }
+      }
+      return { t: 'words', parts }
+    })
+  }
+  const shown = $derived.by((): Out[] => {
+    const seen = new Set<string>()
+    return blocks.map(b => b.k === 'ul'
+      ? { k: 'ul' as const, items: b.items.map(it => cut(it, seen)) }
+      : { k: b.k, nodes: cut(b.toks, seen) })
+  })
 </script>
 
-{#snippet said(s: string)}
-  {#each words(s) as w}{#if isMana(w)}<Mana cost={w} />{:else if names}{#each names.split(w) as pc}{#if pc.ref}{@const r = pc.ref}<button
+{#snippet said(parts: Piece[])}
+  {#each parts as pc}{#if 'mana' in pc}<Mana cost={pc.mana} />{:else if pc.ref}{@const r = pc.ref}<button
     class="cardref" type="button" onclick={() => oncard?.(r.oracle_id)}
     onmouseenter={() => onlit?.(r.oracle_id)} onmouseleave={() => onlit?.(null)}
-    onfocus={() => onlit?.(r.oracle_id)} onblur={() => onlit?.(null)}>{pc.text}</button>{:else}{pc.text}{/if}{/each}{:else}{w}{/if}{/each}
+    onfocus={() => onlit?.(r.oracle_id)} onblur={() => onlit?.(null)}>{pc.text}</button>{:else}{pc.text}{/if}{/each}
 {/snippet}
 
 <!-- Bold and italic re-read their own words, so the one level of nesting
      INLINE allows renders as nesting rather than as literal stars. -->
-{#snippet run(toks: Tok[])}
-  {#each toks as tk}
-    {#if tk.t === 'b'}<strong>{@render run(inline(tk.s))}</strong>
-    {:else if tk.t === 'i'}<em>{@render run(inline(tk.s))}</em>
-    {:else if tk.t === 'code'}<code>{tk.s}</code>
-    {:else}{@render said(tk.s)}{/if}
+{#snippet run(nodes: Node[])}
+  {#each nodes as n}
+    {#if n.t === 'b'}<strong>{@render run(n.kids)}</strong>
+    {:else if n.t === 'i'}<em>{@render run(n.kids)}</em>
+    {:else if n.t === 'code'}<code>{n.s}</code>
+    {:else if n.t === 'words'}{@render said(n.parts)}{/if}
   {/each}
 {/snippet}
 
-{#if cursor && !blocks.length}
+{#if cursor && !shown.length}
   <!-- Adaptive thinking can run ten seconds before the first token; without
        this the log is an empty stub and the page looks broken. -->
   <p><span class="cursor">▋</span></p>
 {/if}
-{#each blocks as b, i (i)}
-  {@const tip = cursor && i === blocks.length - 1}
+{#each shown as b, i (i)}
+  {@const tip = cursor && i === shown.length - 1}
   {#if b.k === 'h'}
-    <p class="ph">{@render run(b.toks)}{#if tip}<span class="cursor">▋</span>{/if}</p>
+    <p class="ph">{@render run(b.nodes)}{#if tip}<span class="cursor">▋</span>{/if}</p>
   {:else if b.k === 'ul'}
     <ul class="pul">
       {#each b.items as it, j (j)}
@@ -136,6 +171,6 @@
       {/each}
     </ul>
   {:else}
-    <p>{@render run(b.toks)}{#if tip}<span class="cursor">▋</span>{/if}</p>
+    <p>{@render run(b.nodes)}{#if tip}<span class="cursor">▋</span>{/if}</p>
   {/if}
 {/each}

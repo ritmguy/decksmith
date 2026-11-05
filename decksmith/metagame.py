@@ -376,8 +376,10 @@ def trend(conn: sqlite3.Connection, fmt: str,
     Every other reading in this module is a SNAPSHOT: who is out there now.
     This is the only one that says which way the format is MOVING, which is
     what months of ingested events are actually for -- Modern's Eldrazi
-    7.6% -> 13.2% while Mardu Energy went 9.7% -> 3.7% is a fact no
-    single-month view can state.
+    7.6% -> 13.2% while Boros Energy went 12.3% -> 4.9%, May to August, is a
+    fact no single-month view can state. (Until the 2026-11-05 classifier fix
+    this example said Mardu Energy 9.7% -> 3.7%: most of those decks were Boros
+    with a sideboard Surgical Extraction, see `archetypes.card_colours`.)
 
     The per-month deck count travels WITH the shares rather than being
     summarised away: a share computed on 40 decks must not read as

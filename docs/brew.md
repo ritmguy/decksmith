@@ -380,7 +380,9 @@ shared role was a list of the format's blue decks; two is where the job shows.
 A deck is in a colour when it runs **a playset's worth of pips** in it (4+
 copies of spells needing that colour), not by colour identity, which puts a deck
 in a colour for one shock land. Measured on Modern: Esper Belcher reads
-mono-blue, and Yore Blink reads Esper because its red is only in the lands.
+mono-blue, and Esper Blink reads Esper because its red is only in the lands.
+(Until 2026-11-05 the archetype classifier read the sideboard too, and called
+it Yore Blink for a sideboard High Noon.)
 
 An archetype is a **home** when four things hold:
 
@@ -401,8 +403,9 @@ Theorist in Modern, 15,409 decks (P3a, 2026-10-08):
 
 - **Homes:** Azorius Control (median 20 blue sources, 91.6% on time), Temur
   Cutter and Footfalls.
-- **Short on blue:** Yore Blink (13 sources, 70%) and Domain Zoo (15, 78%).
-  94% of Yore Blink's 529 decks run Teferi, Time Raveler, and that still
+- **Short on blue:** Esper Blink (13 sources, 70%) and Domain Zoo (15, 78%).
+  96% of Esper Blink's 591 decks run Teferi, Time Raveler (re-measured
+  2026-11-05, when it stopped being called Yore Blink), and that still
   isn't enough.
 - **Not a home:** Grixis Frog. Only 2 of its 421 decks run a card like it,
   and its median 15 blue sources reproduce the discussion's 78%.

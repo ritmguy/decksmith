@@ -54,9 +54,11 @@ On a brew of one of your decks, **apply to …** beside it opens [Apply to your 
 
 ### The status bar
 
-The bar across the top says where the deck is, in a row of short parts like:
+The bar across the top says where the deck is, in one line like:
 
 **64 of 60 cards** · **19 lands** · **4 win cons · 8 cards** · **45 spells in 9 packages** · **thesis set** · **15 changed since start** · **✎ 4 waiting**
+
+Each part opens what's behind its number when you press it. Only a count that's off its target is coloured, like **64 of 60 cards**.
 
 It stays at the top of the screen however far down the conversation you've read, on a phone too. On a phone it's one line; swipe it sideways to see the rest.
 
@@ -83,7 +85,8 @@ Type in the box and press **Send**, or Enter. Shift+Enter starts a new line. Ans
 - **Stop** ends the turn, and the page says "stopped before the end of the turn, so nothing was pencilled in". The AI's cards only go into the deck once it has finished answering.
 - **retrying with …** means the AI service failed partway and the whole answer is starting again with the next one. What you'd seen so far is cleared, so nothing from the failed attempt mixes in.
 - When an answer adds cards, a line under it says so, like **✎ batch 2 · +8 −2**, with **see it in the draft**. Batches are numbered 1, 2, 3 in the order this build made them, and the AI uses the same numbers, so "strike batch 3" means the one your screen calls batch 3.
-- **Card names in the AI's answers are links.** They have a dotted underline; tap one to see the card: its picture, its text and, if it's in your draft, why. The arrows (or ← →) step through every card that answer mentions, in order. Only the cards that answer could be talking about are links: the ones it looked up or pencilled in, your draft, and your win cons.
+- **Card names in the AI's answers are links.** They have a dotted underline; tap one to see the card: its picture, its text and, if it's in your draft, why. The arrows (or ← →) step through every card that answer mentions, in order. Only the cards that answer could be talking about are links: the ones it looked up or pencilled in, your draft, and your win cons. Each card is a link the first time an answer names it; after that it's plain words, so a long answer doesn't read as a page of links.
+- **Tidying your field.** If you ask, or two decks in your field look like one deck under two names ("Azorious Control and Azorius Control share 9 cards: same deck?"), the AI can propose renaming, merging or forgetting one. It shows as a line under its answer with one button, like **Rename it**. Nothing changes until you press it. Merging and forgetting ask once more first, because they can't be undone.
 - **You can paste a list in any message**, not just the first. In your message it shows as one line, like **LIST B · Rakdos Midrange · 60 main**, with **show list** to open it. The AI can compare your brew with it, take cards from it, or add it to your field.
 - **✎ Nothing was pencilled.** Sometimes the AI writes as if it changed the deck ("I took the Ornithopters") without actually doing it. Whetstone notices, and asks it once more to make the change or say plainly that nothing changed. If it still hasn't, this line shows under the answer: "The answer above describes changes the AI didn't make; ask it to pencil them." Nothing in your deck moved. Ask it again, or make the change yourself.
 
@@ -213,14 +216,21 @@ MTG Arena writes a log of what happens in your games. Add it to Whetstone after 
 
 1. At the top of the **Brew** page, under **MTGA**, press **Add your MTGA log**.
 2. Pick **Player.log** and **Player-prev.log**. You can pick both at once. On a Mac they're in `~/Library/Logs/Wizards Of The Coast/MTGA/`, and Finder hides that folder, so you can't click your way to it. Pressing the button copies the folder for you: in the window that opens, press **⌘⇧G**, then **⌘V** and **Return**.
-3. Whetstone reads them and says what came in: **Added 3 matches: you won 2, lost 1**, with each match, the deck you played and the wildcards you had.
+3. Whetstone reads them and says what came in, like **Added 3 matches: you won 2.** Press **See what came in** for the rest. It opens a window with three tabs, and it never opens by itself.
+
+The **ⓘ** beside **MTGA** says what the log is for and the one setting it needs.
 
 **Add them every other day you play.** MTGA keeps only your last two sessions: **Player.log** is this one and **Player-prev.log** the one before. Each time MTGA starts, the oldest is gone. Adding the same log twice is fine: matches already in are counted once.
 
-**After a log goes in:**
+**The MTGA window:**
 
-- **On MTGA, not in your decks** lists decks you played, queued or saved in MTGA that aren't in your Whetstone decks. Press **bring it in** to add one. Nothing is added unless you press it.
-- **Opponents no list could place** are opponents whose cards don't match any deck Whetstone knows. Type what deck it was, like "Goblins", and press **Name it**. You only name a deck once: later matches with the same cards get the name too. The AI may also ask you what one was.
+- **What came in** lists each match, the deck you played and whether you won, and the wildcards you had. **On MTGA, not in your decks** lists decks you played, queued or saved in MTGA that aren't in your Whetstone decks. Press **bring it in** to add one. Nothing is added unless you press it. At the end, **Next: name N opponents** takes you on.
+- **To name** shows one opponent at a time whose cards don't match any deck Whetstone knows: the day, your deck, whether you won, and what they showed. Type what deck it was, like "Goblins". The box suggests names you've used before and the archetypes Whetstone knows, but what you type is kept exactly as you typed it. Then:
+  - **Name it**: you only name a deck once. Later matches with the same cards get the name too.
+  - **Skip**: leaves it for next time.
+  - **Don't know**: it's never asked about again. The match still counts in your results.
+  The **N to name** link under **MTGA** opens straight on this tab. The AI may also ask you what one was.
+- **Your field** lists the decks you've named or pasted, with **rename**, **merge** and **forget**. Use **merge** when two names mean one deck, like "Azorious Control" and "Azorius Control": pick the name to keep, and their sightings and key cards add up. **Forget** removes one, and its MTGA matches go back to **To name**. Merge and forget ask once more, because they can't be undone.
 - A match that was still going when the log ended comes in with your next log.
 
 **What's kept, and what isn't.** Whetstone keeps your matches: when you played, won or lost, on the play or the draw, mulligans and turns, the deck you played, the cards your opponents showed, and your wildcards. The log file itself is thrown away as soon as it's read, along with every name in it, yours and your opponents', and your account. Like your decks, what's kept is only yours.

@@ -46,6 +46,11 @@
   const parts = $derived(guideParts(g, st.bo, !!st.thesis.intent?.trim(),
                                     st.thesis.win_cons.length > 0, pencil))
 
+  // One sentence, numbers in the data face (UI revamp Stage 4): "60 of 60
+  // cards · 19 lands · 4 win cons · 8 cards · …". It was six bordered mono
+  // chips of one weight; each part is still a button that opens its panel.
+  const segs = (t: string) => t.split(/(\d+)/).filter(Boolean).map(x => ({ t: x, n: /^\d+$/.test(x) }))
+
   let open = $state<GuideKey | 'apply' | null>(null)
   let bar = $state<HTMLElement | null>(null)
   // The panel sits under the chip that opened it where it fits, and against
@@ -108,14 +113,18 @@
 <div class="brewguide" bind:this={bar} aria-label="Where the build is" role="group">
   <div class="brewgrow">
   <div class="brewgchips">
-    {#each parts as p (p.key)}
-      <button class="brewgchip" class:off={p.off} class:on={open === p.key} type="button"
+    {#each parts as p, i (p.key)}
+      {#if i}<span class="brewgsep" aria-hidden="true">·</span>{/if}<button
+              class="brewgchip" class:off={p.off} class:on={open === p.key} type="button"
               aria-expanded={open === p.key} aria-controls={open === p.key ? 'brew-gpanel' : undefined}
-              onclick={e => toggle(p.key, e)}>{p.text}</button>
+              onclick={e => toggle(p.key, e)}>{#each segs(p.text) as s}{#if s.n}<span
+                class="n">{s.t}</span>{:else}{s.t}{/if}{/each}</button>
     {/each}
   </div>
   {#if st.original}
-    <button class="btn brewapplybtn" class:on={open === 'apply'} type="button" disabled={locked}
+    <!-- The one accent button on the bar (Stage 4): the thing on it that
+         DOES something. -->
+    <button class="btn primary brewapplybtn" class:on={open === 'apply'} type="button" disabled={locked}
             aria-expanded={open === 'apply'} aria-controls={open === 'apply' ? 'brew-gpanel' : undefined}
             title="Make {titleCase(st.original.name)} this draft"
             aria-label="Apply to {titleCase(st.original.name)}"

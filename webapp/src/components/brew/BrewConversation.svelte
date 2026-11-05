@@ -41,6 +41,7 @@
   import CardModal from '../CardModal.svelte'
   import BrewPastedList from './BrewPastedList.svelte'
   import BrewListHint from './BrewListHint.svelte'
+  import BrewFieldEdits from './BrewFieldEdits.svelte'
   import { when } from '../../lib/util'
   import { matcher } from '../../lib/cardrefs'
   import type { LocalTurn } from '../../lib/brew'
@@ -162,6 +163,7 @@
           <p class="brewbatchline">✎ {batchLine(m.batch_id)}
             <button class="archbtn" type="button" onclick={onseebatch}>see it in the draft</button></p>
         {/if}
+        {#if m.field_edits?.length}<BrewFieldEdits edits={m.field_edits} />{/if}
         {#if m.unwritten}
           <p class="brewquiet brewunwritten"><span aria-hidden="true">✎</span> Nothing was
             pencilled. The answer above describes changes the AI didn't make; ask it to
@@ -207,6 +209,7 @@
         <p class="thinkfeed waitonly">thinking… <span class="waited">{waited}s</span></p>
       {/if}
       <div class="brewprose"><Prose text={t.text} cursor={busy && last} /></div>
+      {#if t.field_edits.length}<BrewFieldEdits edits={t.field_edits} />{/if}
       {#if t.stopped}<p class="brewquiet">stopped{t.applied ? ''
         : ' before the end of the turn, so nothing was pencilled in'}</p>{/if}
       <!-- After any partial text, not instead of it: what arrived is still

@@ -184,6 +184,12 @@ def field(ctx: Ctx) -> dict:
         out["yours_note"] = ("Decks the player has met and added, dated: their field, "
                              "which for best-of-one is the only field there is. Named "
                              "lists, not shares. Compare one as \"field:<id>\".")
+        # U6: two entries that may be one deck under two names. A question to
+        # put to the player, never a merge: propose_field_edit, and they press.
+        from . import field as _f
+        pairs = _f.likely_same(ctx.conn, ctx.fmt)
+        if pairs:
+            out["likely_same"] = pairs
     return out
 
 
@@ -368,6 +374,15 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
          "its key cards -- ask for them rather than guess. Naming one again "
          "counts it as seen again. Only for decks they meet, not their own.",
          _obj({"list": _STR, "name": _STR, "cards": _STRS, "note": _STR}, ("name",)),
+         writes=True),
+    Tool("propose_field_edit", "Propose tidying the player's own field: rename "
+         "one deck, merge two that are one deck under two names, or forget one. "
+         "`ids` are the numbers field() lists under `yours`; `name` is the new "
+         "name (rename) or the name to keep (merge). It is only a PROPOSAL: the "
+         "player sees a button and nothing changes unless they press it.",
+         _obj({"action": {"type": "string", "enum": ["rename", "merge", "forget"]},
+               "ids": {"type": "array", "items": _INT}, "name": _STR},
+              ("action", "ids")),
          writes=True),
 )}
 

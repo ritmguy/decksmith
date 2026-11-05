@@ -59,16 +59,14 @@
       <h1 class="title plain">Decks</h1>
       {#if decks.length}<a class="btn" href="/import" use:link>Import a deck</a>{/if}
     </div>
-    <p class="meta">{plural(decks.length, 'deck')}
-      <span class="dot">·</span> {cards.toLocaleString()} cards
-      {#if errs || wrns}<span class="dot">·</span>
-        <!-- D5's voice, and the same words the tiles use: a player reads the
-             header and the tile as one sentence. `{', '}` rather than a
-             literal comma -- the trailing space inside the block is collapsed
-             away, printing "2 to fix,9 worth a look". No noun after the
-             number: "to fix" and "worth a look" already imply it. -->
-        <span>{#if errs}{errs} to fix{/if}{#if errs && wrns}{', '}{/if}{#if wrns}{wrns} worth a look{/if}</span>
-      {/if}</p>
+    <!-- A status row (UI revamp Stage 5): the counts in the data face and the
+         verdicts as the same chips the tiles wear, so the header and a tile
+         read as one sentence (D5's words). It was one line of small grey type. -->
+    <p class="sumrow"><span><b>{decks.length}</b> {decks.length === 1 ? 'deck' : 'decks'}</span>
+      <span><b>{cards.toLocaleString()}</b> cards</span>
+      {#if errs}<span class="sev err">{errs} to fix</span>{/if}
+      {#if wrns}<span class="sev wrn">{wrns} worth a look</span>{/if}
+      {#if !errs && !wrns && decks.length}<span class="sev good">nothing flagged</span>{/if}</p>
   </header>
 
   {#if decks.length}

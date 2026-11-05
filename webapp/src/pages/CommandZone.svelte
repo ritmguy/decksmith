@@ -2,6 +2,9 @@
   import { get } from '../lib/api'
   import { link } from '../lib/router.svelte'
   import { COLOR, plural, titleCase } from '../lib/util'
+  import { roleName } from '../lib/roles'
+  import { tip } from '../lib/tip'
+  import { zoneHeadline } from '../lib/headlines'
   import BandsShape from '../components/BandsShape.svelte'
   import Info from '../components/Info.svelte'
   import State from '../components/State.svelte'
@@ -59,9 +62,39 @@
     return `runs ${trim(C.player.tutors)} against the precons' ${trim(C.precon.tutors)} on tutors`
   })
 
-  // The deck whose panel carries the bands key: the first that draws bands at
-  // all, since a deck with no tagged cards gets a sentence instead of a panel.
-  const firstBands = $derived(data?.decks.findIndex((d: any) => d.usable) ?? -1)
+  // ---- The decks x roles table (UI revamp Stage 3, M2 b). Six decks x eight
+  // roles were 48 band rows in six blocks, grey on grey, 2.8 screens; to
+  // compare two decks you scrolled between them. Now one table, a count per
+  // cell, the colour saying which side of the band it falls -- and each deck's
+  // bars one click away underneath, in its `<details>`.
+  const ROLES = $derived<string[]>((data?.bands ?? []).map((b: any) => b.role))
+  // Two decks are both "Aurelia" (193, 195): same commander, same 37 lands.
+  // A labelled version tells them apart; failing that, avg cost does.
+  const twins = $derived.by(() => {
+    const seen = new Map<string, number>()
+    for (const d of data?.decks ?? []) seen.set(d.name.toLowerCase(), (seen.get(d.name.toLowerCase()) ?? 0) + 1)
+    return seen
+  })
+  const twin = (d: any) => (twins.get(d.name.toLowerCase()) ?? 0) > 1
+  const label = (d: any) => twin(d)
+    ? `${titleCase(d.name)} (${d.label ?? `avg cost ${d.stats.avg_mv.toFixed(2)}`})` : titleCase(d.name)
+  const sub = (d: any) => `${twin(d) && d.label ? `${d.label} · ` : ''}${d.stats.lands} lands · avg cost ${d.stats.avg_mv.toFixed(2)}`
+  const WHERE: Record<string, string> = { high: 'above the band', low: 'below the band', ok: 'in the band' }
+  function cell(d: any, role: string) {
+    const r = d.rows.find((x: any) => x.role === role)
+    if (!r) return null
+    return { value: r.value, status: r.status as string,
+             tip: `${label(d)}: ${roleName(role)} ${r.value}, band ${r.low}–${r.high}, ${WHERE[r.status] ?? 'in the band'}` }
+  }
+  const head = $derived(data ? zoneHeadline(data.decks, ROLES, label) : { lead: '', more: '' })
+  // A deck's name in the table opens its bars below and scrolls to them.
+  let opened = $state<Record<number, boolean>>({})
+  function openBars(e: MouseEvent, id: number) {
+    e.preventDefault()
+    opened[id] = true
+    requestAnimationFrame(() => document.getElementById(`bars-${id}`)?.scrollIntoView({
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }))
+  }
 
   // The page's two explanations, each behind the ⓘ of the section it explains
   // (R3 b): whose numbers the strip is, and what a band is. They were 140 words
@@ -144,26 +177,70 @@
     <div class="layerhead"><h2>Your decks against it</h2><span class="line"></span>
       <span class="n">{plural(data.decks.length, 'deck')}</span></div>
     {#if data.decks.length}
-      {#each data.decks as d, i (d.id)}
-        <div class="upblock deckblock" style={edge(d)}>
-          <h3><a href="/deck/{d.id}" use:link>{titleCase(d.name)}</a>
+      <!-- What the table adds up to, before the table: computed from the rows
+           below, never written in (lib/headlines.ts). -->
+      {#if head.lead}<p class="headline">{head.lead}{#if head.more}<span
+        class="headsub">{head.more}</span>{/if}</p>{/if}
+      <!-- Colour is direction, not a grade: outside is unusual, not wrong,
+           so blue and amber, never red; the arrow repeats the colour. -->
+      <p class="mxkey"><span class="sw"><i class="lo">6<b aria-hidden="true">▼</b></i> below the band</span>
+        <span class="sw"><i>12</i> in the band</span>
+        <span class="sw"><i class="hi">11<b aria-hidden="true">▲</b></i> above the band</span>
+        <span>Outside the band is unusual, not wrong.</span></p>
+      <div class="tblwrap mxwrap">
+        <table class="mx">
+          <caption class="vh">Your Commander decks against {data.bands[0]?.source ?? 'the middle of the population'}, by role</caption>
+          <thead><tr><th scope="col" class="dk">deck<span class="bd">band</span></th>
+            {#each data.bands as b (b.role)}
+              <th scope="col">{roleName(b.role)}<span class="bd">{b.low}–{b.high}</span></th>
+            {/each}</tr></thead>
+          <tbody>
+            {#each data.decks as d (d.id)}
+              <tr style={edge(d)}>
+                <th scope="row" class="dk"><a href="#bars-{d.id}" onclick={e => openBars(e, d.id)}
+                  >{titleCase(d.name)}</a><span class="sub">{sub(d)}</span></th>
+                {#if d.usable}
+                  {#each ROLES as role (role)}
+                    {@const c = cell(d, role)}
+                    {#if c}
+                      <td class="mxc" class:lo={c.status === 'low'} class:hi={c.status === 'high'}
+                          use:tip={c.tip}>{c.value}{#if c.status === 'high'}<b class="g"
+                          aria-hidden="true">▲</b><span class="vh"> above the band</span>{:else if c.status === 'low'}<b
+                          class="g" aria-hidden="true">▼</b><span class="vh"> below the band</span>{/if}</td>
+                    {:else}
+                      <td class="mxc none">—</td>
+                    {/if}
+                  {/each}
+                {:else}
+                  <td class="mxnone" colspan={ROLES.length}>No roles tagged on this deck's cards yet.</td>
+                {/if}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+      <!-- The bars, one click away (M2 b): each deck's band rows, with how
+           MUCH under each count, in a block that opens from the table. -->
+      <div class="deckbars">
+        {#each data.decks as d (d.id)}
+          <details class="upblock deckblock" id="bars-{d.id}" style={edge(d)} bind:open={opened[d.id]}>
             <!-- "avg 2.95 · 63/63 annotated" asked "avg of what?" and
                  "annotated how?" -- the strip calls it avg cost, and the count
                  is how many nonland cards have roles Whetstone can place
                  (first-look L7). -->
-            <span class="dbstats">{d.stats.lands} lands ·
-              avg cost {d.stats.avg_mv.toFixed(2)} ·
-              roles known for {d.coverage} of {d.nonland} nonland cards</span></h3>
-          {#if d.usable}
-            <!-- The key once, under the first deck that draws bands: five panels
-                 repeating the same caption read as five different notes. -->
-            <BandsShape p={{ rows: d.rows }} legend={i === firstBands} />
-          {:else}
-            <p class="note">None of this deck's cards have their roles tagged yet,
-              so there is nothing to place against the bands.</p>
-          {/if}
-        </div>
-      {/each}
+            <summary><span class="dbname">{titleCase(d.name)}</span>
+              <span class="dbstats">{sub(d)} · roles known for {d.coverage}
+                of {d.nonland} nonland cards</span></summary>
+            <p class="dbopen"><a href="/deck/{d.id}" use:link>Open {titleCase(d.name)}</a></p>
+            {#if d.usable}
+              <BandsShape p={{ rows: d.rows }} />
+            {:else}
+              <p class="note">None of this deck's cards have their roles tagged yet,
+                so there is nothing to place against the bands.</p>
+            {/if}
+          </details>
+        {/each}
+      </div>
     {:else}
       <State kind="empty" text="No Commander decks yet."
              action={{ label: 'Import a deck', href: '/import' }}>

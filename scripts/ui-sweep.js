@@ -48,7 +48,12 @@ const V = [['d', 1600, 1000, 'light', 4], ['k', 1600, 1000, 'dark', 1], ['p', 39
 
 // Runs in the page. Counts characters of visible text by what they look like.
 const measure = () => {
-  const rgb = c => { const m = c.match(/\d+(\.\d+)?/g).map(Number); return [m[0], m[1], m[2], m[3] ?? 1]; };
+  // `color-mix()` computes to `color(srgb r g b / a)` with 0-1 channels, not
+  // `rgb()`; read as 0-255 every heat-table cell measured near-black, and the
+  // ink on it "faint" (UI revamp Stage 3, light theme 0% -> 7% on Sideboard).
+  const rgb = c => { const m = c.match(/\d*\.?\d+(e-?\d+)?/g).map(Number);
+    if (/^color\(srgb/.test(c)) return [m[0] * 255, m[1] * 255, m[2] * 255, m[3] ?? 1];
+    return [m[0], m[1], m[2], m[3] ?? 1]; };
   const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }; return .2126 * f(r) + .7152 * f(g) + .0722 * f(b); };
   const bgOf = el => { while (el) { const c = rgb(getComputedStyle(el).backgroundColor); if (c[3] > .5) return c; el = el.parentElement; } return rgb(getComputedStyle(document.body).backgroundColor); };
   let chars = 0, mono = 0, colored = 0, low = 0, small = 0, fold = 0;

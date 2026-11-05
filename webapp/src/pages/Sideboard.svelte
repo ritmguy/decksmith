@@ -7,7 +7,10 @@
   import State from '../components/State.svelte'
   import HelpLink from '../components/HelpLink.svelte'
   import Info from '../components/Info.svelte'
-  import type { SideboardPayload, TrendMonth } from '../lib/types'
+  import { tip } from '../lib/tip'
+  import { demandHeadline, fieldHeadline, monthName, planHeadline, staplesHeadline,
+           trendHeadline } from '../lib/headlines'
+  import type { SideboardPayload, TrendMonth, TrendRow } from '../lib/types'
 
   // The constructed metagame. Commander is NOT here and must not arrive: it
   // has no sideboard and no tournament field, and it has its own page.
@@ -63,6 +66,39 @@
   // beside a change of +5.6 that was really 2026-05 -> 2026-08 (first-look
   // B7). The column names both ends and its values say what unit they are in.
   const firstMonth = $derived(data?.trend.months[0]?.month ?? '')
+
+  // ---- The heat table (UI revamp Stage 3; the agreed bar, "superb"). Eight
+  // columns of uncoloured percentages made the reader compare cell by cell;
+  // now the share shades ONE hue on ONE scale for the whole table, a line per
+  // row draws the months on one y-scale, and CHANGE is blue falling / amber
+  // rising, stronger as the move grows. The month still filling is dashed,
+  // "to date", and left out of the change, as the engine leaves it out.
+  const months = $derived(data?.trend.months ?? [])
+  const years = $derived(new Set(months.map((m: TrendMonth) => m.month.slice(0, 4))).size > 1)
+  const short = (ym: string) => monthName(ym).slice(0, 3) + (years ? ` ’${ym.slice(2, 4)}` : '')
+  const lastIdx = $derived(months.reduce((k: number, m: TrendMonth, i: number) => (m.partial ? k : i), 0))
+  const shareTop = $derived(Math.max(1e-9, ...(data?.trend.rows ?? []).flatMap((r: TrendRow) => r.shares)))
+  const shade = (x: number) => Math.round(x / shareTop * 48)
+  const moveTop = $derived(Math.max(1e-9, ...(data?.trend.rows ?? []).map((r: TrendRow) => Math.abs(r.change ?? 0))))
+  const strength = (x: number) => Math.max(4, Math.round(Math.abs(x) / moveTop * 40))
+  // Under half a point either way prints as 0.0, so it is level: no colour.
+  const dir = (x: number) => (Math.abs(x) < 0.0005 ? 0 : Math.sign(x))
+  const WAY: Record<number, string> = { 1: 'up', 0: 'level', [-1]: 'down' }
+  const GLYPH: Record<number, string> = { 1: '▲', 0: '·', [-1]: '▼' }
+  // The line: every month on one y-scale for every row, so the rows compare.
+  // The month still filling is a hollow dot on a dotted tail.
+  const SW = 96, SH = 28
+  function spark(r: TrendRow) {
+    const n = months.length
+    const x = (i: number) => +(4 + i * (SW - 8) / Math.max(1, n - 1)).toFixed(1)
+    const y = (v: number) => +(SH - 4 - v / shareTop * (SH - 8)).toFixed(1)
+    const pts = r.shares.slice(0, lastIdx + 1).map((v, i) => `${x(i)},${y(v)}`).join(' ')
+    const part = months.findIndex((m: TrendMonth) => m.partial)
+    return { pts, end: { x: x(lastIdx), y: y(r.shares[lastIdx] ?? 0) },
+             part: part > lastIdx ? { x: x(part), y: y(r.shares[part] ?? 0) } : null }
+  }
+  const nm = (a: string) => nice(arch(a))
+  const trendHead = $derived(data ? trendHeadline(data.trend.rows, data.trend.months, data.field[0]?.archetype ?? '') : '')
 
   // The engine's note ends in a shell command (`sideboard.py`), which is right
   // for the CLI and wrong in a browser for a pod of Magic players (5a finding
@@ -120,11 +156,13 @@
     <!-- "WIN RATE" was never a win rate, and every player read 45% as "loses
          more than half" when the truth is closer to the opposite (5a finding
          23). The column counts DECKS with a winning record. -->
-    <div class="sharehead" aria-hidden="true">
+    <p class="headline sm">{fieldHeadline(data.field)}</p>
+    <div class="sharehead moved" aria-hidden="true">
       <span>archetype</span><span></span><span>share</span><span>winning records</span>
+      <span>since {monthName(firstMonth)}</span>
     </div>
     <Shares rows={data.field} valueKey="decks" labelKey="archetype"
-            unit="decks" rateKey="win_rate" />
+            unit="decks" rateKey="win_rate" moveKey="change" since={monthName(firstMonth)} />
   </section>
 
   {#if data.trend.months.length > 1}
@@ -140,33 +178,61 @@
           by share of the decks that matched a definition in each month — so a column
           sums to 100% across the whole field, not across these rows.
           The change is in percentage points, from {firstMonth} to {lastComplete}.
-          <span class="phoneonly">Only the last two months and the change fit on a phone, so the
-            change starts from a month you can't see here; earlier months show on a wider screen.</span>
-          {#if partialMonth}{partialMonth} is greyed because it is still filling,
-            which is why the change stops at {lastComplete}, the last complete month.
+          <span class="phoneonly">On a phone only the last complete month, the line and the
+            change fit, so the change starts from a month you can't see as a number here; the line
+            draws every month, and a wider screen shows them all.</span>
+          {#if partialMonth}{monthName(partialMonth)} is dashed and marked “to date” because it is
+            still filling, which is why the change stops at {monthName(lastComplete)}, the last
+            complete month. Shading is one scale for the whole table: darker is a bigger
+            share.
           {/if}{' '}<HelpLink at="sideboard-how-it-is-moving" /></p></div>
-      <div class="tblwrap">
-        <table class="trend">
+      {#if trendHead}<p class="headline">{trendHead}</p>{/if}
+      <p class="mxkey" aria-hidden="true"><span class="sw">share <span class="ramp">{#each [0, 12, 24, 36, 48] as m (m)}<i
+        style="--m:{m}%"></i>{/each}</span> 0% to {(shareTop * 100).toFixed(1)}%</span>
+        <span class="sw"><i class="hi">▲</i> rising</span>
+        <span class="sw"><i class="lo">▼</i> falling</span>
+        <span>A stronger change cell is a bigger move.</span></p>
+      <div class="tblwrap heatwrap">
+        <table class="trend heat">
+          <caption class="vh">Share of the {fmt} field by month, the {data.trend.rows.length} biggest archetypes</caption>
           <thead>
-            <tr><th>archetype</th>
-              {#each data.trend.months as m, i (m.month)}
-                <th class="num" class:partial={m.partial} class:oldmo={i < data.trend.months.length - 2}>{m.month}{#if m.partial}<span class="todate">to date</span>{/if}</th>
+            <tr><th scope="col" class="ar">archetype</th>
+              <th scope="col" class="spk">{short(firstMonth)}–{short(lastComplete)}</th>
+              {#each months as m, i (m.month)}
+                <th scope="col" class="num" class:pt={m.partial} class:oldmo={i < lastIdx}>{short(m.month)}{#if m.partial}<span
+                  class="todate">to date</span>{/if}<span class="bd">{m.decks.toLocaleString()} decks</span></th>
               {/each}
-              <th class="num">change<span class="todate">since {firstMonth}</span></th></tr>
-            <!-- The denominator travels with the shares: 16% of 1,235 decks is
-                 not the same claim as 16% of 3,710. -->
-            <tr class="subhead"><td></td>
-              {#each data.trend.months as m, i (m.month)}
-                <td class="num" class:partial={m.partial} class:oldmo={i < data.trend.months.length - 2}>{m.decks.toLocaleString()} decks</td>{/each}
-              <td class="num">to {lastComplete}</td></tr>
+              <!-- What CHANGE is measured FROM, on both ends (first-look B7):
+                   on a phone only the last month shows beside it. -->
+              <th scope="col" class="num">change<span class="bd">{short(firstMonth)} to {short(lastComplete)}</span></th></tr>
           </thead>
           <tbody>
             {#each data.trend.rows as r (r.archetype)}
-              <tr><td>{nice(arch(r.archetype))}</td>
-                {#each r.shares as s, i (i)}
-                  <td class="num" class:partial={data.trend.months[i]?.partial} class:oldmo={i < data.trend.months.length - 2}>{pct(s)}%</td>{/each}
-                <td class="num delta">{r.change == null ? '—'
-                  : (r.change >= 0 ? '+' : '−') + Math.abs(r.change * 100).toFixed(1) + ' pts'}</td>
+              {@const sp = spark(r)}
+              <tr><th scope="row" class="ar">{nm(r.archetype)}</th>
+                <td class="sp" use:tip={`${nm(r.archetype)}: ${pct(r.shares[0] ?? 0)}% in ${monthName(firstMonth)}, ${pct(r.shares[lastIdx] ?? 0)}% in ${monthName(lastComplete)}`}><svg
+                  class="spark" viewBox="0 0 {SW} {SH}" width={SW} height={SH} role="img"
+                  aria-label="{nm(r.archetype)}: {pct(r.shares[0] ?? 0)}% in {monthName(firstMonth)}, {pct(r.shares[lastIdx] ?? 0)}% in {monthName(lastComplete)}"><line
+                  class="sb" x1="0" y1={SH - 4} x2={SW} y2={SH - 4} /><polyline class="sl" points={sp.pts} />{#if sp.part}<line
+                  class="pl" x1={sp.end.x} y1={sp.end.y} x2={sp.part.x} y2={sp.part.y} /><circle class="pd"
+                  cx={sp.part.x} cy={sp.part.y} r="2.5" />{/if}<circle class="se" cx={sp.end.x} cy={sp.end.y} r="3" /></svg></td>
+                {#each r.shares as v, i (i)}
+                  {#if months[i]?.partial}
+                    <td class="num pt" use:tip={`${nm(r.archetype)}, ${monthName(months[i].month, true)} so far: ${pct(v)}% of ${months[i].decks.toLocaleString()} decks`}>{pct(v)}%</td>
+                  {:else}
+                    <td class="num sh" class:oldmo={i < lastIdx} style="--m:{shade(v)}%"
+                        use:tip={`${nm(r.archetype)}, ${monthName(months[i]?.month ?? '', true)}: ${pct(v)}% of ${(months[i]?.decks ?? 0).toLocaleString()} decks`}>{pct(v)}%</td>
+                  {/if}
+                {/each}
+                {#if r.change == null}
+                  <td class="num ch">—</td>
+                {:else}
+                  {@const d = dir(r.change)}
+                  <td class="num ch" class:ri={d > 0} class:fa={d < 0} style="--m:{strength(r.change)}%"
+                      use:tip={`${nm(r.archetype)}: ${WAY[d]} ${Math.abs(r.change * 100).toFixed(1)} points from ${monthName(firstMonth)} to ${monthName(lastComplete)}`}
+                    ><span aria-hidden="true">{GLYPH[d]}</span><span class="vh">{WAY[d]}</span>
+                    {Math.abs(r.change * 100).toFixed(1)}<span class="u">&nbsp;pts</span></td>
+                {/if}
               </tr>
             {/each}
           </tbody>
@@ -186,6 +252,7 @@
           {data.winner_pool.toLocaleString()} decks with a <em>strictly</em> winning record
           that run the card — compare it with the share beside it. A 3-3 finish is not
           counted, and decks whose result never parsed are left out entirely.</p></div>
+      <p class="headline sm">{staplesHeadline(data.staples)}</p>
       <div class="tblwrap">
         <table>
           <thead><tr><th>card</th><th class="num">copies</th>
@@ -211,12 +278,14 @@
     <div class="infonote" id="sb-demand-why" hidden={!demandWhy}>
       <p>Weighted by copies, so four Leylines count four times. A card with
         several roles counts under each, so the column does not sum to 100%.</p></div>
+    <p class="headline sm">{demandHeadline(data.demand.roles)}</p>
     <Shares rows={data.demand.roles} valueKey="slots" labelKey="role" unit="slots" />
   </section>
 
   <section class="layer">
     <div class="layerhead"><h2>Cards you could run</h2><span class="line"></span>
       <span class="n">tap the colours your deck plays</span></div>
+    {#if data.plan.groups.length}<p class="headline sm">{planHeadline(data.plan.groups)}</p>{/if}
     <!-- The pips are TOGGLES. Unlabelled, five filled circles looked exactly
          like the static colour pips on every deck tile, and the aside --
          "castable in your colours" -- read as if the page already knew your
@@ -243,7 +312,7 @@
              counterspell read as "27% of decks bring counterspells" (first-look
              B3). It is the same number "What sideboards want" draws above. -->
         <h3><a href="/corpus/{g.role}" use:link>{roleName(g.role)}</a>
-          <span style="color:var(--ink-3)">{(g.share * 100).toFixed(1)}% of sideboard slots</span></h3>
+          <span class="dbstats">{(g.share * 100).toFixed(1)}% of sideboard slots</span></h3>
         <ul class="cards">
           {#each g.cards as c (c.name)}
             <li><span class="cname">{c.name}</span>

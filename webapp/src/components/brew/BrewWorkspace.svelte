@@ -188,7 +188,7 @@
     draftError = ''
     fresh = []
     local.push({ user: text, text: '', thinking: '', tools: [], retries: [],
-                 error: '', stopped: false, applied: false })
+                 error: '', stopped: false, applied: false, field_edits: [] })
     // The proxy, taken back out: writes to the pushed literal would not render.
     const turn = local[local.length - 1]
     busy = true
@@ -215,6 +215,7 @@
       if (e.batch) { landBatch(e.batch); turn.applied = true }
       if (e.thesis && st) { st.thesis = e.thesis; turn.applied = true }
       if (e.risk) { landRisk(e.risk); turn.applied = true }
+      if (e.field_edit) { turn.field_edits.push(e.field_edit); turn.applied = true }
     }
 
     // The message just sent, in view -- instantly, so `follow` measures from

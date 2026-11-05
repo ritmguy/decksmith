@@ -25,6 +25,7 @@ rising unmatched share means the definitions have gone stale.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import urllib.request
 from . import db
@@ -138,6 +139,53 @@ def colour_name(colors: set[str]) -> str:
     return GUILD.get(key, key or "Colorless")
 
 
+_SYMBOL = re.compile(r"\{([^}]*)\}")
+_REMINDER = re.compile(r"\([^)]*\)")
+
+
+def card_colours(identity: str | None, mana_cost: str | None,
+                 oracle_text: str | None) -> set[str]:
+    """What one MAIN-deck card says about the deck's colours: its colour
+    identity, less any colour it shows only as Phyrexian mana.
+
+    The deck's colours are the union of this over its main deck -- never the
+    sideboard (`classify_all`). Phyrexian mana is the other half. Mutagenic
+    Growth ({G/P}) is a free pump in Izzet Prowess, paid with 2 life. 892
+    Modern decks ran it main with no green source at all, no Stomping Ground
+    and no Forest, and were named "Temur Aggro": 1,050 Modern decks in all
+    took a colour they never paid. Standard had none (2026-11-05). A colour
+    that also shows as a real symbol stays, as with Jace, the Perfected Mind's
+    {U}{U/P}. So does one that a main-deck LAND carries: a Dismember splash
+    beside a Blood Crypt is a black deck.
+
+    Colour IDENTITY, not `colors`. The card-level `colors` is [] on all 394
+    transform and 99 modal_dfc cards, Ajani, Nacatl Pariah among them, and on
+    every land. It is still G on Mutagenic Growth. Switching would have moved
+    2,799 more Modern decks, Izzet Aggro back to Temur among them. Lands
+    count, because the mana base is the colours a deck actually plays.
+    Dropping them moved 973 Modern decks, 363 of them Amulet Titan lists
+    (Simic Growth Chamber, Gruul Turf, Tolaria West) to "Mono-Green".
+
+    Reminder text is stripped before reading symbols, as identity itself is.
+    Every Phyrexian card's reminder says "{B/P} can be paid with either {B} or
+    2 life", and that {B} would read as a real black symbol. A DFC keeps its
+    whole identity: its cost and text live on its faces, NULL here, so this
+    can only leave it as it was.
+    """
+    if not identity:
+        return set()
+    out = set(json.loads(identity))
+    raw = f"{mana_cost or ''} {oracle_text or ''}"
+    if "/P}" not in raw:
+        return out
+    paid: set[str] = set()
+    life: set[str] = set()
+    for sym in _SYMBOL.findall(f"{mana_cost or ''} {_REMINDER.sub('', oracle_text or '')}"):
+        parts = sym.split("/")
+        (life if "P" in parts else paid).update(p for p in parts if p in COLOR_ORDER)
+    return out - (life - paid)
+
+
 def definitions(conn: sqlite3.Connection, fmt: str) -> tuple[list, list]:
     """(specific, fallback) definitions for a format, each `(name, inc, defn)`."""
     rows = conn.execute(
@@ -158,6 +206,9 @@ def assign(specific: list, fallbacks: list, main: set[str], side: set[str],
     archetype, so a user deck landing in a different bucket than an identical
     tournament deck would compare it against the wrong population -- the
     quietest possible way to be wrong.
+
+    `colors` names the archetype ("Energy" becomes "Boros Energy"), so it must
+    be the MAIN deck's `card_colours`. Both callers build it that way.
     """
     for nm, inc, d in specific:
         if matches(d, main, side):
@@ -257,15 +308,20 @@ def classify_deck(conn: sqlite3.Connection, deck_id: int,
     main: set[str] = set()
     side: set[str] = set()
     colors: set[str] = set()
-    for name, zone, ci in conn.execute("""
-            SELECT c.name, dc.zone, c.color_identity
+    for name, zone, ci, cost, text in conn.execute("""
+            SELECT c.name, dc.zone, c.color_identity, c.mana_cost, c.oracle_text
             FROM deck_card dc JOIN card c ON c.oracle_id = dc.oracle_id
             WHERE dc.deck_id = ?""", (deck_id,)):
         if zone == "maybe":
             continue
-        (side if zone == "side" else main).update(_aliases(name))
-        if ci:
-            colors |= set(json.loads(ci))
+        if zone == "side":
+            side.update(_aliases(name))
+        else:
+            # Colours from the main deck alone, the same rule as the field
+            # (`classify_all`): a Boros list's sideboard Surgical Extraction
+            # must not make it the Mardu deck it would be compared against.
+            main.update(_aliases(name))
+            colors |= card_colours(ci, cost, text)
     hit, kind = assign(specific, fallbacks, main, side, colors)
     return {"archetype": hit, "kind": kind}
 
@@ -276,6 +332,19 @@ def classify_all(conn: sqlite3.Connection, fmt: str) -> dict:
     Specific archetypes are tried before colour fallbacks, and the two are
     recorded separately: a rising fallback/unmatched share is the signal that
     the definitions have gone stale relative to the format.
+
+    The colour in the name comes from the MAIN deck only. Until 2026-11-05 it
+    was the union over all 75 cards, and Modern's 985 "Mardu Energy" decks
+    were mostly Boros: 870 cast no black main-deck spell and carried a
+    sideboard Surgical Extraction ({B/P}, identity B). Boros Energy had 524,
+    and 1,406 after the fix; Mardu Energy kept 121. Sideboard-only
+    colours renamed 3,467 of 18,160 Modern decks and 206 of 8,040 Standard
+    ones. Yore Blink was Esper Blink with High Noon in the sideboard (563).
+    Naya and Dune Ponza were Boros Ponza with Kaheera, a sideboard companion
+    (385). The 8 of the 870 still called Mardu run a black land in the main
+    deck (Godless Shrine in all 8, Blood Crypt too in 6), a mana base built
+    for a black sideboard (Thoughtseize in 7 of them). Sideboarding never
+    changes which bucket a deck is compared against.
     """
     specific, fallbacks = definitions(conn, fmt)
 
@@ -285,13 +354,15 @@ def classify_all(conn: sqlite3.Connection, fmt: str) -> dict:
     updates = []
     for (did,) in decks:
         main, side, colors = set(), set(), set()
-        for name, zone, ci in conn.execute("""
-                SELECT m.card_name, m.zone, c.color_identity
+        for name, zone, ci, cost, text in conn.execute("""
+                SELECT m.card_name, m.zone, c.color_identity, c.mana_cost, c.oracle_text
                 FROM meta_deck_card m LEFT JOIN card c ON c.oracle_id=m.oracle_id
                 WHERE m.deck_id=?""", (did,)):
-            (main if zone == "main" else side).add(name.lower())
-            if ci:
-                colors |= set(json.loads(ci))
+            if zone == "main":
+                main.add(name.lower())
+                colors |= card_colours(ci, cost, text)
+            else:
+                side.add(name.lower())
         hit, kind = assign(specific, fallbacks, main, side, colors)
         stats[kind] += 1
         updates.append((hit, kind, did))
