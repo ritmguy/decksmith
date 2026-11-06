@@ -72,6 +72,17 @@ Whetstone keeps your matches: when you played, won or lost, on the play or the d
 - Decks that matched no archetype are grouped by colour as Unknown, marked with a ?. Colour is all they have in common.
 - The shares add up to less than 100%, because only the top archetypes are listed.
 
+### One real list of an archetype
+
+Tap an archetype's name to see one real decklist of it: the most typical of its recent lists, the one closest to what most of them play. It isn't the newest list or the best finish. The newest is whichever happened to be posted last, and every published list finished well, so neither says what the deck usually looks like.
+
+- The line under the name says what it was picked from, like **The most typical of 163 Eldrazi lists from the last two weeks.** When there aren't 25 lists in two weeks it looks back a month, then at every list there is.
+- Under that: who played it, the event, how they finished, the date, and a link to the original list.
+- **FLEX** marks a card that fewer than half of those lists play: that player's own choice rather than the deck's core. With fewer than 8 lists nothing is marked, because there are too few to tell.
+- Tap a card's name to see the card. **‹** and **›** step through the rest of its group.
+- **Import this deck** adds the list to your decks, in that format, and opens it.
+- The Unknown groups can't be opened: each is a mix of decks, not one deck.
+
 ## How it is moving
 
 The biggest archetypes' share month by month, with how many decks each month holds. Historic's field is a single event, so this table doesn't show on that tab. A sentence above the table says who moved most, like "Eldrazi rose 6.1 points since May and leads the field. Boros Energy fell 7.3." Whetstone works it out from the table each time.
@@ -91,6 +102,8 @@ The most-played non-land maindeck cards:
 - **share** — how many decks run it.
 - **in winning decks** — the same share, among decks with a strictly winning record. Compare it with the share beside it. A 3-3 finish doesn't count. On Historic it reads **—**, because there are no results.
 
+Tap a card's name to see the card.
+
 ## What sideboards want
 
 The roles sideboard cards fill across the field: counterspells, spot removal, graveyard hate and so on, each with its share of the role-tagged slots and how many slots that is, like **57,752 slots**. It's weighted by copies, so four Leylines count four times. A card with several roles counts under each, so the column doesn't add up to 100%.
@@ -101,7 +114,7 @@ The sideboard cards the field plays most for each role, filtered to your colours
 
 - The line **Show cards castable in:** holds the colours **W U B R G**. Tap the ones your deck plays; a colour that's switched off shows as a hollow circle.
 - Each role's heading gives its share of sideboard slots, like **counterspells 26.7% of sideboard slots**.
-- Tap a role's name to see what counts as that role.
+- Tap a role's name to see what counts as that role, and a card's name to see the card.
 - **Show all** reveals the roles past the first eight.
 
 It's a shortlist to start from, not a finished sideboard, and it hasn't seen your deck. Pick what answers the decks you expect to face and covers your own weak spots.

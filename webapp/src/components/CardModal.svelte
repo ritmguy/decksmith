@@ -22,6 +22,9 @@
              deck, shown first, above the scan (D35). Brew passes its draft's
              whys, so tapping a name in the draft or the conversation is the
              same viewer the deck sheet uses, with the reason inside.
+    rolesLabel  optional words before the card's roles. "In this deck for" by
+             default; the Sideboard page has no deck of the member's on screen,
+             so it passes "What it does" (field-lists D7).
 
   A card needs only `{oracle_id, name, mana_cost}` to open: the scan, text and
   roles are fetched. Brew's answers link names with no cost on hand, so the
@@ -38,10 +41,11 @@
   import { roleName } from '../lib/roles'
   import type { Card } from '../lib/types'
 
-  let { cards, index, group, onIndex, onClose, why }: {
+  let { cards, index, group, onIndex, onClose, why, rolesLabel = 'In this deck for' }: {
     cards: C[]; index: number; group: string
     onIndex: (i: number) => void; onClose: (card: C) => void
     why?: (oracle_id: string) => string | null
+    rolesLabel?: string
   } = $props()
 
   const card = $derived(cards[index])
@@ -152,7 +156,7 @@
           <p class="ctype">{body.c.type_line}</p>
           <p class="oracle">{body.c.oracle_text || '(no rules text)'}</p>
           {#if body.roles.length}
-            <p class="note">In this deck for: {body.roles.map(roleName).join(' · ')}</p>
+            <p class="note">{rolesLabel}: {body.roles.map(roleName).join(' · ')}</p>
           {/if}
 
           {#if body.print}

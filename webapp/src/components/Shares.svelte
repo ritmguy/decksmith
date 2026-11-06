@@ -4,7 +4,7 @@
   import { tip } from '../lib/tip'
   import type { ShareRow } from '../lib/types'
   // Ranked magnitude, one series; length carries the value, rows direct-labelled.
-  let { rows, valueKey, labelKey, unit, rateKey = '', moveKey = '', since = '' }: {
+  let { rows, valueKey, labelKey, unit, rateKey = '', moveKey = '', since = '', onpick }: {
     // Keys are STRING PROPS, so the compiler cannot see which field is
     // read -- `valueKey="decks"`. That is the one shape a type cannot catch
     // here; it needs a test. The row itself is still worth narrowing.
@@ -18,7 +18,12 @@
     // stays one series. `since` names the month the move is counted from.
     moveKey?: string
     since?: string
+    // Tapping a label opens what is behind it: the field's archetypes open a
+    // real list (plans/field-lists.md). Not the "<Colour> Unknown" piles
+    // (`kind: 'unmatched'`), which are a mixture with no list to show (D6).
+    onpick?: (r: ShareRow) => void
   } = $props()
+  const pickable = (r: ShareRow) => !!onpick && r.kind !== 'unmatched'
   const move = (r: ShareRow) => (moveKey && r[moveKey] != null ? Number(r[moveKey]) : null)
   // One scale for the column: the biggest move is the strongest tint.
   const moveTop = $derived(Math.max(1e-9, ...rows.map(r => Math.abs(move(r) ?? 0))))
@@ -43,7 +48,12 @@
 <div class="shares">
   {#each rows as r}
     <div class="share" class:rated={!!rateKey} class:moved={!!moveKey}>
-      <span class="lbl" title={shown(r)}>{shown(r)}{#if r.kind === 'unmatched'}<span class="unmatched" title="matched no archetype definition">?</span>{/if}</span>
+      {#if pickable(r)}
+        <button type="button" class="lbl pick" aria-haspopup="dialog" title={shown(r)}
+                onclick={() => onpick?.(r)}>{shown(r)}</button>
+      {:else}
+        <span class="lbl" title={shown(r)}>{shown(r)}{#if r.kind === 'unmatched'}<span class="unmatched" title="matched no archetype definition">?</span>{/if}</span>
+      {/if}
       <span class="bartrack">
         <span class="bar" style="width:{Math.round(val(r) / top * 1000) / 10}%"
               title="{lab(r)}: {val(r).toLocaleString()} {unit}"></span>

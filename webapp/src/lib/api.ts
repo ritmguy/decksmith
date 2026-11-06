@@ -1,4 +1,4 @@
-import type { AskTurn, BrewApply, BrewListRead, BrewSeed, BrewState, BrewSummary, Comparison, DeckVersion, FieldRecord, Handoff, Thesis } from './types'
+import type { AskTurn, BrewApply, BrewListRead, BrewSeed, BrewState, BrewSummary, Comparison, DeckVersion, FieldList, FieldRecord, Handoff, LandingResult, Thesis } from './types'
 
 // Thin fetch layer. Identity rides on the session cookie, which the server sets
 // HttpOnly and the browser sends by itself -- this file never names a user.
@@ -177,3 +177,15 @@ export const saveVersion = (deckId: number, label?: string): Promise<DeckVersion
 /** `a`/`b` are refs: `deck:<id>` (the list as it is now) or `version:<id>`. */
 export const compareRefs = (a: string, b: string): Promise<Comparison> =>
   get(`/api/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`)
+
+// ------------------------------------------------- a list behind the field
+//
+// plans/field-lists.md. The archetype's most typical recent list, and the one
+// button that makes it the member's own deck. The format is the list's own
+// event's, chosen by the server; the page only names the deck.
+
+export const fieldList = (format: string, archetype: string): Promise<FieldList> =>
+  get(`/api/field/list?format=${encodeURIComponent(format)}&archetype=${encodeURIComponent(archetype)}`)
+
+export const importFieldList = (metaDeckId: number, name: string): Promise<LandingResult> =>
+  post(`/api/field/list/${metaDeckId}/import`, { name })

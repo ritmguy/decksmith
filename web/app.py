@@ -2098,6 +2098,46 @@ def api_sideboard(user: str = Depends(_me), format: str = Query("modern"),
                "matchups": S.matchup_power(conn, fmt)})
 
 
+@app.get("/api/field/list")
+def api_field_list(user: str = Depends(_me), format: str = Query(...),
+                   archetype: str = Query(...)):
+    """One real list behind a field bar (plans/field-lists.md): the
+    archetype's most typical recent list, its flex cards marked. Identical
+    for every user, like `/api/sideboard`; `fieldlist.representative`'s
+    docstring carries the measurement that chose "most typical"."""
+    from decksmith import fieldlist as FL
+    if format not in FM.FORMATS:
+        raise HTTPException(400, f"unknown format {format!r}")
+    out = FL.representative(_conn(user), format, archetype)
+    if out is None:
+        raise HTTPException(404, f"no {format} lists for {archetype!r}")
+    return _j(out)
+
+
+@app.post("/api/field/list/{meta_deck_id}/import")
+def api_field_list_import(meta_deck_id: int, body: dict = Body(default={}),
+                          user: str = Depends(_me)):
+    """A field list, as a new deck of the member's (field-lists D5).
+
+    The format is the list's own event's, never the client's: a Modern list
+    landing as a Commander deck would be audited against the precons. The
+    text goes through the paste path (`_import_deck`), so the audit runs and
+    a name that did not resolve is reported by name, as a paste would."""
+    from decksmith import fieldlist as FL
+    got = FL.decklist(_conn(user), meta_deck_id)
+    if got is None:
+        raise HTTPException(404, f"no field list {meta_deck_id}")
+    fmt, archetype, text = got
+    if fmt not in FM.FORMATS:
+        raise HTTPException(400, f"{fmt!r} is not a format a deck can be")
+    name = (str(body.get("name") or "").strip() or archetype or "Field list")
+    name = name[:E.MAX_DECK_NAME]
+    # Named, so `_import_deck` does not auto-name it; numbered here instead,
+    # because a second "Eldrazi" is the expected case, not an accident.
+    name = E.unique_deck_name(_conn(user), name)
+    return _import_deck(user, name, fmt, text)
+
+
 @app.get("/api/command-zone")
 def api_command_zone(user: str = Depends(_me)):
     """The Commander yardstick, made inspectable -- and the pod's decks on it.

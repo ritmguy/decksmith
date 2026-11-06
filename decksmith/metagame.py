@@ -351,7 +351,8 @@ def playrate(conn: sqlite3.Connection, fmt: str, zone: str = "side",
     rows = conn.execute(f"""
         SELECT m.card_name,
                COUNT(DISTINCT m.deck_id) decks,
-               SUM(m.count) * 1.0 / COUNT(DISTINCT m.deck_id) avg_copies
+               SUM(m.count) * 1.0 / COUNT(DISTINCT m.deck_id) avg_copies,
+               MAX(m.oracle_id)
         FROM meta_deck_card m
         JOIN meta_deck d ON d.id = m.deck_id
         JOIN meta_event e ON e.id = d.event_id
@@ -359,8 +360,11 @@ def playrate(conn: sqlite3.Connection, fmt: str, zone: str = "side",
         WHERE e.format = ? AND m.zone = ?{win}{land_filter}
         GROUP BY m.card_name ORDER BY decks DESC LIMIT ?""",
         (fmt, zone, limit)).fetchall()
+    # `oracle_id` so the Sideboard page can open the card (field-lists D7);
+    # None for a name that never resolved, which the page leaves as text.
     out = [{"name": r[0], "decks": r[1], "share": r[1] / n,
-            "avg_copies": round(r[2], 2), "pool": n} for r in rows]
+            "avg_copies": round(r[2], 2), "pool": n, "oracle_id": r[3]}
+           for r in rows]
     _PLAYRATE_CACHE[ck] = out
     # Copy on the MISS path too. The first caller would otherwise be handed the
     # very list that was just cached, so the protection would apply to every

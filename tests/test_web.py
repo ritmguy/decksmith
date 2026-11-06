@@ -256,10 +256,11 @@ def test_sideboard_and_corpus_serialize():
     assert "commander" not in sb["formats"], (
         "Commander has no sideboard and no field; it must not be offered here")
     # `plan()` selects with a `roles` set and used to ship it. The wire shape
-    # is exactly two keys.
+    # is exactly these keys; `oracle_id` joined 2026-11-06 so the page can
+    # open the card (field-lists D7). `roles` must still never ride along.
     for g in sb["plan"]["groups"]:
         for c in g["cards"]:
-            assert c.keys() == {"name", "slots"}
+            assert c.keys() == {"name", "slots", "oracle_id"}
     co = client.get("/api/corpus").json()
     assert co["cards"] > 30_000 and co["roles"]
     role = co["roles"][0]["role"]

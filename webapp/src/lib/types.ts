@@ -349,6 +349,9 @@ export type TrendRow = {
 
 export type Staple = {
   name: string
+  /** Null for a name the resolver never matched: the page leaves it as text
+   *  rather than a button that opens nothing (field-lists D7). */
+  oracle_id: string | null
   decks: number
   share: number
   avg_copies: number
@@ -361,7 +364,8 @@ export type Staple = {
 export type RoleDemand = { role: string; slots: number; share: number }
 
 export type PlanGroup = RoleDemand & {
-  cards: { name: string; slots: number }[]
+  /** `oracle_id` opens the card (field-lists D7). */
+  cards: { name: string; slots: number; oracle_id: string }[]
 }
 
 export type SideboardPayload = {
@@ -563,6 +567,43 @@ export type ShareRow = {
   kind?: string
   share?: number
   [key: string]: string | number | null | undefined
+}
+
+// ------------------------------------------------- a list behind the field
+//
+// `GET /api/field/list` (plans/field-lists.md): the archetype's most typical
+// recent list. `fieldlist.representative` is the source of truth; a field
+// renamed there is renamed here, and `test_fieldlist.py` reads this block.
+
+export type FieldListCard = {
+  name: string
+  /** Null when the name never resolved: shown, not openable. */
+  oracle_id: string | null
+  quantity: number
+  mana_cost: string | null
+  /** Fewer than half of the pool's lists play it, in this zone (D3). Never
+   *  true when `typical` is false. */
+  flex: boolean
+}
+
+export type FieldList = {
+  format: string
+  archetype: string
+  /** 14, 30, or null for every list: the first window holding MIN_DECKS. */
+  window_days: number | null
+  /** Lists in that window. */
+  pool: number
+  /** pool >= MIN_CARD_DECKS. False: "one of N lists", and no flex marks. */
+  typical: boolean
+  /** The oldest list's date in the pool, YYYY-MM-DD. */
+  since: string | null
+  deck: { id: number; player: string | null; event: string | null; date: string
+          /** "5-0", "2nd place"; null where results were never published. */
+          result: string | null
+          url: string | null }
+  /** Deck-sheet order: spells by type, lands, then Sideboard. */
+  groups: { label: string; n: number; cards: FieldListCard[] }[]
+  flex: { main: number; side: number }
 }
 
 // ----------------------------------------------------- landing a new deck

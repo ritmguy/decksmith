@@ -298,7 +298,7 @@ def plan(conn: sqlite3.Connection, colors: str, fmt: str,
         row = ident.get(name)
         if not row or not _identity(row[2]) <= want:
             continue
-        cards[row[0]] = {"name": row[1], "slots": n}
+        cards[row[0]] = {"oracle_id": row[0], "name": row[1], "slots": n}
     if cards:
         ids = ",".join("?" * len(cards))
         for oid, pred in conn.execute(
@@ -314,9 +314,11 @@ def plan(conn: sqlite3.Connection, colors: str, fmt: str,
                        key=lambda c: -c["slots"])[:per_role]
         if picks:
             # `roles` is the working set this function selects WITH; naming the
-            # two fields the caller gets keeps it from riding out to the API,
-            # which is exactly what it was doing.
-            groups.append({**r, "cards": [{"name": c["name"], "slots": c["slots"]}
+            # fields the caller gets keeps it from riding out to the API,
+            # which is exactly what it was doing. `oracle_id` is named so the
+            # page can open the card (field-lists D7).
+            groups.append({**r, "cards": [{"name": c["name"], "slots": c["slots"],
+                                           "oracle_id": c["oracle_id"]}
                                           for c in picks]})
     out = {"colors": "".join(sorted(want, key="WUBRG".index)) or "colorless",
             "format": fmt, "coverage": dem["coverage"], "groups": groups}

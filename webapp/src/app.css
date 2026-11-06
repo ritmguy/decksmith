@@ -60,12 +60,29 @@
      5.4 / 6.1:1 on its own tint (light). */
   --head-field:#1D6B66; --head-field-bg:#E3F0EE;
   --head-ref:#8B3A6F; --head-ref-bg:#F6E9F1;
+  /* Each constructed format's own colour, on Sideboard's switcher (Chris,
+     2026-11-06): all three were the same grey button, and the current one
+     differed by --panel-2 alone, 1.07:1 against the others -- no way to see
+     which field you were reading. Picked from what the palette leaves:
+     orchid 288° sits 37° from violet and 33° from plum; olive 74° is 25°
+     from W's gold and 62° from green; copper 18° splits red 357° and amber
+     31°, the tightest of the three. Hue never carries it alone: the current
+     format is FILLED and the others are outlines, which a greyscale reader
+     sees too. 6.2 / 5.7 / 5.8:1 on the ground; white on each fill 6.0+. */
+  --fmt-modern:#8A3D9E; --fmt-standard:#566B12; --fmt-historic:#A4461F;
+  --on-fmt:#FFFFFF;
   /* Command Zone's band fill. It was `--accent`, and a non-grey accent would
      have turned every band violet -- competing with the blue/amber that now
      means direction (M1). */
   --band:#CFCBC1;
   --bar:#3D628F;
   --radius:3px;
+  /* A dialog's panel (Chris, 2026-11-06): at 3px the card viewer read as a
+     hard-edged box dropped on the page. Inline things -- tiles, chips, rows --
+     keep 3px; only a surface floating over the page, which has no neighbours
+     to line up with, softens. 8px stays under the scan's 11px card corner, so
+     the card is still the roundest object in the viewer. */
+  --radius-modal:8px;
   /* One type scale (R2, Stage 1): thirteen sizes from 8px to 21px were
      declared, the commonest 13px (81 declarations) then 14px (67), so most of
      the interface sat under 14px -- 93% of Command Zone's text. Six steps,
@@ -112,6 +129,11 @@
     /* 6.7 / 6.5:1 on their tints. */
     --head-field:#5FBAB1; --head-field-bg:#15282A;
     --head-ref:#D98CBE; --head-ref-bg:#2C1B27;
+    /* Same hues, lifted: 7.2 / 8.6 / 6.9:1 on the ground, which is also the
+       label colour on a fill -- white on a light-enough fill fails, as on
+       --accent above. */
+    --fmt-modern:#C88DDA; --fmt-standard:#A5BB5E; --fmt-historic:#E08A63;
+    --on-fmt:#131519;
     --band:#393E47;
     --bar:#7FA8D9;
   }
@@ -745,6 +767,14 @@ table.trend td.delta{color:var(--ink-2)}
   color:var(--ink-2);background:var(--ground)}
 .views a[aria-current=true]{background:var(--panel-2);color:var(--ink);
   border-color:var(--rule-2)}
+/* Sideboard's format switcher: each format in its own colour (tokens
+   above). `--fmt` is set per link by the page, falling back to --ink-2, so a
+   format added server-side before it has a colour still renders -- as a grey
+   pill that fills when current, not a white-on-nothing one. */
+.views a.fmtpill{color:var(--fmt);border-color:var(--fmt)}
+.views a.fmtpill:hover{background:color-mix(in srgb,var(--fmt) 10%,var(--ground))}
+.views a.fmtpill[aria-current=true]{background:var(--fmt);color:var(--on-fmt);
+  border-color:var(--fmt)}
 .defn{font:400 var(--t-xs)/1.55 "Alegreya Sans",sans-serif;color:var(--ink-2);
   border-left:2px solid var(--rule-2);padding:.1rem 0 .1rem .8rem;
   margin:0 0 var(--s3)}
@@ -1191,7 +1221,7 @@ table.trend td.delta{color:var(--ink-2)}
 .cmodal::backdrop{background:rgba(10,11,13,.62)}
 .cmpanel{display:flex;flex-direction:column;max-height:calc(100dvh - 2rem);
   background:var(--ground);border:1px solid var(--rule-2);
-  border-radius:var(--radius);overflow:hidden}
+  border-radius:var(--radius-modal);overflow:hidden}
 /* Focused programmatically so a screen reader hears the card's name first;
    that is not a keyboard user asking where they are, so no ring. */
 .cmpanel:focus{outline:none}
@@ -1501,7 +1531,7 @@ table.trend th.partial,table.trend td.partial{color:var(--ink-3);opacity:.72}
 .scanmodal::backdrop{background:rgba(10,11,13,.72)}
 .scanpanel{display:flex;flex-direction:column;max-height:calc(100dvh - 2rem);
   background:var(--ground);border:1px solid var(--rule-2);
-  border-radius:var(--radius);overflow:hidden}
+  border-radius:var(--radius-modal);overflow:hidden}
 .scanhead{display:flex;gap:var(--s2);align-items:baseline;
   padding:.7rem 1rem;border-bottom:1px solid var(--rule)}
 /* A category word, not a name: Cinzel stays on deck and role names. */
@@ -3486,4 +3516,69 @@ table.heat tbody tr:last-child td.ch.fa{border-bottom-color:color-mix(in srgb,va
   .stat .verdict + .base{position:relative}
   .stat .verdict + .base::before{content:"·";position:absolute;right:100%;width:1rem;
     text-align:center;color:var(--ink-3)}
+}
+
+/* --------------------------------------------------- the field list dialog */
+/* plans/field-lists.md: one real list behind a field bar. Reuses
+   `.cmodal`/`.cmpanel`, one modal surface. A 75-card list wants two columns
+   on a desktop, so this dialog is wider than the card viewer's 40rem; under
+   ~34rem the columns fold to one by themselves. */
+.cmodal.flmodal{width:min(48rem,calc(100vw - 2rem));max-width:min(48rem,calc(100vw - 2rem))}
+/* An archetype is a deck's name, and a deck's name is set in Cinzel. */
+.flname{flex:1;min-width:0;margin:0;font:600 var(--t-l)/1.25 "Cinzel",Georgia,serif;color:var(--ink)}
+.flshare{flex:none;font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink)}
+.flshare small{font:400 var(--t-xs)/1 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+/* The BODY scrolls, as in the export dialog, so the import button can never
+   be pushed off the bottom of a phone by the list above it. */
+.flbody{flex:1;min-height:0;overflow:auto;padding:.9rem 1.25rem}
+.fllead{margin:0;font:400 var(--t-m)/1.45 "Alegreya Sans",sans-serif;color:var(--ink)}
+.flcredit{margin:.3rem 0 0;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+/* Each part stays whole, so a phone wraps between them, never inside one. */
+.flcredit > *{white-space:nowrap}
+.flcredit > * + *::before{content:"·";margin:0 .45em;color:var(--ink-3)}
+.flcredit a{color:var(--link)}
+.fllegend{margin:.6rem 0 0;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.flcols{columns:2 16rem;column-gap:var(--s4);margin-top:var(--s3)}
+.flgroup{break-inside:avoid;margin:0 0 var(--s3)}
+.flgroup h3{margin:0 0 .25rem;padding-bottom:.2rem;border-bottom:1px solid var(--rule);
+  font:500 var(--t-xs)/1.3 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2)}
+.flgroup h3 .num{font-family:"IBM Plex Mono",monospace;letter-spacing:0;margin-left:.3em}
+.flgroup ul{list-style:none;margin:0;padding:0}
+.flgroup li{display:flex;gap:.5rem;align-items:baseline;padding:.12rem 0}
+.flq{flex:none;min-width:1.2em;text-align:right;
+  font:500 var(--t-xs)/1.4 "IBM Plex Mono",monospace;color:var(--ink-2)}
+.flcard{min-width:0;font:400 var(--t-s)/1.4 "Alegreya Sans",sans-serif;color:var(--ink)}
+/* A word, not a colour: the mark has to read in both themes and to a
+   colour-blind player, and "flex" is what a Magic player calls the slot. */
+.flflex{flex:none;padding:.12rem .3rem;border:1px solid var(--rule-2);border-radius:var(--radius);
+  font:500 var(--t-xs)/1 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2)}
+.fllegend .flflex{margin-right:.2em}
+.flfoot{flex-wrap:wrap}
+.flfoot .btn.primary{flex:none;min-height:44px}
+.flwarn{flex:1 1 100%;margin:0;text-align:center;
+  font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--error)}
+@media(max-width:44rem){.flbody{padding:.8rem}}
+
+/* A card name that opens the card viewer, in a table cell or a list: it
+   reads as the name, and says it can be pressed on hover and focus. */
+.cardlink,.flgroup button.flcard{background:none;border:0;padding:0;margin:0;
+  cursor:pointer;text-align:left}
+.cardlink{font:inherit;color:inherit}
+.cardlink:hover,.flgroup button.flcard:hover{color:var(--link);
+  text-decoration:underline;text-underline-offset:2px}
+.cardlink:focus-visible,.flgroup button.flcard:focus-visible{outline:2px solid var(--info);
+  outline-offset:1px}
+
+/* A field bar's label opens its list, so it is set as a link. The
+   "<Colour> Unknown" piles stay grey text: there is no list behind them. */
+.share button.lbl.pick{background:none;border:0;padding:0;margin:0;cursor:pointer;
+  text-align:left;color:var(--link)}
+.share button.lbl.pick:hover{text-decoration:underline;text-underline-offset:2px}
+.share button.lbl.pick:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+@media(max-width:720px){
+  .flgroup li{min-height:40px;align-items:center;padding:0}
+  .cardlink{padding:.5rem 0}
+  .share button.lbl.pick{padding:.35rem 0}
 }

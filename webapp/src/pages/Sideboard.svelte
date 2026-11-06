@@ -11,8 +11,10 @@
   import { demandHeadline, fieldHeadline, monthName, planHeadline, staplesHeadline,
            trendHeadline } from '../lib/headlines'
   import BrewMtga from '../components/brew/BrewMtga.svelte'
+  import CardModal from '../components/CardModal.svelte'
+  import FieldList from '../components/FieldList.svelte'
   import { fieldRecord } from '../lib/api'
-  import type { FieldRecord, FieldRow, SideboardPayload, TrendMonth, TrendRow } from '../lib/types'
+  import type { FieldRecord, FieldRow, ShareRow, SideboardPayload, TrendMonth, TrendRow } from '../lib/types'
 
   // The constructed metagame. Commander is NOT here and must not arrive: it
   // has no sideboard and no tournament field, and it has its own page.
@@ -86,6 +88,26 @@
             { word: 'unknown', n: unknown, cls: 'lost' }].filter(p => p.n)
   }
   const toTop = () => window.scrollTo({ top: 0 })
+
+  // ---- A real list behind a field bar (plans/field-lists.md). The engine
+  // picks the archetype's most typical recent list; FieldList shows it.
+  let picked = $state<{ archetype: string; share: number } | null>(null)
+  const pick = (r: ShareRow) => (picked = { archetype: String(r.archetype), share: Number(r.share ?? 0) })
+
+  // ---- Card names open the card viewer (field-lists D7): the 20 staples are
+  // one group, and each role in "Cards you could run" is its own, so the
+  // arrows flip through what the player was reading. A name that never
+  // resolved has no `oracle_id` and stays text.
+  type Viewable = { oracle_id: string; name: string; mana_cost: null }
+  let viewing = $state<{ cards: Viewable[]; i: number } | null>(null)
+  let opener: HTMLElement | null = null
+  function openCard(rows: { oracle_id: string | null; name: string }[], name: string, e: MouseEvent) {
+    const cards = rows.filter((c): c is { oracle_id: string; name: string } => !!c.oracle_id)
+                      .map(c => ({ oracle_id: c.oracle_id, name: c.name, mana_cost: null }))
+    opener = e.currentTarget as HTMLElement
+    viewing = { cards, i: Math.max(0, cards.findIndex(c => c.name === name)) }
+  }
+  function closedCard() { viewing = null; opener?.focus() }
 
   function toggle(c: string) {
     const next = 'WUBRG'.split('').filter(x =>
@@ -186,10 +208,11 @@
     <span class="views">
       {#each data.formats as f (f)}
         <a href="#top" aria-current={f === fmt ? 'true' : 'false'}
+           class="fmtpill" style:--fmt="var(--fmt-{f}, var(--ink-2))"
            onclick={e => { e.preventDefault()
                              // Clear the old spelling, or a bookmarked `fmt`
                              // would sit in the URL contradicting `format`.
-                             setParams({ format: f, fmt: null }); toTop() }}>{f}</a>
+                             setParams({ format: f, fmt: null }); toTop() }}>{titleCase(f)}</a>
       {/each}
     </span>
   </header>
@@ -260,7 +283,8 @@
       controls="sb-field-why" /><span class="line"></span>
       <span class="n">who you'll sit across from</span></div>
     <div class="infonote" id="sb-field-why" hidden={!fieldWhy}>
-      <p>Shares are of every deck in the format. Piles that matched no
+      <p>Tap an archetype to see one real list of it, the most typical of its
+        recent lists, and to import it. Shares are of every deck in the format. Piles that matched no
         archetype definition are bucketed as “&lt;Colour&gt; Unknown”, marked ?, and
         ranked in rather than dropped — which is why these sum to less than 100%.
         {#if rated}Winning records is the share of that archetype's decks that finished
@@ -282,7 +306,7 @@
          and no results is not one we hold; `moved` waits on `rated`. -->
     <Shares rows={data.field} valueKey="decks" labelKey="archetype"
             unit="decks" rateKey={rated ? 'win_rate' : ''} moveKey={rated && moved ? 'change' : ''}
-            since={monthName(firstMonth)} />
+            since={monthName(firstMonth)} onpick={pick} />
   </section>
 
   {#if data.trend.months.length > 1}
@@ -381,7 +405,8 @@
             <th class="num">share</th>{#if rated}<th class="num">in winning decks</th>{/if}</tr></thead>
           <tbody>
             {#each data.staples as c (c.name)}
-              <tr><td>{c.name}</td>
+              <tr><td>{#if c.oracle_id}<button type="button" class="cardlink" aria-haspopup="dialog"
+                    onclick={e => openCard(data?.staples ?? [], c.name, e)}>{c.name}</button>{:else}{c.name}{/if}</td>
                 <td class="num">{c.avg_copies.toFixed(1)}</td>
                 <td class="num">{pct(c.share)}%</td>
                 {#if rated}<td class="num">{c.win_share == null ? '—' : pct(c.win_share) + '%'}</td>{/if}
@@ -437,8 +462,9 @@
           <span class="dbstats">{(g.share * 100).toFixed(1)}% of sideboard slots</span></h3>
         <ul class="cards">
           {#each g.cards as c (c.name)}
-            <li><span class="cname">{c.name}</span>
-              <span class="price">{c.slots.toLocaleString()} slots</span></li>
+            <li class="crow"><button type="button" class="cardopen" aria-haspopup="dialog"
+                onclick={e => openCard(g.cards, c.name, e)}><span class="cname">{c.name}</span>
+              <span class="price">{c.slots.toLocaleString()} slots</span></button></li>
           {/each}
         </ul>
       </div>
@@ -458,6 +484,15 @@
          "the pairings fill in as more events are played" was not true. -->
     <p class="changes"><b>No matchup win rates.</b> This field's results aren't
       published, only its decklists, so there are no matches to count.</p>
+  {/if}
+  {#if picked}
+    <FieldList format={fmt} archetype={picked.archetype} share={picked.share}
+               onClose={() => (picked = null)} />
+  {/if}
+  {#if viewing}
+    <CardModal cards={viewing.cards} index={viewing.i} group="card" rolesLabel="What it does"
+               onIndex={i => viewing && (viewing = { ...viewing, i })}
+               onClose={closedCard} />
   {/if}
 {:else if failed}
   <State kind="failed" text="Couldn't reach Whetstone."
