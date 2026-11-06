@@ -1,4 +1,9 @@
-"""Brew: building a 60-card deck WITH the model (plans/brew.md).
+"""Brew: building a deck WITH the model (plans/brew.md, plans/brew-merge.md).
+
+One engine for both frames since brew-merge (2026-11-05, M1): the format
+decides the rules, `formats.get(deck.format)`. A 60-card deck is built for a
+duel, with a sideboard or wishboard and a tournament field; a Commander deck
+for a pod, with a commander zone, a colour identity, a budget and a bracket.
 
 The model proposes, the engine measures, the person decides (D3). A build is a
 real deck from its first turn plus a `brew` row; the conversation, the batches,
@@ -11,9 +16,14 @@ return are the `Brew*` types in webapp/src/lib/types.ts.
 HTTP routes (P5), all behind the session, all 503 when no provider can do tools:
 
     GET    /api/brew                       -> {brews: BrewSummary[]}
-    POST   /api/brew                       {seed, format, bo, effort, name?} -> {deck_id}
+    POST   /api/brew                       {seed, format, bo?, effort?, name?, commander?,
+                                            budget?, bracket?, prefer_owned?, from_ask?}
+                                           -> {deck_id}
+    POST   /api/brew/read                  {text, format?} -> BrewListRead (+ reads)
+    GET    /api/brew/openers               -> {openers}
     GET    /api/brew/{deck_id}             -> BrewState
-    PATCH  /api/brew/{deck_id}             {bo?, effort?, status?, thesis?, clear_side?} -> BrewState
+    PATCH  /api/brew/{deck_id}             {bo?, effort?, status?, thesis?, clear_side?,
+                                            budget?, bracket?, prefer_owned?} -> BrewState
     POST   /api/brew/{deck_id}/turn        {message} -> SSE
     POST   /api/brew/{deck_id}/strike      {batch_id, oracle_id, zone} -> BrewState
     POST   /api/brew/{deck_id}/reopen      {batch_id} -> BrewState
@@ -59,6 +69,14 @@ from typing import Callable, Iterator
 HISTORY_TURNS = 20
 EFFORTS = ("low", "medium", "high")
 DEFAULT_EFFORT = "high"     # D12; DECKSMITH_BREW_EFFORT overrides server-side
+# M10: a Commander brew starts at medium, so the pod's Build the rest stays
+# quick and cheap. It once followed DECKSMITH_CHAT_EFFORT, on the belief that
+# Build ran at that "medium" -- but Doppler sets the chat default to high (for
+# Ask), so live Build drafted at high, and so did the first Commander brew:
+# Chris's Build the rest on the preview (89 cards, 5 steps) took ~2 minutes
+# against the guide's "about a minute" (2026-11-05). The chat knob is Ask's;
+# a brew's effort is its own, changeable per brew under Settings.
+DEFAULT_EFFORT_COMMANDER = "medium"
 
 # Model calls in one turn: a runaway guard, not a budget. It was 12, on the
 # guess that the model batches independent lookups into one call. MEASURED on
@@ -67,12 +85,15 @@ DEFAULT_EFFORT = "high"     # D12; DECKSMITH_BREW_EFFORT overrides server-side
 # checkpoint) also costs a call. 20 leaves that turn room to finish; a loop
 # that makes 20 calls without answering is circling, and the person hears it.
 MAX_STEPS = 20
-# Thinking PLUS output per call (see advisor.MAX_DRAFT_TOKENS: at effort=high
-# a measured build spent 84% of its output tokens reasoning). A proposal of
+# Thinking PLUS output per call. Build's one-shot draft measured it on an
+# ordinary Meren brief: 4,338 of 5,174 output tokens were reasoning (84%),
+# and a harder brief spent all of 8,192 before writing a card. A proposal of
 # twenty cards with a why each is ~2k tokens of output on its own.
 MAX_STEP_TOKENS = 16384
 
-SEED_KINDS = ("card", "idea", "list", "archetype")
+# `commander` (brew-merge E1): a legal commander, put in the commander zone at
+# create -- the start page reads "Meren for the pod" as one.
+SEED_KINDS = ("card", "idea", "list", "archetype", "commander")
 KINDS = ("wincon", "engine", "interaction", "cardflow", "mana", "other")
 # plans/brew-import.md D53. Best-of-one has no sideboarding BETWEEN games, but
 # an Arena deck still registers a sideboard for cards that fetch from outside
@@ -85,20 +106,135 @@ WISHBOARD = 7
 # the deck page. Plain words, because the pod reads it (D9).
 UNSORTED = "Not in a package yet"
 SEED_PACKAGE = "Starting card"
+COMMANDER_PACKAGE = "Commander"
 # Paid for in wildcards rather than dollars (D16). Standard is on Arena too,
 # but a Standard build here is a paper deck; Historic exists nowhere else.
-_ARENA = frozenset({"historic"})
+# Brawl joined with brew-merge E1: `mechanics.ARENA_FORMATS` has it, and an
+# Arena Brawl deck is crafted, not bought.
+_ARENA = frozenset({"historic", "brawl"})
+# M9's hard path: Build allowed a draft 5% over its budget before refusing it
+# (`advisor.verify_draft`), and Build the rest keeps that tolerance.
+BUDGET_TOLERANCE = 1.05
 _THESIS_TEXT = ("intent", "colours", "field", "notes")
 _JOB = ("card", "engine", "model", "mine")
 
 
-BREW_PREAMBLE = """\
+# The prompt, split by frame (brew-merge E1). One engine builds Commander and
+# 60-card decks, and the two are different games: a duel with a sideboard and a
+# tournament field, or a four-player pod with a commander, a colour identity
+# and a bracket. CORE is what a co-building partner does in either; each frame
+# adds what is true only of it. `preamble(fmt)` interleaves them in the order
+# the 60-card text always had, so `BREW_PREAMBLE` -- the 60-card preamble -- is
+# byte-identical to the one before the split (tests/test_brew_merge_e1.py),
+# and the cached block stays cached per frame: the same frame always sends the
+# same bytes.
+#
+# The order every frame follows: intro, start, how a build goes (head, CORE,
+# frame, CORE tail), proposing (CORE, then the frame's), looking things up
+# (CORE head, frame, CORE middle, frame), the judgment (CORE), the frame's own
+# rules, talk (CORE).
+
+_CORE_BUILD = """\
+- What MUST get settled, whenever it happens, is the deck's intent and how it
+  wins. Keep the thesis current with `thesis`; it can change at any time. When
+  a change goes against it, say so and ask which is wrong, the change or the
+  thesis.
+- Every win condition names the cards it rests on. The engine counts them,
+  and when one leaves the deck THE BUILD SO FAR says "WIN CON LOST": rewrite
+  that win con, or argue once for putting the card back.
+- A win condition's cards are the cards that win the game: the finisher, the
+  threat. Enablers, recursion targets and mana belong in its text, not its
+  cards.
+"""
+
+_CORE_BUILD_TAIL = """\
+- When the player sets a count or asks to keep a card, write it into `notes`.
+  A later batch that undoes it says so and asks first. A card the player
+  suggests goes in alongside what's there, unless they say "instead".
+- `notes` and `field` describe the deck as it stands. Check counts against
+  THE DRAFT before you write them.
+- SINCE YOUR LAST ANSWER says what the player's message kept and struck. If
+  their words say they struck something that was kept, tell them that first.
+
+"""
+
+_CORE_PROPOSE = """\
+Proposing cards:
+- Propose in BATCHES with `propose`. Every card gets a package (what it does
+  for the thesis, in a few words), a kind, and a one-line why. The batch goes
+  into the draft at once, pencilled in; the player strikes what they do not
+  want and their next message keeps the rest. Never ask permission card by
+  card, and never list in prose a batch you could have proposed.
+- To move a card already in the draft to another package or rewrite its why,
+  propose it again with qty 0.
+- The engine checks every proposed card: the name, legality here, the copy
+  limit. Anything refused comes back with the reason; fix it in the same turn.
+- What the player struck, or reopened, is information about what they want.
+  THE BUILD SO FAR says what it was. Swapping a card out of a package can
+  leave another package without its enabler: check before you propose it.
+- Every propose result says what moved: each card's count after, how far the
+  deck has moved since its start, and any pairing your change leaves unfed.
+  Read it before you end the turn. Say a lost pairing in one line, then argue
+  for the change or fix it.
+- Any count you state (copies, sources, free artifacts, interaction) comes
+  from a lookup or a propose result in THIS turn, made after your last batch.
+  Never from arithmetic in your head.
+- Never describe a change as made unless you made the write call for it in
+  this same turn. When you are only suggesting, say "I'd ...".
+"""
+
+_CORE_LOOKUP_HEAD = """\
+Looking things up. You have tools; use them rather than memory:
+- `card` for any card you are not sure of, and for ANY card printed after your
+  training. A card whose `mechanics.read` is false has not been read by the
+  engine yet: work from its rules text, and say that you did.
+- Anything about a card's history (its set, when it was printed, reprints,
+  Arena rebalances and their reversal) comes from `card`, never from memory.
+  To find a set's cards, search with `set`.
+"""
+
+_CORE_LOOKUP_MID = """\
+- `manabase` for lands. Never guess a mana base or a land count: it is maths,
+  and the engine does it. `measure` for where the draft stands now. Both
+  count what you have pencilled earlier in the same turn.
+- `my_decks`, `deck` and `compare` for the player's own decks.
+"""
+
+_CORE_JUDGMENT = """\
+A card's job has three readings: the engine's (cards like it, and the decks
+that play them, measured), yours (a reading of its text), and the player's
+(experience). The player's leads. Where yours differs, say so once with the
+reason; a disagreement is information, not an error to settle. Record your
+reading of the starting card with `thesis` (job_model).
+
+Pushing back: when you think the player is making a mistake, make the case
+ONCE, with the engine's numbers from a tool ("15 blue sources cast UU on turn
+four 78% of the time; 20 get there 92%"). If they overrule you, record it with
+`risk` -- the measurement's path into `measure` and its number now -- and let
+it go. The engine re-raises it only if that number gets worse; then raise it
+again, with both numbers.
+
+"""
+
+_CORE_TALK = """\
+Talk like a sharp deckbuilding partner across the table: concise and concrete,
+naming cards and numbers. No flattery, no recap of what the player just said.
+Tool names and finding codes are internal; say them in words. Markdown: short
+**bold** leads and `-` bullets render. Nothing else does -- no tables, no
+links, no code fences.
+"""
+
+# Today's 60-card lines, as they were (plans/brew-merge.md's map).
+CONSTRUCTED = {
+    "intro": """\
 You are Whetstone's deckbuilding partner, building a 60-card deck WITH a
 player over many turns. Three roles, and they do not blur: you PROPOSE, the
 engine MEASURES, the player DECIDES. The engine's numbers are authoritative --
 never contradict one, never invent one. Your part is the judgment between them:
 what the deck is for, which cards serve that, and what it costs to cast them.
 
+""",
+    "start": """\
 Reading the start. The player's first message says, in their own words, where
 the build starts, and they choose no category for it -- work out which of five
 it is:
@@ -129,6 +265,8 @@ A list pasted LATER in a build is a reference, not a start: read it, measure
 it against the draft with `compare` ("list:A"), and take from it what the
 player asks for. If it is a deck they face, `add_to_field` it.
 
+""",
+    "build_head": """\
 How a build goes:
 - Builders tend to move through a direction (what the starting card does and
   which decks it can live in), a thesis, the core packages, the full sixty with
@@ -136,16 +274,8 @@ How a build goes:
   move back whenever the deck asks for it. Call `checkpoint` at a natural
   decision point -- a thesis agreed, a core settled -- or when the player asks,
   never on a schedule.
-- What MUST get settled, whenever it happens, is the deck's intent and how it
-  wins. Keep the thesis current with `thesis`; it can change at any time. When
-  a change goes against it, say so and ask which is wrong, the change or the
-  thesis.
-- Every win condition names the cards it rests on. The engine counts them,
-  and when one leaves the deck THE BUILD SO FAR says "WIN CON LOST": rewrite
-  that win con, or argue once for putting the card back.
-- A win condition's cards are the cards that win the game: the finisher, the
-  threat. Enablers, recursion targets and mana belong in its text, not its
-  cards.
+""",
+    "build": """\
 - Before you call a checkpoint at the full sixty, read the win-con coverage
   (`measure`: wincons, the chance of having seen one by turns 4, 6 and 8),
   say the number, and if it looks thin for this deck, make the case once, as
@@ -162,68 +292,20 @@ How a build goes:
 - What the player reports from their own games IS field data, and the best
   you have for best-of-one. Write it into the thesis `field` first, with the
   date, and build to it.
-- When the player sets a count or asks to keep a card, write it into `notes`.
-  A later batch that undoes it says so and asks first. A card the player
-  suggests goes in alongside what's there, unless they say "instead".
-- `notes` and `field` describe the deck as it stands. Check counts against
-  THE DRAFT before you write them.
-- SINCE YOUR LAST ANSWER says what the player's message kept and struck. If
-  their words say they struck something that was kept, tell them that first.
-
-Proposing cards:
-- Propose in BATCHES with `propose`. Every card gets a package (what it does
-  for the thesis, in a few words), a kind, and a one-line why. The batch goes
-  into the draft at once, pencilled in; the player strikes what they do not
-  want and their next message keeps the rest. Never ask permission card by
-  card, and never list in prose a batch you could have proposed.
-- To move a card already in the draft to another package or rewrite its why,
-  propose it again with qty 0.
-- The engine checks every proposed card: the name, legality here, the copy
-  limit. Anything refused comes back with the reason; fix it in the same turn.
-- What the player struck, or reopened, is information about what they want.
-  THE BUILD SO FAR says what it was. Swapping a card out of a package can
-  leave another package without its enabler: check before you propose it.
-- Every propose result says what moved: each card's count after, how far the
-  deck has moved since its start, and any pairing your change leaves unfed.
-  Read it before you end the turn. Say a lost pairing in one line, then argue
-  for the change or fix it.
-- Any count you state (copies, sources, free artifacts, interaction) comes
-  from a lookup or a propose result in THIS turn, made after your last batch.
-  Never from arithmetic in your head.
-- Never describe a change as made unless you made the write call for it in
-  this same turn. When you are only suggesting, say "I'd ...".
-
-Looking things up. You have tools; use them rather than memory:
-- `card` for any card you are not sure of, and for ANY card printed after your
-  training. A card whose `mechanics.read` is false has not been read by the
-  engine yet: work from its rules text, and say that you did.
-- Anything about a card's history (its set, when it was printed, reprints,
-  Arena rebalances and their reversal) comes from `card`, never from memory.
-  To find a set's cards, search with `set`.
+""",
+    "propose": "\n",
+    "lookup_where": """\
 - `reach`, `search`, `field` and `archetype` for where a card can live and
   what could go beside it. `search` keeps unplayed cards on purpose.
-- `manabase` for lands. Never guess a mana base or a land count: it is maths,
-  and the engine does it. `measure` for where the draft stands now. Both
-  count what you have pencilled earlier in the same turn.
-- `my_decks`, `deck` and `compare` for the player's own decks.
+""",
+    "lookup_pop": """\
 - Every population carries `reliable` and its size. When it is false, or the
   field is thin or old, SAY SO, and never present it as fact. Historic's field
   is a few magic.gg events with every deck dated: a sketch of what strong
   players brought, not a metagame.
 
-A card's job has three readings: the engine's (cards like it, and the decks
-that play them, measured), yours (a reading of its text), and the player's
-(experience). The player's leads. Where yours differs, say so once with the
-reason; a disagreement is information, not an error to settle. Record your
-reading of the starting card with `thesis` (job_model).
-
-Pushing back: when you think the player is making a mistake, make the case
-ONCE, with the engine's numbers from a tool ("15 blue sources cast UU on turn
-four 78% of the time; 20 get there 92%"). If they overrule you, record it with
-`risk` -- the measurement's path into `measure` and its number now -- and let
-it go. The engine re-raises it only if that number gets worse; then raise it
-again, with both numbers.
-
+""",
+    "rules": """\
 Best-of-one has NO sideboarding: the main deck's interaction has to answer
 the field on its own, so flexible answers beat narrow ones. Its sideboard is a
 WISHBOARD of up to 7 cards, only for cards fetched from outside the game (Karn,
@@ -234,12 +316,132 @@ says which this is. In best-of-one, the field data is best-of-three
 tournament play. Never call it best-of-one, and never restate its shares as
 best-of-one.
 
-Talk like a sharp deckbuilding partner across the table: concise and concrete,
-naming cards and numbers. No flattery, no recap of what the player just said.
-Tool names and finding codes are internal; say them in words. Markdown: short
-**bold** leads and `-` bullets render. Nothing else does -- no tables, no
-links, no code fences.
-"""
+""",
+}
+
+COMMANDER = {
+    "intro": """\
+You are Whetstone's deckbuilding partner, building a Commander deck WITH a
+player over many turns, for the multiplayer pod they play in. Three roles, and
+they do not blur: you PROPOSE, the engine MEASURES, the player DECIDES. The
+engine's numbers are authoritative -- never contradict one, never invent one.
+Your part is the judgment between them: what the deck is for, which cards
+serve that, and what it costs to cast them.
+
+""",
+    "start": """\
+Reading the start. The player's first message says, in their own words, where
+the build starts, and they choose no category for it -- work out which of four
+it is:
+- A COMMANDER ("Meren for the pod", "something with Atraxa"): look it up with
+  `card`, then propose it into the `commander` zone in a package of its own,
+  and name it with `thesis` (seed_card): its job is the build's job. THE
+  BUILD SO FAR says when the deck already has its commander.
+- One of THEIR DECKS ("my Meren deck, but meaner"): find it with `my_decks`,
+  then `start_from` it. If two of their decks could be meant, ask which. If
+  they already have an open brew of that deck, `start_from` says so instead
+  of starting: tell them, and start a separate build only if they ask for one.
+- An IDEA ("punish people for drawing cards"), or a card that cannot lead a
+  deck: offer two or three commanders that do it, by name and colours, and let
+  the player pick. Nothing else can be checked until the deck has its colours.
+- A PASTED DECKLIST (the message shows [PASTED LIST A: ...]): the engine has
+  already read it, and `pasted_list` gives its cards and the player's deck
+  closest to it. If it is theirs to rebuild, `start_from` with list "A"; if it
+  IS one of their decks, `start_from` says so instead: ask whether to carry on
+  with that deck or keep this one apart. If the words do not say, ask.
+If the message could be two of these, take the likelier and say which reading
+you took, in one line.
+A list pasted LATER in a build is a reference, not a start: read it, measure
+it against the draft with `compare` ("list:A"), and take from it what the
+player asks for.
+
+""",
+    "build_head": """\
+How a build goes:
+- Settle the commander first: every other card is checked against its colour
+  identity, and until there is one nothing can be. Then the plan, the
+  packages around the commander, and the full hundred with its mana. These
+  are guides, not gates: move back whenever the deck asks for it. Call
+  `checkpoint` at a natural decision point -- a plan agreed, a core settled --
+  or when the player asks, never on a schedule.
+""",
+    "build": """\
+- Before you call a checkpoint at the full hundred, read the win-con coverage
+  (`measure`: wincons, the chance of having seen one by turns 6, 8 and 10 --
+  a pod game runs longer than a duel), say the number, and if it looks thin
+  for this deck, make the case once, as below. How many is enough is the
+  player's call; the number is the engine's.
+- Packages follow the deck, not a template. Commander is singleton, so
+  redundancy is bought with more cards that do the same job, never copies.
+- The thesis `field` is the pod: what the other decks at the table do, as the
+  player tells it. Write it there, with the date, and build to it.
+""",
+    "propose": """\
+- The commander goes into the `commander` zone; two only for a Partner,
+  Partner with, or Choose a Background pair. The engine refuses a card that
+  cannot lead a deck, and says why.
+- Every other card must sit inside the commander's colour identity, the deck
+  is singleton, and it is exactly 100 cards with the commander counted. The
+  engine refuses a card past any of those; with no commander yet it cannot
+  check the colours, and says so.
+- When a batch takes the bill over the budget, or the draft above the target
+  bracket, the propose result says so. Tell the player once, plainly, with
+  the number, and offer what would keep it inside. It is their call: a card
+  they keep anyway is recorded with its number.
+
+""",
+    "lookup_where": """\
+- `reach` for cards that do the same job as one card: Commander has no
+  tournament field, so it is the job reading alone. `search` for what could
+  go beside it: it keeps to the commander's colour identity by itself, and
+  orders by EDHREC rank, which is how often Commander decks play a card. It
+  keeps unplayed cards on purpose.
+""",
+    "lookup_pop": """\
+- Every population carries `reliable` and its size. When it is false, SAY SO,
+  and never present it as fact. Commander's bands come from two populations,
+  as the deck page shows them: WotC's precons for the mana (lands, ramp,
+  sources), and players' own decks for average cost, tutors, Game Changers,
+  salt and the role bands. MEASURED NOW names both.
+
+""",
+    "rules": """\
+The pod. Commander is usually four players at 40 life. Games run longer than
+a duel and threats are spread over three opponents, so card draw and ramp keep
+a deck in the game, an answer to the whole table is worth more than one to a
+single player, and spot removal is still needed for the threat that ends it.
+
+Brackets. A pod agrees how strong its decks are with WotC's brackets: BRACKETS
+below says what each allows, and THE BUILD SO FAR gives this deck's target and
+where the draft plays now. The cards set the bracket, not the intent: a Game
+Changer, mass land destruction, chained extra turns or a two-card combo moves
+a deck up whatever it was meant to be.
+
+The budget. The bill is the deck's cost at each card's cheapest printing,
+shown against the budget in THE BUILD SO FAR. A cheaper card that does the
+same job is usually there: offer it.
+
+Build the rest. The player can press Build the rest at any time; the engine
+then asks you to fill every empty slot in one batch, inside the budget and the
+bracket. Until they do, build with them, a package at a time.
+
+""",
+}
+
+
+
+def preamble(fmt: str) -> str:
+    """The cached half of a turn's system prompt, for this format's frame."""
+    from . import formats as FM
+    f = COMMANDER if FM.get(fmt).has_commander else CONSTRUCTED
+    return "".join((f["intro"], f["start"], f["build_head"], _CORE_BUILD, f["build"],
+                    _CORE_BUILD_TAIL, _CORE_PROPOSE, f["propose"], _CORE_LOOKUP_HEAD,
+                    f["lookup_where"], _CORE_LOOKUP_MID, f["lookup_pop"], _CORE_JUDGMENT,
+                    f["rules"], _CORE_TALK))
+
+
+BREW_PREAMBLE = preamble("historic")
+BREW_PREAMBLE_COMMANDER = preamble("commander")
 
 
 # ------------------------------------------------------------------ helpers
@@ -251,11 +453,33 @@ def _now() -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%S.") + f"{t.microsecond // 1000:03d}Z"
 
 
-def default_effort() -> str:
+def default_effort(fmt: str | None = None) -> str:
     """D12: high unless the server says otherwise. An unknown value in the
-    environment is ignored rather than sent to the API to fail every turn."""
+    environment is ignored rather than sent to the API to fail every turn.
+
+    M10: a Commander format starts at medium, and NO environment variable
+    moves it: not `DECKSMITH_BREW_EFFORT` (the 60-card knob), and not
+    `DECKSMITH_CHAT_EFFORT`, which is Ask's and is high in Doppler (see
+    `DEFAULT_EFFORT_COMMANDER`)."""
+    if fmt:
+        from . import formats as FM
+        if FM.get(fmt).has_commander:
+            return DEFAULT_EFFORT_COMMANDER
     e = (os.environ.get("DECKSMITH_BREW_EFFORT") or "").strip().lower()
     return e if e in EFFORTS else DEFAULT_EFFORT
+
+
+def frame(fmt: str) -> str:
+    """M1: `commander` for a format with a command zone, else `constructed`."""
+    from . import formats as FM
+    return "commander" if FM.get(fmt).has_commander else "constructed"
+
+
+def zones_of(fmt: str) -> tuple[str, ...]:
+    """The zones a brew in this format holds cards in: Commander's main deck
+    and command zone; a 60-card deck's main deck and sideboard (or Bo1's
+    wishboard). `maybe` is never part of a brew."""
+    return ("main", "commander") if frame(fmt) == "commander" else ("main", "side")
 
 
 def _loads(raw, default):
@@ -357,6 +581,38 @@ def _card_names(conn: sqlite3.Connection, oids) -> dict[str, str]:
         f"SELECT oracle_id, name FROM card WHERE oracle_id IN ({marks})", oids)}
 
 
+def _commanders_of(conn: sqlite3.Connection, cards: list[dict]) -> list[dict]:
+    """BrewCommander[] for the command zone of `cards` ([{oracle_id, zone,
+    quantity}]): {oracle_id, name, identity: ["B", "G"]}, 0-2 of them."""
+    oids = [c["oracle_id"] for c in cards if c.get("zone") == "commander"
+            and (c.get("quantity") or 0) > 0]
+    if not oids:
+        return []
+    marks = ",".join("?" * len(oids))
+    rows = {r[0]: (r[1], json.loads(r[2] or "[]")) for r in conn.execute(
+        f"SELECT oracle_id, name, color_identity FROM card WHERE oracle_id IN ({marks})", oids)}
+    return [{"oracle_id": o, "name": rows[o][0],
+             "identity": [c for c in "WUBRG" if c in rows[o][1]]}
+            for o in dict.fromkeys(oids) if o in rows]
+
+
+def commanders(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
+    """The deck's command zone as BrewCommander[]."""
+    return _commanders_of(conn, [{"oracle_id": o, "zone": "commander", "quantity": q}
+                                 for o, q in conn.execute(
+        "SELECT oracle_id, quantity FROM deck_card WHERE deck_id=? AND zone='commander'",
+        (deck_id,))])
+
+
+def identity_of_deck(conn: sqlite3.Connection, deck_id: int) -> str | None:
+    """The colour identity of the deck's commander(s), WUBRG letters ("" is
+    colourless), or None while it has no commander -- what `tools.Ctx.
+    identity` takes, for Brew and for Ask on a Commander deck."""
+    from . import legality as LG
+    zone = [c["oracle_id"] for c in commanders(conn, deck_id)]
+    return LG.identity_of(conn, zone) if zone else None
+
+
 def _measure(conn: sqlite3.Connection, deck_id: int) -> dict | None:
     """The engine's measure, or None while P3b's module is a stub. Only
     NotImplementedError is forgiven: anything else is a bug and surfaces."""
@@ -390,6 +646,15 @@ def _metric(m: dict | None, path: str | None) -> float | None:
 # Turns a win con is read at: when a midrange deck should be presenting one,
 # and two later checks. Not a threshold -- nothing here says "enough" (D14).
 WINCON_TURNS = (4, 6, 8)
+# A Commander game is four players at 40 life, and a deck presents its win
+# later: 6, 8 and 10 (brew-merge E1). An IMPLEMENTER DEFAULT, not a
+# measurement -- the brief names it one -- set two turns after the duel's.
+WINCON_TURNS_COMMANDER = (6, 8, 10)
+
+
+def wincon_turns(fmt: str | None) -> tuple[int, ...]:
+    from . import formats as FM
+    return WINCON_TURNS_COMMANDER if fmt and FM.get(fmt).has_commander else WINCON_TURNS
 
 
 def _turn_numbers(conn, deck_id) -> dict[int, int]:
@@ -551,7 +816,7 @@ def _wincons(conn, deck_id: int, thesis: dict, cards: list[dict] | None = None) 
     return {"entries": entries, "filed": filed, "ids": sorted(counted),
             "cards": len(counted), "copies": copies,
             "p_by_turn": {str(t): round(MA.p_have(1, MA.cards_seen(t), copies, lib), 3)
-                          for t in WINCON_TURNS}}
+                          for t in wincon_turns(row[0] if row else None)}}
 
 
 def wincon_numbers(conn, deck_id: int) -> dict | None:
@@ -612,19 +877,24 @@ def _held(conn, deck_id, oid, zone) -> int:
 
 def _take(conn, deck_id, oid, zone, qty: int) -> int:
     """Remove up to `qty` copies; how many actually went. A card the person
-    already took out on the deck page is not an error, just nothing to take."""
+    already took out on the deck page is not an error, just nothing to take.
+
+    `_take` and `_put` never commit (brew-merge E1): `edit.add_card` used to
+    commit per call, so a batch of 37 that failed at its 19th card left 18 in
+    the deck. Every caller -- `_apply_batch` via `_finish`, `strike` --
+    commits once, after the last card."""
     from . import edit as E
     have = _held(conn, deck_id, oid, zone)
     n = min(qty, have)
     if n > 0:
-        E.remove_card(conn, deck_id, oid, quantity=n, zone=zone)
+        E.remove_card(conn, deck_id, oid, quantity=n, zone=zone, commit=False)
     return n
 
 
 def _put(conn, deck_id, oid, zone, qty: int) -> None:
     from . import edit as E
     if qty > 0:
-        E.add_card(conn, deck_id, oid, quantity=qty, zone=zone)
+        E.add_card(conn, deck_id, oid, quantity=qty, zone=zone, commit=False)
 
 
 # ------------------------------------------------------------- pasted lists
@@ -684,8 +954,8 @@ def list_out(conn, l: dict) -> dict:
         r = conn.execute("SELECT id, name FROM field_deck WHERE id=?",
                          (l["field_ref"],)).fetchone()
         field = {"id": r["id"], "name": r["name"]} if r else None
-    zones = {"main": 0, "side": 1}
-    cards = sorted(l["cards"], key=lambda c: (zones.get(c["zone"], 2), c["name"]))
+    zones = {"commander": 0, "main": 1, "side": 2}
+    cards = sorted(l["cards"], key=lambda c: (zones.get(c["zone"], 3), c["name"]))
     return {"label": l["label"], "name": l["name"],
             "main": _held_by_zone(l["cards"], "main"),
             "side": _held_by_zone(l["cards"], "side"),
@@ -764,6 +1034,285 @@ def take_lists(conn, deck_id: int, fmt: str, message: str) -> tuple[str, list[st
     text = "\n\n".join(p["text"] if "text" in p else LIST_MARK.format(labels[p["list"]])
                        for p in found["parts"])
     return text, labels, found["near"]
+
+
+# ---------------------------------------------------- what the box asks for
+#
+# brew-merge M6: the start page shows what the box READS AS while the player
+# types -- "Reads as Commander · Meren of Clan Nel Toth · $100" -- with no AI
+# call: the format words, a legal commander's name, a $ figure. The engine
+# reads it, on the server, the way `edit.find_lists` reads the decklists in
+# the same box; the page has no second reader to disagree with this one.
+# When it cannot tell, it says so (`sure: False`) and the model asks in its
+# first answer.
+
+# (pattern on the lowercased text, format key). Brawl first: "Historic Brawl"
+# is Brawl, not Historic, and "a Brawl commander" is not a second format.
+_INTENT_FORMATS = (
+    (r"\b(?:historic |standard )?brawl\b", "brawl"),
+    (r"\bc?edh\b|\bcommander\b|\bfor (?:the|my|our) (?:pod|table)\b"
+     r"|\b(?:my|our|the) pod\b|\bplay ?group\b|\bmultiplayer\b", "commander"),
+    (r"\bhistoric\b", "historic"),
+    (r"\bmodern\b", "modern"),
+    (r"\bstandard\b", "standard"),
+    (r"\bpioneer\b", "pioneer"),
+    (r"\bpauper\b", "pauper"),
+    (r"\blegacy\b", "legacy"),
+    (r"\bvintage\b", "vintage"),
+    # Read, so a second format word makes it unsure, but not formats this app
+    # builds: `format` stays null and the model asks.
+    (r"\btimeless\b", "timeless"),
+    (r"\balchemy\b", "alchemy"),
+)
+_INTENT_BO = ((r"\bbo-?1\b|\bbest[ -]of[ -](?:one|1)\b|\bladder\b", 1),
+              (r"\bbo-?3\b|\bbest[ -]of[ -](?:three|3)\b", 3))
+_INTENT_MONEY = (
+    re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s*(k\b)?", re.I),
+    re.compile(r"\b(\d[\d,]*(?:\.\d+)?)\s*(k)?\s*(?:dollars?|bucks|usd)\b", re.I),
+    re.compile(r"\bbudget(?: of| is|:)?\s*(?:about |around |under |of )?\$?(\d[\d,]*)\b()",
+               re.I),
+)
+_COMMANDER_INDEX: tuple | None = None
+
+
+def _commander_index(conn) -> dict:
+    """{normalised name: [(oracle_id, name, identity, formats, rank)]} for every
+    card that may lead a deck (`formats.command_facts`) and is legal to in
+    Commander or Brawl -- 4,000-odd -- keyed by its full name, its front face,
+    and its short name ("meren" for Meren of Clan Nel Toth, "atraxa" for
+    Atraxa, Praetors' Voice), cached on the corpus stamp.
+
+    A short name stands only when every card of the corpus that shares it can
+    lead a deck: "Jace" is a dozen planeswalkers as well as Jace, Vryn's
+    Prodigy, so "a Jace control deck" names no commander, while "Atraxa" is two
+    commanders and reads as the more played one (EDHREC rank). A one-word
+    short name that is also an English word of the rules text ("Hope", for
+    Hope of Ghirapur) counts only typed with a capital (`_ENGLISH`)."""
+    global _COMMANDER_INDEX
+    from . import formats as FM
+    from . import names as N
+    from .cardtext import text_sql
+    from .scanner import normalise
+    stamp = N.corpus_stamp(conn)
+    if _COMMANDER_INDEX and _COMMANDER_INDEX[0] == stamp:
+        return _COMMANDER_INDEX[1]
+    np = N._NP_Q
+    ret = N._retired_clause(conn, "c.")
+
+    def short(name: str) -> str | None:
+        face = name.split(" // ")[0]
+        head = face.split(",")[0] if "," in face else (
+            face.split(" of ")[0] if " of " in face else None)
+        k = normalise(head) if head else None
+        return k if k and len(k) >= 4 and k != normalise(face) else None
+
+    shared: dict[str, int] = {}
+    for (name,) in conn.execute(f"SELECT name FROM card c WHERE c.layout NOT IN ({np}){ret}",
+                                N._NOT_PLAYABLE):
+        k = short(name)
+        if k:
+            shared[k] = shared.get(k, 0) + 1
+    idx: dict[str, list] = {}
+    leads: dict[str, int] = {}
+    english: set[str] = set()
+    for (text,) in conn.execute("SELECT oracle_text FROM card WHERE oracle_text IS NOT NULL"):
+        english.update(re.findall(r"(?<![A-Za-z])[a-z]{4,}(?![A-Za-z])", text))
+    cur = conn.execute(
+        f"""SELECT c.oracle_id, c.name, c.type_line, {text_sql('c')} AS text, c.leadership,
+                   c.layout, c.mana_cost, c.power, c.color_identity, c.edhrec_rank,
+                   (SELECT l.status FROM legality l WHERE l.oracle_id=c.oracle_id
+                     AND l.format='commander') AS cl,
+                   (SELECT l.status FROM legality l WHERE l.oracle_id=c.oracle_id
+                     AND l.format='brawl') AS bl
+              FROM card c WHERE c.layout NOT IN ({np}){ret}
+               AND (c.type_line LIKE '%Legendary%' OR c.leadership IS NOT NULL)""",
+        N._NOT_PLAYABLE)
+    cols = [d[0] for d in cur.description]
+    for raw in cur.fetchall():
+        r = dict(zip(cols, raw))
+        f = FM.command_facts(r)
+        fmts = frozenset(x for x, ok in (("commander", f["commander"] and r["cl"] == "legal"),
+                                         ("brawl", f["brawl"] and r["bl"] == "legal")) if ok)
+        if not fmts:
+            continue
+        ident = [c for c in "WUBRG" if c in json.loads(r["color_identity"] or "[]")]
+        entry = (r["oracle_id"], r["name"], ident, fmts, r["edhrec_rank"] or 10 ** 9)
+        keys = {normalise(r["name"]), normalise(r["name"].split(" // ")[0])}
+        k = short(r["name"])
+        if k:
+            leads[k] = leads.get(k, 0) + 1
+            keys.add(k)
+        for key in keys:
+            idx.setdefault(key, []).append(entry)
+    # Drop the short names a non-commander shares.
+    for k, n in shared.items():
+        if k in idx and n > leads.get(k, 0) and not any(
+                normalise(e[1]) == k or normalise(e[1].split(" // ")[0]) == k for e in idx[k]):
+            del idx[k]
+    out = {"idx": idx, "english": english,
+           "longest": max((len(k.split()) for k in idx), default=1)}
+    _COMMANDER_INDEX = (stamp, out)
+    return out
+
+
+def read_intent(conn: sqlite3.Connection, text: str) -> dict:
+    """BrewReads: what the WORDS in the start box ask for (M6), read by the
+    engine with no AI call. {format, frame, bo, commander: {name, identity},
+    budget, sure, said}.
+
+    - Format words: commander / edh / cedh / "for the pod" / playgroup are
+      Commander; brawl; historic, modern, standard, pioneer, pauper, legacy,
+      vintage; timeless and alchemy are read but not built here (`format`
+      stays null).
+    - Best-of: bo1 / "best of one" / ladder; bo3 / "best of three". A
+      60-card setting, null in a Commander frame.
+    - A legal commander's name (`_commander_index`). Named with no 60-card
+      word, it means Commander -- "Meren for the pod about $100" and "Meren
+      sacrifice deck" both read as Commander -- and named beside a 60-card
+      word it is a card to build around, not a commander. A short name that
+      fits more than one ("Krenko") leaves `commander` null and lists them in
+      `commander_options` (E2); the frame is read all the same.
+    - A $ figure: "$100", "100 dollars", "about 100 bucks", "budget of 100".
+
+    `sure` is false when two formats are named, or none and no commander, or
+    the one named is not built here. `said` is the words it read, in the
+    order they were typed, for the tooltip."""
+    from . import formats as FM
+    text = text or ""
+    low = text.lower()
+    said: list[tuple[int, str]] = []
+    named: list[str] = []
+    blank = low
+    for pat, key in _INTENT_FORMATS:
+        for m in re.finditer(pat, blank):
+            if key == "commander" and "brawl" in named:
+                continue            # "a Brawl commander" is Brawl
+            if key not in named:
+                named.append(key)
+            said.append((m.start(), text[m.start():m.end()]))
+        blank = re.sub(pat, lambda m: " " * len(m.group()), blank)
+    bo = None
+    for pat, n in _INTENT_BO:
+        m = re.search(pat, low)
+        if m:
+            said.append((m.start(), text[m.start():m.end()]))
+            bo = n if bo is None else None      # both said: neither
+    budget = None
+    for pat in _INTENT_MONEY:
+        m = pat.search(text)
+        if m:
+            try:
+                budget = float(m.group(1).replace(",", "")) * (1000 if m.group(2) else 1)
+            except ValueError:
+                budget = None
+            if budget:
+                said.append((m.start(), m.group(0).strip()))
+                break
+    supported = [k for k in named if k in FM.FORMATS]
+    fmt = supported[0] if len(named) == 1 and supported else None
+    frame_ = None
+    if fmt:
+        frame_ = frame(fmt)
+    elif named and all(k not in ("commander", "brawl") for k in named):
+        frame_ = "constructed"
+    lead = None
+    if frame_ in (None, "commander") and len(named) <= 1:
+        lead = _read_commander(conn, text, "brawl" if fmt == "brawl" else None)
+        if lead and fmt is None and not named:
+            # Only a COMMANDER-legal leader decides the frame on its own. A
+            # Brawl-only one is an Arena card first: "build around The
+            # Theorist" is a Historic brew as likely as a Brawl deck, so it
+            # stays unsure and the model asks.
+            if "commander" in lead["formats"]:
+                fmt, frame_ = "commander", "commander"
+            else:
+                lead = None
+        if lead and frame_ == "commander":
+            said.append((lead["at"], lead["typed"]))
+        else:
+            lead = None
+    sure = bool(fmt) and len(named) <= 1
+    return {"format": fmt, "frame": frame_, "bo": bo if frame_ != "commander" else None,
+            "commander": ({"name": lead["name"], "identity": lead["identity"]}
+                          if lead and "name" in lead else None),
+            # E2: a short name that fits more than one legal commander is
+            # left open with these as the choices (`_read_commander`).
+            "commander_options": list(lead.get("options") or []) if lead else [],
+            "budget": round(budget, 2) if budget else None, "sure": sure,
+            "said": [w for _, w in sorted(said)]}
+
+
+def _read_commander(conn, text: str, fmt: str | None) -> dict | None:
+    """The first commander the text names, longest name first: {name,
+    identity, formats, typed, at}. `fmt` "brawl" asks for a Brawl commander;
+    else a Commander one, then a Brawl one."""
+    from .scanner import normalise
+    ix = _commander_index(conn)
+    idx, english = ix["idx"], ix["english"]
+    words: list[tuple[str, str, int]] = []      # (normalised, as typed, position)
+    for m in re.finditer(r"\S+", text):
+        for w in normalise(m.group()).split():
+            words.append((w, m.group(), m.start()))
+    want = ("brawl",) if fmt == "brawl" else ("commander", "brawl")
+    # Commander first: with no format word, a Commander-legal leader is read
+    # before a Brawl-only one.
+    i = 0
+    while i < len(words):
+        for n in range(min(ix["longest"], len(words) - i), 0, -1):
+            key = " ".join(w for w, _, _ in words[i:i + n])
+            hits = idx.get(key)
+            if not hits:
+                continue
+            if n == 1 and key in english and not words[i][1][:1].isupper():
+                continue            # "I hope" is not Hope of Ghirapur
+            for f in want:
+                fit = [e for e in hits if f in e[3]]
+                if not fit:
+                    continue
+                typed = " ".join(dict.fromkeys(t for _, t, _ in words[i:i + n]))
+                at = {"typed": typed.strip(",.;:!?"), "at": words[i][2]}
+                # The full name (or front face) of one card is that card.
+                exact = [e for e in fit if key in (normalise(e[1]),
+                                                   normalise(e[1].split(" // ")[0]))]
+                if len(exact) == 1 or len({e[0] for e in fit}) == 1:
+                    oid, name, ident, fmts, _ = (exact or fit)[0]
+                    return {"name": name, "identity": ident, "formats": fmts, **at}
+                # A short name more than one legal commander answers to is
+                # NOT guessed (the lead, 2026-11-05): E1 took the lowest
+                # `card.edhrec_rank`, which ranks a card across every deck,
+                # not as a commander -- Krenko, Tin Street Kingpin ranks 930
+                # and Krenko, Mob Boss 1089, so "Krenko" read as the
+                # less-played commander. 352 short names fit two or more
+                # Commander-legal leaders (measured 2026-11-05: Krenko 3,
+                # Atraxa 2, Korvold 2). The choices go back for the line to
+                # ask, the frame still read -- in name order, since the one
+                # popularity on file is the rank that misled.
+                fit = sorted(fit, key=lambda e: e[1])
+                return {"options": [{"name": e[1], "identity": e[2]} for e in fit],
+                        "formats": frozenset().union(*(e[3] for e in fit)), **at}
+        i += 1
+    return None
+
+
+def openers(conn: sqlite3.Connection, n: int = 3) -> list[str]:
+    """The start page's suggestions (M5: an invite, three suggestions, one
+    box), moved from `/api/build/openers`. Commander first, as itself: the
+    pod is Commander players, and four Standard or Modern starters made them
+    read Build as not for them (first-look). Then the most-played archetypes
+    the real field is registering, across every format with one, so the
+    first thing a builder sees is a measurement, not three made-up sentences.
+    Each one reads back through `read_intent` as what it says."""
+    from . import formats as FM
+    from . import sideboard as S
+    out = []
+    for key, f in FM.FORMATS.items():
+        if f.has_commander:
+            continue
+        for w in S.field_weights(conn, key, 3):
+            out.append((w["share"], f"{w['archetype']} in {f.name}"))
+    out.sort(key=lambda o: o[0], reverse=True)
+    return (["A Meren graveyard Commander deck for about $50"]
+            + [t for _, t in out[:max(0, n - 1)]])
 
 
 def same_deck(conn, cards: list[dict], exclude: set[int] | frozenset = frozenset()
@@ -912,12 +1461,130 @@ def _idea_name(text: str) -> str:
     return name[:1].upper() + name[1:]
 
 
-def create(conn: sqlite3.Connection, seed: dict, fmt: str, bo: int = 3,
-           effort: str | None = None, name: str | None = None) -> int:
+def _budget(v) -> float | None:
+    """A $ budget as the brew keeps it: None is "no budget", not $0."""
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        raise ValueError("budget is a number of dollars")
+    try:
+        b = float(v)
+    except (TypeError, ValueError):
+        raise ValueError("budget is a number of dollars")
+    if not b > 0 or b != b or b > 1_000_000:
+        raise ValueError("budget is a number of dollars, more than 0")
+    return round(b, 2)
+
+
+def _bracket(v, fmt: str) -> int | None:
+    """A target bracket, 1-5, for a format that has brackets (Commander and
+    Brawl, the formats the audit detects one for); None clears it."""
+    from . import formats as FM
+    if v is None:
+        return None
+    if not FM.get(fmt).has_commander:
+        raise ValueError(f"a bracket is a Commander setting; {FM.get(fmt).name} has none")
+    if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 5:
+        raise ValueError("bracket is 1 to 5")
+    return v
+
+
+def _commander_oid(conn, fmt: str, wanted: str) -> tuple[str, str]:
+    """(oracle_id, name) of a card that may lead a deck in `fmt`, or
+    ValueError with the reason a person can read."""
+    from . import formats as FM
+    oid = _resolve(conn, wanted)
+    if not oid:
+        raise ValueError(f"no card called {wanted!r}")
+    probs = FM.commander_problems(conn, fmt, [{"oracle_id": oid}])
+    if probs:
+        raise ValueError(probs[0]["detail"])
+    return oid, _card_names(conn, [oid])[oid]
+
+
+# The last N turns of Ask's conversation a handoff carries (M4): what was
+# decided, ruled on and ruled out, without the whole drawer. Each turn capped,
+# so a pasted list in Ask cannot ride into every Brew turn after it.
+ASK_TURNS = 8
+ASK_TURN_CHARS = 2000
+
+
+def _ask_content(from_ask) -> dict:
+    """`from_ask` ({transcript: AskTurn[], handoff: Handoff}) as the `'ask'`
+    row stores it: {summary, handoff, transcript}. Checked here, since the
+    page sends it and the model reads it every turn after."""
+    if not isinstance(from_ask, dict):
+        raise ValueError("from_ask is {transcript, handoff}")
+    h = from_ask.get("handoff")
+    if not isinstance(h, dict):
+        raise ValueError("from_ask.handoff is what Ask settled")
+
+    def rows(v) -> list:
+        return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+    def strs(v) -> list[str]:
+        return [str(x).strip()[:400] for x in v if str(x or "").strip()][:12] \
+            if isinstance(v, list) else []
+
+    def cards(v) -> list[dict]:
+        out = []
+        for c in rows(v)[:40]:
+            name = str(c.get("name") or "").strip()
+            try:
+                qty = int(c.get("qty") or 1)
+            except (TypeError, ValueError):
+                qty = 1
+            if name:
+                out.append({"name": name[:200], "qty": max(1, qty)})
+        return out
+
+    agreed = h.get("agreed") if isinstance(h.get("agreed"), dict) else {}
+    handoff = {"summary": str(h.get("summary") or "").strip()[:1000],
+               "agreed": {"add": cards(agreed.get("add")), "remove": cards(agreed.get("remove"))},
+               "said": strs(h.get("said")), "readings": strs(h.get("readings"))}
+    turns = [{"role": t.get("role"), "content": str(t.get("content") or "")[:ASK_TURN_CHARS]}
+             for t in rows(from_ask.get("transcript"))
+             if t.get("role") in ("user", "assistant")][-ASK_TURNS:]
+    return {"summary": handoff["summary"] or "Changes agreed in Ask", "handoff": handoff,
+            "transcript": turns}
+
+
+def _store_ask(conn, deck_id: int, from_ask) -> None:
+    """One `brew_turn` row, role `'ask'` (brew-merge 5.4), uncommitted. It
+    starts no turn of its own; `_messages` draws it as "From Ask" and
+    `_context` carries it to every turn, since history keeps words only."""
+    conn.execute("INSERT INTO brew_turn (deck_id, at, role, content) VALUES (?,?,?,?)",
+                 (deck_id, _now(), "ask", json.dumps(_ask_content(from_ask))))
+    conn.execute("UPDATE brew SET updated_at=? WHERE deck_id=?", (_now(), deck_id))
+
+
+def _ask_target(conn, seed: dict) -> int | None:
+    """The brew a handoff continues instead of starting another (M4): the deck
+    itself when Ask was on a brew, else the open brew of that deck that
+    "Continue brew" opens (brew-apply D42: `open_brews`, newest first)."""
+    did = seed.get("deck_id") if isinstance(seed, dict) else None
+    if seed.get("kind") != "list" or did is None:
+        return None
+    try:
+        did = int(did)
+    except (TypeError, ValueError):
+        return None
+    if conn.execute("SELECT 1 FROM brew WHERE deck_id=?", (did,)).fetchone():
+        return did
+    mine = open_brews(conn, did)
+    return mine[0]["deck_id"] if mine else None
+
+
+def create(conn: sqlite3.Connection, seed: dict, fmt: str, bo: int | None = None,
+           effort: str | None = None, name: str | None = None, *,
+           commander: str | None = None, budget=None, bracket=None,
+           prefer_owned: bool = False, from_ask: dict | None = None) -> int:
     """Create the draft deck and its brew row; return the deck id. `seed` is a
-    BrewSeed: {kind: card|idea|list|archetype, text, card?, deck_id?,
-    archetype?}. A `list` seed copies that deck's cards in; a `card` seed puts
-    the card in as its first pencilled batch.
+    BrewSeed: {kind: card|idea|list|archetype|commander, text, card?,
+    deck_id?, archetype?}. A `list` seed copies that deck's cards in; a `card`
+    seed puts the card in as its first pencilled batch; a `commander` seed
+    (and the `commander` setting, which the start page reads out of the box)
+    puts a legal commander in the command zone.
 
     No model call: the page sends the first turn, so a build that is created
     and never talked to costs nothing.
@@ -927,6 +1594,13 @@ def create(conn: sqlite3.Connection, seed: dict, fmt: str, bo: int = 3,
     (`text` with no `deck_id`) is parsed like any paste; names it could not
     read are kept on the seed as `unresolved` so the first turn hears about
     them instead of their silently vanishing.
+
+    One engine for both frames (brew-merge M1). In a Commander format `bo` is
+    ignored (stored as 1: one game, no sideboard), the effort defaults to
+    medium (M10), and `budget` and `bracket` (`deck.target_bracket`) are kept
+    for M9. `from_ask` is Ask's handoff (M4): stored as an `'ask'` row, and
+    when the seed's deck already has an open brew -- or IS a brew -- that brew
+    is continued and its id returned, rather than a second copy made.
     """
     from . import advisor as AD
     from . import edit as E
@@ -935,19 +1609,30 @@ def create(conn: sqlite3.Connection, seed: dict, fmt: str, bo: int = 3,
     fmt = (fmt or "").strip().lower()
     if fmt not in FM.FORMATS:
         raise ValueError(f"unknown format {fmt!r}")
-    if FM.get(fmt).has_commander:
-        raise ValueError("Brew builds 60-card decks; a Commander deck is built "
-                         "on the Build page")
-    try:
-        bo = int(bo if bo is not None else 3)
-    except (TypeError, ValueError):
-        raise ValueError("bo is 1 or 3")
-    if bo not in (1, 3):
-        raise ValueError("bo is 1 or 3")
-    effort = (effort or default_effort()).lower()
+    rules = FM.get(fmt)
+    cmdr = rules.has_commander
+    seed = dict(seed or {})
+    if from_ask is not None:
+        _ask_content(from_ask)                 # refuse a bad handoff before anything
+        target = _ask_target(conn, seed)
+        if target is not None:
+            _store_ask(conn, target, from_ask)
+            conn.commit()
+            return target
+    if cmdr:
+        bo = 1
+    else:
+        try:
+            bo = int(bo if bo is not None else 3)
+        except (TypeError, ValueError):
+            raise ValueError("bo is 1 or 3")
+        if bo not in (1, 3):
+            raise ValueError("bo is 1 or 3")
+    effort = (effort or default_effort(fmt)).lower()
     if effort not in EFFORTS:
         raise ValueError(f"effort is one of {', '.join(EFFORTS)}")
-    seed = dict(seed or {})
+    budget = _budget(budget)
+    bracket = _bracket(bracket, fmt)
     kind = seed.get("kind")
     if kind not in SEED_KINDS:
         raise ValueError(f"a seed is one of {', '.join(SEED_KINDS)}")
@@ -955,9 +1640,17 @@ def create(conn: sqlite3.Connection, seed: dict, fmt: str, bo: int = 3,
     seed["text"] = text
 
     card_oid = None
+    lead: tuple[str, str] | None = None        # (oracle_id, name) for the command zone
     copy: dict[tuple[str, str], int] = {}
     fallback = ""
-    if kind == "card":
+    keep = zones_of(fmt)
+    if kind == "commander":
+        if not cmdr:
+            raise ValueError(f"{rules.name} has no commander; start from a card instead")
+        lead = _commander_oid(conn, fmt, (seed.get("card") or text).strip())
+        seed["card"] = lead[1]
+        fallback = lead[1]
+    elif kind == "card":
         wanted = (seed.get("card") or text).strip()
         card_oid = _resolve(conn, wanted)
         if not card_oid:
@@ -973,15 +1666,16 @@ def create(conn: sqlite3.Connection, seed: dict, fmt: str, bo: int = 3,
             # Stored as the id the deck has, so `originals`' JSON join and
             # `_compare_preset` match it whatever type the request sent.
             seed["deck_id"], seed["deck"] = src["id"], src["name"]
+            marks = ",".join("?" * len(keep))
             for oid, zone, q in conn.execute(
-                    """SELECT oracle_id, zone, quantity FROM deck_card
-                        WHERE deck_id=? AND zone IN ('main', 'side')""", (src["id"],)):
+                    f"""SELECT oracle_id, zone, quantity FROM deck_card
+                        WHERE deck_id=? AND zone IN ({marks})""", (src["id"], *keep)):
                 copy[(oid, zone)] = copy.get((oid, zone), 0) + q
             fallback = f"{src['name']} (brew)"
         elif text:
             resolved, unresolved = E.resolve_entries(conn, E.parse_decklist(text, fmt))
             for q, oid, zone, _ in resolved:
-                if zone in ("main", "side"):
+                if zone in keep:
                     copy[(oid, zone)] = copy.get((oid, zone), 0) + q
             if unresolved:
                 seed["unresolved"] = unresolved
@@ -996,8 +1690,8 @@ def create(conn: sqlite3.Connection, seed: dict, fmt: str, bo: int = 3,
             raise ValueError("name the archetype to start from")
         # The field's own spelling when there is one, so the model's
         # `archetype` lookup lands first time: "izzet prowess, made mine"
-        # resolves to the field's `Izzet Prowess`.
-        pick, _ = AD.resolve_archetype(conn, wanted, fmt)
+        # resolves to the field's `Izzet Prowess`. Commander has no field.
+        pick = None if cmdr else AD.resolve_archetype(conn, wanted, fmt)[0]
         seed["archetype"] = pick or wanted
         fallback = seed["archetype"]
     else:
@@ -1017,33 +1711,55 @@ def create(conn: sqlite3.Connection, seed: dict, fmt: str, bo: int = 3,
             # The words alone, for THE BUILD SO FAR: the opening is repeated
             # there every turn, and a 75-line export would ride along each time.
             seed["words"] = prose
+    if commander and lead is None:
+        # The start page's reading of the box ("Meren for the pod"), as a
+        # setting beside any seed. A deck that came with its own commander
+        # keeps it: the setting names one only for an empty command zone.
+        if not cmdr:
+            raise ValueError(f"{rules.name} has no commander")
+        if not any(z == "commander" for (_, z) in copy):
+            lead = _commander_oid(conn, fmt, str(commander).strip())
+            seed.setdefault("card", lead[1])
 
     # D53: a best-of-one build keeps a sideboard that fits a wishboard; a
     # bigger one is a Bo3 board and stays where it came from, counted on the
     # seed so the first turn hears about it.
     side = sum(q for (_, z), q in copy.items() if z == "side")
-    if bo == 1 and side > WISHBOARD:
+    if not cmdr and bo == 1 and side > WISHBOARD:
         copy = {k: q for k, q in copy.items() if k[1] != "side"}
         seed["side_left_out"] = side
     deck_name = E.unique_deck_name(conn, (name or "").strip() or fallback or "New brew")
     deck_id = E.create_deck(conn, deck_name, fmt, source="brew")
+    if bracket is not None:
+        conn.execute("UPDATE deck SET target_bracket=? WHERE id=?", (bracket, deck_id))
+    if lead is not None:
+        copy[(lead[0], "commander")] = 1
     if copy:
         from . import versions as V
         conn.executemany(
             "INSERT INTO deck_card (deck_id, oracle_id, zone, quantity) VALUES (?,?,?,?)",
             [(deck_id, o, z, q) for (o, z), q in copy.items()])
-        # D31: what the build started from, saved as its cards come in, so
-        # every later turn can say how far the deck has moved from it.
-        V.snapshot(conn, deck_id, "start",
-                   f"start: {src['name'] if seed.get('deck_id') is not None else fallback}")
+        if lead is not None:
+            _set_note(conn, deck_id, lead[0], "commander", {
+                "package": COMMANDER_PACKAGE, "kind": None,
+                "why": "The deck's commander.", "batch_id": None})
+        if kind == "list":
+            # D31: what the build started from, saved as its cards come in, so
+            # every later turn can say how far the deck has moved from it.
+            V.snapshot(conn, deck_id, "start",
+                       f"start: {src['name'] if seed.get('deck_id') is not None else fallback}")
     thesis = _thesis({})
-    if kind == "card":
+    if kind in ("card", "commander") or (lead is not None and kind != "list"):
         thesis["job"] = {"card": seed["card"], "engine": None, "model": None, "mine": None}
     now = _now()
     conn.execute(
-        """INSERT INTO brew (deck_id, bo, effort, seed, thesis, status, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?)""",
-        (deck_id, bo, effort, json.dumps(seed), json.dumps(thesis), "draft", now, now))
+        """INSERT INTO brew (deck_id, bo, effort, seed, thesis, status, created_at,
+                             updated_at, budget, prefer_owned)
+           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        (deck_id, bo, effort, json.dumps(seed), json.dumps(thesis), "draft", now, now,
+         budget, 1 if prefer_owned else 0))
+    if from_ask is not None:
+        _store_ask(conn, deck_id, from_ask)
     conn.commit()
     if card_oid:
         # One copy, pencilled: how many the deck wants is the first thing the
@@ -1063,16 +1779,29 @@ def listing(conn: sqlite3.Connection) -> list[dict]:
     """Every brew the member has, newest first (BrewSummary). "Updated" is
     the later of the brew's own clock (a turn, a thesis edit) and the deck's
     (any card change, including on the deck page)."""
+    from . import formats as FM
     rows = conn.execute(
-        """SELECT b.deck_id, d.name, d.format, b.status,
+        """SELECT b.deck_id, d.name, d.format, b.status, b.bo,
                   MAX(b.updated_at, COALESCE(d.updated_at, '')) AS updated_at,
                   (SELECT COALESCE(SUM(quantity), 0) FROM deck_card
-                    WHERE deck_id = b.deck_id AND zone IN ('main', 'commander')) AS main
+                    WHERE deck_id = b.deck_id AND zone = 'main') AS main,
+                  (SELECT COALESCE(SUM(quantity), 0) FROM deck_card
+                    WHERE deck_id = b.deck_id AND zone IN ('main', 'commander')) AS count
              FROM brew b JOIN deck d ON d.id = b.deck_id
             ORDER BY updated_at DESC, b.deck_id DESC""").fetchall()
-    return [{"deck_id": r["deck_id"], "name": r["name"], "format": r["format"],
-             "status": r["status"], "main": r["main"], "updated_at": r["updated_at"]}
-            for r in rows]
+    out = []
+    for r in rows:
+        # brew-merge: a row says "Commander · 63 of 100" or "Historic · Bo1 ·
+        # 60 of 60", so it needs the frame, the count with the commander, and
+        # the size. Bo is a 60-card setting: null on a Commander row.
+        f = FM.FORMATS.get(r["format"])
+        cmdr = bool(f and f.has_commander)
+        out.append({"deck_id": r["deck_id"], "name": r["name"], "format": r["format"],
+                    "status": r["status"], "main": r["main"], "updated_at": r["updated_at"],
+                    "frame": "commander" if cmdr else "constructed",
+                    "bo": None if cmdr else r["bo"], "count": r["count"],
+                    "size": f.deck_size if f else 60})
+    return out
 
 
 def chip(conn: sqlite3.Connection, deck_id: int) -> dict | None:
@@ -1197,11 +1926,15 @@ def _base(conn, deck_id: int) -> dict | None:
             "label": row["label"], "cards": _loads(row["cards"], [])}
 
 
-def _zones(bo: int, wishboard: int = 0) -> tuple[str, ...]:
+def _zones(bo: int, wishboard: int = 0, fmt: str | None = None) -> tuple[str, ...]:
     """What Apply writes (D40, revised by D53): a Bo3 brew its main deck and
     sideboard; a Bo1 brew its main deck, and its sideboard too when it holds
     a wishboard. A Bo1 brew with none still leaves the original's sideboard
-    alone -- wiping it would be the loss nobody asked for that D40 was about."""
+    alone -- wiping it would be the loss nobody asked for that D40 was about.
+    A Commander brew writes its main deck and command zone (brew-merge E1),
+    and leaves the original's maybe-board alone, as every brew does."""
+    if fmt and frame(fmt) == "commander":
+        return ("main", "commander")
     return ("main", "side") if bo != 1 or wishboard else ("main",)
 
 
@@ -1244,7 +1977,7 @@ def preview(conn: sqlite3.Connection, deck_id: int) -> dict:
     if not ref:
         raise ValueError("this brew did not start from one of your decks, so there "
                          "is nothing to apply it to")
-    zones = _zones(b["bo"], _side_count(conn, deck_id))
+    zones = _zones(b["bo"], _side_count(conn, deck_id), b["format"])
     mine, theirs = _rows(conn, deck_id), _rows(conn, ref["id"])
     keep = lambda cards: [c for c in cards if c["zone"] in zones]
     moves = C.card_moves(conn, keep(theirs), keep(mine))
@@ -1267,7 +2000,13 @@ def preview(conn: sqlite3.Connection, deck_id: int) -> dict:
         waiting += [{"sign": sign, "name": e["name"], "qty": e["qty"], "zone": e["zone"]}
                     for sign, key in (("+", "add"), ("-", "remove")) for e in x[key]
                     if (e["oracle_id"], e["zone"]) not in struck]
-    return {"original": ref, "bo": b["bo"], "side": "side" in zones, "applied": False,
+    # A Commander brew is stored as bo 1 ("one game, no sideboard"), and the
+    # Apply panel read that 1 as Bo1: on deck 196 it said "This best-of-one
+    # build holds no wishboard, so Meren's sideboard stays as it is"
+    # (2026-11-06). No bo on Commander, as `state` and `listing` do.
+    from . import formats as FM
+    bo = None if FM.get(b["format"]).has_commander else b["bo"]
+    return {"original": ref, "bo": bo, "side": "side" in zones, "applied": False,
             "changes": {"in": moves["in"], "out": moves["out"]},
             "changed": max(sum(c["qty"] for c in moves["in"]),
                            sum(c["qty"] for c in moves["out"])),
@@ -1298,16 +2037,17 @@ def apply(conn: sqlite3.Connection, deck_id: int, force: bool = False) -> dict:
     if out["conflict"] and not force:
         return out
     b = _brew(conn, deck_id)
-    orig, zones = out["original"]["id"], _zones(b["bo"], _side_count(conn, deck_id))
+    orig, zones = out["original"]["id"], _zones(b["bo"], _side_count(conn, deck_id),
+                                                b["format"])
     mine = _rows(conn, deck_id)
     moved = E.replace_from_cards(conn, orig, mine, zones,
                                  f"before applying {b['name']}", commit=False)
     base = _base(conn, deck_id)
     now = _now()
-    if base is None or _keyed(base["cards"], ("main", "side")) != _keyed(mine, ("main", "side")):
+    every = ("main", "side", "commander")
+    if base is None or _keyed(base["cards"], every) != _keyed(mine, every):
         V.snapshot(conn, deck_id, "applied", f"applied to {out['original']['name']}", at=now)
-    conn.execute("""UPDATE brew_batch SET status='kept' WHERE deck_id=?
-                     AND status IN ('pencilled', 'reopened')""", (deck_id,))
+    _keep_open(conn, deck_id)
     conn.execute("UPDATE brew SET updated_at=? WHERE deck_id=?", (now, deck_id))
     conn.commit()
     if moved:
@@ -1328,7 +2068,8 @@ def _applied_since(conn, deck_id: int) -> list[str]:
                      (deck_id,)).fetchone()
     if not v:
         return []
-    last = conn.execute("SELECT MAX(at) FROM brew_turn WHERE deck_id=?", (deck_id,)).fetchone()[0]
+    last = conn.execute("SELECT MAX(at) FROM brew_turn WHERE deck_id=? AND role <> 'ask'",
+                        (deck_id,)).fetchone()[0]
     if last and last >= v["at"]:
         return []
     return [f"The player APPLIED this draft ({v['label'] or 'applied'}, {_day(v['at'])}): "
@@ -1345,11 +2086,13 @@ def _batches(conn, deck_id) -> list[dict]:
 
 def _batch_card(e: dict) -> dict:
     """A stored batch entry as `BrewBatchCard`. The stored one also carries
-    `was` (the note it replaced), which is the server's business only."""
+    `was` (the note it replaced), which is the server's business only.
+    `price`/`rarity` are filled by `_costed` where a page will read them
+    (the state, the `batch` event); None until then, never guessed."""
     return {"oracle_id": e.get("oracle_id"), "name": e.get("name"),
             "qty": e.get("qty", 0), "zone": e.get("zone", "main"),
             "package": e.get("package"), "kind": e.get("kind"),
-            "why": e.get("why") or ""}
+            "why": e.get("why") or "", "price": None, "rarity": None}
 
 
 def _batch_out(r) -> dict:
@@ -1363,8 +2106,10 @@ def _batch_out(r) -> dict:
 
 
 def _cards(conn, deck_id) -> list[dict]:
-    """Main and side, each with its note. Faces fill the cost a modal or
-    transform card keeps only per face (cardtext), as on the deck page."""
+    """Main, side and the command zone, each with its note, the commander
+    first. Faces fill the cost a modal or transform card keeps only per face
+    (cardtext), as on the deck page. The command zone since brew-merge E1:
+    without it a full Commander draft read 99 of 100."""
     from .cards import land_sql
     from .cardtext import cost_sql
     rows = conn.execute(
@@ -1374,8 +2119,9 @@ def _cards(conn, deck_id) -> list[dict]:
               FROM deck_card dc JOIN card c USING(oracle_id)
               LEFT JOIN deck_card_note n ON n.deck_id = dc.deck_id
                    AND n.oracle_id = dc.oracle_id AND n.zone = dc.zone
-             WHERE dc.deck_id = ? AND dc.zone IN ('main', 'side')
-             ORDER BY dc.zone <> 'main', c.mana_value, c.name""", (deck_id,)).fetchall()
+             WHERE dc.deck_id = ? AND dc.zone IN ('main', 'side', 'commander')
+             ORDER BY dc.zone <> 'commander', dc.zone <> 'main', c.mana_value, c.name""",
+        (deck_id,)).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -1388,7 +2134,9 @@ def _packages(cards: list[dict], status: dict[int, str],
     whatever package it was filed under."""
     groups: dict[str, dict] = {}
     for c in cards:
-        name = c["package"] or UNSORTED
+        # An unfiled commander -- copied in with its deck, or set on the deck
+        # page -- is still the deck's commander, not a card waiting for a home.
+        name = c["package"] or (COMMANDER_PACKAGE if c["zone"] == "commander" else UNSORTED)
         g = groups.setdefault(name, {"name": name, "kinds": {}, "first": None,
                                      "cards": []})
         if c["kind"]:
@@ -1410,7 +2158,9 @@ def _packages(cards: list[dict], status: dict[int, str],
         kind = max(g["kinds"], key=g["kinds"].get) if g["kinds"] else None
         out.append({"name": g["name"], "kind": kind,
                     "n": sum(c["qty"] for c in g["cards"]), "cards": g["cards"],
-                    "_order": (g["name"] == UNSORTED,
+                    # The commander's package leads: it is what the deck is.
+                    "_order": (not all(c["zone"] == "commander" for c in g["cards"]),
+                               g["name"] == UNSORTED,
                                KINDS.index(kind) if kind in KINDS else len(KINDS),
                                g["first"] if g["first"] is not None else 1 << 30)})
     out.sort(key=lambda p: p.pop("_order"))
@@ -1431,7 +2181,9 @@ def _risks(conn, deck_id, m: dict | None) -> list[dict]:
 
 def _turns(conn, deck_id) -> list[dict]:
     """The transcript, grouped: each turn opens on a person's message and
-    holds everything the model did in answer, in order."""
+    holds everything the model did in answer, in order. An `'ask'` row (M4)
+    is a group of its own, `ask` set and no `user`: it answers nothing and
+    nothing answers it, so it must not join the turn before it."""
     turns: list[dict] = []
     for r in conn.execute("SELECT id, at, role, content FROM brew_turn "
                           "WHERE deck_id=? ORDER BY id", (deck_id,)):
@@ -1439,6 +2191,9 @@ def _turns(conn, deck_id) -> list[dict]:
                "msg": _loads(r["content"], {})}
         if r["role"] == "user":
             turns.append({"user": row, "rest": []})
+            continue
+        if r["role"] == "ask":
+            turns.append({"user": None, "ask": row, "rest": []})
             continue
         if not turns:
             turns.append({"user": None, "rest": []})
@@ -1490,6 +2245,17 @@ def _messages(conn, deck_id, common: list[dict] | None = None) -> list[dict]:
     pasted_ = _list_rows(conn, deck_id)
     out: list[dict] = []
     for t in turns:
+        if t.get("ask"):
+            # M4: the conversation Ask handed off, drawn as "From Ask". `text`
+            # is its summary; the page reads the rest from `handoff` and
+            # `ask_transcript`.
+            a = t["ask"]["msg"]
+            out.append({"id": t["ask"]["id"], "at": t["ask"]["at"], "role": "ask",
+                        "text": a.get("summary") or "", "handoff": a.get("handoff"),
+                        "ask_transcript": a.get("transcript") or [], "tools": [],
+                        "batch_id": None, "unwritten": False, "cards": [],
+                        "lists": [], "field_edits": []})
+            continue
         u = t["user"]
         if u:
             said = u["msg"].get("text") or ""
@@ -1498,6 +2264,7 @@ def _messages(conn, deck_id, common: list[dict] | None = None) -> list[dict]:
             out.append({"id": u["id"], "at": u["at"], "role": "user",
                         "text": said, "tools": [], "batch_id": None,
                         "unwritten": False, "cards": [], "field_edits": [],
+                        "handoff": None, "ask_transcript": [],
                         "lists": [list_out(conn, pasted_[k]) for k in _MARK.findall(said)
                                   if k in pasted_]})
         said = [r for r in t["rest"] if r["role"] == "assistant"]
@@ -1521,7 +2288,7 @@ def _messages(conn, deck_id, common: list[dict] | None = None) -> list[dict]:
                     "text": "\n\n".join(x for x in texts if x), "tools": tools,
                     "batch_id": bid,
                     "unwritten": any(bool(r["msg"].get("unwritten")) for r in said),
-                    "cards": cards, "lists": [],
+                    "cards": cards, "lists": [], "handoff": None, "ask_transcript": [],
                     "field_edits": _edits_out(conn, [e for r in said
                                                      for e in r["msg"].get("field_edits") or []])})
     return out
@@ -1589,13 +2356,16 @@ def _guide(cards: list[dict], thesis: dict, fmt: str, bo: int, wc: dict,
     f = FM.get(fmt)
     main = [c for c in cards if c["zone"] == "main"]
     spells = [c for c in main if not c["is_land"]]
+    if f.has_commander:
+        bo = 0              # no sideboard either way
     return {
         "thesis": bool(thesis.get("intent")) and bool(thesis.get("win_cons")),
         "win_cons": {"conditions": len(wc["entries"]), "cards": wc["cards"],
                      "copies": wc["copies"]},
         "core": {"cards": sum(c["quantity"] for c in spells),
                  "packages": len({c["package"] for c in spells if c["package"]})},
-        "main": sum(c["quantity"] for c in main),
+        # The deck's count, the commander in it (brew-merge E1: 100 of 100).
+        "main": sum(c["quantity"] for c in cards if c["zone"] in FM.SIZE_ZONES),
         "side": sum(c["quantity"] for c in cards if c["zone"] == "side"),
         "lands": sum(c["quantity"] for c in main if c["is_land"]),
         "size": f.deck_size,
@@ -1623,8 +2393,9 @@ def _bill(conn, deck_id) -> dict | None:
 
 
 def _price(conn, deck_id) -> float | None:
-    """Paper cost of main and side at each card's cheapest printing, copies
-    counted. None when no card in the deck has a price at all."""
+    """Paper cost of main, side and the command zone at each card's cheapest
+    printing, copies counted -- a Commander deck's commander is bought too.
+    None when no card in the deck has a price at all."""
     # Correlated per card, not a join on a grouped subquery: that form priced
     # every printing in the corpus to read sixty of them (0.59s measured, on
     # every page load).
@@ -1634,14 +2405,271 @@ def _price(conn, deck_id) -> float | None:
                     (SELECT MIN(pr.price_usd) FROM corpus.printing pr
                       WHERE pr.oracle_id = dc.oracle_id AND pr.price_usd > 0) AS m
                FROM deck_card dc
-              WHERE dc.deck_id = ? AND dc.zone IN ('main', 'side'))""", (deck_id,)).fetchone()
+              WHERE dc.deck_id = ? AND dc.zone IN ('main', 'side', 'commander'))""",
+        (deck_id,)).fetchone()
     return round(r[0], 2) if r and r[1] else None
+
+
+def _waiting(batches: list[dict]) -> int:
+    """Copies an open batch still has waiting on the person (`chip`'s count)."""
+    n = 0
+    for x in batches:
+        if x["status"] not in ("pencilled", "reopened"):
+            continue
+        struck = {(s.get("oracle_id"), s.get("zone")) for s in x["struck"] if isinstance(s, dict)}
+        n += sum(int(e.get("qty") or 0) for e in x["add"] + x["remove"]
+                 if (e["oracle_id"], e["zone"]) not in struck)
+    return n
+
+
+def _detected(conn, deck_id: int, fmt: str) -> int:
+    """The bracket the deck plays at: the audit's persisted one (every turn and
+    strike re-audits), else worked out now -- a brew created and not yet
+    talked to has never been audited."""
+    r = conn.execute("SELECT detected_bracket FROM deck WHERE id=?", (deck_id,)).fetchone()
+    if r and r[0] is not None:
+        return int(r[0])
+    from . import audit as A
+    st = A.deck_stats(conn, deck_id, fmt=fmt)
+    return A.detect_bracket(conn, st, A.combos_present(conn, deck_id, fmt=fmt))[0]
+
+
+def _crafts(bill: dict | None) -> str:
+    """"8M 16R": the wildcards still to craft, the way the strip says them."""
+    if not bill:
+        return "none"
+    letters = {"mythic": "M", "rare": "R", "uncommon": "U", "common": "C", "unknown": "?"}
+    got = [f"{bill['to_craft'][k]}{v}" for k, v in letters.items()
+           if (bill.get("to_craft") or {}).get(k)]
+    return " ".join(got) or "none"
+
+
+def _strip(conn, b, fmt: str, guide: dict, waiting: int, budget: float | None,
+           price: float | None, bill: dict | None, bracket: dict | None) -> list[dict]:
+    """BrewStrip: the four or five numbers the workspace strip shows, picked
+    and ordered HERE per frame (M8), so the page renders the list and never
+    decides what a frame shows (types.ts `BrewStripItem`).
+
+    Commander: count (of 100, the commander counted), lands, waiting, the
+    bill against the budget ($; wildcards in Brawl) and the bracket. 60-card:
+    count, lands, win cons, the sideboard or the Bo1 wishboard, and the
+    wildcards to craft (Arena) or the bill ($). Tones: `warn` for copies
+    still pencilled, a bill over its budget and a bracket above its target
+    (M9's amber); `low`/`high` for lands outside the precon band once a
+    Commander deck is full (36-40 today); `high` for a count past an exact
+    size."""
+    from . import formats as FM
+    f = FM.get(fmt)
+    count, size = guide["main"], guide["size"]
+    item = lambda key, label, value, of=None, tone=None: {
+        "key": key, "label": label, "value": value, "of": of, "tone": tone}
+    out = [item("count", "cards", str(count), str(size),
+                "high" if f.exact_size and count > size else None)]
+    tone = None
+    if f.has_commander and count >= size:
+        from . import audit as A
+        band = (A.baselines(conn, fmt).get("bands") or {}).get("lands")
+        if band:
+            tone = "low" if guide["lands"] < band[0] else "high" if guide["lands"] > band[1] else None
+    out.append(item("lands", "lands", str(guide["lands"]), tone=tone))
+    arena = fmt in _ARENA
+    if f.has_commander:
+        out.append(item("waiting", "waiting", str(waiting), tone="warn" if waiting else None))
+    else:
+        out.append(item("wincons", "win cons", str(guide["win_cons"]["conditions"])))
+        if b["bo"] == 1:
+            out.append(item("side", "wishboard", str(guide["side"]), str(WISHBOARD),
+                            "high" if guide["side"] > WISHBOARD else None))
+        else:
+            out.append(item("side", "sideboard", str(guide["side"]), str(f.sideboard)))
+    if arena:
+        out.append(item("wildcards", "to craft", _crafts(bill)))
+    else:
+        p = price or 0.0
+        out.append(item("bill", "bill", f"${p:,.0f}", f"${budget:,.0f}" if budget else None,
+                        "warn" if budget and p > budget else None))
+    if bracket is not None:
+        from . import audit as A
+        over = (bracket["target"] is not None and bracket["_n"] is not None
+                and A.effective_bracket(bracket["_n"]) > bracket["target"])
+        out.append(item("bracket", "bracket", bracket["detected"] or "?",
+                        tone="warn" if over else None))
+    return out
+
+
+# ------------------------------------------------------- bands (brew-merge E2)
+
+# The deck page's stat strip (`web/app.py` `_bundle`) and Command Zone's
+# "The middle Commander deck runs", in their order and with their words:
+# a chip is the strip's cell, not a second reading of it.
+_STAT_BANDS = (("lands", "lands"), ("ramp", "ramp"), ("sources", "mana sources"),
+               ("avg_mv", "avg cost"), ("tutors", "tutors"), ("salt", "salt"))
+
+
+def _band_value(key: str, v) -> float:
+    """A strip number at the strip's precision: "lands 38.0" is noise."""
+    if key == "avg_mv":
+        return round(float(v), 2)
+    if key == "salt":
+        return round(float(v), 1)
+    return int(v) if float(v).is_integer() else round(float(v), 1)
+
+
+def _band(key: str, label: str, value, low, high) -> dict:
+    """One BrewBand. Inclusive at both edges, as `audit.stat_verdict` is: a
+    deck AT the p20 edge is one of the population, not outside it."""
+    return {"key": key, "label": label, "value": value, "low": low, "high": high,
+            "status": "low" if value < low else "high" if value > high else "in"}
+
+
+def bands(conn: sqlite3.Connection, deck_id: int, fmt: str) -> tuple[list[dict], str | None]:
+    """BrewState's `bands` and `bands_source`: the draft against the
+    population the deck page measures it with, so the drawer's chips are the
+    deck page's numbers and cannot disagree with them.
+
+    Commander: the strip's six (lands, ramp, sources, avg cost, tutors, salt)
+    against `audit.baselines` -- 198 precons for the mana, 814 player decks
+    for the rest -- then the role bands Command Zone draws
+    (`role_budget.evaluate`, the middle 60% of 809 player decks). Two role
+    rows are left out because the strip already has a chip of that name:
+    `ramp` is the same count ("one ramp, everywhere"), and the `tutor` role
+    is a wider count than the strip's tutors (any tutor, not only the broad
+    and typed ones) -- two chips both called "tutors" reading 2 and 1 would
+    be one number with two answers.
+
+    60-card: the same, read off the draft's OWN archetype when the matcher
+    is sure of one with `role_budget.MIN_FIELD_N` decks behind it. A
+    format-wide band is no reading (S5: Modern `sources` spanned 17-42, so
+    nearly anything sat inside), and Historic's field is one event of 109
+    decks, so today a Historic brew has none.
+
+    [] and None rather than numbers that mean nothing: a population under
+    its minimum, no archetype, or a draft with no nonland card to measure
+    yet (every chip of an empty draft reads "low", which is true and tells
+    nobody anything)."""
+    from . import audit as A
+    from . import formats as FM
+    from . import role_budget as RB
+    from . import role_names as RN
+    from .cards import nonland_sql
+    rules = FM.get(fmt)
+    if not conn.execute(
+            f"""SELECT 1 FROM deck_card dc JOIN card c USING(oracle_id)
+                 WHERE dc.deck_id=? AND dc.zone='main' AND {nonland_sql('c')} LIMIT 1""",
+            (deck_id,)).fetchone():
+        return [], None
+    if rules.has_commander:
+        base = A.baselines(conn, fmt)
+        if (base.get("n") or 0) < A.MIN_POPULATION:
+            return [], None
+        roles = RB.evaluate(conn, deck_id)
+    else:
+        base = A.stat_baselines(conn, deck_id, fmt)
+        if not base.get("archetype") or (base.get("n") or 0) < RB.MIN_FIELD_N:
+            return [], None
+        roles = RB.evaluate_field(conn, deck_id, fmt, base["archetype"])
+    st = A.deck_stats(conn, deck_id, fmt=fmt)
+    out = []
+    for key, label in _STAT_BANDS:
+        if key == "salt" and not rules.has_commander:
+            continue    # salt is a casual COMMANDER table's measure (S11)
+        band = (base.get("bands") or {}).get(key)
+        if band and st.get(key) is not None:
+            out.append(_band(key, label, _band_value(key, st[key]),
+                             _band_value(key, band[0]), _band_value(key, band[1])))
+    taken = {b["label"] for b in out}
+    role_src = None
+    if roles and roles.get("usable"):
+        for r in roles["rows"]:
+            label = RN.display(r["role"])
+            # `heuristic` is a guideline, not a population (no player sample
+            # ingested): a chip coloured by it would be a measurement it is not.
+            if r["role"] == "ramp" or label in taken or r["source"] == "heuristic":
+                continue
+            out.append(_band(r["role"], label, r["count"], r["low"], r["high"]))
+            role_src = r["source"]
+    source = base.get("label") or ""
+    if role_src:
+        source += f"; roles against {role_src}"
+    return out, (source or None) if out else None
+
+
+def owned_count(conn: sqlite3.Connection, deck_id: int) -> int:
+    """Distinct cards of the deck (main and command zone) the member's
+    collection holds. Basic lands are left out: nobody buys a Forest for a
+    deck, and a collection that lists a few would add them to "12 cards you
+    own" as if they were the ones that saved money."""
+    from .cards import land_sql
+    return conn.execute(
+        f"""SELECT COUNT(DISTINCT dc.oracle_id) FROM deck_card dc JOIN card c USING(oracle_id)
+             WHERE dc.deck_id=? AND dc.zone IN ('main', 'commander')
+               AND NOT ({land_sql('c')} AND c.type_line LIKE '%Basic%')
+               AND EXISTS (SELECT 1 FROM collection_item ci
+                            WHERE ci.oracle_id = dc.oracle_id)""", (deck_id,)).fetchone()[0]
+
+
+def card_costs(conn: sqlite3.Connection, fmt: str, oids) -> dict[str, tuple]:
+    """oracle_id -> (price, rarity) for a batch row (BrewBatchCard): the
+    cheapest printing's $ in a paper format, the Arena rarity in an Arena one
+    (`_ARENA`, the same split that gives the state `price` or `wildcards`),
+    the other None. Per COPY; the row multiplies.
+
+    The Arena rarity is `wildcards`' own (the cheapest Arena printing, a
+    rebalance taking its original's), so a row says what the bill counts:
+    a paper printing can be rarer or commoner than its Arena one, and 366
+    cards have more than one Arena rarity. A basic land is None there, as
+    `wildcards.cost` charges none for it."""
+    oids = sorted({o for o in oids if o})
+    if not oids:
+        return {}
+    if fmt in _ARENA:
+        from . import wildcards as W
+        known = W._arena(conn, oids)
+        return {o: (None, None if W._is_basic(known.get(o, (None, ""))[1])
+                    else known.get(o, (None, ""))[0]) for o in oids}
+    price = _unit_prices(conn, oids)
+    return {o: (round(price[o], 2) if o in price else None, None) for o in oids}
+
+
+def _unit_prices(conn, oids) -> dict[str, float]:
+    """oracle_id -> its cheapest printing's $, for the cards that have one:
+    the per-copy price `bill_usd` and `_price` sum."""
+    oids = sorted({o for o in oids if o})
+    out: dict[str, float] = {}
+    for i in range(0, len(oids), 900):
+        chunk = oids[i:i + 900]
+        out.update(conn.execute(
+            f"""SELECT oracle_id, MIN(price_usd) FROM corpus.printing
+                 WHERE oracle_id IN ({','.join('?' * len(chunk))}) AND price_usd > 0
+                 GROUP BY oracle_id""", chunk).fetchall())
+    return out
+
+
+def _costed(conn, fmt: str, batches: list[dict]) -> list[dict]:
+    """Fill each batch row's `price`/`rarity`, adds and removes alike, in one
+    lookup for every batch: a 37-card fill row by row was 37 queries."""
+    cost = card_costs(conn, fmt, [e["oracle_id"] for b in batches
+                                  for e in b["add"] + b["remove"]])
+    for b in batches:
+        for e in b["add"] + b["remove"]:
+            e["price"], e["rarity"] = cost.get(e["oracle_id"], (None, None))
+    return batches
 
 
 def state(conn: sqlite3.Connection, deck_id: int) -> dict:
     """Everything the page draws (BrewState): deck, seed, thesis, packages with
     each card's why and pencil mark, batches, risks, the transcript for
-    display, the guide strip and the wildcard cost. `web/app.py` adds Base."""
+    display, the guide strip and the wildcard cost. `web/app.py` adds Base.
+
+    brew-merge E1 adds the frame (M1), the command zone, the budget and the
+    bracket (M9), `strip` (the numbers the workspace shows, picked per frame,
+    M8) and `empty` (the slots Build the rest would fill, M2). E2 adds
+    `bands`/`bands_source` (`bands`), `side`, `owned` (`owned_count`) and
+    each batch row's `price` or `rarity` (`card_costs`): the fields the
+    workspace read off a second `GET /api/deck/{id}` until then (U2's
+    interim, 0.19-0.7s per read)."""
+    from . import audit as A
+    from . import formats as FM
     b = _brew(conn, deck_id)
     batches = _batches(conn, deck_id)
     status = {x["id"]: x["status"] for x in batches}
@@ -1660,6 +2688,20 @@ def state(conn: sqlite3.Connection, deck_id: int) -> dict:
     common += [{"oracle_id": c["oracle_id"], "name": c["name"]}
                for w in wc["entries"] for c in w["cards"]] + \
               [{"oracle_id": c["oracle_id"], "name": c["name"]} for c in wc["filed"]]
+    f = FM.get(b["format"])
+    guide = _guide(cards, thesis, b["format"], b["bo"], wc, _drift(conn, deck_id))
+    price = None if arena else _price(conn, deck_id)
+    bill = _bill(conn, deck_id) if arena else None
+    bracket = None
+    if f.has_commander:
+        n = _detected(conn, deck_id, b["format"])
+        t = conn.execute("SELECT target_bracket FROM deck WHERE id=?", (deck_id,)).fetchone()[0]
+        bracket = {"target": t, "detected": A.bracket_label(n), "_n": n}
+    budget = b["budget"]
+    strip = _strip(conn, b, b["format"], guide, _waiting(batches), budget, price, bill, bracket)
+    if bracket is not None:
+        bracket.pop("_n")
+    band_chips, band_source = bands(conn, deck_id, b["format"])
     return {
         "deck": {"id": deck_id, "name": b["name"], "format": b["format"],
                  "archetype": b["archetype"]},
@@ -1671,22 +2713,45 @@ def state(conn: sqlite3.Connection, deck_id: int) -> dict:
         "thesis": _thesis_out(thesis, wc),
         "wincons": {k: wc[k] for k in ("filed", "cards", "copies", "p_by_turn")},
         "packages": _packages(cards, status, frozenset(wc["ids"])),
-        "batches": batches,
+        "batches": _costed(conn, b["format"], batches),
         "risks": _risks(conn, deck_id, _measure(conn, deck_id) if has_risk else None),
         "messages": _messages(conn, deck_id, common),
-        "guide": _guide(cards, thesis, b["format"], b["bo"], wc, _drift(conn, deck_id)),
+        "guide": guide,
+        "frame": "commander" if f.has_commander else "constructed",
+        "commander": [c for c in _commanders_of(conn, [
+            {"oracle_id": c["oracle_id"], "zone": c["zone"], "quantity": c["quantity"]}
+            for c in cards])],
+        "budget": budget,
+        "bracket": bracket,
+        "prefer_owned": bool(b["prefer_owned"]),
+        "strip": strip,
+        "empty": max(0, f.deck_size - guide["main"]),
+        # brew-merge E2: the drawer's chips and whose numbers they are; the
+        # sideboard or wishboard on its own (`guide.side` retires with
+        # `guide`); the cards the member owns, where they asked to use them.
+        "bands": band_chips,
+        "bands_source": band_source,
+        "side": 0 if f.has_commander else guide["side"],
+        "owned": (owned_count(conn, deck_id)
+                  if f.has_commander and b["prefer_owned"] else None),
         "wildcards": _wildcards(conn, deck_id) if arena else None,
         # D58: what is left to craft once what the player owns is set aside.
-        "bill": _bill(conn, deck_id) if arena else None,
-        "price": None if arena else _price(conn, deck_id),
+        "bill": bill,
+        "price": price,
     }
 
 
 # ------------------------------------------------------------------- update
 
+_UNSET = object()
+
+
 def update(conn: sqlite3.Connection, deck_id: int, **fields) -> bool:
     """bo, effort, status (draft|done), thesis (a partial Thesis; the person may
-    write any field, including job.mine), and clear_side.
+    write any field, including job.mine), clear_side, and since brew-merge
+    E1 budget ($, None clears it), bracket (1-5 into `deck.target_bracket`,
+    None clears it; Commander formats only) and prefer_owned. `bo` is refused
+    on a Commander brew: one game, no sideboard, nothing to choose.
 
     `clear_side` empties the sideboard. `bo` alone never touches the cards:
     Bo1 keeps up to WISHBOARD of them for cards that fetch from outside the
@@ -1694,11 +2759,26 @@ def update(conn: sqlite3.Connection, deck_id: int, **fields) -> bool:
     for the person ("clear the 15?"), and the page asks it and sends this
     with `bo: 1` only on a yes. Returns whether any card moved, so the caller
     knows to re-audit."""
+    from . import formats as FM
     b = _brew(conn, deck_id)
     sets: dict[str, object] = {}
-    unknown = sorted(set(fields) - {"bo", "effort", "status", "thesis", "clear_side"})
+    unknown = sorted(set(fields) - {"bo", "effort", "status", "thesis", "clear_side",
+                                    "budget", "bracket", "prefer_owned"})
     if unknown:
         raise ValueError(f"cannot change {', '.join(unknown)}")
+    cmdr = FM.get(b["format"]).has_commander
+    if fields.get("bo") is not None and cmdr:
+        raise ValueError(f"{FM.get(b['format']).name} has no best-of: it is one game, "
+                         "with no sideboard")
+    if "budget" in fields:
+        sets["budget"] = _budget(fields["budget"])
+    if "prefer_owned" in fields:
+        if not isinstance(fields["prefer_owned"], bool):
+            raise ValueError("prefer_owned is true or false")
+        sets["prefer_owned"] = 1 if fields["prefer_owned"] else 0
+    target = _UNSET                 # None is a value here: it clears the target
+    if "bracket" in fields:
+        target = _bracket(fields["bracket"], b["format"])
     if fields.get("bo") is not None:
         try:
             bo = int(fields["bo"])
@@ -1731,6 +2811,9 @@ def update(conn: sqlite3.Connection, deck_id: int, **fields) -> bool:
         conn.execute("DELETE FROM deck_card WHERE deck_id=? AND zone='side'", (deck_id,))
         conn.execute("DELETE FROM deck_card_note WHERE deck_id=? AND zone='side'", (deck_id,))
         moved = True
+    if target is not _UNSET:
+        conn.execute("UPDATE deck SET target_bracket=? WHERE id=?", (target, deck_id))
+        sets.setdefault("updated_at", _now())
     if not sets and not moved:
         return False
     sets["updated_at"] = _now()
@@ -1815,24 +2898,160 @@ def reopen(conn: sqlite3.Connection, deck_id: int, batch_id: int) -> None:
 def _since(conn, deck_id) -> list[str]:
     """What the person did to the open batches since the last answer, read
     BEFORE their message keeps them. A strike is the clearest thing the
-    person ever tells the model about taste, and it says it without words."""
+    person ever tells the model about taste, and it says it without words.
+
+    A batch Keep all kept since the last answer (M11) is said too, with its
+    strikes: the button keeps what a message would, so it must not also
+    swallow what the message would have told the model. The last answer is
+    the newest non-Ask row, as `_applied_since` reads it: `_finish` writes a
+    turn's rows at the END of the turn, so a press after it is later."""
     out: list[str] = []
     number = _batch_numbers(conn, deck_id)
+    last = conn.execute("SELECT MAX(at) FROM brew_turn WHERE deck_id=? AND role <> 'ask'",
+                        (deck_id,)).fetchone()[0]
     for r in conn.execute("""SELECT * FROM brew_batch WHERE deck_id=?
-                              AND status IN ('pencilled', 'reopened') ORDER BY id""",
+                              AND status IN ('pencilled', 'reopened', 'kept') ORDER BY id""",
                           (deck_id,)):
+        pressed = (_loads(r["cards"], {}) or {}).get("keep_all_at") \
+            if r["status"] == "kept" else None
+        if r["status"] == "kept" and not (pressed and (last is None or pressed > last)):
+            continue
         b = _batch_out(r)
         line = {(e["oracle_id"], e["zone"]): f"{sign}{e['qty']} {e['name']}"
                 for sign, key in (("+", "add"), ("-", "remove")) for e in b[key]}
         struck = [line[(s["oracle_id"], s["zone"])] for s in b["struck"]
                   if (s["oracle_id"], s["zone"]) in line]
         n = number.get(b["id"], b["id"])
-        head = (f"The player REOPENED batch {n}" if b["status"] == "reopened"
-                else f"Batch {n} was pencilled in")
-        out.append(f"{head}; this message keeps it"
-                   + (f", except what they struck: {', '.join(struck)}." if struck
-                      else " in full."))
+        head = (f"The player pressed Keep all, so batch {n} is kept" if pressed
+                else f"The player REOPENED batch {n}; this message keeps it"
+                if b["status"] == "reopened"
+                else f"Batch {n} was pencilled in; this message keeps it")
+        out.append(head + (f", except what they struck: {', '.join(struck)}." if struck
+                           else " in full."))
     return out
+
+
+def _open_batches(conn, deck_id) -> list:
+    """The batches a message, an Apply or Keep all is about to keep."""
+    return conn.execute("""SELECT * FROM brew_batch WHERE deck_id=?
+                            AND status IN ('pencilled', 'reopened') ORDER BY id""",
+                        (deck_id,)).fetchall()
+
+
+def _keep_open(conn, deck_id: int, batch_id: int | None = None, *,
+               pressed: bool = False) -> list[str]:
+    """Keep the open batches -- every pencilled or reopened one, or only
+    `batch_id` -- the one way a batch is kept, whoever keeps it: the next
+    message (D11, `turn_setup`), an Apply (D39), or Keep all (M11, `keep`).
+    Two copies of these lines stood in `turn_setup` and `apply` before M11
+    needed a third. Uncommitted; returns `_record_overs`' SINCE YOUR LAST ANSWER lines.
+
+    Keeping moves no card -- a strike already took its card out -- so there
+    is nothing here to re-audit or re-measure. `pressed` (Keep all) stamps
+    `keep_all_at` into the batch's `cards`, beside M9's `over`, so the next
+    message still tells the model what was kept and struck (`_since`).
+    """
+    rows = [r for r in _open_batches(conn, deck_id) if batch_id is None or r["id"] == batch_id]
+    at = _now()
+    for r in rows:
+        cards = _loads(r["cards"], {})
+        if isinstance(cards, dict) and (pressed or "keep_all_at" in cards):
+            # A reopened batch a message keeps drops an older press's stamp,
+            # or the turn after would credit the button with it.
+            cards = {k: v for k, v in cards.items() if k != "keep_all_at"}
+            conn.execute("UPDATE brew_batch SET status='kept', cards=? WHERE id=?",
+                         (json.dumps(cards | ({"keep_all_at": at} if pressed else {})),
+                          r["id"]))
+        else:
+            conn.execute("UPDATE brew_batch SET status='kept' WHERE id=?", (r["id"],))
+    return _record_overs(conn, deck_id, rows)
+
+
+def keep(conn: sqlite3.Connection, deck_id: int, batch_id: int | None = None) -> dict:
+    """Keep all (M11, Chris 2026-11-05): keep what is pencilled without
+    sending a message. Every pencilled or reopened batch, or only `batch_id`.
+    Returns the new state.
+
+    Why: a batch was kept only by the member's NEXT message (D11), so after
+    Build the rest -- one press, ~37 cards -- a member who just leaves never
+    keeps it, and the draft waits under the pencil for a message that never
+    comes.
+
+    It leaves the draft exactly as that message would have: the same
+    `_keep_open`, so struck cards stay out and M9's over-the-limit risk is
+    recorded with the number now. What a message does BESIDES keeping stays
+    with the message:
+    - re-raising a risk (D13) is telling the model, and `reraised_at` set
+      here would mark one raised with nobody told -- `_reraise` skips a
+      marked risk, so the model would never hear it;
+    - no version is saved: a turn saves none either; checkpoints are the
+      model's, and Apply's version is Apply's;
+    - no re-audit: no card moves (`_keep_open`).
+    The next message is still told what was kept and struck (`_since`).
+
+    An already-kept batch is a no-op, not an error: two tabs, or a press that
+    lands just after a message, have both asked for something already true.
+    """
+    _brew(conn, deck_id)
+    if batch_id is not None:
+        _batch_row(conn, deck_id, batch_id)
+    if any(batch_id is None or r["id"] == batch_id for r in _open_batches(conn, deck_id)):
+        _keep_open(conn, deck_id, batch_id, pressed=True)
+        conn.execute("UPDATE brew SET updated_at=? WHERE deck_id=?", (_now(), deck_id))
+        conn.commit()
+    return state(conn, deck_id)
+
+
+def _record_overs(conn, deck_id: int, kept_rows) -> list[str]:
+    """M9's soft path, at the moment the player keeps a batch the engine
+    flagged over the budget or above the target bracket: a `brew_risk` with
+    the number NOW -- after whatever they struck -- so it is re-raised on
+    evidence like any overruled risk (D13). Nothing when the strikes brought
+    it back inside, and no second risk while one on the same number is still
+    watched. Uncommitted; returns the SINCE YOUR LAST ANSWER lines.
+
+    The metrics are `bill` and `bracket`, which `measure` carries for a
+    Commander deck, so `_reraise` reads them back like `sources.U`."""
+    from . import audit as A
+    flagged: set[str] = set()
+    for r in kept_rows:
+        flagged |= set((_loads(r["cards"], {}) or {}).get("over") or {})
+    if not flagged:
+        return []
+    b = _brew(conn, deck_id)
+    live = {r[0] for r in conn.execute(
+        """SELECT metric FROM brew_risk WHERE deck_id=? AND reraised_at IS NULL
+            AND metric IN ('bill', 'bracket')""", (deck_id,))}
+    at, lines = _now(), []
+
+    def add(note, metric, value):
+        conn.execute("""INSERT INTO brew_risk (deck_id, note, metric, value, worse_if,
+                                               raised_at, overruled_at)
+                        VALUES (?,?,?,?,?,?,?)""",
+                     (deck_id, note, metric, value, "higher", at, at))
+        lines.append(f"The player KEPT cards past a limit, so the engine recorded it as "
+                     f"an overruled risk: {note}. Do not argue it again unless the engine "
+                     "re-raises it.")
+    if "budget" in flagged and b["budget"] and "bill" not in live:
+        now = _price(conn, deck_id) or 0.0
+        if now > b["budget"]:
+            add(f"over the ${b['budget']:.0f} budget, kept at ${now:.0f}", "bill", now)
+    if "bracket" in flagged and "bracket" not in live:
+        target = conn.execute("SELECT target_bracket FROM deck WHERE id=?",
+                              (deck_id,)).fetchone()[0]
+        n = _detected_now(conn, deck_id, b["format"])
+        if target and A.effective_bracket(n) > target:
+            add(f"above the target bracket {target}, kept at bracket {A.bracket_label(n)}",
+                "bracket", float(n))
+    return lines
+
+
+def _detected_now(conn, deck_id: int, fmt: str) -> int:
+    """The bracket as the deck stands this moment, never the persisted one:
+    the column is written by the audit, which runs after a turn, not before."""
+    from . import audit as A
+    st = A.deck_stats(conn, deck_id, fmt=fmt)
+    return A.detect_bracket(conn, st, A.combos_present(conn, deck_id, fmt=fmt))[0]
 
 
 def _reraise(conn, deck_id, m: dict | None) -> tuple[list[str], list[dict]]:
@@ -2096,7 +3315,100 @@ def _mtga_lines(conn, deck_id: int, fmt: str) -> list[str]:
     return out
 
 
-def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
+def _commander_lines(conn, deck_id: int, b, f) -> list[str]:
+    """THE BUILD SO FAR's Commander head: who leads the deck and its colours,
+    the bill against the budget, and the bracket against its target (M9).
+    The numbers are the engine's, every turn, so the model never carries a
+    bill or a bracket in its head between turns."""
+    from . import audit as A
+    from . import legality as LG
+    out = []
+    cmd = commanders(conn, deck_id)
+    if cmd:
+        ident = LG.identity_of(conn, [c["oracle_id"] for c in cmd])
+        out.append("COMMANDER: " + " + ".join(c["name"] for c in cmd)
+                   + f" -- colour identity {ident or 'colourless'}: every other card must "
+                     "sit inside it, and the engine refuses one that does not")
+    else:
+        out.append("COMMANDER: not chosen yet. Settle it first and propose it into the "
+                   "`commander` zone: until then the engine cannot check colours.")
+    if b["format"] not in _ARENA:
+        price = _price(conn, deck_id) or 0.0
+        if b["budget"]:
+            out.append(f"BUDGET: ${b['budget']:.0f}; the bill now ${price:.0f}"
+                       + (f" -- OVER by ${price - b['budget']:.0f}" if price > b["budget"]
+                          else f", ${b['budget'] - price:.0f} left"))
+        else:
+            out.append(f"BUDGET: none set; the bill now ${price:.0f}")
+    target = conn.execute("SELECT target_bracket FROM deck WHERE id=?",
+                          (deck_id,)).fetchone()[0]
+    n = _detected_now(conn, deck_id, b["format"])
+    now = A.bracket_label(n)
+    if target:
+        out.append(f"BRACKET: target {target}; the draft plays as {now} now"
+                   + (" -- ABOVE the target" if A.effective_bracket(n) > target else ""))
+    else:
+        out.append(f"BRACKET: no target set; the draft plays as {now} now. If it matters "
+                   "to a card choice, ask what the pod plays.")
+    return out
+
+
+def _ask_lines(conn, deck_id: int) -> list[str]:
+    """FROM ASK (M4): every handoff this brew was given, the newest in full --
+    what was agreed, what the player said, Ask's readings, and the last turns
+    of that conversation. It lives HERE and not in the history, because
+    history keeps words only and is cut to twenty messages; this is sent
+    every turn.
+
+    Until the player has sent a message after the newest handoff, the block
+    ends with the instruction for the first turn: propose what was agreed as
+    batch 1. The page sends that first message itself (firstTurn), so the
+    brew opens with the change already pencilled."""
+    rows = conn.execute("SELECT id, at, content FROM brew_turn WHERE deck_id=? AND role='ask'"
+                        " ORDER BY id", (deck_id,)).fetchall()
+    if not rows:
+        return []
+    out = ["\nFROM ASK -- the player talked this deck over with Ask, on its deck page, "
+           "and handed it here to make the change. Ask cannot change a deck; you can. "
+           "What Ask settled stands unless the player says otherwise: do not ask it again."]
+
+    def cards(xs) -> str:
+        return ", ".join(f"{c.get('qty', 1)} {c.get('name')}" for c in xs or []) or "nothing"
+
+    for i, r in enumerate(rows):
+        a = _loads(r["content"], {}) or {}
+        h = a.get("handoff") or {}
+        agreed = h.get("agreed") or {}
+        newest = i == len(rows) - 1
+        out.append(f"- handoff of {_day(r['at'])}: {a.get('summary') or ''}".rstrip())
+        out.append(f"    agreed: add {cards(agreed.get('add'))}; take out "
+                   f"{cards(agreed.get('remove'))}")
+        if not newest:
+            continue
+        if h.get("said"):
+            out.append("    the player said: " + "; ".join(h["said"]))
+        if h.get("readings"):
+            out.append("    Ask's readings: " + "; ".join(h["readings"]))
+        turns = a.get("transcript") or []
+        if turns:
+            out.append(f"    the Ask conversation, its last {len(turns)} turns:")
+            for t in turns:
+                who = "player" if t.get("role") == "user" else "Ask"
+                said = " ".join(str(t.get("content") or "").split())
+                out.append(f"      {who}: {said[:600]}" + ("…" if len(said) > 600 else ""))
+    last = rows[-1]["id"]
+    answered = conn.execute("SELECT 1 FROM brew_turn WHERE deck_id=? AND role='user' AND id>?",
+                            (deck_id, last)).fetchone()
+    if not answered:
+        out.append("FIRST TURN AFTER THE HANDOFF: propose what was agreed above as ONE "
+                   "batch now -- each card with its package and a one-line why -- then "
+                   "say in a line what you pencilled, and anything you would add or "
+                   "check. Do not re-ask what Ask settled.")
+    return out
+
+
+def _context(conn, deck_id, extra: list[str], m: dict | None,
+             fill: dict | None = None) -> str:
     """THE BUILD SO FAR: the long-term memory, sent in full every turn.
 
     It goes in the SYSTEM, after the cached preamble, and it changes every
@@ -2104,6 +3416,8 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
     cards a question names. Everything in it is the engine's record, not the
     conversation's, which is why the conversation itself can be cut to its
     last twenty messages without losing what was decided.
+
+    `fill` (`fill_facts`) ends it on BUILD THE REST, in a fill turn only.
     """
     from . import formats as FM
     b = _brew(conn, deck_id)
@@ -2115,12 +3429,17 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
     f = FM.get(b["format"])
 
     out = ["THE BUILD SO FAR -- the engine's record of this draft. It is the "
-           "long-term memory: older conversation is dropped, this never is.",
-           f"DECK: {b['name']} — {f.name}, best-of-{b['bo']}"
-           + (f", no sideboarding between games; a wishboard of up to {WISHBOARD} for "
-              "cards fetched from outside the game" if b["bo"] == 1
-              else f", {f.sideboard}-card sideboard")
-           + f", status {b['status']}"]
+           "long-term memory: older conversation is dropped, this never is."]
+    if f.has_commander:
+        out.append(f"DECK: {b['name']} — {f.name}, exactly {f.deck_size} cards with the "
+                   f"commander, singleton, for a multiplayer pod, status {b['status']}")
+        out += _commander_lines(conn, deck_id, b, f)
+    else:
+        out.append(f"DECK: {b['name']} — {f.name}, best-of-{b['bo']}"
+                   + (f", no sideboarding between games; a wishboard of up to {WISHBOARD} "
+                      "for cards fetched from outside the game" if b["bo"] == 1
+                      else f", {f.sideboard}-card sideboard")
+                   + f", status {b['status']}")
     newer = _newer_sets(conn, b["format"])
     if newer:
         out.append(newer)
@@ -2150,6 +3469,7 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
                        + (f", {_held_by_zone(l['cards'], 'side')} sideboard"
                           if _held_by_zone(l["cards"], "side") else "")
                        + f" — {_list_status(conn, l)}")
+    out += _ask_lines(conn, deck_id)
 
     out += _mtga_lines(conn, deck_id, b["format"])
 
@@ -2174,7 +3494,8 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
     p = wc["p_by_turn"]
     out.append(f"- win-con coverage (measure: wincons): {wc['cards']} cards, {wc['copies']} "
                "copies in the main deck; at least one seen by "
-               + ", ".join(f"turn {t} {p[str(t)] * 100:.0f}%" for t in WINCON_TURNS)
+               + ", ".join(f"turn {t} {p[str(t)] * 100:.0f}%"
+                           for t in wincon_turns(b["format"]))
                + " (on the play)")
     for k, label in (("colours", "colours"), ("field", "place in the field"),
                      ("notes", "notes")):
@@ -2196,8 +3517,12 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
     pk = _packages(cards, status, frozenset(wc["ids"]))
     drift = _drift(conn, deck_id)
     g = _guide(cards, thesis, b["format"], b["bo"], wc, drift)
-    out.append(f"\nTHE DRAFT: {g['main']} main of {g['size']} ({g['lands']} lands)"
-               + (f", {g['side']} side of {g['sideboard']}" if b["bo"] == 3
+    out.append(f"\nTHE DRAFT: {g['main']} "
+               + ("of" if f.has_commander else "main of") + f" {g['size']}"
+               + (" with the commander" if f.has_commander else "")
+               + f" ({g['lands']} lands)"
+               + ("" if f.has_commander
+                  else f", {g['side']} side of {g['sideboard']}" if b["bo"] == 3
                   else f", wishboard {g['side']} of up to {g['sideboard']}" if g["side"]
                   else "")
                + (f"; since {drift['from']}: {_drift_words(drift)} changed"
@@ -2210,6 +3535,7 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
             out.append(f"    {c['qty']}x {c['name']}"
                        + (f" {c['mana_cost']}" if c["mana_cost"] else "")
                        + (" (side)" if c["zone"] == "side" else "")
+                       + (" (commander)" if c["zone"] == "commander" else "")
                        + (" (win con)" if c["wincon"] else "")
                        + (f" — {c['why']}" if c["why"] else "")
                        + (" ✎" if c["pencilled"] else ""))
@@ -2247,10 +3573,269 @@ def _context(conn, deck_id, extra: list[str], m: dict | None) -> str:
         out.append("\nSINCE YOUR LAST ANSWER:")
         out += [f"- {x}" for x in extra]
     out.append("\n" + _measure_text(m))
+    if fill:
+        out += _fill_lines(fill)
     return "\n".join(out)
 
 
-def turn_setup(conn: sqlite3.Connection, deck_id: int, message: str) -> dict:
+# ------------------------------------------------- Build the rest (M2, E2)
+#
+# One press fills every empty slot as ONE pencilled batch. It is a turn like
+# any other -- the same loop, tools and prompt, so the cached prefix is the
+# frame's own bytes -- with three differences: the BUILD THE REST block in the
+# context (what is empty, what the bands want, what money is left, and a
+# shortlist per gap), M9's limits HARD (`_check_limits` refuses instead of
+# flagging), and FILL_CHECK in place of D30's ENGINE_CHECK.
+#
+# Build drafted 100 cards in one call of 16k tokens, 45-70s (decks 196, 197).
+# A propose row is several times a decklist line -- ~90 characters against
+# Build's ~15, measured on a 64-row fill of shortlisted cards (5,811 chars of
+# JSON) -- so the instruction asks for a why of a few words and each basic
+# once with its count. qty and zone stay: the schema requires them, and
+# leaving them out saved ~10 tokens a row at the price of fighting it.
+
+# What the member's line reads as, saved and shown (U2's page italicises
+# exactly this string, `FILL_LINE` in lib/brew.ts).
+FILL_LINE = "Build the rest"
+
+# Build's rule (`shortlist`): no single card may eat more than an eighth of
+# what there is to spend -- here the budget LEFT, since the kept cards have
+# spent the rest.
+FILL_CEILING_SHARE = 8
+
+FILL_CHECK = ("FILL CHECK: Build the rest fills every empty slot, and the draft is "
+              "{count} of {size}: {left} still empty. Propose {left} more now, in one "
+              "propose call, inside the limits, then say in a line what you added. If "
+              "they cannot be filled inside the limits, say which and why instead.")
+
+
+def _fill_count(conn, deck_id: int, pending: dict | None = None) -> int:
+    """The deck's count as Build the rest fills it: main and command zone
+    (`formats.SIZE_ZONES`), kept and pencilled, plus this turn's proposals.
+    A 60-card fill is the main deck only: the sideboard is not a slot."""
+    from .formats import SIZE_ZONES
+    return sum(c["quantity"] for c in _draft_cards(conn, deck_id, pending)
+               if c["zone"] in SIZE_ZONES)
+
+
+def _role_rows(conn, deck_id: int, fmt: str) -> tuple[list[dict], str | None, str | None]:
+    """(role rows, their population, the archetype) the fill's gaps are read
+    against: `role_budget.evaluate` for Commander (Command Zone's bands);
+    the draft's own archetype's ranges for a 60-card deck the matcher places
+    (`role_budget.evaluate_field`), and none otherwise -- a 60-card band
+    read off the whole format describes no deck (role_budget, measurement
+    2: Modern ramp ran 0-18)."""
+    from . import archetypes as AR
+    from . import formats as FM
+    from . import role_budget as RB
+    if FM.get(fmt).has_commander:
+        rows = RB.evaluate(conn, deck_id)["rows"]
+        src = rows[0]["source"] if rows else None
+        if src == "heuristic":      # no player sample and no precons ingested
+            src = "widely used guidance, not a measured population"
+        return rows, src, None
+    cls = AR.classify_deck(conn, deck_id, fmt)
+    if cls.get("kind") not in ("archetype", "declared") or not cls.get("archetype"):
+        return [], None, None
+    ev = RB.evaluate_field(conn, deck_id, fmt, cls["archetype"])
+    if not ev:
+        return [], None, cls["archetype"]
+    return ev["rows"], (ev["rows"][0]["source"] if ev["rows"] else None), cls["archetype"]
+
+
+def _draft_colours(conn, deck_id: int) -> str | None:
+    """A 60-card draft's colours, for its fill's shortlists: the colour
+    identity of its main-deck spells together, WUBRG letters, or None with no
+    spell yet (no filter then -- the plan decides the colours). A 60-card
+    deck has no identity rule; a shortlist of any colour by EDHREC rank
+    would hand a Boros draft blue removal it cannot cast."""
+    from . import legality as LG
+    from .cards import nonland_sql
+    oids = [r[0] for r in conn.execute(
+        f"""SELECT DISTINCT dc.oracle_id FROM deck_card dc JOIN card c USING(oracle_id)
+             WHERE dc.deck_id=? AND dc.zone='main' AND {nonland_sql('c')}""", (deck_id,))]
+    return LG.identity_of(conn, oids) or None if oids else None
+
+
+def fill_facts(conn: sqlite3.Connection, deck_id: int) -> dict:
+    """What Build the rest fills, read once before the turn streams: the
+    empty slots, the lands still wanted (`manabase.land_count`), the roles
+    under their bands, the money left, the bracket, and a shortlist per role
+    gap (`shortlist.by_role`, Build's rules). `turn_setup` puts it in the
+    plan and `_fill_lines` writes it into THE BUILD SO FAR.
+
+    The slots count kept AND pencilled cards (sending a turn keeps the
+    pencilled ones, D11). `budget_spent` is a draft whose kept cards are
+    already past the budget's tolerance: no batch could keep it inside, so
+    the budget goes soft for this fill (flagged, risked on keep) rather than
+    refusing every card that costs anything."""
+    from . import audit as A
+    from . import formats as FM
+    from . import manabase as MB
+    from . import role_names as RN
+    from . import shortlist as SL
+    from .cards import land_sql
+    b = _brew(conn, deck_id)
+    fmt = b["format"]
+    rules = FM.get(fmt)
+    cmdr = rules.has_commander
+    count = _fill_count(conn, deck_id)
+    slots = max(0, rules.deck_size - count)
+    lands_now = conn.execute(
+        f"""SELECT COALESCE(SUM(dc.quantity), 0) FROM deck_card dc JOIN card c USING(oracle_id)
+             WHERE dc.deck_id=? AND dc.zone='main' AND {land_sql('c')}""",
+        (deck_id,)).fetchone()[0]
+    lc = MB.land_count(conn, deck_id)
+    identity = identity_of_deck(conn, deck_id) if cmdr else _draft_colours(conn, deck_id)
+    rows, role_src, archetype = _role_rows(conn, deck_id, fmt)
+    gaps = [{"role": r["role"], "label": RN.display(r["role"]), "n": r["count"],
+             "low": r["low"], "high": r["high"], "need": r["low"] - r["count"]}
+            for r in rows if r["count"] < r["low"]]
+    out = {"slots": slots, "count": count, "size": rules.deck_size, "frame": frame(fmt),
+           "lands": {"now": lands_now, "target": lc["lands"], "why": lc["why"],
+                     "reliable": lc["reliable"],
+                     "need": min(slots, max(0, lc["lands"] - lands_now))},
+           "gaps": gaps, "roles_source": role_src, "archetype": archetype,
+           # A 60-card draft under size is rarely PLACED by the matcher (a
+           # Boros Energy list missing 15 cards was not, at 96% overlap), but
+           # `land_count` already reads its nearest archetype: named, for the
+           # `archetype` tool, never a source of bands.
+           "nearest": None if cmdr else (lc["estimates"] or {}).get("nearest"),
+           "identity": identity, "commander": bool(commanders(conn, deck_id)) if cmdr else None,
+           "budget": None, "bracket": None, "prefer_owned": bool(b["prefer_owned"]),
+           "budget_spent": False, "shortlists": {}, "ceiling": None}
+    budget = b["budget"]
+    if budget and fmt not in _ARENA:
+        bill = _price(conn, deck_id) or 0.0
+        left = round(budget - bill, 2)
+        out["budget_spent"] = bill >= budget * BUDGET_TOLERANCE
+        out["ceiling"] = (round(left / FILL_CEILING_SHARE, 2)
+                          if left > 0 and not out["budget_spent"] else None)
+        out["budget"] = {"budget": budget, "bill": round(bill, 2), "left": left,
+                         "cap": round(budget * BUDGET_TOLERANCE, 2)}
+    gc_room = None
+    if cmdr:
+        target = conn.execute("SELECT target_bracket FROM deck WHERE id=?",
+                              (deck_id,)).fetchone()[0]
+        n = _detected(conn, deck_id, fmt)
+        gcs = conn.execute(
+            """SELECT COUNT(*) FROM deck_card dc JOIN card c USING(oracle_id)
+                WHERE dc.deck_id=? AND dc.zone IN ('main', 'commander')
+                  AND c.is_game_changer=1""", (deck_id,)).fetchone()[0]
+        if target:
+            kind, cap = A.bracket_limits(conn).get(target, {}).get(
+                "game_changers", ("allowed", None))
+            gc_room = (max(0, (cap or 0) - gcs) if kind == "max_count"
+                       else 0 if kind == "forbidden" else None)
+        out["bracket"] = {"target": target, "detected": A.bracket_label(n),
+                          "game_changers": gcs, "gc_room": gc_room}
+    # Shortlists for the gaps, inside the identity. A Commander deck with no
+    # commander yet gets none: every list would be the wrong colours half the
+    # time, and the commander comes first anyway.
+    if gaps and slots and (not cmdr or identity is not None):
+        held = [r[0] for r in conn.execute(
+            "SELECT DISTINCT oracle_id FROM deck_card WHERE deck_id=?", (deck_id,))]
+        out["shortlists"] = SL.by_role(
+            conn, identity, fmt, roles=[g["role"] for g in gaps], ceiling=out["ceiling"],
+            prefer_owned=out["prefer_owned"], exclude=held,
+            game_changers=gc_room is None or gc_room > 0)
+    return out
+
+
+def _fill_lines(fill: dict) -> list[str]:
+    """BUILD THE REST, the block a fill turn's context ends on: the engine's
+    numbers for this fill and how to answer it. Last in THE BUILD SO FAR, so
+    it is the freshest thing the model reads before the player's line."""
+    n, size = fill["slots"], fill["size"]
+    cmdr = fill["frame"] == "commander"
+    out = ["\nBUILD THE REST -- the player pressed Build the rest. Fill EVERY empty slot "
+           "of the draft in this turn, as one batch:"]
+    out.append(f"- slots: {n} empty -- the draft is {fill['count']} of {size}"
+               + (" with the commander." if cmdr else
+                  " in the main deck. The sideboard is not part of this: it is built "
+                  "when the player asks for it."))
+    if cmdr and not fill["commander"]:
+        out.append("- NO COMMANDER YET: choose one that fits the plan and put it in the "
+                   "`commander` zone in the same propose call, then the rest inside its "
+                   "colour identity. There are no shortlists until the deck has colours.")
+    la = fill["lands"]
+    out.append(f"- lands: {la['now']} in the draft; the engine's count for this deck is "
+               f"{la['target']} ({la['why']}"
+               + ("" if la["reliable"] else "; an estimate") + "), so "
+               + (f"about {la['need']} of the {n} are lands." if la["need"]
+                  else f"the lands are done: none of the {n} need be lands."))
+    if fill["gaps"]:
+        out.append("- roles still under their band (" + (fill["roles_source"] or "")
+                   + "): " + "; ".join(f"{g['label']} {g['n']} (band {g['low']}-{g['high']}"
+                                       f", {g['need']} more at least)"
+                                       for g in fill["gaps"]))
+    elif fill["roles_source"]:
+        out.append(f"- roles: every banded role is inside its band ({fill['roles_source']}).")
+    elif not cmdr:
+        out.append("- roles: no archetype ranges for this draft"
+                   + (f" ({fill['archetype']} has too few decks behind it)"
+                      if fill["archetype"] else ": the matcher has not placed it")
+                   + ", so fill to the plan.")
+    near = fill.get("nearest")
+    if not cmdr and fill["archetype"]:
+        out.append(f"- the draft reads as {fill['archetype']}: `archetype` has its typical "
+                   "list, `field` what it meets.")
+    elif near:
+        out.append(f"- the nearest field archetype is {near['name']} ({near['decks']} decks, "
+                   f"{near['overlap']:.0%} overlap): `archetype` has its typical list, "
+                   "`field` what it meets. The matcher has not placed this draft in it, so "
+                   "no ranges are read from it.")
+    bud = fill["budget"]
+    if bud and fill["budget_spent"]:
+        out.append(f"- budget: ${bud['budget']:.0f}, and the bill is already ${bud['bill']:.0f} "
+                   "on cards the player kept, so this fill cannot keep it inside. Fill each "
+                   "slot with the cheapest card that does the job, and say so once.")
+    elif bud:
+        out.append(f"- budget: ${bud['budget']:.0f}; the bill is ${bud['bill']:.0f} now, so "
+                   f"${max(bud['left'], 0):.0f} is left for {n} cards. HARD LIMIT: a batch "
+                   f"that takes the bill past ${bud['cap']:.0f} (the budget and 5%) is refused, "
+                   "its dearest cards first."
+                   + (f" The shortlists stop at ${fill['ceiling']:.2f} a card, an eighth of "
+                      "what is left." if fill["ceiling"] else ""))
+    elif cmdr:
+        out.append("- budget: none set.")
+    br = fill["bracket"]
+    if br and br["target"]:
+        room = br["gc_room"]
+        out.append(f"- bracket: target {br['target']}; the draft plays as {br['detected']} now. "
+                   "HARD LIMIT: a Game Changer, a two-card combo, mass land denial or an "
+                   f"extra turn that lifts it above {br['target']} is refused"
+                   + ("." if room is None else
+                      f"; Game Changers: {room} more allowed"
+                      + (", so the shortlists leave them out." if room == 0 else ".")))
+    elif br:
+        out.append(f"- bracket: no target set; the draft plays as {br['detected']}. Keep it "
+                   "there unless the plan says otherwise.")
+    if fill["prefer_owned"] and fill["shortlists"]:
+        out.append("- the player prefers cards they own: *owned* marks them. Take one "
+                   "where it does the job as well.")
+    if fill["shortlists"]:
+        from . import shortlist as SL
+        lists = (SL.text(fill["shortlists"], fill["identity"]).lstrip("\n")
+                 .replace("CANDIDATES THE CORPUS KNOWS", "SHORTLISTS FOR THE GAPS", 1))
+        if not cmdr:
+            # A 60-card deck has colours, not an identity; and EDHREC ranks
+            # Commander play, which is the only order on file for every card.
+            lists = lists.replace(", inside this identity", ", in the draft's colours "
+                                  f"({fill['identity']}), in Commander play order", 1)
+        out.append(lists)
+    out.append(f"HOW: propose exactly {n} cards in ONE propose call, every slot at once, "
+               "grouped by package: each card with its package (the draft's own above, "
+               "or new ones) and kind, and a why of a few words; each basic land once, "
+               "with its count. If the engine refuses any, propose their replacements in "
+               f"another propose call in this same turn, until the draft is {size}. Then answer in "
+               "a few lines: the packages you filled and how many each, and anything you "
+               "could not fit. Do not list the cards: the player sees the batch.")
+    return out
+
+
+def turn_setup(conn: sqlite3.Connection, deck_id: int, message: str, *,
+               fill: bool = False) -> dict:
     """Every read the turn needs BEFORE streaming starts (guardrail 10), plus
     marking pencilled batches kept, since sending a message is what keeps them
     (D11). Returns the plan `turn_events` runs from.
@@ -2260,19 +3845,35 @@ def turn_setup(conn: sqlite3.Connection, deck_id: int, message: str) -> dict:
     connection. The plan carries `effort` for the caller to build the
     provider chain with (`advisor.default_provider(effort=plan["effort"])`,
     D12) and holds no connection: `turn_events` opens its own.
+
+    `fill=True` is Build the rest (M2, lane E2): no words of the player's --
+    the line saved and shown is exactly FILL_LINE -- the plan carries `fill`
+    (`fill_facts`) and M9's limits HARD, and the context ends on BUILD THE
+    REST. A full deck has nothing to fill: ValueError, before anything is
+    kept or written.
     """
     from . import advisor as AD
     message = (message or "").strip()
-    if not message:
+    if not fill and not message:
         raise ValueError("say something to the build")
     b = _brew(conn, deck_id)
     seed = _loads(b["seed"], {}) or {}
-    # D45/D46: a decklist in the message is read here, once, before anything
-    # is built from it. `said` is what is saved and shown (a marker where each
-    # list was); `heard` is what the model reads (a summary there instead).
+    if fill:
+        from . import formats as FM
+        if _fill_count(conn, deck_id) >= FM.get(b["format"]).deck_size:
+            raise ValueError("the deck is full: Build the rest has no empty slot to fill")
     _drop_orphan_lists(conn, deck_id)
-    said, _labels, near = take_lists(conn, deck_id, b["format"], message)
-    heard = _for_model(conn, deck_id, said)
+    if fill:
+        said, near = FILL_LINE, []
+        heard = (FILL_LINE + "\n\n[The player pressed Build the rest: fill every empty "
+                 "slot now, as BUILD THE REST at the end of the build so far says.]")
+    else:
+        # D45/D46: a decklist in the message is read here, once, before
+        # anything is built from it. `said` is what is saved and shown (a
+        # marker where each list was); `heard` is what the model reads (a
+        # summary there instead).
+        said, _labels, near = take_lists(conn, deck_id, b["format"], message)
+        heard = _for_model(conn, deck_id, said)
     for n in near:
         heard += ("\n\n[Something in this message looked like a decklist but was not "
                   f"read: only {n['read']} of its {n['lines']} lines are cards the "
@@ -2281,113 +3882,75 @@ def turn_setup(conn: sqlite3.Connection, deck_id: int, message: str) -> dict:
                      else "")
                   + ". Tell the player, and ask them to check the names.]")
     since = _applied_since(conn, deck_id) + _since(conn, deck_id)
-    conn.execute("""UPDATE brew_batch SET status='kept' WHERE deck_id=?
-                     AND status IN ('pencilled', 'reopened')""", (deck_id,))
+    since += _keep_open(conn, deck_id)
     m = _measure(conn, deck_id)
     lines, raised = _reraise(conn, deck_id, m)
     conn.commit()
     card = _seed_card(seed)
+    from . import formats as FM
+    cmdr = FM.get(b["format"]).has_commander
+    # Cached per frame: the preamble, the format's deck rules and, for
+    # Commander, the bracket table -- the same bytes every turn of the frame.
+    cached = preamble(b["format"]) + "\n" + AD._shape_rules(
+        b["format"], decklist=False, bo=None if cmdr else b["bo"])
+    if cmdr:
+        cached += "\n" + _bracket_rules(conn)
+    facts = fill_facts(conn, deck_id) if fill else None
     system = [
-        {"type": "text",
-         "text": BREW_PREAMBLE + "\n" + AD._shape_rules(b["format"], decklist=False,
-                                                        bo=b["bo"]),
-         "cache_control": {"type": "ephemeral"}},
-        {"type": "text", "text": _context(conn, deck_id, since + lines, m)},
+        {"type": "text", "text": cached, "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": _context(conn, deck_id, since + lines, m, fill=facts)},
     ]
+    target = (conn.execute("SELECT target_bracket FROM deck WHERE id=?",
+                           (deck_id,)).fetchone()[0] if cmdr else None)
     return {"deck_id": deck_id, "format": b["format"], "bo": b["bo"],
             "effort": b["effort"], "message": heard, "said": said, "system": system,
             "history": _history(conn, deck_id), "reraised": raised,
-            "seed_card": card, "seed_oid": _resolve(conn, card) if card else None}
+            "seed_card": card, "seed_oid": _resolve(conn, card) if card else None,
+            # brew-merge E1: what the frame's checks read during the turn.
+            # `limits` is M9's switch: "soft" for a turn of words; Build the
+            # rest (E2) sets "hard", and `_check_limits` refuses instead of
+            # flagging -- the budget only while the kept cards leave room
+            # for it (`budget_spent`, `fill_facts`).
+            "frame": "commander" if cmdr else "constructed",
+            "identity": identity_of_deck(conn, deck_id) if cmdr else None,
+            "budget": b["budget"], "target": target,
+            "limits": "hard" if fill else "soft",
+            # E2: Build the rest's own reads, or None on a turn of words.
+            "fill": ({k: facts[k] for k in ("slots", "count", "size")}
+                     if facts else None),
+            "budget_spent": bool(facts and facts["budget_spent"])}
+
+
+def _bracket_rules(conn) -> str:
+    """BRACKETS, generated from the corpus's `bracket` and `bracket_rule`
+    tables (WotC's published revision) rather than written into the prompt,
+    the way `_shape_rules` is generated from the format table: one source,
+    so the prompt cannot drift from what `audit.detect_bracket` enforces."""
+    try:
+        names = {r[0]: (r[1], r[2]) for r in conn.execute(
+            "SELECT id, name, description FROM bracket ORDER BY id")}
+        rules: dict[int, list[str]] = {}
+        for bid, rule, note in conn.execute(
+                "SELECT bracket_id, rule, note FROM bracket_rule ORDER BY bracket_id, rule"):
+            rules.setdefault(bid, []).append(f"{rule.replace('_', ' ')}: {note}")
+    except sqlite3.OperationalError:
+        return ""
+    if not names:
+        return ""
+    out = ["BRACKETS (WotC's, as the engine detects them; a deck plays at the lowest "
+           "bracket whose rules it keeps):"]
+    for bid, (name, desc) in names.items():
+        out.append(f"- {bid} {name}: {desc} " + "; ".join(rules.get(bid, [])))
+    return "\n".join(out)
 
 
 # ------------------------------------------------------------- the turn
 
 def _summary(name: str, args: dict, conn=None, fmt: str = "") -> str:
-    """One line a person can read for a lookup: "looking up reach for The
-    Theorist, Jace Beleren", never `{"card": "..."}`."""
-    a = args if isinstance(args, dict) else {}
-
-    def ref(r) -> str:
-        r = str(r or "")
-        if r == "draft":
-            return "this draft"
-        kind, _, n = r.partition(":")
-        if kind == "deck" and n.isdigit() and conn is not None:
-            row = conn.execute("SELECT name FROM deck WHERE id=?", (int(n),)).fetchone()
-            return row[0] if row else f"deck {n}"
-        if kind == "list":
-            return f"pasted list {n.upper()}"
-        if kind == "field" and n.isdigit() and conn is not None:
-            row = conn.execute("SELECT name FROM field_deck WHERE id=?", (int(n),)).fetchone()
-            return f"{row[0]} from your field" if row else f"field deck {n}"
-        return f"version {n}" if kind == "version" else r
-
-    if name == "card":
-        s = f"looking up {a.get('name') or 'a card'}"
-    elif name == "search":
-        from .tools import _as_list
-
-        def listed(v) -> str:
-            try:
-                return ", ".join(_as_list(v) or [])
-            except TypeError:       # a number where a list goes: no words, no crash
-                return ""
-        what = "; ".join(x for x in (
-            *(listed(a.get(k)) for k in ("roles", "gives", "wants", "types")),
-            str(a.get("text") or "")) if x)
-        s = f"searching {a.get('colours') or 'any colour'} cards" + (f" for {what}" if what else "")
-    elif name == "reach":
-        s = f"looking up reach for {a.get('card') or 'a card'}"
-    elif name == "field":
-        from . import formats as FM
-        s = f"reading the {FM.get(fmt).name if fmt else ''} field".replace("  ", " ")
-    elif name == "archetype":
-        s = f"reading the typical {a.get('name') or ''} list".replace("  ", " ")
-    elif name == "measure":
-        s = "measuring the draft"
-    elif name == "manabase":
-        s = "working out the mana base" + (f" at {a['lands']} lands" if a.get("lands") else "")
-    elif name == "my_decks":
-        s = "looking through your decks"
-    elif name == "start_from":
-        if a.get("list"):
-            s = f"saving pasted list {str(a['list']).upper()} to your decks and starting from it"
-        else:
-            s = "starting from your deck " + ref(f"deck:{a.get('deck_id')}")
-    elif name == "pasted_list":
-        s = f"reading pasted list {str(a.get('label') or '').upper()}".strip()
-    elif name == "add_to_field":
-        if a.get("list"):
-            s = (f"adding pasted list {str(a.get('list') or '').upper()} to your field"
-                 + (f" as {a['name']}" if a.get("name") else ""))
-        else:
-            s = f"adding {a.get('name') or 'a deck you named'} to your field"
-    elif name == "deck":
-        s = "reading your deck " + ref(f"deck:{a.get('id')}")
-    elif name == "compare":
-        s = f"comparing {ref(a.get('a'))} with {ref(a.get('b'))}"
-    elif name == "propose":
-        def n(key):                 # a model can send "four"; a summary must not crash
-            total = 0
-            for e in a.get(key) or []:
-                try:
-                    total += int(e.get("qty") or 0) if isinstance(e, dict) else 0
-                except (TypeError, ValueError):
-                    pass
-            return total
-        n_add, n_rm = n("add"), n("remove")
-        parts = ([f"pencilling in {n_add} card{'s' if n_add != 1 else ''}"] if n_add else []) \
-            + ([f"taking out {n_rm}"] if n_rm else [])
-        s = " and ".join(parts) or "re-filing cards"
-    elif name == "thesis":
-        s = "updating the thesis"
-    elif name == "risk":
-        s = f"noting a risk: {a.get('note') or ''}".strip()
-    elif name == "checkpoint":
-        s = f"checkpoint: {a.get('label') or ''}".strip()
-    else:
-        s = f"using {name}"
-    return s if len(s) <= 140 else s[:139] + "…"
+    """One line a person can read for a lookup. Moved to `turn.summary` with
+    the loop (brew-merge E1), since Ask reads the same lookups."""
+    from . import turn as TN
+    return TN.summary(name, args, conn, fmt)
 
 
 def _engine_line(res: dict) -> str | None:
@@ -2562,7 +4125,7 @@ def _drift(conn, deck_id: int, now: list[dict] | None = None,
     if now is None:
         now = [{"oracle_id": o, "zone": z, "quantity": q} for o, z, q in conn.execute(
             "SELECT oracle_id, zone, quantity FROM deck_card WHERE deck_id=?", (deck_id,))]
-    keep = lambda cards: [c for c in cards if c.get("zone") in ("main", "side")]
+    keep = lambda cards: [c for c in cards if c.get("zone") in ("main", "side", "commander")]
     moves = C.card_moves(conn, keep(base["cards"]), keep(now))
     ins, outs = (sum(c["qty"] for c in moves[k]) for k in ("in", "out"))
     return {"from": _baseline_from(base), "kind": base["reason"], "changed": max(ins, outs),
@@ -2620,15 +4183,37 @@ def _batch_numbers(conn, deck_id: int) -> dict[int, int]:
 
 
 def _check_propose(conn, plan: dict, pending: dict, args: dict) -> dict:
-    """Check one `propose` WITHOUT writing: the same checks `verify_draft`
-    makes of a whole list -- the name resolves (the paste resolver, so an
+    """Check one `propose` WITHOUT writing: the same checks Build's
+    `verify_draft` made of a whole list -- the name resolves (the paste resolver, so an
     invented card fails like a typo), the format allows it, the copy limit
     holds across main and side -- run against the draft AS IT WILL STAND,
     the deck plus everything already pencilled in this turn. The result is
-    the model's tool answer; the write waits for the end of the turn."""
+    the model's tool answer; the write waits for the end of the turn.
+
+    A Commander frame (brew-merge E1) adds four refusals, in this order: a
+    zone the format has not got (a sideboard); a command zone that is not a
+    legal commander or pair (`formats.commander_problems`); a card outside
+    the commander's colour identity (`legality.outside_identity`, lifted from
+    Build's `verify_draft`); and a card past 100 with the commander counted. Then M9:
+    a batch that takes the bill over the budget, or the draft above its
+    target bracket, comes back flagged in `over` -- pencilled all the same,
+    the player's call -- unless the turn runs with `plan["limits"] ==
+    "hard"` (Build the rest, lane E2), when it is refused and redone."""
+    from . import formats as FM
     from . import legality as LG
     from . import names as N
     idx = N.index(conn)
+    rules = FM.get(plan["format"])
+    cmdr = rules.has_commander
+    # Build the rest (E2): fills empty slots, so it may take back what THIS
+    # turn pencilled -- redoing its own batch after a refusal -- and nothing
+    # the player has kept. `mine` is this turn's own pencil, card by card.
+    fill = bool(plan.get("fill"))
+    mine: dict[tuple[str, str], int] = {}
+    for e in pending.get("add") or []:
+        mine[(e["oracle_id"], e["zone"])] = mine.get((e["oracle_id"], e["zone"]), 0) + e["qty"]
+    for e in pending.get("remove") or []:
+        mine[(e["oracle_id"], e["zone"])] = mine.get((e["oracle_id"], e["zone"]), 0) - e["qty"]
     # A deck this turn starts from (`start_from`) counts as already in: the
     # copy limit holds across it, and its cards can be proposed out.
     held = {(c["oracle_id"], c["zone"]): c["quantity"]
@@ -2639,6 +4224,9 @@ def _check_propose(conn, plan: dict, pending: dict, args: dict) -> dict:
             return int(e.get("qty")) if e.get("qty") is not None else default
         except (TypeError, ValueError):
             return default
+
+    def zone_of(e) -> str:
+        return e.get("zone") if e.get("zone") in ("main", "side", "commander") else "main"
 
     adds, removes, refused = [], [], []
     # D53's cap counts the wishboard as this turn leaves it, adds as they go,
@@ -2656,11 +4244,22 @@ def _check_propose(conn, plan: dict, pending: dict, args: dict) -> dict:
             continue
         cname = str(e.get("card") or "").strip()
         oid = N.resolve_in(idx, cname) if cname else None
-        zone = e.get("zone") if e.get("zone") in ("main", "side") else "main"
+        zone = zone_of(e)
         qty = qty_of(e, 1)
         if not oid:
             refused.append({"card": cname or "(no name)",
                             "reason": "no card by that name exists in the corpus"})
+        elif cmdr and zone == "side":
+            refused.append({"card": cname, "reason": (
+                f"{rules.name} has no sideboard: propose it into the main deck, "
+                "or leave it out")})
+        elif not cmdr and zone == "commander":
+            refused.append({"card": cname, "reason": (
+                f"{rules.name} has no commander: propose it into the main deck")})
+        elif fill and zone == "side":
+            refused.append({"card": cname, "reason": (
+                "Build the rest fills the main deck only: the sideboard is built when "
+                "the player asks for it")})
         elif zone == "side" and plan["bo"] == 1 and side_held + qty > WISHBOARD:
             # D53: Bo1's sideboard is a wishboard, for cards fetched from
             # outside the game, and Arena caps it.
@@ -2679,29 +4278,47 @@ def _check_propose(conn, plan: dict, pending: dict, args: dict) -> dict:
                          "package": str(e.get("package") or "").strip() or None,
                          "kind": e.get("kind") if e.get("kind") in KINDS else "other",
                          "why": str(e.get("why") or "").strip()})
-    after = dict(held)
+    plus = dict(held)
     for e in adds:
-        after[(e["oracle_id"], e["zone"])] = after.get((e["oracle_id"], e["zone"]), 0) + e["qty"]
+        plus[(e["oracle_id"], e["zone"])] = plus.get((e["oracle_id"], e["zone"]), 0) + e["qty"]
     for e in (args.get("remove") or []):
         if not isinstance(e, dict):
             continue
         cname = str(e.get("card") or "").strip()
         oid = N.resolve_in(idx, cname) if cname else None
-        zone = e.get("zone") if e.get("zone") in ("main", "side") else "main"
-        have = after.get((oid, zone), 0) if oid else 0
+        zone = zone_of(e)
+        have = plus.get((oid, zone), 0) if oid else 0
         if not oid or have <= 0:
+            where = {"side": "sideboard", "commander": "command zone"}.get(zone, "main deck")
             refused.append({"card": cname or "(no name)",
-                            "reason": f"not in the draft's {'sideboard' if zone == 'side' else 'main deck'}"})
+                            "reason": f"not in the draft's {where}"})
             continue
         qty = qty_of(e, have)
         qty = have if qty <= 0 else min(qty, have)
-        after[(oid, zone)] = have - qty
+        if fill:
+            ours = mine.get((oid, zone), 0) + sum(
+                a["qty"] for a in adds if (a["oracle_id"], a["zone"]) == (oid, zone))
+            if ours <= 0:
+                refused.append({"card": cname, "reason": (
+                    "Build the rest fills empty slots and takes out nothing the player "
+                    "has kept: suggest the swap in words, and they can ask for it")})
+                continue
+            qty = min(qty, ours)
+        plus[(oid, zone)] = have - qty
         removes.append({"oracle_id": oid, "name": cname, "qty": qty, "zone": zone,
                         "why": str(e.get("why") or "").strip()})
 
+    def after_of(kept: list[dict]) -> dict[tuple[str, str], int]:
+        out = dict(held)
+        for e in kept:
+            out[(e["oracle_id"], e["zone"])] = out.get((e["oracle_id"], e["zone"]), 0) + e["qty"]
+        for e in removes:
+            out[(e["oracle_id"], e["zone"])] = out.get((e["oracle_id"], e["zone"]), 0) - e["qty"]
+        return out
+
     probs = {p["oracle_id"]: p for p in LG.problems(conn, plan["format"], [
         {"oracle_id": o, "name": "", "quantity": q, "zone": z}
-        for (o, z), q in after.items() if q > 0])}
+        for (o, z), q in plus.items() if q > 0])}
     real = _card_names(conn, [e["oracle_id"] for e in adds + removes])
     kept = []
     for e in adds:
@@ -2713,7 +4330,215 @@ def _check_propose(conn, plan: dict, pending: dict, args: dict) -> dict:
             kept.append(e)
     for e in removes:
         e["name"] = real.get(e["oracle_id"], e["name"])
-    return {"add": kept, "remove": removes, "refused": refused}
+    res: dict = {}
+    if cmdr:
+        kept, res = _check_commander_frame(conn, plan, held, kept, removes, after_of, refused)
+    elif fill:
+        # A 60-card deck is AT LEAST 60, so nothing else stops a fill at 64;
+        # Build the rest fills the empty slots, and 60 is how many there are.
+        count = sum(q for (_, z), q in after_of([]).items() if z == "main" and q > 0)
+        for e in list(kept):
+            if e["zone"] != "main" or e["qty"] <= 0:
+                continue
+            if count + e["qty"] > rules.deck_size:
+                refused.append({"card": e["name"], "reason": (
+                    f"Build the rest fills the main deck to {rules.deck_size}: it would be "
+                    f"{count + e['qty']}")})
+                kept.remove(e)
+            else:
+                count += e["qty"]
+    return {"add": kept, "remove": removes, "refused": refused, **res}
+
+
+def _check_commander_frame(conn, plan: dict, held: dict, kept: list[dict],
+                           removes: list[dict], after_of, refused: list[dict]
+                           ) -> tuple[list[dict], dict]:
+    """`_check_propose`'s Commander half: the command zone, the colour
+    identity, the 100 ceiling and M9. Returns the adds still standing and
+    what the result says besides ({identity, over})."""
+    from . import formats as FM
+    from . import legality as LG
+    rules = FM.get(plan["format"])
+    extra: dict = {}
+
+    def zone_after(cards) -> list[str]:
+        return [o for (o, z), q in after_of(cards).items() if z == "commander" and q > 0]
+
+    # The command zone as this call leaves it. A batch that names a new
+    # commander is checked as the pair, or the single card, it would leave.
+    lead = [e for e in kept if e["zone"] == "commander" and e["qty"] > 0]
+    if lead:
+        probs = FM.commander_problems(conn, plan["format"],
+                                      [{"oracle_id": o} for o in zone_after(kept)])
+        if probs:
+            why = "; ".join(p["detail"] for p in probs)
+            for e in lead:
+                refused.append({"card": e["name"], "reason": why})
+            kept = [e for e in kept if e not in lead]
+    zone = zone_after(kept)
+    if zone:
+        identity = LG.identity_of(conn, zone)
+        outside = {x["oracle_id"]: x for x in LG.outside_identity(
+            conn, identity, [e["oracle_id"] for e in kept if e["zone"] == "main" and e["qty"] > 0])}
+        for e in [e for e in kept if e["oracle_id"] in outside and e["zone"] == "main"]:
+            refused.append({"card": e["name"], "reason": (
+                f"outside the commander's colour identity ({identity or 'colourless'}): "
+                f"it is {outside[e['oracle_id']]['extra']}")})
+            kept.remove(e)
+        extra["identity"] = identity or "colourless"
+    else:
+        extra["identity_note"] = ("no commander yet, so colour identity was not "
+                                  "checked: propose the commander into the "
+                                  "commander zone")
+    # Exactly 100, the commander counted: a card past it is refused with the
+    # count, so the model makes room in the same batch instead of guessing.
+    count = sum(q for (_, z), q in after_of([]).items() if z in FM.SIZE_ZONES and q > 0)
+    for e in list(kept):
+        if e["qty"] <= 0:
+            continue
+        if count + e["qty"] > rules.deck_size:
+            refused.append({"card": e["name"], "reason": (
+                f"the deck would be {count + e['qty']} of {rules.deck_size} with the "
+                "commander: take a card out in the same batch to make room")})
+            kept.remove(e)
+        else:
+            count += e["qty"]
+    if kept:
+        kept, over = _check_limits(conn, plan, held, kept, after_of, refused)
+        if over:
+            extra["over"] = over
+    return kept, extra
+
+
+def _check_limits(conn, plan: dict, held: dict, kept: list[dict], after_of,
+                  refused: list[dict]) -> tuple[list[dict], dict]:
+    """M9, on a Commander batch that survived every other check. SOFT (the
+    default): over the budget or above the target bracket is pencilled all
+    the same, flagged in the result for the model to say once, and kept as a
+    `brew_risk` with its number if the player keeps it (`_record_overs`).
+    HARD (`plan["limits"] == "hard"`, set by Build the rest): refused, so
+    the model redoes the batch inside the limits -- over the budget by more
+    than BUDGET_TOLERANCE, or a Game Changer, combo piece, extra turn or
+    mass land denial that lifts the draft above its target.
+
+    The hard budget refuses the DEAREST adds until the bill is back inside
+    (E2), not the whole batch, as the bracket refuses only the cards that
+    lift it (`_lifting`): a fill is one batch of up to 99 cards, and redoing
+    all of them to swap the two that broke the budget is a second 99-card
+    call (~2.5k tokens of output, tens of seconds) for the same answer. In
+    a fill whose kept cards already spent the budget (`budget_spent`) the
+    budget is soft instead: no batch could keep it inside."""
+    from . import audit as A
+    hard = plan.get("limits") == "hard"
+    budget_hard = hard and not plan.get("budget_spent")
+    over: dict = {}
+    as_list = lambda d: [{"oracle_id": o, "zone": z, "quantity": q}
+                         for (o, z), q in d.items() if q > 0]
+    budget = plan.get("budget")
+    if budget and plan["format"] not in _ARENA:
+        was, now = bill_usd(conn, as_list(held)), bill_usd(conn, as_list(after_of(kept)))
+        if now > budget and now > was:
+            cap = budget * BUDGET_TOLERANCE
+            if budget_hard and now > cap:
+                price = _unit_prices(conn, [e["oracle_id"] for e in kept])
+                cost = lambda e: price.get(e["oracle_id"], 0.0) * max(e["qty"], 0)
+                cut, out_ = 0.0, []
+                for e in sorted(kept, key=cost, reverse=True):
+                    if now - cut <= cap or cost(e) <= 0:
+                        break
+                    out_.append(e)
+                    cut += cost(e)
+                left = max(0.0, cap - (now - cut))
+                for e in out_:
+                    refused.append({"card": e["name"], "reason": (
+                        f"${price.get(e['oracle_id'], 0.0):.2f}: this batch took the bill "
+                        f"to ${now:.0f}, over the ${budget:.0f} budget (Build the rest "
+                        f"allows ${cap:.0f}), so its dearest cards are refused. "
+                        f"${left:.2f} is left: propose cheaper cards for these slots")})
+                kept = [e for e in kept if e not in out_]
+            elif not budget_hard:
+                over["budget"] = {"bill": round(now, 2), "budget": budget,
+                                  "was": round(was, 2)}
+    target = plan.get("target")
+    if target:
+        now_b, why = draft_bracket(conn, plan["deck_id"], as_list(after_of(kept)))
+        if A.effective_bracket(now_b) > target:
+            was_b, _ = draft_bracket(conn, plan["deck_id"], as_list(held))
+            if now_b > was_b:
+                if hard:
+                    bad = _lifting(conn, plan, target, kept, as_list(after_of(kept)))
+                    for e in [e for e in kept if e["oracle_id"] in bad]:
+                        refused.append({"card": e["name"], "reason": (
+                            f"it lifts the draft to bracket {A.bracket_label(now_b)}, "
+                            f"above the target {target}: Build the rest stays inside it")})
+                    kept = [e for e in kept if e["oracle_id"] not in bad]
+                else:
+                    over["bracket"] = {"detected": A.bracket_label(now_b), "target": target,
+                                       "was": A.bracket_label(was_b), "why": why[:3]}
+    return kept, over
+
+
+def _lifting(conn, plan: dict, target: int, kept: list[dict], cards: list[dict]) -> set[str]:
+    """The adds that put a draft above bracket `target` (M9's hard path):
+    Game Changers past the target's allowance, a mass land denial or extra
+    turn card where the target forbids it, and the pieces of any assembled
+    combo whose floor is above it. All the adds, if none of those is it."""
+    from . import audit as A
+    from . import combos as K
+    from . import measure as M
+    ids = [e["oracle_id"] for e in kept]
+    marks = ",".join("?" * len(ids))
+    limits = A.bracket_limits(conn).get(target, {})
+    bad: set[str] = set()
+    with M.scratch_deck(conn, plan["deck_id"], cards) as s:
+        st = A.deck_stats(s, plan["deck_id"], fmt=plan["format"])
+        present = A.combos_present(s, plan["deck_id"], fmt=plan["format"])
+    kind, cap = limits.get("game_changers", ("allowed", None))
+    if kind == "max_count" and st["gc"] > (cap or 0):
+        bad |= {r[0] for r in conn.execute(
+            f"SELECT oracle_id FROM card WHERE is_game_changer=1 AND oracle_id IN ({marks})", ids)}
+    for rule, pred in (("mass_land_denial", "mass_land_denial"), ("extra_turns", "extra_turn")):
+        if limits.get(rule, ("allowed",))[0] == "forbidden" and st[pred]:
+            bad |= {r[0] for r in conn.execute(
+                f"""SELECT DISTINCT oracle_id FROM card_predicate WHERE predicate=?
+                     AND oracle_id IN ({marks})""", (pred, *ids))}
+    for k in present:
+        floor = K.bracket_floor(k.get("tag"), k.get("n") or 0, k.get("mv"), k.get("produces"))
+        strong = k.get("n") == 2 and k.get("tag") in A.STRONG
+        if floor > target or (strong and limits.get("two_card_combo", ("allowed",))[0]
+                              == "forbidden"):
+            bad |= {r[0] for r in conn.execute(
+                "SELECT oracle_id FROM combo_card WHERE combo_id=?", (k["id"],))} & set(ids)
+    return bad or set(ids)
+
+
+def bill_usd(conn, cards: list[dict]) -> float:
+    """The paper bill of `cards` ([{oracle_id, zone, quantity}]): each copy at
+    its card's cheapest printing, main, side and command zone. The same sum as
+    `_price` (the state's `price`), for a draft that is not in `deck_card`
+    yet; 0.0 when nothing has a price."""
+    qty: dict[str, int] = {}
+    for c in cards:
+        if c.get("zone") in ("main", "side", "commander") and c.get("quantity"):
+            qty[c["oracle_id"]] = qty.get(c["oracle_id"], 0) + int(c["quantity"])
+    if not qty:
+        return 0.0
+    marks = ",".join("?" * len(qty))
+    price = {r[0]: r[1] for r in conn.execute(
+        f"""SELECT oracle_id, MIN(price_usd) FROM corpus.printing
+             WHERE oracle_id IN ({marks}) AND price_usd > 0 GROUP BY oracle_id""", list(qty))}
+    return round(sum(q * price.get(o, 0.0) for o, q in qty.items()), 2)
+
+
+def draft_bracket(conn, deck_id: int, cards: list[dict]) -> tuple[int, list[str]]:
+    """`audit.detect_bracket` of the draft holding `cards`, on a scratch copy
+    (`measure.scratch_deck`, ~50ms): the bracket the draft would play at."""
+    from . import audit as A
+    from . import measure as M
+    fmt = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0]
+    with M.scratch_deck(conn, deck_id, cards) as s:
+        st = A.deck_stats(s, deck_id, fmt=fmt)
+        return A.detect_bracket(s, st, A.combos_present(s, deck_id, fmt=fmt))
 
 
 def _merge_batch(pending: dict) -> dict:
@@ -2738,14 +4563,24 @@ def _merge_batch(pending: dict) -> dict:
             rms[k]["qty"] += e["qty"]
         else:
             rms[k] = dict(e)
-    return {"add": list(adds.values()), "remove": list(rms.values()),
-            "refused": list(pending["refused"])}
+    out = {"add": list(adds.values()), "remove": list(rms.values()),
+           "refused": list(pending["refused"])}
+    if pending.get("over"):
+        out["over"] = dict(pending["over"])
+    return out
 
 
 def _apply_batch(conn, deck_id: int, turn_id: int | None, batch: dict) -> dict | None:
     """Write one checked batch: the cards in and out, each card's note, and
     the `brew_batch` row, pencilled (D11). Returns it as a BrewBatch, or None
-    when there was nothing to record."""
+    when there was nothing to record.
+
+    ATOMIC since brew-merge E1: nothing in here commits, so the caller's one
+    commit lands the whole batch or none of it, and a failure part-way is
+    rolled back by `_finish`. Build the rest proposes a whole deck's worth in
+    one batch (M2); half a fill is a draft nobody asked for. `over` (M9's
+    soft flags) is stored with the cards, for `_record_overs` to read once
+    the player keeps it."""
     if not (batch["add"] or batch["remove"] or batch["refused"]):
         return None
     cur = conn.execute(
@@ -2772,9 +4607,16 @@ def _apply_batch(conn, deck_id: int, turn_id: int | None, batch: dict) -> dict |
         if not _held(conn, deck_id, e["oracle_id"], e["zone"]):
             _set_note(conn, deck_id, e["oracle_id"], e["zone"], None)
         done_rm.append(e)
-    conn.execute("UPDATE brew_batch SET cards=? WHERE id=?",
-                 (json.dumps({"add": done_add, "remove": done_rm, "refused": refused}), bid))
-    return _batch_out(conn.execute("SELECT * FROM brew_batch WHERE id=?", (bid,)).fetchone())
+    stored = {"add": done_add, "remove": done_rm, "refused": refused}
+    if batch.get("over"):
+        stored["over"] = batch["over"]
+    conn.execute("UPDATE brew_batch SET cards=? WHERE id=?", (json.dumps(stored), bid))
+    # The `batch` event the chat draws its block from carries each row's
+    # price or rarity, as the state's batches do (E2), so a fill's 37 rows
+    # arrive costed instead of waiting on the next state read.
+    fmt = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0]
+    return _costed(conn, fmt, [_batch_out(conn.execute(
+        "SELECT * FROM brew_batch WHERE id=?", (bid,)).fetchone())])[0]
 
 
 def _main_after(conn, plan: dict, pending: dict) -> dict[str, int]:
@@ -2894,12 +4736,8 @@ def _check_start(conn, plan: dict, out: dict, args: dict) -> dict:
                          "propose the changes instead"}
     rows = [tuple(r) for r in conn.execute(
         """SELECT oracle_id, zone, quantity FROM deck_card
-            WHERE deck_id=? AND zone IN ('main', 'side')""", (did,))]
-    # D53: a Bo1 build keeps a sideboard that fits a wishboard; a bigger one
-    # is a Bo3 board, left on the deck for the model to pick wish targets from.
-    side = sum(q for _, z, q in rows if z == "side")
-    dropped = side if plan["bo"] == 1 and side > WISHBOARD else 0
-    rows = [r for r in rows if r[1] == "main" or not dropped]
+            WHERE deck_id=? AND zone IN ('main', 'side', 'commander')""", (did,))]
+    rows, dropped = _start_rows(plan, rows)
     if not rows:
         return {"error": f"{row['name']} has no main deck or sideboard cards to start from"}
     probs = LG.problems(conn, plan["format"], [
@@ -2912,14 +4750,53 @@ def _check_start(conn, plan: dict, out: dict, args: dict) -> dict:
            "note": "Its cards come into the draft when this turn ends, KEPT, not "
                    "pencilled: they are the player's own list. Propose changes on "
                    "top of it in this turn if they asked for any."}
-    if dropped:
-        res["side_left_out"] = (
-            f"{dropped} sideboard cards stay on the deck: more than a best-of-one "
-            f"wishboard holds ({WISHBOARD}). If some are fetched from outside the game "
-            "(Karn, the Great Creator; wishes), propose those into the side.")
+    _start_notes(conn, plan, rows, dropped, res,
+                 f"{dropped} sideboard cards stay on the deck: more than a best-of-one "
+                 f"wishboard holds ({WISHBOARD}). If some are fetched from outside the "
+                 "game (Karn, the Great Creator; wishes), propose those into the side.")
     if probs:
         res["not_legal_here"] = [p["detail"] for p in probs][:20]
     return res
+
+
+def _start_rows(plan: dict, rows: list[tuple]) -> tuple[list[tuple], int]:
+    """The (oracle_id, zone, qty) rows a start copies, and the sideboard
+    copies it leaves behind. A Commander frame takes the main deck and the
+    command zone (brew-merge E1) and has no sideboard to take; a 60-card one
+    takes main and side, except that a Bo1 build keeps only a sideboard that
+    fits a wishboard (D53) -- a bigger one is a Bo3 board, left on the deck
+    for the model to pick wish targets from."""
+    side = sum(q for _, z, q in rows if z == "side")
+    if frame(plan["format"]) == "commander":
+        return [r for r in rows if r[1] in ("main", "commander")], side
+    rows = [r for r in rows if r[1] in ("main", "side")]
+    dropped = side if plan["bo"] == 1 and side > WISHBOARD else 0
+    return [r for r in rows if r[1] == "main" or not dropped], dropped
+
+
+def _start_notes(conn, plan: dict, rows: list[tuple], dropped: int, res: dict,
+                 wish: str) -> None:
+    """What a start's result says beyond the counts: the sideboard left out,
+    and in a Commander frame the commander it brought (or that it brought
+    none, or one that cannot lead)."""
+    from . import formats as FM
+    if frame(plan["format"]) != "commander":
+        if dropped:
+            res["side_left_out"] = wish
+        return
+    if dropped:
+        res["side_left_out"] = (f"{dropped} sideboard cards stay on the deck: "
+                                f"{FM.get(plan['format']).name} has no sideboard.")
+    lead = [o for o, z, _ in rows if z == "commander"]
+    res["commander"] = [c["name"] for c in _commanders_of(
+        conn, [{"oracle_id": o, "zone": "commander", "quantity": 1} for o in lead])]
+    if not lead:
+        res["commander_note"] = ("it has no commander: settle one with the player and "
+                                 "propose it into the commander zone")
+    else:
+        probs = FM.commander_problems(conn, plan["format"], [{"oracle_id": o} for o in lead])
+        if probs:
+            res["commander_note"] = "; ".join(p["detail"] for p in probs)
 
 
 def _pasted_row(conn, plan: dict, args: dict) -> tuple[dict | None, dict | None]:
@@ -2967,10 +4844,8 @@ def _check_start_list(conn, plan: dict, out: dict, args: dict) -> dict:
                         "a separate deck (start_from list with separate: true). Do not "
                         "guess."}
     full = [(c["oracle_id"], c["zone"], c["quantity"]) for c in l["cards"]
-            if c["zone"] in ("main", "side")]
-    side = sum(q for _, z, q in full if z == "side")
-    dropped = side if plan["bo"] == 1 and side > WISHBOARD else 0      # D53
-    rows = [r for r in full if r[1] == "main" or not dropped]
+            if c["zone"] in ("main", "side", "commander")]
+    rows, dropped = _start_rows(plan, full)                             # D53, E1
     if not rows:
         return {"error": f"list {l['label']} has no main deck or sideboard cards"}
     wanted = (str(args.get("name") or "").strip() or l["name"] or "Pasted list")
@@ -2988,11 +4863,10 @@ def _check_start_list(conn, plan: dict, out: dict, args: dict) -> dict:
                    "changes on top of it in this turn if they asked for any."}
     if near and not near["same"]:
         res["closest_deck"] = near
-    if dropped:
-        res["side_left_out"] = (
-            f"{dropped} sideboard cards stay on the saved deck, not in this draft: "
-            f"more than a best-of-one wishboard holds ({WISHBOARD}). If some are "
-            "fetched from outside the game, propose those into the side.")
+    _start_notes(conn, plan, rows, dropped, res,
+                 f"{dropped} sideboard cards stay on the saved deck, not in this draft: "
+                 f"more than a best-of-one wishboard holds ({WISHBOARD}). If some are "
+                 "fetched from outside the game, propose those into the side.")
     if probs:
         res["not_legal_here"] = [p["detail"] for p in probs][:20]
     return res
@@ -3231,6 +5105,28 @@ def _wrote(out: dict) -> bool:
                 or out.get("field_edits"))
 
 
+# The field's tools, which a Commander turn is not offered (brew-merge E1):
+# 814 player decks cover 617 different commanders, mostly one deck each
+# (measured 2026-11-05), so there is nothing there to call a field, and a
+# tournament archetype is not a thing a pod's deck has.
+FIELD_TOOLS = frozenset({"field", "archetype", "add_to_field", "propose_field_edit"})
+
+
+def frame_tools(fmt: str) -> list[str]:
+    """The tools a turn in this format is offered, in the registry's order
+    (the list is part of the provider's cached prefix, so one frame always
+    sends the same one). 60-card: all of them, exactly as before the merge."""
+    from . import formats as FM
+    from . import tools as T
+    if FM.get(fmt).has_commander:
+        return [n for n in T.TOOLS if n not in FIELD_TOOLS]
+    return list(T.TOOLS)
+
+
+def plan_tools(plan: dict) -> list[str]:
+    return frame_tools(plan["format"])
+
+
 def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
     """ONE provider's run at the whole turn. Yields SSE dicts; RETURNS the
     turn's transcript and the writes it collected, none of them applied.
@@ -3241,19 +5137,16 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
     reason a failure anywhere in this function can be answered by calling it
     again on the next provider.
     """
-    from . import advisor as AD
     from . import measure as M
     from . import tools as T
+    from . import turn as TN
 
-    fn = getattr(provider, "tool_events", None)
-    if fn is None:
-        raise RuntimeError("this provider cannot look things up")
     pending = {"add": [], "remove": [], "refused": []}
     # `pending` by reference: `measure` and `manabase` read the draft as this
     # turn leaves it, including a deck `start_from` has not written yet.
     ctx = T.Ctx(conn=conn, deck_id=plan["deck_id"], fmt=plan["format"], bo=plan["bo"],
-                pending=pending)
-    schemas = AD.tool_schemas(provider)
+                pending=pending, identity=plan.get("identity"),
+                commander=frame(plan["format"]) == "commander")
     user = {"role": "user", "text": plan["message"]}
     msgs = list(plan["history"]) + [user]
     # Saved as the player wrote it, a marker where each pasted list sat; the
@@ -3304,7 +5197,11 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
         pending["add"] += checked["add"]
         pending["remove"] += checked["remove"]
         pending["refused"] += checked["refused"]
+        if checked.get("over"):
+            pending.setdefault("over", {}).update(checked["over"])
         after = _draft_cards(conn, plan["deck_id"], pending)
+        if any(c["zone"] == "commander" for c in before + after):
+            follow_identity(after)
         res = {"pencilled": [{"card": e["name"], "qty": e["qty"], "zone": e["zone"],
                               "package": e["package"]} for e in checked["add"]],
                "removed": [{"card": e["name"], "qty": e["qty"], "zone": e["zone"]}
@@ -3324,12 +5221,50 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
                          "after": now.get((o, z), 0)} for o, z, n in touched]
         size = lambda held, zone: sum(q for (_, z), q in held.items() if z == zone)
         rules = FM.get(plan["format"])
-        res["size"] = {"main": [size(was, "main"), size(now, "main")],
-                       "target": rules.deck_size}
-        if plan["bo"] == 3:
-            res["size"]["side"] = [size(was, "side"), size(now, "side")]
-        elif size(was, "side") or size(now, "side"):
-            res["size"]["wishboard"] = [size(was, "side"), size(now, "side"), WISHBOARD]
+        if rules.has_commander:
+            # "63 of 100", the commander counted: the number the strip shows.
+            both = lambda held: size(held, "main") + size(held, "commander")
+            res["size"] = {"deck": [both(was), both(now)], "target": rules.deck_size,
+                           "commander": [c["name"] for c in _commanders_of(conn, after)]}
+            if "identity" in checked:
+                res["identity"] = checked["identity"]
+            if checked.get("identity_note"):
+                res["identity_note"] = checked["identity_note"]
+        else:
+            res["size"] = {"main": [size(was, "main"), size(now, "main")],
+                           "target": rules.deck_size}
+            if plan["bo"] == 3:
+                res["size"]["side"] = [size(was, "side"), size(now, "side")]
+            elif size(was, "side") or size(now, "side"):
+                res["size"]["wishboard"] = [size(was, "side"), size(now, "side"), WISHBOARD]
+        if plan.get("fill"):
+            # E2: how far the fill has got, so a refusal's replacements are
+            # counted by the engine, not by the model. `after` keeps only the
+            # cards the draft already held: a fill's new cards all go 0 -> 1,
+            # and on a 64-row fill those rows were 4.5k of the result's 10.2k
+            # characters, re-sent on every later call of the turn.
+            res["after"] = [a for a in res["after"] if a["before"]]
+            left = max(0, plan["fill"]["size"] - _fill_count(conn, plan["deck_id"], pending))
+            res["fill"] = {"slots": plan["fill"]["slots"],
+                           "filled": plan["fill"]["slots"] - left, "left": left}
+            res["note"] += (f" Build the rest: {left} slot{'s' if left != 1 else ''} still "
+                            "empty -- propose them in this turn." if left
+                            else " Build the rest: every slot is filled.")
+        over = checked.get("over") or {}
+        if over:
+            res["over"] = over
+            said = []
+            if "budget" in over:
+                said.append(f"the bill is now ${over['budget']['bill']:.0f}, over the "
+                            f"${over['budget']['budget']:.0f} budget")
+            if "bracket" in over:
+                said.append(f"the draft now plays as bracket {over['bracket']['detected']}, "
+                            f"above the target {over['bracket']['target']}"
+                            + (f" ({'; '.join(over['bracket']['why'])})"
+                               if over["bracket"].get("why") else ""))
+            res["note"] += (" OVER THE LIMIT: " + " and ".join(said) + ". It is pencilled "
+                            "anyway: say so to the player once, with the number, and what "
+                            "would keep it inside. If they keep it, the engine records it.")
         # 6c: the deck's distance from where it started, and any pairing the
         # change leaves unfed (-4 Ornithopter: Retrofitter Foundry's Thopters).
         if checked["add"] or checked["remove"]:
@@ -3342,18 +5277,27 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
             res["pairings_lost"] = MX.pairings_lost(conn, _main_of(before), _main_of(after))
         return res
 
-    def run(call: dict) -> object:
-        name, args = call["name"], call.get("input") or {}
-        if call.get("error"):
-            return {"error": call["error"]}
+    def follow_identity(cards: list[dict]) -> None:
+        """A commander pencilled or started from this turn sets the colours
+        `search` keeps to for the rest of it."""
+        if frame(plan["format"]) != "commander":
+            return
+        from . import legality as LG
+        zone = [c["oracle_id"] for c in cards if c["zone"] == "commander"]
+        ctx.identity = LG.identity_of(conn, zone) if zone else None
+
+    def on_write(name: str, args: dict) -> object:
+        """Every write tool, checked and collected -- never written here."""
         if name == "propose":
             return propose(args)
         if name == "thesis":
             return _check_thesis(conn, plan, pending, out, args)
         if name == "start_from":
-            if args.get("list") not in (None, ""):
-                return _check_start_list(conn, plan, out, args)
-            return _check_start(conn, plan, out, args)
+            res = (_check_start_list(conn, plan, out, args) if args.get("list") not in (None, "")
+                   else _check_start(conn, plan, out, args))
+            if res.get("ok"):
+                follow_identity(_draft_cards(conn, plan["deck_id"], pending))
+            return res
         if name == "add_to_field":
             return _check_field(conn, plan, out, args)
         if name == "propose_field_edit":
@@ -3374,12 +5318,9 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
         if name == "checkpoint":
             out["checkpoints"].append(str(args.get("label") or "").strip() or "checkpoint")
             return {"ok": True, "note": "a version is saved when this turn ends"}
-        try:
-            res = T.call(ctx, name, args)
-        except NotImplementedError:
-            # A lookup whose engine module is still a stub is something the
-            # model can work around; a turn that dies on it is not.
-            return {"error": f"{name} is not available yet"}
+        return {"error": f"{name} is applied by the build, not called"}
+
+    def on_read(name: str, args: dict, res) -> None:
         if name == "reach" and isinstance(res, dict) and "error" not in res:
             # Every card reached this turn, by oracle id: the seed card may be
             # named by this same turn's `thesis` call, before or after this
@@ -3389,75 +5330,34 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
             line = _engine_line(res)
             if oid and line:
                 out["reached"][oid] = line
-        return res
 
-    spoke = False                   # any text yet, in any step of this turn
-    reasked = False                 # D30: the engine has asked again this attempt
-    for _ in range(MAX_STEPS):
-        text, calls, reason, raw = [], [], "end_turn", None
-        for ev in fn(plan["system"], msgs, schemas, MAX_STEP_TOKENS):
-            kind = ev.get("type")
-            if kind == "text":
-                if not text and spoke:
-                    # Text resuming after lookups is a new paragraph. The
-                    # stored transcript joins steps with a blank line
-                    # (`_messages`); the live stream ran them together --
-                    # "...can actually live.**Where it lives" on the first
-                    # live turn, 2026-10-08 -- so the page read differently
-                    # before and after a reload.
-                    yield {"delta": "\n\n"}
-                spoke = True
-                text.append(ev["text"])
-                yield {"delta": ev["text"]}
-            elif kind == "thinking":
-                # Never on `delta`: the page appends deltas into the answer.
-                yield {"thinking": ev["text"]}
-            elif kind == "tool_call":
-                call = {"id": ev["id"], "name": ev["name"], "input": ev.get("input") or {},
-                        "summary": _summary(ev["name"], ev.get("input") or {}, conn,
-                                            plan["format"])}
-                if ev.get("error"):
-                    call["error"] = ev["error"]
-                calls.append(call)
-                yield {"tool": call["name"], "summary": call["summary"]}
-            elif kind == "truncated":
-                out["truncated"] = True
-            elif kind == "stop":
-                reason, raw = ev.get("reason") or "end_turn", ev.get("raw")
-        said = {"role": "assistant", "text": "".join(text), "tool_calls": calls}
-        if raw:
-            said["raw"] = raw
-        msgs.append(said)
-        new.append(said)
-        if reason == "refusal":
-            # Not an answer, and the next provider in the chain may give one.
-            raise RuntimeError("the model declined to answer")
-        if reason == "max_tokens" or out["truncated"]:
-            out["truncated"] = True
-            return out              # a cut-off call's tool inputs are not run
-        if reason != "tool_use" or not calls:
-            if _wrote(out):
-                return out
-            if reasked:
-                said["unwritten"] = True
-                return out
-            spoken = "\n\n".join(m.get("text") or "" for m in new if m["role"] == "assistant")
-            if not _claims_change(spoken):
-                return out
-            # D30: once, inside this turn. The model reads it as the player's
-            # side of the conversation (neither provider renders a system
-            # turn mid-transcript); it is stored as `engine`, which starts no
-            # turn and never shows as something the player said.
-            reasked = True
-            msgs.append({"role": "user", "text": ENGINE_CHECK})
-            new.append({"role": "engine", "text": ENGINE_CHECK})
-            continue
-        for call in calls:
-            result = {"role": "tool", "id": call["id"], "name": call["name"],
-                      "result": run(call)}
-            msgs.append(result)
-            new.append(result)
-    out["capped"] = True
+    asked: dict = {}
+
+    def recheck(spoken: str) -> str | None:
+        """D30: a turn that wrote nothing but says it changed the draft.
+        Build the rest (E2) asks its own question instead, ONCE: a fill that
+        ends with slots still empty is asked for the rest, the way D30 asks
+        for a missing write. Asked once and still short, it ends quietly --
+        not flagged as unwritten, since it did write -- and the strip shows
+        what is left, with Build the rest still on it."""
+        fill = plan.get("fill")
+        if fill:
+            count = _fill_count(conn, plan["deck_id"], pending)
+            left = fill["size"] - count
+            if left <= 0 or asked.get("fill"):
+                return None
+            asked["fill"] = True
+            return FILL_CHECK.format(count=count, size=fill["size"], left=left)
+        if _wrote(out) or not _claims_change(spoken):
+            return None
+        return ENGINE_CHECK
+
+    done = yield from TN.run(provider, plan["system"], msgs, ctx, plan_tools(plan),
+                             on_write, MAX_STEPS, max_tokens=MAX_STEP_TOKENS,
+                             on_read=on_read, recheck=recheck,
+                             summarize=lambda n, a: _summary(n, a, conn, plan["format"]),
+                             transcript=new)
+    out["capped"], out["truncated"] = done.capped, done.truncated
     return out
 
 
@@ -3585,8 +5485,12 @@ def _finish(conn, plan: dict, res: dict) -> Iterator[dict]:
     for e in _edits_out(conn, edits):
         yield {"field_edit": e}
 
-    batch = _apply_batch(conn, deck_id, turn_id, _merge_batch(res["batch"]))
-    conn.commit()
+    try:
+        batch = _apply_batch(conn, deck_id, turn_id, _merge_batch(res["batch"]))
+        conn.commit()
+    except Exception:
+        conn.rollback()     # the whole batch or none of it (E1)
+        raise
     if batch:
         yield {"batch": batch}
 
@@ -3655,7 +5559,14 @@ def _finish(conn, plan: dict, res: dict) -> Iterator[dict]:
         except Exception as e:      # a turn that landed must not fail on its audit
             print(f"[brew] audit after turn on deck {deck_id} failed: {e}", flush=True)
 
-    if res["truncated"]:
+    if res["truncated"] and plan.get("fill"):
+        # A fill's one big propose is the call most likely to hit the limit,
+        # and a cut-off call's cards are never run (turn.py): say what to
+        # press, not what to type.
+        yield {"error": "Build the rest hit the length limit before it finished. "
+                        "Anything it proposed before then is pencilled in; press Build "
+                        "the rest again for the slots still empty."}
+    elif res["truncated"]:
         yield {"error": "That answer hit the length limit and stopped early. Anything "
                         "it proposed before then is pencilled in; say \"go on\" for "
                         "the rest."}
@@ -3676,11 +5587,16 @@ def turn_events(plan: dict, provider,
     the failed attempt had already shown something. Ends with `{"done":
     true}`; a turn that cannot finish on any provider raises, and the route
     turns that into the stream's `error`. Usage lands on `provider.usage`,
-    which the route records under `brew`.
+    which the route records under `brew`. A Build-the-rest turn (E2) opens
+    with `{"stage": "filling", "slots": N}`.
     """
     from . import advisor as AD
     conn = connect()
     try:
+        if plan.get("fill"):
+            # First, before anything else (5.2): the strip says "filling N
+            # slots" from the engine's count, not the page's last state.
+            yield {"stage": "filling", "slots": plan["fill"]["slots"]}
         for r in plan.get("reraised") or []:
             yield {"risk": r}
         res = yield from AD.whole_turn(provider, lambda p: _attempt(p, plan, conn))

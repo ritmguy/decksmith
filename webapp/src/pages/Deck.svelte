@@ -22,7 +22,7 @@
   import BrewApply from '../components/brew/BrewApply.svelte'
   import { DECK_TAB_SECTIONS } from '../lib/guide'
   import { chipText } from '../lib/brew'
-  import { askbus, scopeOf } from '../lib/askbus.svelte'
+  import { askbus, brewing, scopeOf } from '../lib/askbus.svelte'
   import { clearMarks } from '../lib/deckmarks.svelte'
   import type { BrewCardRef, Card, DeckBundle, Finding, Run } from '../lib/types'
 
@@ -293,25 +293,28 @@
   // Decks list, so this is where they are found) and offers to brew it --
   // or, with one already open, to continue that one rather than make another
   // copy (D42). On a BREW of a deck, it offers to apply it back (D38).
-  // "Brew this deck" is for a 60-card deck that is not itself a brew, with
-  // the AI on: Brew refuses Commander (brew.md D1), and a brew is continued
-  // from its own chip.
+  // "Brew this deck" is for a deck that is not itself a brew, with the AI on;
+  // a brew is continued from its own chip. Commander decks too since
+  // brew-merge E1 (M1: one engine, the format decides the rules) -- it waits
+  // for the format table, so it never flashes on before the frame is known.
   let showBrews = $state(false)
   let applying = $state(false)
   let starting = $state(false)
   let brewError = $state('')
   const openBrew = $derived(bundle?.brews.find(b => b.status === 'draft') ?? null)
-  const canBrew = $derived(!!bundle?.llm && hasCommander === false && !bundle?.brew)
+  const canBrew = $derived(!!bundle?.llm && hasCommander !== null && !bundle?.brew)
   async function startBrew() {
     if (!bundle || starting) return
     starting = true
     brewError = ''
     try {
-      // Bo1 when the deck has no sideboard: there is none to build on, and a
-      // Bo1 brew leaves the original's sideboard alone when it is applied (D40).
+      // 60-card: Bo1 when the deck has no sideboard -- there is none to build
+      // on, and a Bo1 brew leaves the original's sideboard alone when it is
+      // applied (D40). Commander has no best-of; the server picks the effort
+      // by frame (M10).
       const { deck_id } = await createBrew({
-        seed: { kind: 'list', text: '', deck_id: id },
-        format: bundle.deck.format, bo: bundle.sideboard?.size ? 3 : 1 })
+        seed: { kind: 'list', text: '', deck_id: id }, format: bundle.deck.format,
+        ...(hasCommander ? {} : { bo: bundle.sideboard?.size ? 3 : 1 }) })
       navigate(`/brew/${deck_id}`)
     } catch (e: any) {
       brewError = String(e.message ?? e)
@@ -736,7 +739,8 @@
                ceiling={hasCommander === true} cards={mainCards} onBundle={fresh}
                brewHref={bundle.brew ? `/brew/${id}` : undefined} cache={upCache} />
     {:else}
-      <AskDeck deckId={id} scope={scopeOf(id, bundle.deck.created_at)} cards={refs} />
+      <AskDeck deckId={id} scope={scopeOf(id, bundle.deck.created_at)} cards={refs}
+               brewing={brewing(bundle, hasCommander)} />
     {/if}
 
     {#if panel}

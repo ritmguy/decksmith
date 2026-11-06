@@ -327,9 +327,13 @@ export type FieldRow = {
   decks: number
   share: number
   winning: number
-  win_rate: number
+  /** `winning / decks`, or null on a field whose results were never
+   *  published (Historic: magic.gg lists carry no records), where 0% would
+   *  read as every archetype losing (brew-merge Stage B). */
+  win_rate: number | null
   /** Share in the last complete month minus the first (as `TrendRow.change`);
-   *  null where the archetype has no monthly series. */
+   *  null where the archetype has no monthly series, or the field has one
+   *  month (nothing to move from). */
   change: number | null
 }
 
@@ -423,6 +427,10 @@ export type DeckSummary = {
   lands: number | null
   avg_mv: number | null
   archetype: string | null
+  /** The deck's MTGA record over the last 7 days, counted in matches as the
+   *  deck page's "on MTGA" line counts them (brew-merge M13): a raw record,
+   *  never a win rate. Null when the deck played no match in the window. */
+  arena: { matches: number; won: number; lost: number } | null
 }
 
 export type DecksPayload = Base & {
@@ -559,10 +567,10 @@ export type ShareRow = {
 
 // ----------------------------------------------------- landing a new deck
 //
-// `/api/import` and the build stream's terminal `stage: "done"` event return
-// the SAME shape, not a `DeckBundle` -- a summary of what landed. Typing them
-// as a bundle compiled fine and would have handed the page an object with no
-// `deck`, `stats` or `strip` on it.
+// `/api/import` returns a summary of what landed, not a `DeckBundle`. Typing
+// it as a bundle compiled fine and would have handed the page an object with
+// no `deck`, `stats` or `strip` on it. (Build's stream ended on the same shape
+// until Build retired, brew-merge Stage B.)
 
 export type LandingResult = {
   deck_id: number
@@ -571,16 +579,10 @@ export type LandingResult = {
   /** Names the resolver could not match -- reported BY NAME, never swallowed. */
   unresolved: string[]
   commander: string | null
-  /** `/api/import` only. */
   distinct?: number
   /** The audit that ran on landing, so the result can say what it found
-   *  rather than just "100 cards" and a link. Both routes carry it: `/api/import`
-   *  always did, and the build stream's `done` event does since sweep-fixes
-   *  S20 -- before that a built deck landed with no audit line at all (C5). */
+   *  rather than just "100 cards" and a link (C5). */
   findings?: { errors: number; warns: number; total: number }
-  /** The build stream only. */
-  stage?: string
-  elapsed_ms?: number
 }
 
 // ---------------------------------------------------------------- brew
@@ -591,7 +593,9 @@ export type LandingResult = {
 
 /** What a build started from (D6). */
 export type BrewSeed = {
-  kind: 'card' | 'idea' | 'list' | 'archetype'
+  /** `commander` (brew-merge E1): a legal commander, put in the commander
+   *  zone at create. */
+  kind: 'card' | 'idea' | 'list' | 'archetype' | 'commander'
   text: string
   card?: string
   deck_id?: number
@@ -629,6 +633,8 @@ export type BrewPastedList = {
 export type BrewListRead = {
   lists: { name: string | null; main: number; side: number; unresolved: string[] }[]
   near: { lines: number; read: number; unresolved: string[] }[]
+  /** What the words ask for (brew-merge M6): read by the engine, no AI. */
+  reads: BrewReads
 }
 
 /** The three readings of the seed card's job (D14): the engine's measured
@@ -681,7 +687,7 @@ export type BrewCard = {
   name: string
   mana_cost: string | null
   qty: number
-  zone: 'main' | 'side'
+  zone: 'main' | 'side' | 'commander'
   /** The same test the guide's land count uses (`land_sql`). */
   is_land: boolean
   package: string | null
@@ -700,10 +706,18 @@ export type BrewBatchCard = {
   oracle_id: string
   name: string
   qty: number
-  zone: 'main' | 'side'
+  /** `commander` since brew-merge E1: a Commander brew can propose its commander. */
+  zone: 'main' | 'side' | 'commander'
   package?: string | null
   kind?: PackageKind | null
   why: string
+  /** brew-merge E2: the cheapest printing's $ (paper formats) and the card's
+   *  Arena rarity (Arena formats), so a batch row shows its cost without a
+   *  second fetch. Null when the engine has no price; always sent, on adds
+   *  and removes, in the state and the streamed `{"batch"}` (Stage B made
+   *  them required). */
+  price: number | null
+  rarity: string | null
 }
 
 export type BrewBatch = {
@@ -740,8 +754,14 @@ export type BrewCardRef = { oracle_id: string; name: string }
 export type BrewMessage = {
   id: number
   at: string
-  role: 'user' | 'assistant'
+  /** `ask` (brew-merge M4): the conversation Ask handed off, drawn as the
+   *  "From Ask" block; `text` is its summary, `handoff` what it settled. */
+  role: 'user' | 'assistant' | 'ask'
   text: string
+  /** Set on an `ask` row only. */
+  handoff?: Handoff | null
+  /** Set on an `ask` row only: the Ask turns it carried, capped. */
+  ask_transcript?: AskTurn[]
   tools: { name: string; summary: string }[]
   batch_id: number | null
   /** The answer describes a change, but the turn made no write even after
@@ -771,8 +791,8 @@ export type BrewDrift = {
   /** The larger of copies in and copies out, main deck and sideboard: a
    *  straight swap of 15 for 15 (+15 −15) is "15 changed", not 30. */
   changed: number
-  in: { name: string; qty: number; zone: 'main' | 'side' }[]
-  out: { name: string; qty: number; zone: 'main' | 'side' }[]
+  in: { name: string; qty: number; zone: 'main' | 'side' | 'commander' }[]
+  out: { name: string; qty: number; zone: 'main' | 'side' | 'commander' }[]
 }
 
 /** The guide strip, read off the deck's own state; never a gate (D5). */
@@ -806,7 +826,35 @@ export type BrewState = Base & {
   batches: BrewBatch[]
   risks: BrewRisk[]
   messages: BrewMessage[]
+  /** Retires in Stage B: the workspace reads `strip` (brew-merge M8). */
   guide: BrewGuide
+  /** Which rules this brew follows (M1), from `formats.get(deck.format)`. */
+  frame: BrewFrame
+  /** 0-2 cards (2 only for a Partner or Background pair); [] on 60-card. */
+  commander: BrewCommander[]
+  /** Commander only: the pod's $ budget; null is "no budget", not $0. */
+  budget: number | null
+  /** Commander only. `target` is `deck.target_bracket`; `detected` is
+   *  `audit.bracket_label` of the draft as it stands ("1-2", "3", ...). */
+  bracket: { target: number | null; detected: string | null } | null
+  prefer_owned: boolean
+  /** The numbers the strip shows, chosen by the ENGINE per frame (M8). */
+  strip: BrewStrip
+  /** Slots still empty: deck size less main and commander, kept and
+   *  pencilled. Build the rest shows while it is above 0 (M2). */
+  empty: number
+  /** brew-merge E2: the drawer's band chips, the deck's roles against the
+   *  population it is measured with (Commander: Command Zone's bands; 60-card:
+   *  the archetype's ranges where it has one). Empty when nothing is reliable. */
+  bands: BrewBand[]
+  /** Whose numbers the bands are: "198 Commander precons for mana, and 814
+   *  player decks for avg cost, salt and tutors". Null with no bands. */
+  bands_source: string | null
+  /** Sideboard (Bo3) or wishboard (Bo1) copies; 0 on Commander. Replaces
+   *  `guide.side` (Settings' Bo3->Bo1 question) before `guide` retires. */
+  side: number
+  /** Commander with `prefer_owned`: how many draft cards the member owns. */
+  owned: number | null
   /** Arena formats only (Historic); null for paper formats, which show `price`.
    *  The WHOLE draft's cost, as if nothing were owned: kept because the
    *  engine's `measure.wildcards` keys are stored in risk metrics (D13). */
@@ -824,6 +872,12 @@ export type BrewSummary = {
   status: 'draft' | 'done'
   main: number
   updated_at: string
+  /** brew-merge: so a row can say "Commander · 63 of 100". */
+  frame: BrewFrame
+  bo: 1 | 3 | null
+  /** Main plus commander, against `size`. */
+  count: number
+  size: number
 }
 
 export type DeckVersion = {
@@ -843,7 +897,8 @@ export type CompareCard = { name: string; qty: number; zone: string }
  *  and `apply` on the POST's BrewState. */
 export type BrewApply = {
   original: DeckRef
-  bo: 1 | 3
+  /** Null on Commander, which has no Bo1/Bo3 and no sideboard line. */
+  bo: 1 | 3 | null
   /** Does Apply write the sideboard? Always for Bo3; for Bo1 only when the
    *  brew holds a wishboard (D53), else the original's stays as it is (D40). */
   side: boolean
@@ -855,7 +910,7 @@ export type BrewApply = {
   changed: number
   /** Copies still pencilled. Apply keeps them (D39, changed 2026-10-14). */
   pencilled: number
-  waiting: { sign: '+' | '-'; name: string; qty: number; zone: 'main' | 'side' }[]
+  waiting: { sign: '+' | '-'; name: string; qty: number; zone: 'main' | 'side' | 'commander' }[]
   /** Set when the original moved since the brew last matched it: `in`/`out`
    *  are what moved THERE, which Apply would undo. `from` is null when the
    *  brew has no base to check against. */
@@ -1023,3 +1078,88 @@ export type FieldEdit = {
   stale: boolean
 }
 
+// ---------------------------------------------------------------- brew merge
+//
+// plans/brew-merge-build.md, Stage 0 (2026-11-05): the contract lanes E, K,
+// U1, U2 and F build against. Written BEFORE the server, like brew.md's P0. A
+// shape changed here is changed in the engine's docstring too, and only by the
+// lead.
+
+/** M1: the format decides the rules. `commander` for any format whose
+ *  `formats.Format.has_commander` (Commander, Brawl). */
+export type BrewFrame = 'commander' | 'constructed'
+
+export type BrewCommander = { oracle_id: string; name: string; identity: string[] }
+
+/** One number on the workspace strip (M8). The engine picks and orders them
+ *  per frame -- Commander: count, lands, waiting, bill, bracket; 60-card:
+ *  count, lands, win cons, side or wishboard, wildcards or bill -- so the
+ *  page renders the list and never decides what a frame shows. */
+export type BrewStripItem = {
+  key: 'count' | 'lands' | 'waiting' | 'wincons' | 'side' | 'bill' | 'wildcards' | 'bracket' | 'drift'
+  /** The words around the number: "lands", "waiting", "bracket". */
+  label: string
+  /** As shown, already formatted: "63", "$68", "8M 16R", "2". */
+  value: string
+  /** "100", "$100": drawn as "63 of 100". */
+  of?: string | null
+  /** warn: pencilled cards waiting, or over a hard limit's soft side (M9);
+   *  low / high: under or over a band, as the band chips colour them. */
+  tone?: 'warn' | 'low' | 'high' | null
+}
+export type BrewStrip = BrewStripItem[]
+
+/** `/api/brew/read`'s reading of the WORDS in the box (M6). `sure` is false
+ *  when two formats are named, or none and no commander; the line then says
+ *  "Format: not sure yet" and the AI asks. `said` is the words it read. */
+export type BrewReads = {
+  format: string | null
+  frame: BrewFrame | null
+  bo: 1 | 3 | null
+  commander: { name: string; identity: string[] } | null
+  /** brew-merge E2: a short name that fits more than one legal commander
+   *  ("Krenko": Mob Boss, Tin Street Kingpin) is NOT guessed -- `commander`
+   *  stays null and these are the choices, for the line to ask. */
+  commander_options: { name: string; identity: string[] }[]
+  budget: number | null
+  sure: boolean
+  said: string[]
+}
+
+export type CardQty = { name: string; qty: number }
+
+/** What Ask settled before handing off (M4), from its `handoff` tool:
+ *  `agreed` becomes the brew's first batch; `said` and `readings` ride in its
+ *  context. Streamed as `{"handoff": Handoff}` on Ask's stream only. */
+export type Handoff = {
+  summary: string
+  agreed: { add: CardQty[]; remove: CardQty[] }
+  said: string[]
+  readings: string[]
+}
+
+/** One Ask message, as `askbus` holds it, sent with a handoff. */
+export type AskTurn = { role: 'user' | 'assistant'; content: string }
+
+/** `GET /api/field/{fmt}/record` (M7): the decks a member faced on MTGA and
+ *  how they did, the log + "said" twins of one name counted once. */
+export type FieldRecord = {
+  format: string
+  matches: number
+  won: number
+  first_at: string | null
+  last_at: string | null
+  decks: { name: string; faced: number; won: number; lost: number }[]
+  unnamed: { faced: number; won: number; lost: number }
+}
+
+/** One band chip in the drawer (brew-merge E2), as Command Zone colours its
+ *  cells: blue below the band, amber above, plain inside. */
+export type BrewBand = {
+  key: string
+  label: string
+  value: number
+  low: number
+  high: number
+  status: 'low' | 'in' | 'high'
+}

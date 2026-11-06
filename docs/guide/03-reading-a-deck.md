@@ -23,7 +23,7 @@ Each box is one number about your deck, a word saying where it sits, and the num
 - The big number is your deck.
 - **typical** means your number sits where most comparable decks sit. **▲ above** and **▼ below** mean it's outside that range, and the box is tinted: blue below, amber above. Neither colour means wrong. The word is the signal; the arrow and the colour only repeat it.
 - The small line underneath is what the middle deck of the group you're compared with runs. **middle precon 38** means the middle precon runs 38. **middle player 3.09** means the middle player-built deck. On a Modern or Standard deck it reads like **middle deck 23**: the middle tournament deck of your archetype, or of the whole format. The **ⓘ** under the strip says which.
-- On a phone each number is one row, with the word and the middle deck beside it, and the word "middle" is left out to fit: **37 typical · precon 38** means the middle precon runs 38, and **2 typical · player 1** means the middle player-built deck runs 1.
+- On a phone each number is one row, with the word and the middle deck beside it: **37 typical · middle precon 38**. When that doesn't fit across, the middle deck drops to a second line under the number, so **middle player 1** is always the middle player-built deck, never player 1 at the table.
 
 What each box counts:
 
@@ -71,7 +71,7 @@ Cards printed after mid-September 2026 aren't read, and the list says how many o
 
 ## On MTGA
 
-If you add your MTGA logs on the [Brew](#brew-your-mtga-log) page, a deck you've played on MTGA gets an **on MTGA** line under the strip: **1 match, won 1**.
+If you add your MTGA logs (on the [Sideboard](#sideboard-adding-your-mtga-log) page's historic tab), a deck you've played on MTGA gets an **on MTGA** line under the strip: **1 match, won 1**.
 
 - Whetstone matches what you played to this deck when at least 50 of the 60 main-deck cards are the same, or the same as one of its older versions.
 - **MTGA has an older list** means the list you played on MTGA isn't this deck as it is now, like when you've applied a brew here but haven't updated the deck in MTGA. To bring MTGA up to date, use **Export** on this page and import the list in MTGA.

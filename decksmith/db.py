@@ -242,6 +242,15 @@ _USER_COLUMNS = (
     # match stays in the record. A mark, not a delete, so the match keeps the
     # cards that opponent showed.
     ("field_deck", "dropped_at", "TEXT"),
+    # One engine for Commander and 60-card (plans/brew-merge.md, 2026-11-05).
+    # A Commander brew carries the pod's $ budget, which Build's spec never
+    # saved anywhere -- M9 makes it a hard limit on "build the rest", so it has
+    # to outlive the first turn. NULL is "no budget", not $0. The target
+    # bracket is NOT here: `deck.target_bracket` already exists for it.
+    ("brew", "budget", "REAL"),
+    # Build's "prefer cards I own": owned cards first in the fill shortlists,
+    # 8 of every 15 (`shortlist.by_role`'s rule, moved there from Build).
+    ("brew", "prefer_owned", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 # Kept honest by TRIGGERS, not by remembering to call a helper. Nine separate
@@ -300,7 +309,9 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     thesis      TEXT,
     status      TEXT NOT NULL DEFAULT 'draft',
     created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
+    updated_at  TEXT NOT NULL,
+    budget      REAL,
+    prefer_owned INTEGER NOT NULL DEFAULT 0
 )""",
 # The conversation, saved server-side so a build runs over days (D21). One row
 # per message in the provider-neutral transcript `tools.py` documents: role is
@@ -312,9 +323,10 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     role        TEXT NOT NULL,
     content     TEXT NOT NULL
 )""",
-# One proposed batch (D11). `cards` is {add, remove, refused}; `struck` is the
-# list of {oracle_id, zone} Chris struck out. pencilled -> kept when he sends
-# his next message; reopened puts a kept batch back under the pencil (D5).
+# One proposed batch (D11). `cards` is {add, remove, refused}, plus M9's
+# `over` and M11's `keep_all_at`; `struck` is the list of {oracle_id, zone}
+# Chris struck out. pencilled -> kept when he sends his next message, applies,
+# or presses Keep all (M11); reopened puts a kept batch back under the pencil (D5).
 """CREATE TABLE IF NOT EXISTS brew_batch (
     id          INTEGER PRIMARY KEY,
     deck_id     INTEGER NOT NULL REFERENCES deck(id) ON DELETE CASCADE,

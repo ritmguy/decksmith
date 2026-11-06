@@ -1,38 +1,61 @@
 <!--
-  BrewHome -- `/brew`: the brews in progress, and the way to start another.
+  BrewHome -- `/brew`: the way to start a brew, the way in for a deck you
+  already have, and the brews in progress (plans/brew-merge.md M5).
 
-  The list comes first when there is one. A brew runs over days (D21), so
-  "pick up where I left off" is the visit this page gets most; starting a new
-  one is the second thing on it, never hidden.
+  Build's shape (mockup section 1): a heading, "Already have a deck?", an
+  invite with three suggestions, one box, and the line saying what the box
+  reads as. Brew and Build merged (M1-M3), so this one page starts Commander
+  and 60-card decks alike, and the format form, the toggles, the name field
+  and the MTGA section left it. MTGA went to Sideboard's "Your field" (M7).
 
-  A row opens the DECK, not the build (brew-polish item 2). Chris: "Clicking a
-  previous created deck should deep link to the deck page, not an explanation
-  of the build." The build is one quiet `continue →` at the row's right edge,
-  and the deck page carries a chip back to it.
+  Import moved here from Build (brief section 8): `ImportModal`, with the
+  camera behind its "Scan instead", as they are. Bringing a deck IN is a
+  transaction, not a conversation, so it is a dialog over this page, and the
+  result says what the audit found the moment the deck lands. `/brew?import`
+  (or the `openImport` prop) opens the page with the dialog up, so `/import`
+  and the Decks page's "Import a deck" tile can land here.
 
-  Graceful absence: with no AI provider every Brew route answers 503 and the
-  nav carries no Brew link, so arriving here at all means a typed address or
-  an old bookmark. It says so in a sentence and points at what still works.
+  "Your brews" sits under the box, as drawn. A row opens the DECK, not the
+  build (brew-polish item 2): Chris, "Clicking a previous created deck should
+  deep link to the deck page, not an explanation of the build." The build is
+  one quiet `continue →` at the row's right edge.
+
+  Graceful absence: with no AI provider every Brew route answers 503, so the
+  box goes and the import doorway stays. Pasting and scanning need no model.
 -->
 <script lang="ts">
-  import { ApiError, brews, formats, get } from '../../lib/api'
-  import { link } from '../../lib/router.svelte'
-  import { ago, plural, titleCase } from '../../lib/util'
+  import { untrack } from 'svelte'
+  import { ApiError, brews, formats, get, post, type Format } from '../../lib/api'
+  import { link, route, setParams } from '../../lib/router.svelte'
+  import { ago, plural, severityLine, titleCase } from '../../lib/util'
   import State from '../State.svelte'
+  import ImportModal from '../ImportModal.svelte'
+  import Scanner from '../Scanner.svelte'
   import BrewStart from './BrewStart.svelte'
-  import BrewMtga from './BrewMtga.svelte'
-  import type { BrewSummary } from '../../lib/types'
+  import type { BrewSummary, LandingResult } from '../../lib/types'
+
+  let { openImport = false }: { openImport?: boolean } = $props()
 
   let llm = $state<boolean | null>(null)
+  // The OCR assets exist on this host or they don't; without them the import
+  // dialog offers no "Scan instead" at all.
+  let scan = $state(false)
   let list = $state<BrewSummary[] | null>(null)
   let error = $state('')
-  let names = $state<Record<string, string>>({})
+  let fmts = $state<Format[]>([])
+
+  let importing = $state(untrack(() => openImport) || route.params.has('import'))
+  // What the scanner lands INTO, collected by the import dialog.
+  let scanning = $state<{ name: string; fmt: string; cmdr: boolean } | null>(null)
+  let landed = $state<LandingResult | null>(null)
+  let landError = $state('')
 
   async function load() {
     error = ''
     try {
       const m = await get('/api/meta')
       llm = !!m.llm
+      scan = !!m.scan
       if (!llm) return
       list = (await brews()).brews
     } catch (e: any) {
@@ -46,24 +69,80 @@
   $effect(() => {
     document.title = 'brew · Whetstone'
     load()
-    formats().then(fs => (names = Object.fromEntries(fs.map(f => [f.key, f.name]))))
-             .catch(() => (names = {}))
+    formats().then(fs => (fmts = fs)).catch(() => (fmts = []))
   })
+
+  const fmtOf = (key: string) => fmts.find(f => f.key === key)
+  const isCommander = (b: BrewSummary) => b.frame === 'commander' || !!fmtOf(b.format)?.has_commander
+
+  function closeImport() {
+    importing = false
+    if (route.params.has('import')) setParams({ import: null })
+  }
+
+  function land(r: LandingResult) {
+    landed = r
+    landError = ''
+    closeImport()
+    window.scrollTo({ top: 0 })
+  }
+
+  // The scanner does not know where its names go (card-scanner D2): here they
+  // go through the same import the paste box uses, so a misread card is
+  // reported as an unresolved line exactly like a typo.
+  async function scanned(names: string[], cmdr: string | null) {
+    landError = ''
+    try {
+      land(await post('/api/scan/land', {
+        names, commander: cmdr,
+        name: scanning?.name ?? '', format: scanning?.fmt ?? 'commander' }))
+    } catch (err: any) {
+      landError = String(err.message ?? err)
+    } finally {
+      scanning = null
+    }
+  }
 </script>
 
 <header class="pagehead">
   <p class="eyebrow"><span>brew</span></p>
   <h1 class="title plain">Brew a deck</h1>
-  <p class="meta">Build a 60-card deck together with the AI. It suggests cards and
-    measures them against the format; you decide what stays. Start from a card,
-    an idea, one of your decks, a deck people already play, or a decklist you paste in.</p>
+  <p class="meta">Commander or 60-card. Say what you want; it suggests cards and
+    measures them, and you decide what stays.</p>
+  <p class="brewdoor">
+    <span>Already have a deck?</span>
+    <button type="button" class="btn" onclick={() => (importing = true)}>Import a decklist</button>
+  </p>
 </header>
+
+{#if landError}<p class="formmsg err brewlanderr">{landError}</p>{/if}
+{#if landed}
+  <div class="result brewlanded" role="status">
+    <h2>{landed.name} is in — {plural(landed.cards, 'card')}.</h2>
+    {#if landed.findings}
+      <p class="sevline" class:err={landed.findings.errors}
+         class:wrn={!landed.findings.errors && landed.findings.warns}>
+        {severityLine(landed.findings.errors, landed.findings.warns)}</p>
+    {/if}
+    {#if landed.commander}<p class="note">Commander: {landed.commander}</p>{/if}
+    {#if landed.unresolved?.length}
+      <p class="note brewlandbad">{landed.unresolved.length === 1 ? 'One line was' : `${landed.unresolved.length} lines were`}
+        not recognised as a card and left out:</p>
+      <ul>{#each landed.unresolved as n}<li>{n}</li>{/each}</ul>
+    {/if}
+    <p class="brewlandgo">
+      <a class="btn primary" href="/deck/{landed.deck_id}" use:link>Open {landed.name}</a>
+      <button type="button" class="btn" onclick={() => { landed = null; importing = true }}
+        >Add another deck</button>
+    </p>
+  </div>
+{/if}
 
 {#if llm === false}
   <State kind="empty" text="Brewing needs the AI, and it isn't switched on for this Whetstone."
          action={{ label: 'Your decks', href: '/' }}>
-    <p class="note">Everything else still works: pasting a deck in, checking it,
-      upgrades and the sideboard guide.</p>
+    <p class="note">Bringing a deck in still works: Import a decklist, above, to
+      paste or scan one. So do checking it, upgrades and the sideboard guide.</p>
   </State>
 {:else if error}
   <State kind="failed" text="Couldn't reach Whetstone." action={{ label: 'Try again', onclick: load }}>
@@ -72,14 +151,10 @@
 {:else if llm === null}
   <State kind="loading" text="Opening your brews…" />
 {:else}
-  <!-- First on the page, above the brews (D59 revised 2026-11-04). It sat at
-       the foot as "a chore after a session"; Chris, the first time he came to
-       use it: "I don't like it hidden on the bottom of the page." Idle it is
-       one heading and one row, so it costs the list below almost nothing. -->
-  <BrewMtga />
+  <BrewStart />
 
   {#if list?.length}
-    <div class="layerhead">
+    <div class="layerhead brewlisthead">
       <h2>Your brews</h2><span class="line"></span>
       <span class="n">{plural(list.length, 'brew')}</span>
     </div>
@@ -89,8 +164,17 @@
           <a class="brewrow" href="/deck/{b.deck_id}" use:link>
             <span class="brewrname">{titleCase(b.name)}</span>
             <span class="brewrmeta">
-              <span>{names[b.format] ?? titleCase(b.format)}</span><span class="dot">·</span>
-              <span>main <span class="n">{b.main}</span></span><span class="dot">·</span>
+              <span>{fmtOf(b.format)?.name ?? titleCase(b.format)}</span>
+              {#if b.bo && !isCommander(b)}<span class="dot">·</span><span>Bo{b.bo}</span>{/if}
+              <span class="dot">·</span>
+              <!-- "63 of 100", main and commander against the deck's size,
+                   once the engine sends both; before that, the main deck. -->
+              {#if b.count != null && b.size}
+                <span><span class="n">{b.count}</span> of <span class="n">{b.size}</span></span>
+              {:else}
+                <span>main <span class="n">{b.main}</span></span>
+              {/if}
+              <span class="dot">·</span>
               <span class:brewdone={b.status === 'done'}>{b.status === 'done' ? 'finished' : 'draft'}</span>
               <span class="dot">·</span><span>{ago(b.updated_at)}</span>
             </span>
@@ -101,9 +185,15 @@
       {/each}
     </ul>
   {/if}
+{/if}
 
-  <div class="layerhead" class:brewstarthead={!!list?.length}>
-    <h2>Start a brew</h2><span class="line"></span>
-  </div>
-  <BrewStart />
+{#if importing}
+  <ImportModal {scan} onresult={land}
+               onScan={(name, fmt, cmdr) => { closeImport(); scanning = { name, fmt, cmdr } }}
+               onClose={closeImport} />
+{/if}
+{#if scanning}
+  <!-- `commander` only controls whether a scanned card can be MARKED as the
+       commander, so it follows the format the dialog chose. -->
+  <Scanner commander={scanning.cmdr} onDone={scanned} onClose={() => (scanning = null)} />
 {/if}

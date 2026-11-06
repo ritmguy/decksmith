@@ -1,43 +1,52 @@
 <!--
-  BrewWorkspace -- `/brew/<id>`: one build in progress (D20).
+  BrewWorkspace -- `/brew/<id>`: one build in progress (D20), as ONE column
+  and a drawer (brew-merge M8, mockup section 2).
 
-  The conversation on the left, the draft on the right; on a phone they are
-  two tabs, local `$state` like the deck page's, not routes. A status bar
-  pinned above both says where the build is (D5, D32) -- pinned on every
-  screen size, with the tabs, because brew 218's numbers were at the top of a
-  page Chris had scrolled a long way down -- and a link opens the deck page
-  for the full audit -- a brew IS a real deck from its first turn, so
-  everything the app can say about a deck it can already say about this one.
+  Chris, 2026-11-05: "The Brew page is good, but dense. I'd prefer to trim it
+  down a lot, looking more like the Build page itself." So the conversation
+  is the page: a header, the strip, the talk, the box. Each batch arrives IN
+  the talk as its cards, with strike on each, so the two panes and the
+  phone's Conversation | Draft tabs are gone. The draft -- plan, commander,
+  packages, bands, bill, and the folded rest -- is a drawer: closed by
+  default, open over the chat, or pinned beside it on a wide screen, and a
+  pinned drawer stays pinned for that browser (`localStorage['brew.drawer']`).
 
-  The draft pane is the server's `BrewState`, and the server is its truth:
-  every strike, reopen and setting answers with the whole new state, and a
+  The page is the server's `BrewState`, and the server is its truth: every
+  strike, reopen and setting answers with the whole new state, and a
   finished turn reloads it. While a turn streams, `batch`, `thesis` and
-  `risk` events update the pane in place so the person sees the cards land;
+  `risk` events update the page in place so the person sees the cards land;
   the reload at the end of the turn replaces those guesses with the record.
+
+  Build the rest (M2) is a turn like any other, sent as `{fill: true}` with
+  no words through the same stream; the member's line reads "Build the
+  rest", and the strip says "filling N slots… 0:41" until it lands.
 
   Draft edits wait while a turn is running. The turn marks the open batches
   kept when it starts (sending a message is what keeps them, D11) and applies
   its own writes when it ends, so a strike in between would land on a batch
   that is no longer open, or under one that is about to be.
+
+  The drawer's bands and each batch row's price or rarity come in the state
+  itself (`BrewState.bands`, `BrewBatchCard.price`/`rarity`, brew-merge E2).
+  Until E2 landed they came from a second, background read of the brew's deck
+  page (`GET /api/deck/{id}`: 0.19s for brew 218, 0.7s for a 100-card deck),
+  re-fetched after every turn and edit; Stage B dropped it.
 -->
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import { ApiError, brewState, brewTurnUrl, formats, reopenBatch, strikeCard,
+  import { ApiError, brewState, brewTurnUrl, formats, keepBatches, reopenBatch, strikeCard,
            updateBrew, type BrewPatch, type ThesisPatch } from '../../lib/api'
   import { readSse, type SseEvent } from '../../lib/stream'
   import { link } from '../../lib/router.svelte'
   import { titleCase } from '../../lib/util'
-  import { firstTurn, isOpen, offTarget, type LocalTurn, type Row } from '../../lib/brew'
+  import { dollars, drawerPinned, firstTurn, FILL_LINE, isOpen, rememberDrawer,
+           type LocalTurn, type Row } from '../../lib/brew'
   import State from '../State.svelte'
   import BrewConversation from './BrewConversation.svelte'
-  import BrewGuideStrip from './BrewGuideStrip.svelte'
-  import BrewThesis from './BrewThesis.svelte'
-  import BrewJob from './BrewJob.svelte'
-  import BrewPackages from './BrewPackages.svelte'
-  import BrewBatches from './BrewBatches.svelte'
-  import BrewRisks from './BrewRisks.svelte'
-  import BrewSettings from './BrewSettings.svelte'
-  import type { BrewBatch, BrewRisk, BrewState } from '../../lib/types'
+  import BrewStripBar from './BrewStripBar.svelte'
+  import BrewBatchBlock from './BrewBatchBlock.svelte'
+  import BrewDrawer from './BrewDrawer.svelte'
+  import type { BrewBatch, BrewBatchCard, BrewRisk, BrewState } from '../../lib/types'
 
   let { id }: { id: number } = $props()
 
@@ -58,9 +67,10 @@
   let pending = $state('')
   const working = $derived(pending !== '')
   let draftError = $state('')
-  let tab = $state<'chat' | 'draft'>('chat')
   // Risks raised in the turn just streamed, highlighted until the next one.
   let fresh = $state<number[]>([])
+  // Slots a Build-the-rest turn is filling, for the strip, while it runs.
+  let filling = $state<number | null>(null)
 
   let since = $state(0)
   let now = $state(0)
@@ -72,6 +82,52 @@
   let stopping = false
 
   let fmtName = $state('')
+
+  // ----------------------------------------------------------- the drawer
+  // Closed by default; pinned is remembered per browser and holds only where
+  // there is room for it beside a 41rem conversation (72rem: the brief's
+  // implementer default). Narrower, a pinned preference opens nothing by
+  // itself -- Draft opens it over the chat, as for everyone.
+  let pinned = $state(drawerPinned())
+  let open = $state(false)
+  const WIDE = '(min-width: 72rem)'
+  let wide = $state(typeof matchMedia === 'function' && matchMedia(WIDE).matches)
+  $effect(() => {
+    const mq = matchMedia(WIDE)
+    const on = () => (wide = mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  })
+  const mode = $derived<'closed' | 'open' | 'pinned'>(pinned && wide ? 'pinned' : open ? 'open' : 'closed')
+  let draftBtn = $state<HTMLButtonElement | null>(null)
+
+  function closeDrawer() {
+    if (pinned) { pinned = false; rememberDrawer(false) }
+    open = false
+    tick().then(() => draftBtn?.focus())
+  }
+  function toggleDrawer() {
+    if (mode === 'closed') open = true
+    else closeDrawer()
+  }
+  function togglePin() {
+    pinned = !pinned
+    rememberDrawer(pinned)
+    // Unpinned, it stays where the person is looking: open, over the chat.
+    open = !pinned
+  }
+  // Esc closes the drawer when it is over the chat -- but not while the card
+  // viewer is up inside it: that dialog takes its own Esc first.
+  $effect(() => {
+    if (mode !== 'open') return
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) closeDrawer()
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  })
+
+  // ------------------------------------------------------- loading
 
   async function load() {
     error = ''
@@ -170,29 +226,33 @@
 
   // Follow the stream, but only for a reader who is already at the end. The
   // box is pinned to the bottom of the screen, so every line a turn adds --
-  // a lookup, the reasoning feed, the answer -- arrives UNDER it unless the
-  // page moves; a reader who has scrolled up to re-read is left alone.
-  // Screenshot-caught: mid-turn, the retry line showed and everything after
-  // it was behind the box. Not on a phone's draft tab, which is elsewhere.
+  // a lookup, the reasoning feed, the answer, a batch -- arrives UNDER it
+  // unless the page moves; a reader who has scrolled up to re-read is left
+  // alone. Screenshot-caught: mid-turn, the retry line showed and everything
+  // after it was behind the box.
   function follow(): () => void {
     const el = document.scrollingElement ?? document.documentElement
     const atEnd = el.scrollTop + window.innerHeight >= el.scrollHeight - 160
-    const shown = tab === 'chat' || matchMedia('(min-width: 56rem)').matches
-    return () => { if (atEnd && shown) tick().then(() => window.scrollTo({ top: el.scrollHeight })) }
+    return () => { if (atEnd) tick().then(() => window.scrollTo({ top: el.scrollHeight })) }
   }
 
-  async function send(q?: string) {
-    const text = (q ?? draft).trim()
+  /** One turn: the member's words, or Build the rest (`fill`), which sends
+   *  no words -- the engine works out the empty slots itself (M2). */
+  async function send(q?: string, fill = false) {
+    const text = fill ? FILL_LINE : (q ?? draft).trim()
     if (!text || busy || !st) return
-    if (q === undefined) draft = ''
+    if (!fill && q === undefined) draft = ''
     draftError = ''
     fresh = []
     local.push({ user: text, text: '', thinking: '', tools: [], retries: [],
-                 error: '', stopped: false, applied: false, field_edits: [] })
+                 error: '', stopped: false, applied: false, field_edits: [], fill, batch: null })
     // The proxy, taken back out: writes to the pushed literal would not render.
     const turn = local[local.length - 1]
     busy = true
     stopping = false
+    // The strip counts the slots from the state at once; the engine's own
+    // `{stage: 'filling', slots}` replaces it when the turn opens.
+    filling = fill ? st.empty : null
     since = Date.now(); now = Date.now()
     const clock = setInterval(() => (now = Date.now()), 1000)
     ctl = new AbortController()
@@ -209,10 +269,11 @@
         turn.retries.push(String(e.provider ?? 'the next provider'))
         return
       }
+      if (e.stage === 'filling' && typeof e.slots === 'number') filling = e.slots
       if (e.thinking) turn.thinking += e.thinking
       if (e.delta) turn.text += e.delta
       if (e.tool) turn.tools.push({ name: e.tool, summary: e.summary ?? '' })
-      if (e.batch) { landBatch(e.batch); turn.applied = true }
+      if (e.batch) { landBatch(e.batch); turn.batch = e.batch.id; turn.applied = true }
       if (e.thesis && st) { st.thesis = e.thesis; turn.applied = true }
       if (e.risk) { landRisk(e.risk); turn.applied = true }
       if (e.field_edit) { turn.field_edits.push(e.field_edit); turn.applied = true }
@@ -221,10 +282,9 @@
     // The message just sent, in view -- instantly, so `follow` measures from
     // the end rather than from somewhere along a smooth scroll.
     await tick()
-    if (tab === 'chat' || matchMedia('(min-width: 56rem)').matches)
-      window.scrollTo({ top: (document.scrollingElement ?? document.documentElement).scrollHeight })
+    window.scrollTo({ top: (document.scrollingElement ?? document.documentElement).scrollHeight })
     try {
-      await readSse(brewTurnUrl(id), { message: text }, e => {
+      await readSse(brewTurnUrl(id), fill ? { fill: true } : { message: text }, e => {
         const after = follow()
         try { take(e) } finally { after() }
       }, ctl.signal)
@@ -237,6 +297,7 @@
       clearInterval(clock)
       since = 0
       busy = false
+      filling = null
       ctl = null
     }
 
@@ -265,8 +326,8 @@
 
   // ------------------------------------------------------- draft edits
 
-  /** Every edit answers with the whole new state; a failure is one line in the
-   *  pane and `false`, so an in-place editor keeps the person's words. */
+  /** Every edit answers with the whole new state; a failure is one line under
+   *  the strip and `false`, so an in-place editor keeps the person's words. */
   async function mutate(what: string, p: () => Promise<BrewState>): Promise<boolean> {
     if (busy || working) return false
     pending = what
@@ -287,50 +348,59 @@
   const settings = (p: BrewPatch) => {
     mutate(Object.keys(p)[0] ?? 'settings', () => updateBrew(id, p))
   }
+  // A drawer row (BrewPackages) and a chat row (BrewBatchBlock) strike
+  // through the same route; their pending keys differ, so only the button
+  // pressed says "checking".
   const strike = (r: Row) => {
     const batch_id = r.batch
     if (batch_id !== null)
       mutate(`strike:${r.key}`, () => strikeCard(id, { batch_id, oracle_id: r.oracle_id, zone: r.zone }))
   }
+  const strikeRow = (b: BrewBatch, c: BrewBatchCard, key: string) => {
+    mutate(`strike:${key}`, () => strikeCard(id, { batch_id: b.id, oracle_id: c.oracle_id, zone: c.zone }))
+  }
   const reopen = (b: number) => { mutate(`reopen:${b}`, () => reopenBatch(id, b)) }
+  // Keep all (M11) keeps every open batch, as the next message would, so it
+  // sits on the newest one's header only.
+  const keepAll = () => { mutate('keep', () => keepBatches(id)) }
+  const newestOpen = $derived(Math.max(-1, ...(st?.batches ?? [])
+    .filter(isOpen).map(b => b.id)))
   // Apply answers with the whole new state too (its batches kept, its drift
   // now read from what it applied), taken in as `mutate` takes one.
   const applied = (s: BrewState) => {
     st = { ...s, messages: local.length ? (st?.messages ?? s.messages) : s.messages }
   }
 
-  const pencilled = $derived(!!st?.batches.some(isOpen))
-  const off = $derived(st ? offTarget(st.guide, st.bo) : false)
-  // The bar's height, so the draft pane's own sticky top and the scroll
-  // targets sit under it rather than behind it. Measured, not a constant: on
-  // a desktop it is one row, and with a chip's panel shut it never changes,
-  // but a long Bo3 size chip can wrap it to two at 56rem.
-  let barH = $state(0)
   // Why a card is in the draft, for the card viewer the conversation opens.
   const why = (oid: string) =>
     st?.packages.flatMap(p => p.cards).find(c => c.oracle_id === oid)?.why ?? null
   const locked = $derived(busy || working)
 
-  // The job readings belong to a CARD: shown once there is one to read --
-  // the seed card (from the form's old card start, or named by the AI out of
-  // the one start box since brew-polish item 1), or a reading it began.
-  const jobCard = $derived(st?.thesis.job?.card ?? st?.seed?.card ?? null)
+  // Batches numbered by their place in THIS build (1, 2, 3), not by id.
+  const order = $derived(new Map([...(st?.batches ?? [])].sort((a, b) => a.id - b.id)
+    .map((b, i) => [b.id, i + 1])))
 
-  const seedLabel = $derived.by(() => {
-    const s = st?.seed
-    if (!s) return ''
-    if (s.card) return s.card
-    if (s.kind === 'archetype' && s.archetype) return s.archetype
-    if (s.kind === 'list') return s.deck ? `your deck ${titleCase(s.deck)}` : 'one of your decks'
-    return 'an idea'
-  })
-
-  async function seeBatch() {
-    tab = 'draft'
-    await tick()
-    document.getElementById('brew-packages')?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  // A row's cost, from the row itself (E2): paper is the cheapest printing's
+  // price per copy times the copies; Arena is the copies and the card's Arena
+  // rarity letter ("4M"), which the engine leaves null for a basic land --
+  // basics cost nothing to play there. A null is a row with no cost shown.
+  const LETTER: Record<string, string> = { mythic: 'M', rare: 'R', uncommon: 'U', common: 'C' }
+  function cost(c: BrewBatchCard): string | null {
+    if (st?.wildcards) return c.rarity && LETTER[c.rarity] ? `${c.qty}${LETTER[c.rarity]}` : null
+    return c.price != null ? dollars(c.price * c.qty) : null
   }
+
+  const bo1 = $derived(st?.frame !== 'commander' && st?.bo === 1)
 </script>
+
+{#snippet batchOf(bid: number)}
+  {@const b = st?.batches.find(x => x.id === bid)}
+  {#if b}
+    <BrewBatchBlock batch={b} n={order.get(bid) ?? 0} {cost} disabled={locked} {pending}
+                    newest={bid === newestOpen} onstrike={strikeRow} onreopen={reopen}
+                    onkeep={keepAll} />
+  {/if}
+{/snippet}
 
 {#if missing}
   <State kind="empty" text="There's no brew {id} in your account."
@@ -350,63 +420,35 @@
 {:else if !st}
   <State kind="loading" text="Opening this brew…" />
 {:else}
-  <header class="pagehead brewtop">
-    <p class="eyebrow"><a href="/brew" use:link>brew</a><span class="sep">/</span>
-      <span>{fmtName || st.deck.format}</span></p>
-    <h1 class="title">{titleCase(st.deck.name)}</h1>
-    <p class="meta">
-      <span>{fmtName || st.deck.format}</span><span class="dot">·</span>
-      <span>Bo{st.bo}</span><span class="dot">·</span>
-      <span>effort {st.effort}</span><span class="dot">·</span>
-      <span>{st.status === 'done' ? 'finished' : 'draft'}</span>
-      {#if st.deck.archetype}<span class="dot">·</span><span>{st.deck.archetype}</span>{/if}
-      {#if seedLabel}<span class="dot seeddot">·</span><span class="brewseed">from {seedLabel}</span>{/if}
-    </p>
-    <p class="brewaudit"><a href="/deck/{id}" use:link>Open the deck page</a>
-      <span class="note">for the full audit, the export and the card list</span></p>
-  </header>
+  <div class="bws" class:pinned={mode === 'pinned'}>
+    <div class="bwmain">
+      <header class="pagehead bwtop">
+        <p class="eyebrow"><a href="/brew" use:link>Brew</a><span class="sep">/</span>
+          <span>{fmtName || st.deck.format}{bo1 ? ' · Bo1' : ''}</span></p>
+        <h1 class="title bwname">{titleCase(st.deck.name)}</h1>
+      </header>
 
-  <div class="brewws" style:--brewbar-h="{barH}px">
-  <div class="brewbar" bind:clientHeight={barH}>
-    <BrewGuideStrip {st} onseebatch={seeBatch} {locked} onstate={applied} />
+      <div class="bwbar">
+        <BrewStripBar {st} {busy} {filling} {waited} drawer={mode} {locked} bind:draftBtn
+                      ondraft={toggleDrawer} onfill={() => send(undefined, true)} onstop={stop}
+                      onstate={applied} />
+        {#if draftError}<p class="formmsg err bwerr">{draftError}</p>{/if}
+        {#if pending.startsWith('strike:') || pending.startsWith('reopen:') || pending === 'status'}
+          <p class="brewquiet bwwait" role="status">Re-checking the draft…</p>{/if}
+      </div>
 
-    <nav class="tabs brewtabs" aria-label="Brew panes">
-      <button class="tab" class:active={tab === 'chat'} aria-pressed={tab === 'chat'}
-              onclick={() => (tab = 'chat')}>Conversation</button>
-      <button class="tab" class:active={tab === 'draft'} aria-pressed={tab === 'draft'}
-              onclick={() => (tab = 'draft')}>Draft <span class="tn" class:off
-          aria-label={`${st.guide.main} of ${st.guide.size} cards`}>{st.guide.main}/{st.guide.size}</span>
-        {#if pencilled}<span class="brewtabpen" role="img" aria-label="pencilled cards waiting">✎</span>{/if}</button>
-    </nav>
-  </div>
+      <div class="bwconvo">
+        <BrewConversation messages={st.messages} {local} {busy} {waited} batch={batchOf}
+                          bind:draft {why} format={st.deck.format} singleton={st.frame === 'commander'}
+                          onsend={() => send()} />
+        <span bind:this={logEnd} class="brewend" aria-hidden="true"></span>
+      </div>
+    </div>
 
-  <div class="brewpanes">
-    <section class="brewpane brewchat" class:off={tab !== 'chat'} aria-label="Conversation">
-      <BrewConversation messages={st.messages} {local} {busy} {waited} batches={st.batches}
-                        bind:draft {pencilled} {why} format={st.deck.format}
-                        onsend={() => send()} onstop={stop} onseebatch={seeBatch} />
-      <span bind:this={logEnd} class="brewend" aria-hidden="true"></span>
-    </section>
-
-    <section class="brewpane brewdraft" class:off={tab !== 'draft'} aria-label="Draft">
-      {#if draftError}<p class="formmsg err brewdrafterr">{draftError}</p>{/if}
-      {#if busy}<p class="brewquiet brewwait">Edits wait until the AI has answered.</p>
-      {:else if pending.startsWith('strike:') || pending.startsWith('reopen:') || pending === 'status'}
-        <p class="brewquiet brewwait" role="status">Re-checking the draft…</p>{/if}
-      <BrewThesis thesis={st.thesis} wincons={st.wincons} disabled={locked} onsave={saveThesis} />
-      {#if jobCard || st.thesis.job}
-        <BrewJob job={st.thesis.job} card={jobCard} disabled={locked}
-                 onsave={job => saveThesis({ job })} />
-      {/if}
-      <BrewPackages packages={st.packages} batches={st.batches} wildcards={st.wildcards}
-                    bill={st.bill}
-                    price={st.price} disabled={locked} {pending} onstrike={strike} />
-      {#if st.risks.length}<BrewRisks risks={st.risks} {fresh} />{/if}
-      {#if st.batches.length}<BrewBatches batches={st.batches} disabled={locked} {pending}
-                                          onreopen={reopen} />{/if}
-      <BrewSettings bo={st.bo} effort={st.effort} status={st.status} side={st.guide.side}
-                    disabled={locked} {pending} onchange={settings} />
-    </section>
-  </div>
+    {#if mode !== 'closed'}
+      <BrewDrawer {st} {fmtName} {mode} {wide} {busy} {locked} {pending} {fresh}
+                  onstrike={strike} onreopen={reopen} onsettings={settings} onthesis={saveThesis}
+                  onpin={togglePin} onclose={closeDrawer} />
+    {/if}
   </div>
 {/if}

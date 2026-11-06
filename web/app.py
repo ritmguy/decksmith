@@ -433,6 +433,15 @@ def _decks(conn):
         d["commander"] = cname
         p = art.get(oid)
         d["art"] = p["image_normal"] if p else None
+    # Each deck's MTGA record over the last week (M13): a raw W-L, null when
+    # the deck played no match in the window. One read for every tile.
+    try:
+        week = AL.week_records(conn)
+    except Exception as e:          # a tile must not take the Decks page down
+        print(f"[decks] the week's MTGA records failed: {e}", flush=True)
+        week = {}
+    for d in decks:
+        d["arena"] = week.get(d["id"])
     return decks
 
 
@@ -793,8 +802,8 @@ def _pinned(chunks: Generator[str, None, None]):
     The buffer is unbounded so the model's stream never waits on a slow
     phone; a turn's events are small and bounded by the model's own output.
 
-    `api_build` holds its landing connection across yields the same way, and
-    is pinned too (integration, 2026-10-08).
+    Ask's turn holds its lookups' connection the same way and is pinned too
+    (brew-merge K). `api_build` was, until Build retired (Stage B, 2026-11-05).
     """
     async def relay():
         send, receive = anyio.create_memory_object_stream(math.inf)
@@ -1298,221 +1307,83 @@ def api_scan_land(body: dict = Body(...), user: str = Depends(_me)):
 
 @app.post("/api/deck/{deck_id}/ask")
 def api_ask(deck_id: int, body: dict = Body(...), user: str = Depends(_me)):
-    """Stream advice about one deck as SSE.
+    """Stream advice about one deck as SSE, on the engine's tool loop
+    (brew-merge M4): the contract's `delta`, `thinking`, `tool`, `handoff`,
+    `stage: retry` and `error`, framed exactly as `advisor.ask_events` yields
+    them, and `done`, which is this route's.
 
-    All database reads happen in advisor.ask() before streaming starts --
-    the response generator runs on another thread, and SQLite connections
-    do not cross threads.
+    Two connections on two threads, never one shared (guardrail 10):
+
+    1. The deck's CONTEXT -- the measurements, the findings, the corpus
+       around it, the cards the question names -- is read HERE, on the
+       request thread, before the stream starts. This connection is the
+       read-only `_conn` and is closed before the stream starts.
+    2. The lookups the model asks for run on a connection the stream opens
+       through `_opener`, on the one thread `_pinned` runs it on, and
+       `ask_events` makes it `query_only`: Ask never writes (M4), and a
+       handoff is only a check -- the brew is made when the person presses
+       the button, by `POST /api/brew`.
+
+    A truncated answer is SAID: it ends with an `error` after its text, the
+    one contract slot for "something is wrong with what you are reading", so
+    the drawer keeps the partial answer and puts a line under it.
 
     A plain `def`, like the five S18 converted (2026-09-15): as `async def`
     its reads before the stream ran on the event loop and stalled every other
-    request while they did. This one and the two build routes were left
-    behind; the body arrives through `Body` instead of `await request.json()`.
+    request while they did. The body arrives through `Body`.
     """
     if not advisor.available():
         raise HTTPException(503, "no LLM provider is configured")
     conn = _conn(user)                         # read-only; advice never writes
-    if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
-        raise HTTPException(404, f"no deck {deck_id} for this user")
-    provider = _provider()
     try:
-        stream = advisor.ask_events(conn, deck_id, body.get("question"),
-                                    body.get("history"), provider=provider)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
+        if not conn.execute("SELECT 1 FROM deck WHERE id=?", (deck_id,)).fetchone():
+            raise HTTPException(404, f"no deck {deck_id} for this user")
+        provider = _provider()
+        try:
+            stream = advisor.ask_events(conn, deck_id, body.get("question"),
+                                        body.get("history"), provider=provider,
+                                        connect=_opener(user))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    finally:
+        conn.close()
 
     def sse():
         ok = False
         try:
             for ev in stream:
-                # A truncated answer is SAID. It arrives after the text, as an
-                # `error` -- the one contract slot for "something is wrong with
-                # what you are reading" -- so the drawer keeps the partial
-                # answer and puts a line under it. Silence here reads as an
-                # advisor with nothing more to say.
-                if ev["type"] == "truncated":
-                    yield f"data: {json.dumps({'error': 'That answer hit the length limit and stopped early — ask for the rest, or ask something narrower.'})}\n\n"
+                # `done` belongs to the route, sent once and last. Reasoning
+                # arrives as `thinking`, never `delta`: the drawer appends
+                # deltas into the reply it renders.
+                if ev.get("done"):
                     continue
-                # Reasoning is never part of the answer, so it never rides on
-                # `delta` -- the drawer appends deltas into the reply it
-                # renders, and thinking there would print as the answer.
-                key = "thinking" if ev["type"] == "thinking" else "delta"
-                yield f"data: {json.dumps({key: ev['text']})}\n\n"
+                yield f"data: {json.dumps(_j(ev))}\n\n"
             ok = True
             yield 'data: {"done": true}\n\n'
         except Exception as e:                 # surfaced in the drawer, not a 500
             yield f"data: {json.dumps({'error': str(e)})}\n\n"
         finally:
             _record_usage(user, "ask", provider, ok)
-    return StreamingResponse(sse(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-store"})
-
-
-@app.post("/api/build/brief")
-def api_build_brief(body: dict = Body(...), user: str = Depends(_me)):
-    """Talk about a deck before building one. SSE, and it can emit a `spec`.
-
-    The builder was six fields in one shot and then 43-70 seconds of building
-    whatever it was handed, so nothing could ask what "jeskai control - spicy"
-    meant. This is the turn that asks -- and answers, from the real field,
-    which is only possible now that the advisor can read the corpus.
-
-    `spec` is a FIFTH event on the one SSE contract, not a fenced block the
-    page digs out of prose. The deck builder already concatenates `delta` into
-    a decklist; a second in-band format would be that trap twice. The model
-    writes the json, `advisor.brief_events` strips it from the text, and the
-    page gets it typed.
-
-    Every read happens before the generator starts (guardrail 10).
-    """
-    if not advisor.available():
-        raise HTTPException(503, "no LLM provider is configured")
-    conn = _conn(user)                        # read-only: a brief writes nothing
-    provider = _provider()
-    try:
-        stream = advisor.brief_events(conn, body.get("messages") or [],
-                                      provider=provider)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-
-    def sse():
-        ok = False
-        try:
-            for ev in stream:
-                if ev["type"] == "spec":
-                    yield f"data: {json.dumps({'spec': ev['spec']})}\n\n"
-                elif ev["type"] == "truncated":
-                    yield f"data: {json.dumps({'error': 'That answer hit the length limit and stopped early — ask for the rest, or ask something narrower.'})}\n\n"
-                else:
-                    key = "thinking" if ev["type"] == "thinking" else "delta"
-                    yield f"data: {json.dumps({key: ev['text']})}\n\n"
-            ok = True
-            yield 'data: {"done": true}\n\n'
-        except Exception as e:
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
-        finally:
-            _record_usage(user, "brief", provider, ok)
-    return StreamingResponse(sse(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-store"})
-
-
-@app.post("/api/build")
-def api_build(body: dict = Body(...), user: str = Depends(_me)):
-    """Have the model draft a deck; the engine verifies and lands it.
-
-    The connection is opened INSIDE the generator on purpose. `ask` can hoist
-    every read ahead of the iterator, but a build writes AFTER the model
-    answers, so the writes cannot be lifted out -- and a connection made on
-    the request thread would then be used on the streaming one. Making it
-    where it is used keeps the rule that matters: a SQLite connection never
-    crosses a thread. Everything that can fail cheaply (unknown user, missing
-    brief, unknown format, a 60-card format since D22) is checked here first,
-    so those stay real HTTP errors instead of arriving as text inside a 200.
-    """
-    if not advisor.available():
-        raise HTTPException(503, "no LLM provider is configured")
-    spec = {
-        "commander": (body.get("commander") or "").strip(),
-        "theme": (body.get("theme") or "").strip(),
-        "format": (body.get("format") or "commander").lower(),
-        "budget": body.get("budget"),
-        "bracket": body.get("bracket"),
-        "prefer_owned": bool(body.get("prefer_owned")),
-        "name": (body.get("name") or "").strip(),
-    }
-    if not spec["commander"] and not spec["theme"]:
-        raise HTTPException(400, "name a commander or a theme to build around")
-    if spec["format"] not in FM.FORMATS:
-        raise HTTPException(400, f"unknown format {spec['format']!r}")
-    rules = FM.get(spec["format"])
-    if not rules.has_commander:
-        # D22: Build is Commander-only. A one-shot draft is the right shape
-        # for "I like this guy as a commander, let's build"; a 60-card deck is
-        # built in Brew, a few cards at a time (D1, D3). Refused as HTTP, not
-        # as text inside a 200, and `brew` carries the seed so the page can
-        # hand the request over rather than make the person retype it. It is
-        # exactly what `POST /api/brew` reads; `bo` and `effort` are left to
-        # Brew's own defaults.
-        return JSONResponse(status_code=400, content={
-            "detail": f"Build makes Commander decks. A {rules.name} deck is "
-                      "built in Brew, where you and the model shape it "
-                      "together a few cards at a time.",
-            "brew": {"format": spec["format"],
-                     "seed": {"kind": "idea",
-                              "text": spec["theme"] or spec["commander"]},
-                     "name": spec["name"] or None}})
-    _conn(user)                                # a vanished user file is a 400 here
-    provider = _provider()
-
-    def sse():
-        conn = db.connect(user)                # writable: the landing writes
-        ok = False
-        try:
-            for event in advisor.build_deck(conn, spec, provider=provider):
-                yield f"data: {json.dumps(_j(event))}\n\n"
-            ok = True
-            yield 'data: {"done": true}\n\n'
-        except Exception as e:                 # surfaced in the page, not a 500
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
-        finally:
-            conn.close()
-            # Its own connection, not `conn`: a build that failed mid-landing
-            # may hold uncommitted writes, and logging must not commit them.
-            _record_usage(user, "build", provider, ok)
-    # Pinned for the same reason as the Brew turn (`_pinned`): `conn` lives
-    # across the model's whole stream and the landing that follows it.
+    # Pinned for the same reason as the Brew turn (`_pinned`): the lookups'
+    # connection lives across the model's whole stream.
     return StreamingResponse(_pinned(sse()), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store"})
 
 
-@app.get("/api/build/openers")
-def api_build_openers(user: str = Depends(_me)):
-    """Real openers for the builder's empty state, from the real field.
-
-    The empty state claimed "the engine knows what the format is actually
-    playing" and then offered three hardcoded sentences, which is the one
-    thing this page has over a generic chat box being asserted instead of
-    shown. These are the archetypes people are actually registering, with
-    their share, so the first thing a builder sees is a measurement.
-
-    Only formats with an ingested field appear; Commander has no archetypes
-    and is offered as itself.
-    """
-    conn = _conn(user)
-    out = []
-    for key, f in FM.FORMATS.items():
-        if f.has_commander:
-            continue
-        for w in S.field_weights(conn, key, 3):
-            out.append({"text": f"{w['archetype']} in {FM.get(key).name}",
-                        "format": key, "archetype": w["archetype"],
-                        "share": w["share"], "decks": w["decks"]})
-    # Most-played first across every format, then capped: this is a doorway,
-    # not the Sideboard page's field table.
-    out.sort(key=lambda o: o["share"], reverse=True)
-    # ...and Commander "is offered as itself", which the docstring promised and
-    # the loop above skipped: all four starters were Standard or Modern, so the
-    # pod -- Commander players -- read Build as not for them (first-look). One
-    # starter, first, with no share: there is no field for it to be a share of,
-    # and the page draws none when `share` is null.
-    cmdr = {"text": "A Meren graveyard Commander deck for about $50",
-            "format": "commander", "archetype": None, "share": None, "decks": None}
-    return _j({"openers": [cmdr] + out[:3]})
-
-
 # -------------------------------------------------------------------- brew
 #
-# plans/brew.md: building a 60-card deck WITH the model (D3). Every route is a
-# thin adapter over `decksmith/brew.py`, whose docstring lists them, and the
-# shapes are the `Brew*` types in types.ts. Plain `def` throughout for the
-# reason above the paste routes (S18): an `async def` route runs ON the event
-# loop, and every one of these reads SQLite. Three older streaming routes are
-# still `async def`; that is a queued sweep item, and this does not add a
-# fourth.
+# plans/brew.md: building a deck WITH the model (D3) -- Commander and 60-card
+# since plans/brew-merge.md (M1). Every route is a thin adapter over
+# `decksmith/brew.py`, whose docstring lists them, and the shapes are the
+# `Brew*` types in types.ts. Plain `def` throughout for the reason above the
+# paste routes (S18): an `async def` route runs ON the event loop, and every
+# one of these reads SQLite. Three older streaming routes are still `async
+# def`; that is a queued sweep item, and this does not add a fourth.
 
 _BREW_STATUSES = ("draft", "done")
-# Brew is 60-card only (D1), so there is no command zone to strike from.
-_BREW_ZONES = ("main", "side")
+# The command zone joined with brew-merge E1: a Commander brew pencils its
+# commander like any card, so it is struck, reopened and applied like one.
+_BREW_ZONES = ("main", "side", "commander")
 
 
 def _brew_gate() -> None:
@@ -1567,6 +1438,49 @@ def _effort(v) -> str:
     return v
 
 
+def _brew_settings(body: dict, create: bool = False) -> dict:
+    """The brew-merge settings a create or patch carries, their SHAPE checked
+    (types.ts `BrewStart`, `BrewPatch`): `budget` dollars or null, `bracket`
+    1-5 or null, `prefer_owned` a boolean; on create also `commander` (a
+    card's name) and `from_ask`. Only what was sent is passed on -- null
+    included, which clears a budget or target -- so the engine's defaults
+    stay the engine's. What the values MEAN (a commander that can lead, a
+    bracket on a format that has none) is `brew`'s ValueError."""
+    out: dict = {}
+    if "budget" in body:
+        v = body["budget"]
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))
+                              or not v > 0):
+            raise HTTPException(400, "budget is a number of dollars, more than 0")
+        if v is not None or not create:
+            out["budget"] = v
+    if "bracket" in body:
+        v = body["bracket"]
+        if v is not None and (isinstance(v, bool) or not isinstance(v, int)
+                              or not 1 <= v <= 5):
+            raise HTTPException(400, "bracket is 1 to 5")
+        if v is not None or not create:
+            out["bracket"] = v
+    if body.get("prefer_owned") is not None:
+        if not isinstance(body["prefer_owned"], bool):
+            raise HTTPException(400, "prefer_owned is true or false")
+        out["prefer_owned"] = body["prefer_owned"]
+    if not create:
+        return out
+    if body.get("commander") is not None:
+        v = body["commander"]
+        if not isinstance(v, str) or not v.strip():
+            raise HTTPException(400, "commander is a card's name")
+        out["commander"] = v.strip()
+    if body.get("from_ask") is not None:
+        v = body["from_ask"]
+        if (not isinstance(v, dict) or not isinstance(v.get("transcript"), list)
+                or not isinstance(v.get("handoff"), dict)):
+            raise HTTPException(400, "from_ask is {transcript, handoff}, from Ask")
+        out["from_ask"] = v
+    return out
+
+
 def _reaudit(conn, deck_id: int) -> None:
     """What `_mutate` does after an edit, for the Brew writes that change the
     deck's cards or how it is judged: the deck page reads PERSISTED findings,
@@ -1597,40 +1511,57 @@ def api_brews(user: str = Depends(_me)):
     return _j({"brews": brew.listing(_conn(user))})
 
 
+@app.get("/api/brew/openers")
+def api_brew_openers(user: str = Depends(_me)):
+    """The start page's three suggestions (brew-merge M5), moved from
+    Build's `/api/build/openers` (retired with Build in Stage B): a
+    Commander starter first, then the archetypes the real field registers
+    most (`brew.openers`). Declared before `/api/brew/{deck_id}`, which
+    would otherwise read "openers" as a deck id and answer 422."""
+    _brew_gate()
+    return _j({"openers": brew.openers(_conn(user))})
+
+
 @app.post("/api/brew")
 def api_brew_create(body: dict = Body(...), user: str = Depends(_me)):
     """Start a brew from a seed (D6) and answer with its deck id.
 
-    Refused before anything is written: a Commander format (D1: Brew is the
-    60-card surface, and Commander stays in Build), an unknown format, a seed
-    that is not one of the four kinds, and a `bo` or `effort` the page could
-    not have offered. An absent `bo` or `effort` is NOT filled in here: the
-    defaults are `brew.create`'s, and effort's is the server-side one that
-    DECKSMITH_BREW_EFFORT changes (D12), so a default written into this route
-    would quietly override it.
+    Commander and Brawl are built here too since brew-merge M1 (the refusal
+    that sent them to the Build page is gone). Refused before anything is
+    written: an unknown format, a seed that is not one of the five kinds, and
+    a setting the page could not have sent -- `bo`, `effort`, `commander`
+    (a card's name), `budget` (dollars), `bracket` (1-5), `prefer_owned`,
+    `from_ask` ({transcript, handoff}, Ask's handoff, M4). A valid `bo` on a
+    Commander format is dropped, not refused (api.ts `BrewStart`): there is
+    nothing to choose there. An absent `bo` or `effort` is NOT filled in
+    here: the defaults are `brew.create`'s, by frame (M10), and effort's is
+    the server-side one DECKSMITH_BREW_EFFORT changes (D12), so a default
+    written into this route would quietly override it. With `from_ask` and a
+    deck that already has an open brew, the engine answers THAT brew's id.
     """
     _brew_gate()
     fmt = str(body.get("format") or "").strip().lower()
     if not fmt:
-        raise HTTPException(400, "say which 60-card format to brew in")
+        raise HTTPException(400, "say which format to brew in")
     rules = FM.FORMATS.get(fmt)
     if rules is None:
         raise HTTPException(400, f"unknown format {body.get('format')!r}")
-    if rules.has_commander:
-        raise HTTPException(400, f"Brew builds 60-card decks. A {rules.name} "
-                                 "deck is built on the Build page.")
     opts = {}
     if body.get("bo") is not None:
-        opts["bo"] = _bo(body["bo"])
+        bo = _bo(body["bo"])
+        if not rules.has_commander:
+            opts["bo"] = bo
     if body.get("effort") is not None:
         opts["effort"] = _effort(body["effort"])
-    # The seed's SHAPE is checked here (D6's four kinds); what is in it -- a
-    # card that resolves, a list seed's deck in this member's file (D23) --
-    # is `brew.create`'s, whose ValueError is the 400 below.
+    opts |= _brew_settings(body, create=True)
+    # The seed's SHAPE is checked here (D6's kinds); what is in it -- a card
+    # that resolves, a list seed's deck in this member's file (D23), a
+    # commander that can lead -- is `brew.create`'s, whose ValueError is the
+    # 400 below.
     seed = body.get("seed")
     if not isinstance(seed, dict) or seed.get("kind") not in brew.SEED_KINDS:
         raise HTTPException(400, "a brew starts from a card, an idea, "
-                                 "a list or an archetype")
+                                 "a list, an archetype or a commander")
     name = body.get("name")
     if name is not None and not isinstance(name, str):
         raise HTTPException(400, "a name is text")
@@ -1651,7 +1582,12 @@ def api_brew_read(body: dict = Body(...), user: str = Depends(_me)):
     box and the message box both ask it, so a player sees "60 main, 15
     sideboard" -- or the names that did not read -- before pressing Start.
     The parse is the server's, the same one the turn uses: there is no second
-    parser in the page to disagree with it."""
+    parser in the page to disagree with it.
+
+    `reads` (brew-merge M6) is what the WORDS ask for -- the format, a
+    commander, Bo1/Bo3, a $ budget -- for the "Reads as Commander · Meren of
+    Clan Nel Toth · $100" line (`brew.read_intent`). Still no AI call, still
+    no write: the start page asks it as the player types (~400ms debounce)."""
     _brew_gate()
     text = body.get("text")
     if not isinstance(text, str):
@@ -1659,10 +1595,12 @@ def api_brew_read(body: dict = Body(...), user: str = Depends(_me)):
     fmt = str(body.get("format") or "").strip().lower() or None
     if fmt and fmt not in FM.FORMATS:
         raise HTTPException(400, f"unknown format {body.get('format')!r}")
-    found = E.find_lists(_conn(user), text[:40_000], fmt)
+    conn = _conn(user)
+    found = E.find_lists(conn, text[:40_000], fmt)
     return _j({"lists": [{"name": l["name"] or None, "main": l["main"], "side": l["side"],
                           "unresolved": l["unresolved"]} for l in found["lists"]],
-               "near": found["near"]})
+               "near": found["near"],
+               "reads": brew.read_intent(conn, text[:4_000])})
 
 
 @app.get("/api/brew/{deck_id}")
@@ -1676,13 +1614,15 @@ def api_brew(deck_id: int, user: str = Depends(_me)):
 @app.patch("/api/brew/{deck_id}")
 def api_brew_update(deck_id: int, body: dict = Body(...),
                     user: str = Depends(_me)):
-    """The settings a brew keeps (bo, effort, status) and its thesis.
+    """The settings a brew keeps (bo, effort, status; budget, bracket and
+    prefer_owned since brew-merge E1) and its thesis.
 
     The thesis is editable at any time, and any field of it, `job.mine`
     included (D5, D14) -- so it is passed through whole and partial, never
     reshaped here. Marking a brew done re-audits: the draft-aware audit holds
     size and land findings back only while it is a draft (plans/brew.md,
-    Defaults), so "done" is exactly when they start to count.
+    Defaults), so "done" is exactly when they start to count. `bo` on a
+    Commander brew is the engine's 400: one game, no sideboard.
     """
     _brew_gate()
     fields: dict = {}
@@ -1690,6 +1630,7 @@ def api_brew_update(deck_id: int, body: dict = Body(...),
         fields["bo"] = _bo(body["bo"])
     if "effort" in body:
         fields["effort"] = _effort(body["effort"])
+    fields |= _brew_settings(body)
     if "status" in body:
         if body["status"] not in _BREW_STATUSES:
             raise HTTPException(400, "status is draft or done")
@@ -1739,17 +1680,29 @@ def api_brew_turn(deck_id: int, body: dict = Body(...),
     exactly as `turn_events` yields them -- the new `tool`, `batch`, `thesis`
     and `risk`, and `{"stage": "retry"}` when the chain falls through (D10)
     -- and `done` is this route's, as on every streaming route.
+
+    `{"fill": true}` with no `message` is Build the rest (M2, brew-merge
+    E2): the engine works out the empty slots itself, saves the member's
+    line as "Build the rest", and streams `{"stage": "filling", "slots": N}`
+    first. One shape per turn: words OR a fill, never both, so a page that
+    sent both is a bug that shows rather than one half silently dropped.
     """
     _brew_gate()
+    fill = body.get("fill", False)
+    if not isinstance(fill, bool):
+        raise HTTPException(400, "fill is true or false")
     message = body.get("message")
-    if not isinstance(message, str) or not message.strip():
+    if fill and message not in (None, ""):
+        raise HTTPException(400, "Build the rest takes no message")
+    if not fill and (not isinstance(message, str) or not message.strip()):
         raise HTTPException(400, "say something to start the turn")
     conn = _conn(user, readonly=False)
     try:
         row = _a_brew(conn, deck_id)
         provider = _provider(effort=row["effort"])
         try:
-            plan = brew.turn_setup(conn, deck_id, message.strip())
+            plan = (brew.turn_setup(conn, deck_id, "", fill=True) if fill
+                    else brew.turn_setup(conn, deck_id, message.strip()))
         except ValueError as e:
             raise HTTPException(400, str(e))
         conn.commit()
@@ -1788,7 +1741,7 @@ def api_brew_strike(deck_id: int, body: dict = Body(...),
     if not isinstance(oracle_id, str) or not oracle_id:
         raise HTTPException(400, "oracle_id names the card to strike")
     if zone not in _BREW_ZONES:
-        raise HTTPException(400, "zone is main or side")
+        raise HTTPException(400, "zone is main, side or commander")
     conn = _conn(user, readonly=False)
     _a_brew(conn, deck_id)
     batch_id = _a_batch(conn, deck_id, body)
@@ -1815,6 +1768,24 @@ def api_brew_reopen(deck_id: int, body: dict = Body(...),
     except ValueError as e:
         raise HTTPException(400, str(e))
     return _brew_state(conn, user, deck_id)
+
+
+@app.post("/api/brew/{deck_id}/keep")
+def api_brew_keep(deck_id: int, body: dict | None = Body(None),
+                  user: str = Depends(_me)):
+    """Keep all (M11): keep what is pencilled without sending a message --
+    every open batch, or only `batch_id`, checked to be this brew's as strike
+    and reopen check it. A kept batch is a no-op. No card moves, so no
+    re-audit, as reopen; the engine answers with the state itself."""
+    _brew_gate()
+    conn = _conn(user, readonly=False)
+    _a_brew(conn, deck_id)
+    batch_id = _a_batch(conn, deck_id, body) if (body or {}).get("batch_id") is not None \
+        else None
+    try:
+        return _j(_base(user) | brew.keep(conn, deck_id, batch_id))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/brew/{deck_id}/apply")
@@ -1938,6 +1909,15 @@ def api_field(format: str | None = Query(None), user: str = Depends(_me)):
     known = ([r["archetype"] for r in AR.breakdown(conn, format, 40)
               if r["archetype"] and r.get("kind") != "unmatched"] if format else [])
     return _j({"entries": FD.entries(conn, format), "archetypes": known})
+
+
+@app.get("/api/field/{fmt}/record")
+def api_field_record(fmt: str, user: str = Depends(_me)):
+    """FieldRecord (brew-merge M7): the decks this member faced on MTGA in
+    `fmt` and their result against each, for Sideboard's "Your field". The
+    member's own file only, on a read-only connection; no AI. A format with
+    no matches is an empty record, not a 404: the page shows the upload."""
+    return _j(AL.field_record(_conn(user), fmt.strip().lower()))
 
 
 def _field_call(fn, *args):
@@ -2080,9 +2060,13 @@ def api_sideboard(user: str = Depends(_me), format: str = Query("modern"),
     # field lists fifteen. Read once more, wide; same names, same arithmetic.
     moves = {t["archetype"]: t["change"]
              for t in MG.trend(conn, fmt, 15)["rows"]}
+    # A format whose results were never published (Historic: one magic.gg
+    # event, all 109 decks NULL wins) has no winning records to rate, so the
+    # rate is None, not 0% down every row (`metagame.recorded`; Stage B).
+    scored = MG.recorded(conn, fmt)
     for r in AR.breakdown(conn, fmt, 15, winners_only=False):
         field.append(r | {"win_rate": r["winning"] / r["decks"]
-                          if r["decks"] else None,
+                          if r["decks"] and scored else None,
                           "change": moves.get(r["archetype"])})
 
     # Four months of ingest are otherwise visible only as a snapshot; this is

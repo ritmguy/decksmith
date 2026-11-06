@@ -1,4 +1,4 @@
-import type { BrewApply, BrewListRead, BrewSeed, BrewState, BrewSummary, Comparison, DeckVersion, Thesis } from './types'
+import type { AskTurn, BrewApply, BrewListRead, BrewSeed, BrewState, BrewSummary, Comparison, DeckVersion, FieldRecord, Handoff, Thesis } from './types'
 
 // Thin fetch layer. Identity rides on the session cookie, which the server sets
 // HttpOnly and the browser sends by itself -- this file never names a user.
@@ -24,9 +24,9 @@ export class ApiError extends Error {
  *
  * A FULL page load, not `navigate()` (plan D20). Module state outlives
  * components in this app -- `askbus` keeps a deck's conversation, `formats()`
- * below is cached, Build holds its messages -- and deck ids are per user, so
- * whoever signs in next must start from a fresh module graph or they can meet
- * the previous person's conversation under their own deck 3.
+ * below is cached, `firstTurn` holds a brew's pending line -- and deck ids are
+ * per user, so whoever signs in next must start from a fresh module graph or
+ * they can meet the previous person's conversation under their own deck 3.
  *
  * Not for `/api/auth/*`: a wrong password is a 401 too, and it belongs on the
  * form as a sentence, not as a bounce back to the page the form is already
@@ -96,9 +96,9 @@ export type Format = {
   n: number
 }
 
-// Fetched ONCE per page load and shared: Import and BuildDeck sit on the same
-// page 650px apart, and two selects disagreeing about which formats exist is
-// the bug this endpoint was added to end (5a finding 20). A rejection is not
+// Fetched ONCE per page load and shared: Import and the Brew start box sit on
+// the same page, and two selects disagreeing about which formats exist is the
+// bug this endpoint was added to end (5a finding 20). A rejection is not
 // cached -- a retry after the engine comes back must be able to succeed.
 let _formats: Promise<Format[]> | null = null
 
@@ -117,13 +117,14 @@ export type Effort = 'low' | 'medium' | 'high'
 
 /** What `POST /api/brew` takes. `name` is optional: the server names a brew
     after its seed when none is given. So is `effort`: the deck page's "Brew
-    this deck" leaves it to the server's default (D12), as Build's handoff does. */
-export type BrewStart = { seed: BrewSeed; format: string; bo: 1 | 3; effort?: Effort; name?: string }
-
-/** What `/api/build` hands back, in its 400's `brew`, for a brief that is a
-    60-card deck (D22): the seed and format of a brew, without the settings,
-    which stay Brew's own defaults. */
-export type BrewHandoff = { format: string; seed: BrewSeed; name?: string | null }
+    this deck" leaves it to the server's default (D12). */
+/** brew-merge: `bo` is ignored on a Commander format; effort defaults by
+    frame when omitted (M10: medium Commander, high 60-card); `from_ask` is
+    Ask's handoff (M4). */
+export type BrewStart = { seed: BrewSeed; format: string; bo?: 1 | 3; effort?: Effort; name?: string
+                          commander?: string; budget?: number | null; bracket?: number | null
+                          prefer_owned?: boolean
+                          from_ask?: { transcript: AskTurn[]; handoff: Handoff } }
 
 /** `PATCH /api/brew/{id}`. `thesis` is PARTIAL -- the person may write any one
     field, `job.mine` included -- so nothing here has to resend the rest. */
@@ -132,11 +133,17 @@ export type BrewHandoff = { format: string; seed: BrewSeed; name?: string | null
  *  sent with `bo: 1` only when the person said yes to clearing it (4d). */
 export type ThesisPatch = Partial<Omit<Thesis, 'win_cons'>> & { win_cons?: string[] }
 export type BrewPatch = { bo?: 1 | 3; effort?: Effort; status?: 'draft' | 'done'
-                          thesis?: ThesisPatch; clear_side?: boolean }
+                          thesis?: ThesisPatch; clear_side?: boolean
+                          /** Commander only (brew-merge); `bo` is refused there. */
+                          budget?: number | null; bracket?: number | null; prefer_owned?: boolean }
 
 export const brews = (): Promise<{ brews: BrewSummary[] }> => get('/api/brew')
 export const createBrew = (b: BrewStart): Promise<{ deck_id: number }> => post('/api/brew', b)
 export const brewState = (id: number): Promise<BrewState> => get(`/api/brew/${id}`)
+/** The start page's three suggestions (Build's openers, moved in M5). */
+export const brewOpeners = (): Promise<{ openers: string[] }> => get('/api/brew/openers')
+/** Your field on MTGA, per format (brew-merge M7, the Sideboard page). */
+export const fieldRecord = (fmt: string): Promise<FieldRecord> => get(`/api/field/${fmt}/record`)
 /** What a box's text would read as before it is sent: the decklists in it,
     read by the server's own parser (plans/brew-import.md D45). No AI call. */
 export const readBrewText = (text: string, format?: string): Promise<BrewListRead> =>
@@ -150,6 +157,10 @@ export const strikeCard = (id: number, c: { batch_id: number; oracle_id: string;
 /** Put a kept batch back under the pencil (D5: nothing committed is locked). */
 export const reopenBatch = (id: number, batch_id: number): Promise<BrewState> =>
   post(`/api/brew/${id}/reopen`, { batch_id })
+/** Keep all (M11): keep what is pencilled without sending a message -- every
+    open batch, or only `batch_id`. Struck cards stay out, as a message keeps. */
+export const keepBatches = (id: number, batch_id?: number): Promise<BrewState> =>
+  post(`/api/brew/${id}/keep`, batch_id === undefined ? {} : { batch_id })
 export const brewTurnUrl = (id: number) => `/api/brew/${id}/turn`
 /** What Apply would do to the deck the brew came from (brew-apply D38-D41). */
 export const applyPreview = (id: number): Promise<BrewApply> => get(`/api/brew/${id}/apply`)

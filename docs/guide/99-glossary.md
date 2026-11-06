@@ -13,12 +13,13 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **band** — the range most comparable decks fall in for one number or role. For Commander it's the middle 60% of decks. Outside the band means unusual, not wrong.
 - **banned** — a card the format doesn't allow. Whetstone checks every deck against its format's list and says so as a fix-this finding.
 - **batch** — in Brew, the cards the AI adds in one answer. They go into the deck together, pencilled in, and you strike the ones you don't want.
-- **Bo1 / Bo3** — best of one, or best of three. A Brew setting: Bo1 has no sideboarding, so the main deck has to answer everything (it can carry a wishboard of up to 7 for cards like Karn, the Great Creator); Bo3 builds a 15-card sideboard last.
+- **Bo1 / Bo3** — best of one, or best of three. A setting for a 60-card brew: Bo1 has no sideboarding, so the main deck has to answer everything (it can carry a wishboard of up to 7 for cards like Karn, the Great Creator); Bo3 builds a 15-card sideboard last.
 - **board wipes** — a role: anything that removes many things at once.
 - **bracket** — WotC's 1 to 5 scale of Commander power. Whetstone reads it from the hard rules a list can show, and says 1-2 when nothing rules out bracket 1. Commander and Brawl only.
 - **bracket ceiling** — the highest bracket you want upgrade picks to reach. Picks above it are hidden.
-- **brew** — building a 60-card deck together with the AI on the **Brew** page, a few cards at a time; also a deck built that way.
-- **brief** — the settled description Build works from: format, commander, budget, bracket, theme, and whether to prefer cards you own.
+- **brew** — building a deck together with the AI on the **Brew** page, Commander or 60-card, a few cards at a time or the rest in one go; also a deck built that way.
+- **Build the rest** — the Brew button that fills every empty slot in one turn, as one pencilled batch. In a Commander brew it keeps inside your budget and bracket.
+- **budget** — in a Commander brew, the most you want the whole deck to cost, in dollars. Build the rest keeps inside it; a card you ask for can go over.
 - **card advantage** — a role: cards that draw or otherwise get you extra cards.
 - **card data** — every card Whetstone knows, with its text, prices and role tags. The **Card data** page shows how the role tags were decided and how fresh the data is.
 - **castable on curve** — the chance you'll have the right colours of mana to cast a spell on the turn matching its mana value.
@@ -29,7 +30,7 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **commander zone** — where your commander lives. On the card sheet it's the **Commander** group at the top.
 - **Compare** — two decks, or two versions of one deck, side by side: the cards that came in and went out, and how every number moved.
 - **copy limit** — how many of one card a deck may hold: four in Modern and Standard, one under Commander's singleton rule. Basic lands are exempt, and so are cards that say a deck can have any number of them. Main deck and sideboard count together.
-- **effort** — how long the AI thinks before each answer in Brew: low, medium or high. Higher is more thoughtful, slower and costs more.
+- **effort** — how long the AI thinks before each answer in Brew: low, medium or high. A Commander brew starts at medium and a 60-card brew at high. Higher is more thoughtful, slower and costs more.
 - **Explain this** — the button on a finding that puts a question about it in the Ask box, ready for you to send.
 - **field** — the recent tournament decks for a format. On a Modern or Standard deck, **middle deck 22** under a stat means the middle tournament deck runs 22: the middle deck of your own archetype once 30 such decks exist, otherwise of the whole format.
 - **finding** — one thing a check has to say about your deck, with the cards or numbers behind it.
@@ -39,7 +40,8 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **impact** — how much an upgrade pick helps, scored up to 10. A combo that wins the game scores 10.
 - **in winning decks** — on Sideboard, the share of decks with a strictly winning record that run a card. Compare it with the card's plain share.
 - **lockdown** — a role: cards that shut an opposing permanent off without removing it, like Pacifism effects or Song of the Dryads.
-- **made with Build** — the tag beside the commander's name on a deck tile when the deck came from Build.
+- **made with Brew** — the tag on a deck tile when you built the deck in Brew.
+- **made with Build** — the tag on a deck tile when the deck came from Build, the page that built Commander decks before Brew replaced it. Those decks keep the tag.
 - **maindeck** — the cards you start the game with. In Modern and Standard, everything on the strip is measured on the maindeck.
 - **mana sources** — lands plus ramp.
 - **maybeboard** — cards you're considering. They're kept with the deck but never counted: not toward its size, its colours, its roles or any band.
@@ -65,7 +67,7 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **spot removal** — a role: removal that hits one target.
 - **strike** — in Brew, taking a pencilled card back out. Press **put back** to undo it.
 - **swap** — the **⇄ swap** button on a card row: one row out, the new card in, in a single step, so the deck is checked once at full size. Every copy on the row moves: swapping a 4-of swaps all four.
-- **thesis** — in Brew, what the deck is for: its intent, how it wins, its colours and its place among what people play. You and the AI can both change it.
+- **thesis** — in Brew, the plan: what the deck is for, how it wins, its colours and, for a 60-card deck, its place among what people play. You and the AI can both change it, under **The plan in full** in the drawer.
 - **tutors** — a role: cards that search your library for a card.
 - **typical** — the word under a stat when your number sits inside the range most comparable decks sit in.
 - **Unknown archetype** — a tournament deck that matched no named archetype, grouped with others of its colours and marked with a ?.
@@ -75,3 +77,4 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **wildcards** — what a deck costs to craft on Arena, by rarity, like **8M 16R 6U**. Shown for Historic brews in place of a paper price.
 - **winning records** — the share of an archetype's tournament decks that finished with more wins than losses. It counts decks, not games.
 - **worth a look** — the label on a finding that's unusual but not broken.
+- **your field** — the decks you face: opponents from your MTGA log, and decks you've pasted or named in Brew. Only you see it. Sideboard's historic tab shows it, with how you did against each.

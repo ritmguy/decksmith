@@ -382,18 +382,6 @@ button.navlink:disabled{opacity:.45;cursor:default}
   color:var(--ink-2)}
 .thinkfeed.waitonly{font-style:normal;display:block;max-height:none}
 
-/* ------------------------------------------- the deck builder's live draft */
-.draftfeed{list-style:none;margin:.4rem 0 0;padding:.5rem .7rem;
-  border:1px solid var(--rule);border-radius:var(--radius);
-  background:var(--panel-2);font:400 var(--t-xs)/1.6 "IBM Plex Mono",monospace;
-  color:var(--ink-2);max-height:11rem;overflow:hidden;
-  display:flex;flex-direction:column-reverse}
-.draftfeed li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* Newest at the bottom while reading top-to-bottom: the list is reversed by
-   flex, so the DOM order stays chronological and the newest line is the one
-   that never scrolls out. */
-.draftfeed li:first-child{color:var(--ink)}
-
 /* ------------------------------------------------ decks, grouped by format */
 /* `.fmthead` IS `.layerhead` (see "layers", below) with the Decks page's own
    margins; it used to be a second copy of the same four rules. */
@@ -956,11 +944,6 @@ table.trend td.delta{color:var(--ink-2)}
 .importform input:focus-visible,.importform select:focus-visible,
 .importform textarea:focus-visible{outline:2px solid var(--info)}
 .importform .actions{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
-/* The builder's one non-text control, and its progress line. */
-.importform .check{display:flex;gap:.45rem;align-items:center;align-self:end;
-  padding-bottom:.5rem;white-space:nowrap}
-.importform .check input{width:auto}
-.stageline{display:flex;gap:.4rem;align-items:center;margin:.2rem 0 0}
 /* The only destructive control in the app: far down the page, quiet until
    asked, and never one click from gone. */
 .result{border:1px solid var(--rule);border-left:3px solid var(--info);
@@ -1059,72 +1042,8 @@ table.trend td.delta{color:var(--ink-2)}
 .busy{opacity:.55;pointer-events:none}
 [hidden]{display:none!important}
 
-/* ------------------------------------------------------------ the builder */
-/* The build page is a conversation, so it borrows `.chat` wholesale and adds
-   only what a BRIEF needs that an answer does not: the two other doorways,
-   the settled-brief card, and a composer that is a box plus a button rather
-   than the ask tab's starter grid. */
-.doorways{display:flex;gap:var(--s1);align-items:center;flex-wrap:wrap;
-  margin:var(--s2) 0 0}
-.doorways .note{margin:0}
-.brief{max-width:46rem;margin-inline:auto}
-.composer{display:flex;gap:var(--s1);align-items:flex-end;margin:var(--s3) 0 0}
-.composer textarea{flex:1;min-width:0;resize:vertical;
-  font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;color:var(--ink);
-  background:var(--ground);border:1px solid var(--rule-2);
-  border-radius:var(--radius);padding:.55rem .7rem}
-.composer textarea:focus-visible{outline:2px solid var(--info);outline-offset:1px}
-.composer .btn{flex:none}
-/* The brief is the thing about to spend a minute of API time, so it is shown
-   as what it IS -- the six values `/api/build` and `verify_draft` both read --
-   rather than summarised in a sentence. */
-.briefcard{border:1px solid var(--rule);border-left:3px solid var(--accent,var(--ink));
-  border-radius:var(--radius);background:var(--panel);
-  padding:var(--s2) var(--s3);margin:var(--s3) 0 0}
-.brieflead{display:flex;gap:.6rem;align-items:baseline;margin:0 0 .3rem}
-.brieflead b{font:600 var(--t-m)/1.2 "Alegreya Sans",sans-serif;color:var(--ink)}
-.briefline{display:flex;gap:.4rem;align-items:baseline;flex-wrap:wrap;margin:0;
-  font:400 var(--t-xs)/1.5 "IBM Plex Mono",monospace;color:var(--ink-2)}
-.brieftheme{margin:.4rem 0 0;max-width:60ch}
-.briefcard .actions{margin-top:var(--s2)}
-.brieflead .listtoggle{margin-left:auto}
-.briefname{flex:1;min-width:0;font:600 var(--t-m)/1.2 "Alegreya Sans",sans-serif;
-  color:var(--ink);background:var(--ground);border:1px solid var(--rule-2);
-  border-radius:var(--radius);padding:.2rem .4rem}
-/* The six values, laid out to read as a SETTLED BRIEF rather than as the form
-   this page deleted: it is behind "adjust", it is pre-filled with a real
-   answer, and it wraps in one band instead of standing as a column of empty
-   labels. */
-.briefedit{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s2);
-  align-items:flex-end;margin:var(--s2) 0 0}
-.briefedit label{display:flex;flex-direction:column;gap:.25rem;
-  font:500 var(--t-xs)/1 "Alegreya Sans",sans-serif;letter-spacing:.06em;
-  text-transform:uppercase;color:var(--ink-2)}
-.briefedit label.grow{flex:1 1 14rem}
-.briefedit label.theme{flex:1 1 100%}
-.briefedit input,.briefedit select,.briefedit textarea{
-  font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink);
-  background:var(--ground);border:1px solid var(--rule-2);
-  border-radius:var(--radius);padding:.4rem .5rem;max-width:100%}
-.briefedit input[type=number]{width:8rem}
-.briefedit textarea{resize:vertical;width:100%}
-/* A checkbox label is read, not scanned as a column header, so it takes the
-   reading face -- the tiny-caps mono is for the labels ABOVE fields. */
-.briefedit label.check{flex-direction:row;align-items:center;gap:.4rem;
-  text-transform:none;letter-spacing:0;color:var(--ink-2);
-  font:400 var(--t-xs)/1.3 "Alegreya Sans",sans-serif}
-/* An opener is a measurement, so the share is set in the data face and the
-   archetype in the reading one. */
-.btn.opener{display:flex;flex-direction:column;align-items:flex-start;gap:.15rem;
-  text-align:left}
-.btn.opener .oshare{font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
-.buildrun .actions{display:flex;gap:var(--s1);align-items:center;
-  flex-wrap:wrap;margin:var(--s2) 0 0}
+/* A decklist's text in the data face (the import dialog's sample). */
 .mono{font-family:"IBM Plex Mono",monospace}
-@media(max-width:44rem){
-  .composer .btn{min-height:44px}
-  .doorways .btn{min-height:44px}
-}
 
 /* ---------------------------------------------------------- the ask tab */
 /* The advisor is a person at the table, not a system prompt -- so the warmth
@@ -1191,6 +1110,37 @@ table.trend td.delta{color:var(--ink-2)}
 .chatsend{justify-content:flex-end}
 .sendhint{font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3);
   margin:0}
+
+/* ---- Ask's handoff (brew-merge M4, mockup section 4, left). Ask never
+   writes, so when the talk becomes a change the answer ends on this card --
+   what was agreed, what you said, how Ask read the deck -- and one button
+   that opens Brew with it. A quote set into the answer: a ruled box on the
+   ground with a left edge, so it reads as something to act on rather than
+   more prose. The edge and the label are `--link`, not `--accent`: the deck
+   page overrides `--accent` with the deck's own colours, and white's is
+   1.6:1. Inside an answer `.msg.assistant p` and `li` (0,2,1) out-rank a
+   plain class, so the card's parts are divs and its list items are reset
+   (`.msg .askhandl li`). */
+.askhand{display:grid;gap:.45rem;margin:.7rem 0 0;padding:.6rem .7rem;
+  background:var(--ground);border:1px solid var(--rule-2);border-left:3px solid var(--link);
+  border-radius:var(--radius);white-space:normal}
+.askhandk{margin:0;font:500 var(--t-xs)/1.2 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--link)}
+.askhandl{margin:0;padding-left:1rem;display:grid;gap:.15rem;
+  font:400 var(--t-xs)/1.45 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.askhandl li{margin:0}
+.askhandl b{color:var(--ink);font-weight:500}
+.btn.askhandbtn{justify-self:start}
+.askhandgo{justify-self:start;font:500 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--link)}
+.askhandold{margin:0;font:400 var(--t-xs)/1.45 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+.askhand .formmsg{font-size:var(--t-xs)}
+.msg .askhandl li{margin:0}
+/* Ask's lookup lines sit together as one block above the answer, the way
+   Brew's do, instead of a paragraph's gap apart; folded, they indent under
+   their summary as Brew's `.brewtools p` do. */
+.asklooks{margin:0 0 .5rem}
+.asklooks .brewquiet{margin:.1rem 0}
+.asklooks .brewtools div.brewquiet{padding-left:1rem}
 
 /* ---- P4: card modal ---- */
 /* The deck sheet's row and the card viewer it opens (5b task 4.1, D9).
@@ -2016,19 +1966,19 @@ table.usage tfoot td{border-top:1px solid var(--rule-2);border-bottom:0;
 .authguide a,.state .note a{color:var(--link);text-underline-offset:2px}
 
 /* ================================================================== brew */
-/* plans/brew.md (P6). Building a 60-card deck WITH the AI: the conversation
-   on the left, the draft on the right, two tabs on a phone (D20). The draft
-   is meant to read like a decklist annotated by a careful player -- packages
-   with their kind, a quantity column in the data face, the pencil (✎) on
-   what is still proposed -- and the conversation like a column of prose with
-   the speaker in tiny caps, not a chat app: no bubbles, no avatars, nothing
-   aligned by who said it. Every colour is a token, so both themes follow. */
+/* plans/brew.md (P6); since brew-merge (2026-11-05) Commander and 60-card
+   in one conversation, with the draft in a drawer (M8). The draft is meant
+   to read like a decklist annotated by a careful player -- packages with
+   their kind, a quantity column in the data face, the pencil (✎) on what
+   is still proposed -- and the conversation like a column of prose with
+   the speaker in tiny caps, not a chat app: no bubbles, no avatars,
+   nothing aligned by who said it. Every colour is a token, so both themes
+   follow. */
 
 /* The tiny-caps label every Brew surface uses for a field or a speaker: the
    stat strip's `dt`, on its own. */
 .brewlabel{font:500 var(--t-xs)/1.2 "Alegreya Sans",sans-serif;letter-spacing:.06em;
   text-transform:uppercase;color:var(--ink-2);margin:0}
-.brewopt{font:400 var(--t-xs)/1 "Alegreya Sans",sans-serif;letter-spacing:0;text-transform:none}
 .brewunset{color:var(--ink-3);font-style:italic}
 p.brewunset{margin:0;font-size:var(--t-xs)}
 /* A sentence about the machinery -- a lookup, a retry, "edits wait" -- set
@@ -2069,49 +2019,89 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 .brewrmeta .n{font-family:"IBM Plex Mono",monospace;color:var(--ink-2)}
 .brewrmeta .dot{color:var(--rule-2)}
 .brewdone{color:var(--info)}
-.layerhead.brewstarthead{margin-top:var(--s4)}
 
-.brewstart{display:grid;gap:var(--s3);max-width:46rem;margin:0 0 var(--s4)}
-.brewfield{display:grid;gap:.4rem;min-width:0}
-/* 16px in every box: iOS zooms the page on focusing anything smaller. */
-.brewfield input,.brewfield select,.brewfield textarea{width:100%;max-width:100%;
+/* The start page (brew-merge M5, M6; mockup section 1), in Build's shape --
+   Chris: "looking more like the Build page itself". A heading, "Already
+   have a deck?", an invite with three suggestions, one box, the line saying
+   what the box reads as, then Your brews. The invite and the box centre on a
+   40rem column, as Build's chat did; the header and the list keep the page's
+   left edge. It replaced a form -- format select, Bo1/Bo3, effort, name and
+   an ⓘ tip (`.brewstart`, `.brewfield`, `.brewsetrow`, `.brewtip*`) --
+   deleted in Stage B. */
+.brewdoor{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s2);align-items:center;
+  margin:var(--s2) 0 0;font:400 var(--t-s)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+/* `.brewinviteblock` and `.brewreadsas`, not `.brewopen` / `.brewreads`:
+   both names were taken -- BrewConversation's opening block, and BrewJob's
+   three readings, whose 3-column grid stood the reads-as line in one narrow
+   column (U1's first screenshot). */
+.brewinviteblock{display:grid;gap:var(--s1);justify-items:center;text-align:center;
+  max-width:40rem;margin:0 auto var(--s3)}
+.brewinvite{margin:0;font:500 var(--t-l)/1.3 "Alegreya Sans",sans-serif;color:var(--ink)}
+.brewground{margin:0;max-width:34rem;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;
+  color:var(--ink-2)}
+.brewstarters{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin-top:.35rem}
+.brewstarters .btn{min-height:2.4rem;line-height:1.3;white-space:normal;max-width:100%}
+.brewbox{display:flex;gap:var(--s1);align-items:flex-end;max-width:40rem;margin:0 auto}
+/* 17px in the box: iOS zooms the page on focusing anything under 16. */
+.brewbox textarea{flex:1;min-width:0;min-height:4.6rem;resize:vertical;
   font:400 var(--t-m)/1.4 "Alegreya Sans",sans-serif;color:var(--ink);background:var(--panel);
-  border:1px solid var(--rule-2);border-radius:var(--radius);padding:.5rem .6rem}
-.brewfield textarea{resize:vertical}
-.brewfield input:focus-visible,.brewfield select:focus-visible,
-.brewfield textarea:focus-visible{outline:2px solid var(--info);outline-offset:1px}
-.brewsetrow{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s3);align-items:end}
-.brewsetrow .brewfield{flex:0 1 auto}
-.brewsetrow select{min-width:10rem}
-.note.brewsetnote{margin:calc(var(--s2) * -1 + .1rem) 0 0;max-width:60ch}
-.brewgo{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s2);align-items:center}
-.brewgo .note{margin:0;flex:1 1 16rem}
-
-/* The one start box (brew-polish item 1) and its ⓘ. The tip opens on hover
-   for a pointer and on a TAP for a phone (`.open`), where hover never fires;
-   it is a panel of plain words, positioned under the mark and kept inside a
-   phone's width. */
-/* Anchored to the label's ROW, not the ⓘ: the mark sits near the right edge
-   of a phone, and a tip hung from it ran off the screen (screenshot-caught,
-   390px). From the row it always starts at the field's left edge. */
-.brewwhathead{position:relative;display:flex;align-items:center;gap:.45rem}
-.brewtipwrap{display:inline-flex}
-.brewtipbtn{font:400 var(--t-s)/1 "Alegreya Sans",sans-serif;color:var(--info);background:none;
-  border:0;padding:.1rem .2rem;cursor:pointer;border-radius:var(--radius)}
-.brewtipbtn:focus-visible{outline:2px solid var(--info);outline-offset:1px}
-.brewtip{display:none;position:absolute;z-index:6;top:calc(100% + .35rem);left:0;
-  width:min(21rem,100%);padding:var(--s2) var(--s2) .55rem;
-  background:var(--panel);border:1px solid var(--rule-2);border-radius:var(--radius);
-  box-shadow:0 4px 14px rgb(0 0 0 / .12);font:400 var(--t-xs)/1.45 "Alegreya Sans",sans-serif;
-  color:var(--ink);text-transform:none;letter-spacing:0}
-.brewtip.open{display:grid;gap:.35rem}
-@media(hover:hover){.brewtipwrap:hover .brewtip{display:grid;gap:.35rem}}
-.brewtiphead,.brewtipfoot{color:var(--ink-2)}
-.brewtipfoot{font-style:italic;color:var(--ink-3)}
-.brewtipway{display:grid;gap:.05rem}
-.brewtipname{font-weight:600}
-.brewtipeg{color:var(--ink-2)}
-.brewstart textarea#bs-what{min-height:5.2rem}
+  border:1px solid var(--rule-2);border-radius:var(--radius);padding:.55rem .7rem}
+.brewbox textarea:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+.brewbox .btn{flex:none;min-height:2.6rem}
+/* Under the box: the reads-as line, the decklist hint, an error. The height
+   is held for one line so the page doesn't jump when the first reading
+   arrives. */
+.brewunder{max-width:40rem;margin:.45rem auto 0;min-height:1.6rem;display:grid;gap:.35rem}
+.brewunder .brewlisthint,.brewunder .formmsg{margin:0}
+.brewreadsas{position:relative}
+.brewreadsline{display:flex;flex-wrap:wrap;gap:.2rem .45rem;align-items:baseline;margin:0;
+  font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.brewreadsline b{font-weight:500;color:var(--ink)}
+.brewreadsline .n{font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}
+.brewreadsline .dot{color:var(--rule-2)}
+.brewreadsline .pips{vertical-align:-2px;margin-left:.15rem}
+/* "change" opens a popover and goes nowhere, so it is a button dressed as
+   the app's link. */
+.brewlinkbtn{font:500 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--link);
+  background:none;border:0;padding:0;cursor:pointer;
+  text-decoration:underline;text-underline-offset:2px}
+.brewlinkbtn:hover{color:var(--ink)}
+.brewlinkbtn:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:var(--radius)}
+.brewreadspop{position:absolute;z-index:6;top:calc(100% + .4rem);left:0;width:min(24rem,100%);
+  display:grid;gap:var(--s2);padding:var(--s2);background:var(--panel);
+  border:1px solid var(--rule-2);border-radius:var(--radius);box-shadow:0 4px 14px rgb(0 0 0 / .12)}
+.brewpopfield{display:grid;gap:.3rem;min-width:0}
+.brewpopfield input,.brewpopfield select{width:100%;max-width:100%;
+  font:400 var(--t-m)/1.4 "Alegreya Sans",sans-serif;color:var(--ink);background:var(--ground);
+  border:1px solid var(--rule-2);border-radius:var(--radius);padding:.45rem .55rem}
+.brewpopfield input:focus-visible,.brewpopfield select:focus-visible{
+  outline:2px solid var(--info);outline-offset:1px}
+.brewpoprow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:var(--s1)}
+.brewpopfield .segctl{justify-self:start}
+.note.brewpopnote{margin:0}
+.brewpopgo{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s2);align-items:center}
+/* The asking line (M6, amended 2026-11-05): when the words name no format,
+   the quick answers sit on the line itself, at the strip's small button
+   size, and wrap as one group on a phone. "other ▾" is a select dressed
+   as one. A short commander name that fits several ("Krenko", E2) asks
+   "which one?" with the same buttons. */
+.brewpick{display:inline-flex;flex-wrap:wrap;gap:.35rem;align-items:center}
+.brewpick .btn{min-height:2.3rem;padding:.35rem .7rem;line-height:1.2}
+.brewpickother{appearance:none;-webkit-appearance:none;width:auto;max-width:100%;
+  text-align:left;color:var(--ink)}
+/* Said only after a press while the format is unknown: the tooltip on Start
+   never shows on a phone. */
+.note.brewnudge{margin:0;color:var(--warn)}
+.layerhead.brewlisthead{margin-top:var(--s4)}
+/* A deck that came in through Import, as Build's result said it. */
+.note.brewlandbad{color:var(--warn)}
+.brewlandgo{display:flex;flex-wrap:wrap;gap:var(--s1);margin:var(--s2) 0 0}
+.formmsg.brewlanderr{margin:0 0 var(--s3)}
+@media(max-width:44rem){
+  .brewdoor .btn,.brewbox .btn,.brewpopgo .btn,.brewstarters .btn{min-height:44px}
+  /* A 44px target for "change" without moving the line it sits in. */
+  .brewlinkbtn{padding:.7rem .3rem;margin:-.7rem -.3rem}
+}
 
 /* "Your brews": the row opens the deck; `continue →` reopens the build. */
 .brewitem{display:flex;align-items:stretch}
@@ -2140,91 +2130,68 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 .brewask .note{margin:0}
 
 /* -------------------------------------------------------- the workspace */
-.pagehead.brewtop{margin-bottom:var(--s2)}
-.brewtop .meta{row-gap:.2rem}
-/* An idea seed can be a paragraph; on the meta line it is a reminder. */
-.brewseed{max-width:min(24rem,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.brewaudit{display:flex;flex-wrap:wrap;gap:.2rem .5rem;align-items:baseline;
-  margin:var(--s1) 0 0;font:500 var(--t-xs)/1.4 "Alegreya Sans",sans-serif}
-.brewaudit a{color:var(--link);text-underline-offset:2px}
-.brewaudit a:focus-visible{outline:2px solid var(--info);outline-offset:2px}
-.brewaudit .note{margin:0}
+/* ONE column and a drawer (brew-merge M8, mockup section 2). Chris: "The
+   Brew page is good, but dense." The conversation is the page; the strip
+   is the one line pinned over it; batches arrive in the talk as their
+   cards; the draft is a drawer -- closed, open over the chat (a full-width
+   sheet on a phone), or pinned beside it at 72rem and wider. It replaced
+   two panes, the phone's Conversation | Draft tabs and the guide strip's
+   chips (`.brewbar`, `.brewpanes`, `.brewtabs`, `.brewguide`), deleted in
+   Stage B. Pencil is warn's amber here, in the chat and the drawer alike:
+   one mark for "proposed, waiting on you". */
+.bws{--bw-drawer:23rem;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3);
+  align-items:start}
+@media(min-width:72rem){.bws.pinned{grid-template-columns:minmax(0,1fr) var(--bw-drawer)}}
+.bwmain{min-width:0}
+.pagehead.bwtop{margin:0 0 var(--s1)}
+.title.bwname{font-size:var(--t-xl);margin:0}
+@media(max-width:40rem){.title.bwname{font-size:var(--t-l)}}
 
-/* The status bar (D32): pinned above both panes on every screen size, with
-   the phone's tabs inside it, so the numbers stay in reach however far the
-   conversation has run -- brew 218's were at the top of a long page. The
-   tabs' own sticky is off in here: two sticky things at top:0 overlap. */
-.brewbar{position:sticky;top:0;z-index:5;background:var(--ground);
-  margin:0 0 var(--s3);padding:var(--s1) 0 0}
-.brewbar .tabs{position:static;margin:var(--s1) 0 0;padding-top:0}
-/* A guidestone, not a gate (D5): data on a panel, no step numbers, no next
-   button. Each part is a chip that opens what lies behind its number; the
-   faint border is what says it can be pressed. */
-.brewguide{position:relative}
-.brewgchips{display:flex;flex-wrap:wrap;gap:.3rem;align-items:center;
-  padding:.35rem .4rem;background:var(--panel);border:1px solid var(--rule);
+/* The strip: pinned to the top of the window over a band of ground, so the
+   talk scrolls away under an edge. Numbers in the data face, words around
+   them; only a tone the engine sends colours one. */
+.bwbar{position:sticky;top:0;z-index:5;background:var(--ground);padding:var(--s1) 0;
+  margin:0 0 var(--s2)}
+/* The numbers and the buttons share rows: `.bwnums` is `display:contents`,
+   so each number is an item of the strip's own wrap. On a phone the five
+   Commander numbers wrap once, and in a box of their own the buttons sat
+   on a third row -- 120px of an 844px screen pinned (screenshot-caught). */
+.bwstrip{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:.3rem .45rem;
+  padding:.4rem .5rem .4rem .75rem;background:var(--panel);border:1px solid var(--rule);
   border-radius:var(--radius)}
-.brewgchip{flex:none;white-space:nowrap;cursor:pointer;
-  font:400 var(--t-xs)/1.35 "IBM Plex Mono",monospace;color:var(--ink-2);
-  background:none;border:1px solid var(--rule);border-radius:var(--radius);padding:.22rem .45rem}
-.brewgchip:hover{color:var(--ink);border-color:var(--rule-2)}
-.brewgchip:focus-visible{outline:2px solid var(--info);outline-offset:1px}
-.brewgchip.on{color:var(--ink);border-color:var(--ink-4);background:var(--panel-2)}
-/* D33: the ONE coloured number -- the main deck off its target size, or a
-   Bo3 sideboard off 15. `--accent` is the deck's identity colour (grey for
-   colourless, near-black for mono-B), which cannot say anything, so the
-   accent here is warn's: "not what you aimed for", never error's "illegal". */
-.brewgchip.off{color:var(--warn);border-color:var(--warn);background:var(--warn-bg)}
-.brewgchip.off.on{border-width:1px;box-shadow:inset 0 0 0 1px var(--warn)}
-/* One panel, over the page rather than in it: opening a chip moves nothing
-   the reader is looking at. Under its chip where it fits (`--gp-left`). */
-.brewgpanel{position:absolute;z-index:6;top:calc(100% + .3rem);left:var(--gp-left,0);
-  width:min(28rem,100%);max-height:min(70vh,36rem);overflow-y:auto;
-  padding:var(--s2) var(--s3);background:var(--panel);border:1px solid var(--rule-2);
-  border-radius:var(--radius);box-shadow:0 3px 12px rgba(0,0,0,.14);
-  font:400 var(--t-s)/1.45 "Alegreya Sans",sans-serif;color:var(--ink)}
-.brewgpanel p{margin:0 0 .45rem}
-.brewgpanel p:last-child,.brewgpanel ul:last-child{margin-bottom:0}
-.brewgpanel .brewgsub,.brewgpanel .brewgfrom{font-size:var(--t-xs);color:var(--ink-2)}
+.bwnums{display:contents;font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.bwc,.bwrun{white-space:nowrap}
+.bwc b,.bwrun b{font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;
+  color:var(--ink)}
+.bwc.warn,.bwc.warn b{color:var(--warn)}
+.bwc.low,.bwc.low b{color:var(--low-ink)}
+.bwc.high,.bwc.high b{color:var(--high-ink)}
+.bwdot{color:var(--ink-4)}
+.bwacts{display:flex;gap:.4rem;flex-wrap:nowrap;margin-left:auto}
+.bwacts .btn{white-space:nowrap;min-height:2.3rem}
+.btn.bwdraft.on{background:var(--ink);color:var(--ground);border-color:var(--ink)}
+.btn.bwdraft.on:hover{background:var(--ink);opacity:.88}
+/* On a phone the numbers wrap, and a `·` left at the end or start of a line
+   reads as a stray mark (P6's lesson on the old strip): space alone there. */
+@media(max-width:40rem){.bwdot{display:none}.bwstrip{gap:.3rem .9rem}}
+/* Apply's panel, over the page under the strip (it was the guide strip's). */
+.bwpanel{position:absolute;z-index:6;top:calc(100% + .3rem);right:0;width:min(30rem,100%);
+  max-height:min(70vh,36rem);overflow-y:auto;padding:var(--s2) var(--s3);background:var(--panel);
+  border:1px solid var(--rule-2);border-radius:var(--radius);box-shadow:0 3px 12px rgba(0,0,0,.14)}
+.formmsg.bwerr{margin:.4rem 0 0}
+.brewquiet.bwwait{margin:.35rem 0 0}
+
+/* BrewApply's lists, from the guide strip's panel: the strip went in
+   Stage B and Apply kept its words. */
 .brewgline{white-space:nowrap}
 .brewglist{list-style:none;margin:0 0 .45rem;padding:0;display:grid;gap:.1rem}
 .brewglist li{font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif}
 .brewglist .qty{display:inline-block;min-width:1.9rem;
   font:400 var(--t-xs)/1.4 "IBM Plex Mono",monospace;color:var(--ink-2)}
 .brewglist.wins li+li{margin-top:.35rem}
-.brewgcards{display:block;font:400 var(--t-xs)/1.4 "IBM Plex Mono",monospace;color:var(--ink-3)}
-.brewgcards.lost{color:var(--warn)}
 .brewgdrift{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2)}
 .brewgdrift .brewlabel{margin:0 0 .2rem}
-/* The Draft tab's count is the size chip's number, and says it the same way. */
-.tab .tn.off{color:var(--warn)}
-
-.brewtabs .brewtabpen{font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--info)}
-/* Two panes from 56rem: below that each would be narrower than the 46rem the
-   Ask tab already found to be the comfortable column for an answer, and the
-   draft's three readings would stack inside a pane that is itself half a
-   tablet. Tabs there, exactly as on a phone. */
-@media(min-width:56rem){
-  .brewtabs{display:none}
-  /* A band of ground under the chips, so the conversation scrolls away
-     beneath an edge rather than touching the panel's border. On a phone the
-     tabs' rule is that edge. */
-  .brewbar{padding-bottom:var(--s1)}
-  .brewpanes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
-    gap:var(--s4);align-items:start}
-  /* The draft stays in view while the conversation scrolls the page: the
-     point of two panes is seeing a card land while reading why. Its own
-     scroll, contained so reaching its end does not drag the page along. */
-  /* Offset by the pinned bar's measured height (`--brewbar-h`), or its top
-     edge slides under the bar. */
-  .brewdraft{position:sticky;top:calc(var(--brewbar-h,0px) + var(--s2));
-    max-height:calc(100dvh - var(--brewbar-h,0px) - 2 * var(--s2));
-    overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
-    border-left:1px solid var(--rule);padding:0 .35rem 0 var(--s3)}
-}
-@media(max-width:55.99rem){.brewpane.off{display:none}}
 .brewend{display:block;height:0}
-.formmsg.brewdrafterr,.brewquiet.brewwait{margin:0 0 var(--s2)}
 
 /* ------------------------------------------------------ the conversation */
 .brewlog{display:grid;gap:var(--s2)}
@@ -2264,17 +2231,12 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 /* A retry is not an error -- the turn carries on -- but it is the one line
    of machinery the person should not miss, so it drops the italic. */
 .brewquiet.brewretry{font-style:normal;color:var(--ink-2)}
-.brewbatchline{display:flex;flex-wrap:wrap;gap:.2rem .7rem;align-items:baseline;
-  margin:.55rem 0 0;font:400 var(--t-xs)/1.45 "IBM Plex Mono",monospace;color:var(--info)}
 .formmsg.brewerr{margin-top:.5rem}
 
 /* The box. Pinned to the bottom of the viewport while the conversation runs
    long, so answering never means scrolling back down to find it. */
 .brewcomposer{position:sticky;bottom:0;z-index:4;background:var(--ground);
   border-top:1px solid var(--rule);margin:var(--s3) 0 0;padding:var(--s2) 0 var(--s1)}
-.brewpencil{margin:0 0 var(--s1);font:400 var(--t-xs)/1.45 "Alegreya Sans",sans-serif;
-  color:var(--ink-2)}
-.brewpencil span{color:var(--info);font-family:"IBM Plex Mono",monospace}
 .brewcomprow{display:flex;gap:var(--s1);align-items:flex-end}
 .brewcomprow textarea{flex:1;min-width:0;resize:vertical;min-height:2.9rem;
   font:400 var(--t-m)/1.5 "Alegreya Sans",sans-serif;color:var(--ink);background:var(--panel);
@@ -2282,6 +2244,105 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 .brewcomprow textarea:focus-visible{outline:2px solid var(--info);outline-offset:1px}
 .brewcomprow .btn{flex:none;min-width:4.6rem}
 .brewcomposer .sendhint{margin:.35rem 0 0}
+
+/* The talk at the Ask tab's comfortable measure, centred in what is left
+   beside a pinned drawer. Build the rest's line (M2) is the member's own,
+   set as an action rather than words they typed. */
+.bwconvo{max-width:41rem;margin:0 auto;min-width:0}
+.brewsaid.bwfill{font-style:italic;color:var(--ink)}
+
+/* A batch, in the chat (M8): the cards with strike on each, folded by
+   package past a dozen rows (Build the rest lands ~37). A pencil-amber
+   edge while it waits on the member; a plain one once kept. */
+.bwbatch{margin:.65rem 0 0;max-width:40rem;min-width:0;background:var(--panel);
+  border:1px solid var(--rule);border-left:3px solid var(--warn);border-radius:var(--radius)}
+.bwbatch.kept{border-left-color:var(--rule-2)}
+.bwbh{display:flex;flex-wrap:wrap;align-items:baseline;gap:.2rem .7rem;padding:.45rem .7rem;
+  border-bottom:1px solid var(--rule);font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;
+  color:var(--ink-2)}
+.bwbh b,.bwbh .n{font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink)}
+.bwbh .sp{flex:1}
+.bwnote{color:var(--ink-3)}
+/* Keep all (M11): the small .btn on the newest open batch's header. On a
+   phone the note wrapped to two lines and left the button alone on a third
+   (screenshot, brew 216 at 390px); the note goes under instead, and the
+   button keeps the top right, where "reopen" stands once the batch is kept. */
+.btn.bwkeep{padding:.25rem .55rem;flex:none}
+@media(max-width:720px){.bwbh .bwkeepnote{order:1;flex-basis:100%}}
+.bwrefn,.bwbh .bwrefn .n{color:var(--warn)}
+.bwpk{padding:.15rem .7rem .45rem}
+.bwpk+.bwpk{border-top:1px dotted var(--rule)}
+.bwpk h5{margin:.35rem 0 .15rem;display:flex;gap:.5rem;align-items:baseline;
+  font:500 var(--t-xs)/1.2 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2)}
+.bwpk h5 .n{font:400 var(--t-xs)/1 "IBM Plex Mono",monospace;letter-spacing:0}
+.bwrows{list-style:none;margin:0;padding:0}
+.bwrow{display:grid;grid-template-columns:1.5rem minmax(0,1fr) auto 1.9rem;gap:.55rem;
+  align-items:center;padding:.1rem 0}
+.bwq{font:400 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink-2);text-align:right}
+.bwnm{display:flex;align-items:baseline;gap:.4rem;min-width:0}
+.bwmark{flex:none;font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--warn)}
+.bwcn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;padding:0;
+  border:0;background:none;cursor:pointer;text-align:left;
+  font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;color:var(--ink)}
+.bwcn:hover{color:var(--link)}
+.bwcn:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+.bwpr{font:400 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink-3);white-space:nowrap;
+  text-align:right}
+.bwx{width:1.9rem;height:1.9rem;padding:0;display:grid;place-items:center;cursor:pointer;
+  border:1px solid var(--rule-2);border-radius:var(--radius);background:var(--panel);
+  color:var(--ink-2);font:500 var(--t-s)/1 "Alegreya Sans",sans-serif}
+.bwx:hover:not(:disabled){border-color:var(--ink-3);color:var(--ink)}
+.bwx:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+.bwx:disabled{opacity:.45;cursor:not-allowed}
+.bwx.waiting:disabled{opacity:1;cursor:progress;border-color:var(--info);color:var(--info)}
+.bwx.ro{visibility:hidden}
+/* A struck add: through the line, dimmed, still there -- ↺ puts it back
+   where it was. A removal says "out"; struck, it "stays in". */
+.bwrow.struck:not(.out) .bwcn,.bwrow.struck:not(.out) .bwq,
+.bwrow.struck:not(.out) .bwpr{text-decoration:line-through;text-decoration-thickness:1px;
+  color:var(--ink-3)}
+.bwrow.struck:not(.out) .bwmark{color:var(--ink-3)}
+.bwrow.out .bwmark{color:var(--error)}
+.bwrow.out.struck .bwmark,.bwrow.kept .bwmark{color:var(--ink-3)}
+.bwrow.out.struck .bwmark{text-decoration:line-through}
+.bwkept{flex:none;font:400 var(--t-xs)/1 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+/* Folded (Build the rest): a line per package, each opened on its own. */
+.bwfold{list-style:none;margin:0;padding:.25rem .7rem .4rem}
+.bwfoldrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:.6rem;
+  align-items:baseline;padding:.3rem 0;border-bottom:1px dotted var(--rule)}
+.bwfoldrow:last-child{border-bottom:0}
+.bwsum{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font:400 var(--t-s)/1.45 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.bwsumk{color:var(--ink);font-weight:500}
+.bwsum .n{font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink)}
+.bwfoldrow.out .bwsumk{color:var(--error)}
+.bwfoldopen{padding:.1rem 0 .4rem;border-bottom:1px dotted var(--rule)}
+.bwref{display:flex;flex-wrap:wrap;gap:.1rem .6rem;padding:.12rem 0;
+  font:400 var(--t-xs)/1.45 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.bwrefname{color:var(--warn);font-weight:500}
+
+/* ↺ falls back to a font that draws it at half the dash's size. */
+.bwx .bwback{font:400 var(--t-l)/1 system-ui,sans-serif}
+
+/* From Ask (M4): what Ask handed over, where the brew begins. Dashed: a
+   record of another conversation, not a turn of this one. */
+.bwask{display:grid;gap:.3rem;max-width:40rem;padding:.55rem .75rem;
+  border:1px dashed var(--rule-2);border-radius:var(--radius);
+  font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.bwaskk{margin:0;display:flex;gap:.6rem;align-items:baseline;
+  font:500 var(--t-xs)/1.2 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2)}
+.bwaskat{letter-spacing:.04em;font-weight:400;color:var(--ink-3)}
+.bwasksum{margin:0;font-size:var(--t-s);color:var(--ink)}
+.bwaskdl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.15rem .75rem;margin:0}
+.bwaskdl dt{font-weight:500;color:var(--ink)}
+.bwaskdl dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.archbtn.bwasktoggle{justify-self:start}
+.bwasklog{display:grid;gap:var(--s2);margin-top:.35rem;padding-top:.55rem;
+  border-top:1px dotted var(--rule)}
+.bwasklog .brewsaid,.bwasklog .brewprose{font-size:var(--t-s)}
+
 
 /* ---------------------------------------------------------- the draft */
 .brewsec{margin:0 0 var(--s4)}
@@ -2363,15 +2424,6 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 
 /* Packages: the decklist. */
 .brewunset.brewempty{margin:0}
-.brewpkg{margin:0 0 var(--s3)}
-.brewpkhead{display:flex;align-items:baseline;gap:.5rem;margin:0 0 .1rem;
-  padding:0 0 .3rem;border-bottom:1px solid var(--rule)}
-.brewpkhead h4{font:600 var(--t-xs)/1.25 "Alegreya Sans",sans-serif;margin:0;min-width:0}
-.brewpkhead .line{flex:1}
-.brewpkhead .n{font:400 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
-.brewkind{flex:none;font:500 var(--t-xs)/1 "Alegreya Sans",sans-serif;letter-spacing:.06em;
-  text-transform:uppercase;color:var(--ink-2);border:1px solid var(--rule);
-  border-radius:var(--radius);padding:.16rem .3rem}
 .brewcards{list-style:none;margin:0;padding:0}
 .brewcard{position:relative;display:flex;flex-wrap:wrap;align-items:baseline;
   gap:0 .5rem;padding:.24rem 0 .24rem .45rem;border-bottom:1px dotted var(--rule)}
@@ -2473,6 +2525,98 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 .brewsetval .note{margin:0;flex-basis:100%}
 .brewstatus{font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink)}
 
+/* The drawer (M8): the draft, one press away. On top what a returning
+   player checks -- the plan, the commander, the packages, the bands, the
+   bill; folded under it what is opened on purpose. Fixed over the chat
+   when open, sticky beside it when pinned. */
+.bwdrawer{display:grid;gap:var(--s3);align-content:start;min-width:0;
+  padding:var(--s2) var(--s3) var(--s4);background:var(--panel)}
+.bwdrawer.open{position:fixed;z-index:30;top:0;right:0;bottom:0;width:min(var(--bw-drawer),100vw);
+  overflow-y:auto;overscroll-behavior:contain;border-left:1px solid var(--rule-2);
+  box-shadow:-10px 0 28px rgba(15,14,12,.14)}
+@media(max-width:40rem){.bwdrawer.open{width:100vw;border-left:0}}
+/* A sticky box stops at its container's bottom edge, and `.wrap`'s 5rem of
+   bottom padding is outside `.bws`: at the end of a conversation a full-
+   height pinned drawer was pushed up past the top of the window, header and
+   all (screenshot-caught, brew 218 at 1440px). */
+.bwdrawer.pinned{position:sticky;top:var(--s1);max-height:calc(100dvh - 5rem - 2 * var(--s1));
+  overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  border:1px solid var(--rule);border-radius:var(--radius)}
+.bdh{display:flex;align-items:center;gap:.5rem}
+.bdh h2{margin:0;font:600 var(--t-m)/1.2 "Alegreya Sans",sans-serif;color:var(--ink)}
+.bdcount{font:400 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
+.bdh .sp{flex:1}
+.btn.bdbtn{padding:.35rem .6rem;min-height:2rem}
+.bwdrawer .brewquiet{margin:0}
+.bdsec{display:grid;gap:.35rem;min-width:0}
+.bdk{margin:0;font:500 var(--t-xs)/1.2 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2)}
+.bdplan{margin:0;font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;color:var(--ink)}
+.bdwins{margin:0;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.bdwins .n{font-family:"IBM Plex Mono",monospace}
+.bdlost{color:var(--warn)}
+.bdcmd{display:flex;align-items:center;gap:.5rem;padding:.25rem 0;border-bottom:1px dotted var(--rule)}
+.bdcmd .brewcname{flex:1 1 auto}
+/* Packages: a line each, opening to the cards. */
+.bdpkg{border-bottom:1px dotted var(--rule)}
+.bdpkg summary{display:flex;align-items:baseline;gap:.5rem;padding:.35rem 0;cursor:pointer;
+  list-style:none;font:400 var(--t-s)/1.35 "Alegreya Sans",sans-serif;color:var(--ink)}
+.bdpkg summary::-webkit-details-marker{display:none}
+.bdpkg summary::before{content:"+";flex:none;width:.7rem;
+  font:400 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
+.bdpkg[open] summary::before{content:"−"}
+.bdpkg summary:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+.bdpkgname{flex:1;min-width:0}
+.bdpen{flex:none;white-space:nowrap;font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--warn)}
+.bdpkgn{flex:none;font:400 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink-2)}
+.bdpkg .brewcards{margin:0 0 .45rem}
+.bwdrawer .brewpen{color:var(--warn)}
+.bwdrawer .brewpen.out{color:var(--ink-3)}
+.bwdrawer .brewcard.pencil,.bwdrawer .brewcard.struck,.bwdrawer .brewcard.out,
+.bwdrawer .brewcard.kept{box-shadow:inset 2px 0 0 var(--warn)}
+/* The bands: blue below, amber above (M1: direction, not judgement). */
+.bdchips{display:flex;flex-wrap:wrap;gap:.35rem;margin:0}
+.bdchip{white-space:nowrap;padding:.35rem .5rem;border:1px solid var(--rule);border-radius:var(--radius);
+  font:400 var(--t-xs)/1 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.bdchip b{font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink)}
+.bdchip .n{font-family:"IBM Plex Mono",monospace}
+.bdchip.lo{background:var(--low-bg);border-color:var(--low);color:var(--low-ink)}
+.bdchip.hi{background:var(--high-bg);border-color:var(--high);color:var(--high-ink)}
+.bdchip.lo b{color:var(--low-ink)}
+.bdchip.hi b{color:var(--high-ink)}
+.note.bdpop{margin:0}
+/* `.bwbill` as well, so this out-ranks D58's `.brewbill.brewhand` margin
+   (the MTGA section, later in the file): the drawer's bill lines sit flush,
+   as they did while this rule was appended last (Stage B fold, caught by a
+   computed-style diff). */
+.bwdrawer .brewbill.bwbill{margin:0;padding-top:0;border-top:0}
+.brewbill.bwover .brewwc:first-child{color:var(--warn)}
+/* Folded under it: opened on purpose. Each part's own heading gives way to
+   the summary that names it. */
+.bdmore{display:grid;border-top:1px solid var(--rule);padding-top:.5rem}
+.bdmore>details>summary{cursor:pointer;padding:.4rem 0;
+  font:400 var(--t-s)/1.3 "Alegreya Sans",sans-serif;color:var(--ink)}
+.bdmore>details>summary:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+.bdmore>details>summary .n{margin-left:.3rem;font:400 var(--t-xs)/1 "IBM Plex Mono",monospace;
+  color:var(--ink-3)}
+.bdmore>details[open]{padding-bottom:var(--s2)}
+.bdmore .brewsec{margin:0}
+.bdmore .brewsec>.brewhead{display:none}
+.bdmore .note.brewsecnote{margin:0 0 var(--s2)}
+.bwdrawer .brewreads{grid-template-columns:minmax(0,1fr)}
+.bddeck{margin:.45rem 0 0;display:flex;flex-wrap:wrap;gap:.2rem .5rem;align-items:baseline;
+  font:500 var(--t-s)/1.4 "Alegreya Sans",sans-serif}
+.bddeck a{color:var(--link);text-underline-offset:2px}
+.bddeck .note{margin:0}
+/* Settings, Commander: the budget box and the owned-cards switch. */
+.bsmoney{display:inline-flex;align-items:center;gap:.25rem;
+  font:500 var(--t-s)/1 "IBM Plex Mono",monospace;color:var(--ink-2)}
+.bsmoney input{width:6.5rem;padding:.35rem .5rem;font:400 var(--t-m)/1.3 "IBM Plex Mono",monospace;
+  color:var(--ink);background:var(--ground);border:1px solid var(--rule-2);border-radius:var(--radius)}
+.bsmoney input:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+.bsowned{display:inline-flex;align-items:center;gap:.4rem;
+  font:400 var(--t-s)/1.4 "Alegreya Sans",sans-serif;color:var(--ink)}
+
 /* ------------------------------------------- deck history (deck page) */
 /* Under the meta line, in the archetype picker's panel: one surface for the
    two things that open from that line. */
@@ -2540,23 +2684,28 @@ table.difftable tr.still td{color:var(--ink-3)}
    the table's own header face, with room above so the sections read apart. */
 table.difftable th.diffgroup{padding-top:var(--s3)}
 
-/* Build, Commander-only (D22): the format a 60-card brief is headed to Brew
-   with is stated, not offered. */
-.briefedit input[readonly]{color:var(--ink-2);background:var(--panel-2)}
-
 /* ---------------------------------------------------------- brew, touch */
 /* 44px on a phone only, as everywhere else (`max-width:720px`). */
 @media(max-width:720px){
-  .segctl button,.brewgo .btn,.brewcomprow .btn,.btn.brewstrike,.btn.brewreopen,
-  .brewtabs .tab,.verlist .archbtn,.versions .btn,.diffform .btn{min-height:44px}
+  .segctl button,.brewcomprow .btn,.btn.brewstrike,.btn.brewreopen,
+  .verlist .archbtn,.versions .btn,.diffform .btn{min-height:44px}
   .btn.brewstrike{min-width:44px}
   .brewcard{align-items:center;min-height:44px}
   .brewcname{align-self:stretch;display:flex;align-items:center}
   .brewval{min-height:44px;align-items:center}
   .brewbatch summary{min-height:44px;align-items:center}
-  .brewbatchline .archbtn,.diffother .archbtn,.verhead .archbtn{min-height:44px;
+  .diffother .archbtn,.verhead .archbtn{min-height:44px;
     display:inline-flex;align-items:center}
   .brewrow{min-height:44px}
+  /* The workspace (M8): the strip's buttons, a batch row's strike, the
+     drawer's package lines and folds, the Commander budget box. */
+  .bwacts .btn,.btn.bdbtn{min-height:44px}
+  .bwrow{grid-template-columns:1.5rem minmax(0,1fr) auto 44px}
+  .bwx{width:44px;height:44px}
+  .bdpkg summary,.bdmore>details>summary{min-height:44px;display:flex;align-items:center}
+  .bwfoldrow .archbtn,.archbtn.bwasktoggle,.bwbh .archbtn,.btn.bwkeep{min-height:44px;
+    display:inline-flex;align-items:center}
+  .bsmoney input{min-height:44px}
 }
 
 /* Continuation (P6, after P5's notes): the one control a slow edit is
@@ -2567,40 +2716,13 @@ table.difftable th.diffgroup{padding-top:var(--s3)}
    nothing says which tap is being answered. */
 .btn.waiting:disabled{opacity:1;cursor:progress;border-color:var(--info);color:var(--info)}
 
-/* Screenshot-caught (P6, 2026-10-08), at 390px: a `·` left hanging at the
-   end of a wrapped line reads as a stray mark -- the sideboard line's lesson
-   again. On a phone the guide strip and the seed separate by space alone,
-   and the seed takes a line of its own. */
-@media(max-width:40rem){
-  .brewtop .meta .seeddot{display:none}
-  .brewtop .meta .brewseed{flex-basis:100%}
-}
-/* The start form's format select and its two segmented controls stand in one
-   row, labels above: equal heights, or the labels sit at three heights. */
-.brewsetrow .segctl button,.brewsetrow select{min-height:2.6rem}
-@media(max-width:720px){.brewsetrow .segctl button,.brewsetrow select{min-height:44px}}
 /* The box is pinned, so on a phone every line of it is a line of the
    conversation hidden: the keyboard hint goes (a touch keyboard has its own
    send), the cost stays. Screenshot-caught: ~300px of an 844px screen. */
 @media(max-width:720px){.brewcomposer .keyhint{display:none}
   .brewcomposer{padding-top:var(--s1)}}
 
-/* ------------------------------------------- brew round 2: bar and links */
-/* The bar on a phone is ONE line that scrolls sideways, size first (D32):
-   pinned space is conversation hidden, and a wrapped bar was three lines of
-   an 844px screen. Its panel takes the full width. */
-@media(max-width:55.99rem){
-  .brewgchips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;
-    overscroll-behavior-x:contain}
-  .brewgchips::-webkit-scrollbar{display:none}
-  .brewgpanel{left:0;right:0;width:auto}
-  /* "see it in the draft" scrolls the packages to the top of the WINDOW,
-     which is under the bar now. On a desktop the draft scrolls inside its
-     own pane, whose top is already below the bar. */
-  .brewsec{scroll-margin-top:calc(var(--brewbar-h,0px) + var(--s2))}
-}
-@media(max-width:720px){.brewgchip{min-height:36px}}
-
+/* ------------------------------------------------- brew round 2: links */
 /* A card name in an answer (D35): the words stay the words -- same face,
    same weight, bold and emphasis kept -- with a dotted rule under them in the
    reading blue to say they open. Not a blue link: a paragraph of six card
@@ -2622,21 +2744,8 @@ table.difftable th.diffgroup{padding-top:var(--s3)}
 .cmwhy p:last-child{margin:0;font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;color:var(--ink)}
 
 /* ------------------------------------------------ brew-apply (D38-D43) */
-/* Apply ends the status bar, outside the chips: the one thing on it that
-   does something, so a button rather than a chip, and on a phone it stays
-   put while the chips scroll beside it. Its words are short -- "Apply to
-   your deck", "Apply" on a phone -- because every pixel it takes is a chip
-   wrapped onto a second pinned row; the panel names the deck in full. As
-   tall as one row of chips, not as the whole bar when they do wrap. */
-.brewgrow{display:flex;gap:.4rem;align-items:flex-start}
-.brewgrow .brewgchips{flex:1 1 auto;min-width:0}
-.brewapplybtn{flex:none;white-space:nowrap;font-size:var(--t-xs);min-height:2.5rem}
-/* Below 56rem the chips are one scrolling row (round 2), so stretching
-   cannot make the button tall: it just meets the 36px chips' panel. */
-@media(max-width:55.99rem){.brewgrow{align-items:stretch}}
-.brewapplybtn.on{border-color:var(--ink-4);background:var(--panel-2)}
-@media(max-width:55.99rem){.brewapplyto{display:none}}
-/* The panel itself, in the bar's overlay and in a drawer on the deck page. */
+/* Apply's panel (D38-D43): under the strip's Apply button (`.bwpanel`), and
+   in a drawer on the deck page. */
 .brewapply{font:400 var(--t-s)/1.45 "Alegreya Sans",sans-serif;color:var(--ink)}
 .brewapply p{margin:0 0 .45rem;max-width:62ch}
 .brewapply .brewgsub{font-size:var(--t-xs);color:var(--ink-2)}
@@ -2683,8 +2792,9 @@ button.brewchip:disabled{opacity:.45;cursor:progress}
   color:var(--ink-3)}
 
 /* ===================================================== MTGA log (brew-import D59)
-   The upload at the foot of the Brew page, the deck page's "on MTGA" line,
-   and the bill's owned / to-craft split (D58). No page of its own: Chris did
+   The upload (on Sideboard's Historic tab since brew-merge M7; on the Brew
+   page before), the deck page's "on MTGA" line, and the bill's owned /
+   to-craft split (D58). No page of its own: Chris did
    not want one, so these are quiet additions to pages that already exist. */
 .mtga{margin:0 0 var(--s4)}
 .mtgarow{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s2);align-items:center}
@@ -2748,6 +2858,45 @@ p.mtgaquiet{max-width:62ch}
 .brewcraft .qty{min-width:1.2rem;font:400 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
 .brewcraftname{color:var(--ink)}
 .note.brewcraftnote{margin:.35rem 0 0;max-width:62ch}
+
+/* ---- Your field on Sideboard's Historic tab (brew-merge M7, mockup v2
+   section 6): the member's MTGA record, the upload (BrewMtga, the body of
+   the section since its own "MTGA" head went in Stage B) and the decks
+   they faced. The record line opens the row the way `.headline.sm` opens
+   the page's other sections; the button and "N to name" follow it. */
+.yfwhat{margin:0 0 var(--s2);max-width:46rem;font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;
+  color:var(--ink-2)}
+.mtga.mtgabare{margin:0}
+.mtgabare .mtgarow{gap:var(--s1) var(--s3)}
+.yfrec{font:500 var(--t-m)/1.45 "Alegreya Sans",sans-serif;color:var(--ink)}
+.yourfield .num{font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}
+.yfrec .num{font-size:var(--t-s)}
+/* 46rem, not 62ch: the path is one mono run, and at 62ch it broke
+   mid-folder on a desktop. */
+p.mtgawhere.mtgawhereline{margin:.4rem 0 0;max-width:46rem}
+.mtgabare .mtgaline{margin:var(--s1) 0 0;display:flex;flex-wrap:wrap;gap:var(--s1) var(--s2);
+  align-items:center}
+.tblwrap.yfwrap{margin:var(--s3) 0 0}
+table.yftable{max-width:34rem}
+table.yftable td{font-size:var(--t-s);padding-top:.4rem;padding-bottom:.4rem}
+table.yftable td.num{font-size:var(--t-xs);color:var(--ink-2)}
+table.yftable th.num,table.yftable td.num,table.yftable td.yfres{padding-left:1rem;text-align:right}
+table.yftable td.yfname{white-space:normal}
+table.yftable td.yfres{padding-right:0}
+table.yftable th:last-child{padding-right:0}
+table.yftable .won{color:var(--good)}
+table.yftable .lost{color:var(--ink-2)}
+table.yftable .yfres .num{font-size:var(--t-xs)}
+table.yftable tr.yfnone td.yfname{color:var(--ink-3)}
+/* Head cells are labels, in the reading face: `.yourfield .num` reached
+   them too. The two count columns hold a fixed width, so naming an
+   opponent ("won 2" becoming "won") doesn't slide Faced sideways. */
+table.yftable th.num{font-family:"Alegreya Sans",sans-serif;font-variant-numeric:normal;
+  width:5.5rem}
+@media(max-width:720px){
+  .mtgabare .archbtn{min-height:44px;display:inline-flex;align-items:center}
+  .mtgabare .mtgarow .btn{min-height:44px}
+}
 /* ================================================= end MTGA log */
 
 /* ============================================ deck panel (plans/deck-panel.md)
@@ -3170,32 +3319,9 @@ table.heat tbody tr:last-child td.ch.fa{border-bottom-color:color-mix(in srgb,va
 /* The measure: a turn reads at the Guide's width and size, ~40rem of 17px.
    The Brew pane is narrower than that beside the draft; on a phone and a
    wide two-pane screen the line stops where prose should. */
-.brewmsg .brewprose,.brewmsg .brewsaid,.brewmsg .brewbatchline,.brewedits{max-width:40rem}
+.brewmsg .brewprose,.brewmsg .brewsaid,.brewedits{max-width:40rem}
 .chat .msg.assistant{max-width:40rem}
 .chat .msg.assistant p,.chat .msg.assistant li{line-height:1.6}
-
-/* The status strip as ONE sentence (it was six bordered mono chips of one
-   weight): "60 of 60 cards · 19 lands · …", numbers in the data face, each
-   part still the button that opens its panel. Only an over-count colours. */
-.brewgchips{display:block;padding:.35rem .7rem;line-height:1.9;
-  font:400 var(--t-s)/1.9 "Alegreya Sans",sans-serif;color:var(--ink-2)}
-.brewgchip{display:inline;white-space:nowrap;padding:.1rem .15rem;margin:0;border:0;
-  border-radius:2px;background:none;color:var(--ink);font:inherit;line-height:inherit}
-.brewgchip .n{font:500 var(--t-xs)/1 "IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}
-.brewgchip:hover{color:var(--ink);text-decoration:underline dotted var(--ink-3);
-  text-underline-offset:4px;border-color:transparent}
-.brewgchip.on{background:var(--accent-bg);color:var(--ink)}
-.brewgchip.off,.brewgchip.off .n{color:var(--warn);background:none;border:0}
-.brewgchip.off.on{box-shadow:none;background:var(--warn-bg)}
-.brewgsep{color:var(--ink-4);padding:0 .3rem}
-.brewapplybtn{font-size:var(--t-s)}
-.brewapplybtn.on{background:var(--link);border-color:var(--link);opacity:.88}
-@media(max-width:55.99rem){
-  .brewgchips{white-space:nowrap;overflow-x:auto}
-}
-/* inline-block, not inline-flex: a flex item trims the spaces around its
-   number spans ("60of60cards", screenshot-caught at 390px). */
-@media(max-width:720px){.brewgchip{display:inline-block;padding:.3rem .15rem}}
 
 /* The thesis pane: labels as R2 (above), prose at reading size, a win con's
    cards as "4 Kappa Cannoneer" with only the count in the data face, and the
@@ -3218,7 +3344,8 @@ table.heat tbody tr:last-child td.ch.fa{border-bottom-color:color-mix(in srgb,va
 .brewedit-done{font:500 var(--t-s)/1.4 "Alegreya Sans",sans-serif;color:var(--good)}
 .brewedit-line .btn{margin-left:auto}
 
-/* ---- MTGA on the Brew page: the line and its links (U6). */
+/* ---- MTGA: the line after an upload, and its links (U6; on Sideboard
+   since brew-merge M7). */
 .mtgaline{margin:var(--s2) 0 0;display:flex;flex-wrap:wrap;gap:.4rem var(--s2);align-items:center}
 .mtgaline .mtgahead{margin:0}
 
@@ -3338,15 +3465,25 @@ table.heat tbody tr:last-child td.ch.fa{border-bottom-color:color-mix(in srgb,va
 /* -- 5.4 Phone pass. The deck strip at 390px was two columns of four-line
    cells: 413px of an 844px screen on deck 196, the verdict under the number
    and "middle precon 38" under that. Now a list, one stat a row -- label,
-   number, then the verdict beside it and the middle deck after a dot, the
-   word "middle" left to the ? drawer (`.mid`). By the strip's own width (the
-   container query), so the guide's example strip does the same when narrow. */
+   number, then the verdict beside it and the middle deck after a dot. By the
+   strip's own width (the container query), so the guide's example strip does
+   the same when narrow.
+   "middle" stays (Chris, 2026-11-05). Dropping it to fit made TUTORS read
+   "typical · player 1", seat 1 at the table: the misreading StatCell's word
+   exists to stop. "▲ above · middle player 3.09" overruns the ~136px a 390px
+   row leaves beside the number, so the middle deck wraps, whole, to a second
+   line in the row, under the number. The dot hangs in the gap before it
+   (`right:100%`), so on that second line it falls outside the dd and is
+   clipped (`overflow-x:clip`, which leaves the glyphs' height alone): a line
+   never opens on "·". */
 @container (max-width:30rem){
   .stat{flex-basis:100%;grid-template-columns:7.6rem minmax(0,1fr);align-items:baseline;
     gap:.5rem;padding:.5rem .75rem}
   .stat dd{display:flex;flex-wrap:wrap;align-items:baseline;gap:.1rem .55rem;
-    font-size:var(--t-l)}
+    font-size:var(--t-l);overflow-x:clip}
   .stat dd .v{min-width:3.2rem}
-  .stat .base .mid{display:none}
-  .stat .verdict + .base::before{content:"· ";color:var(--ink-3)}
+  .stat .verdict{margin-right:.45rem}
+  .stat .verdict + .base{position:relative}
+  .stat .verdict + .base::before{content:"·";position:absolute;right:100%;width:1rem;
+    text-align:center;color:var(--ink-3)}
 }

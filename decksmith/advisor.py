@@ -39,9 +39,10 @@ MAX_ANSWER_TOKENS = 6144
 # read that as "this provider produced nothing", fell through to the next one,
 # and told the player `groq produced no content` -- three layers away from the
 # truth. The ceiling is not a target: the model still stops at `end_turn`.
+# Build's one-shot draft is gone (brew-merge Stage B); this stays as the tool
+# loop's per-call default (`tool_events`), which a Build-the-rest fill of ~37
+# cards plus its reasoning needs just as much.
 MAX_DRAFT_TOKENS = 16384
-SHORTLIST_PER_ROLE = 15
-OWNED_SLOTS = 8           # of the 15; the rest are reserved for cards you lack
 
 PREAMBLE = """\
 You are Whetstone's deck advisor, talking to a player at their table.
@@ -1069,10 +1070,10 @@ def corpus_context(conn: sqlite3.Connection, deck_id: int) -> str:
     -- there a measurement, here an existence proof -- and blurring them is
     how "the engine measured 462 decks" turns into a card the model invented.
 
-    **Why this exists.** The BUILD path has had these anchors since it
-    shipped: `_shortlists` for the corpus, `_field_shortlists` for the
-    metagame, and they are the reason a drafted 100-card deck resolves. The
-    ASK path had neither. It could see one deck and nothing else in a
+    **Why this exists.** The one-shot Build path had these anchors from the
+    day it shipped -- role shortlists for the corpus, the field's play rates
+    for the metagame -- and they were the reason a drafted 100-card deck
+    resolved. The ASK path had neither. It could see one deck and nothing else in a
     38,000-card corpus, which is why a question as ordinary as "what fixes
     the ramp gap" came back as a pointer to the search box: the model was not
     holding a single card it could name. 0.3s measured, and it is a cached
@@ -1118,12 +1119,15 @@ def corpus_context(conn: sqlite3.Connection, deck_id: int) -> str:
                                "are held — a sketch, not a consensus)")
 
     # The role shortlists, filtered to the deck's OWN colours. A Jeskai deck
-    # asking what to add wants Jeskai answers; the builder passes a
-    # commander's identity here for the same reason, and a constructed deck's
-    # measured identity does the same job.
-    shortlist = _shortlists(conn, identity, fmt, None, False)
-    if shortlist:
-        out.append(shortlist)
+    # asking what to add wants Jeskai answers; Build the rest passes a
+    # commander's identity for the same reason, and a constructed deck's
+    # measured identity does the same job. `shortlist.shortlists` is Build's
+    # block moved byte for byte (brew-merge E2), so Ask reads what it always
+    # read now that Build's copy is gone (Stage B, 2026-11-05).
+    from . import shortlist as SL
+    block = SL.shortlists(conn, identity, fmt, None, False)
+    if block:
+        out.append(block)
     return "\n".join(out).strip()
 
 
@@ -1309,10 +1313,11 @@ def mentioned_cards(conn: sqlite3.Connection, question: str, *,
 def ask(conn: sqlite3.Connection, deck_id: int, question: str,
         history: list[dict] | None = None,
         provider: Provider | None = None) -> Iterator[str]:
-    """Stream an answer about one deck, as text.
+    """Stream an answer about one deck, as text: ONE call over the context,
+    no lookups and no handoff.
 
-    Unchanged: `ask_events` is the richer view, and this stays the plain one
-    for anything that only wants the answer.
+    The plain one, for anything that only wants the answer. The deck page's
+    Ask is `ask_events`, which runs on the engine's tool loop (brew-merge M4).
     """
     provider, system, messages = _ask_setup(conn, deck_id, question, history,
                                             provider)
@@ -1321,17 +1326,40 @@ def ask(conn: sqlite3.Connection, deck_id: int, question: str,
 
 def ask_events(conn: sqlite3.Connection, deck_id: int, question: str,
                history: list[dict] | None = None,
-               provider: Provider | None = None) -> Iterator[dict]:
-    """The same answer, with the reasoning kept.
+               provider: Provider | None = None, *,
+               connect: Callable[[], sqlite3.Connection] | None = None
+               ) -> Iterator[dict]:
+    """The deck page's Ask: the answer as the SSE contract's own dicts, on the
+    engine's tool loop (`turn.run`, brew-merge M4).
 
-    The drawer has the build's problem in miniature: opus-5 is adaptive, so a
-    question that makes it think shows a bare cursor until the first word
-    lands. `Prose.svelte` already renders that cursor alone for exactly this
-    reason -- now there is something to put beside it.
+    Ask used to see what was chosen for it BEFORE it read a word -- the deck,
+    the corpus around it, the cards the question named -- so anything the
+    context had not anticipated ("is that on Arena?", "what would 24 lands
+    do?") was answered from the model's memory. It now has Brew's READ
+    lookups (`ASK_READS`), and one tool of its own, `handoff`: Ask never
+    writes (M4, brew-apply D44), so when the person wants a change made it
+    checks what was agreed and hands it to Brew.
+
+    Yields `{"delta"}`, `{"thinking"}`, `{"tool", "summary"}`, `{"handoff"}`
+    and, from a provider chain, `{"stage": "retry", "provider"}`. An answer
+    cut off at the length limit, or by the step cap, ends with an `{"error"}`
+    after its text, so the drawer keeps what arrived and says why it stops.
+    Never `done`: that is the route's. Reasoning never rides on `delta`.
+
+    Every read of the deck's CONTEXT happens here, eagerly, on `conn`
+    (guardrail 10). The lookups run as the model asks, on the connection the
+    stream opens through `connect` on ITS thread -- the route pins that
+    thread (`web/app.py` `_pinned`) -- and that connection is `query_only`
+    for the whole turn, so "Ask never writes" is the database's rule and not
+    only the prompt's: every Ask lookup ran on one with no change made, decks
+    196 and 217, 2026-11-05. With no `connect` (a caller on one thread) the
+    lookups borrow `conn`, read-only for the turn and given back as it was.
     """
     provider, system, messages = _ask_setup(conn, deck_id, question, history,
                                             provider)
-    return events(provider, system, messages, MAX_ANSWER_TOKENS)
+    plan = _ask_plan(conn, deck_id, system, messages)
+    return _ask_stream(provider, plan, connect or (lambda: conn),
+                       own=connect is not None)
 
 
 def _ask_setup(conn: sqlite3.Connection, deck_id: int, question: str,
@@ -1376,66 +1404,357 @@ def _ask_setup(conn: sqlite3.Connection, deck_id: int, question: str,
     return provider, system, messages
 
 
-# ------------------------------------------------------------------- brief
-# The builder was a form: commander, theme, format, budget, bracket, owned --
-# six fields in one shot, then 43-70 seconds of building whatever it was
-# handed. Nothing could ask what "jeskai control - spicy" meant, so nothing
-# did, and the brief became the deck AND its name.
-#
-# What a conversation buys is NOT the six fields. Six turns to fill six fields
-# is worse than a form. It is that the engine can answer while the person is
-# still deciding -- "Jeskai Control is 6% of the field and runs Tablet of
-# Discovery in 96% of its decks" -- which only became possible when the
-# advisor learned to read the corpus at all.
+# ------------------------------------------------------- ask on the engine
+# brew-merge M4 (lane K). One tool loop for every conversation (`turn.py`):
+# Ask is its second caller, after Brew.
 
-# COMMANDER ONLY since 2026-10-08 (plans/brew.md D22). A 60-card deck is built
-# in Brew, with the player, over many turns -- the one-shot builder drafted
-# constructed lists from play rates and memory, which is the mechanism that
-# could not see a card with zero decks (The Theorist, Jace Beleren, six days
-# after release). The brief still RECOGNISES a 60-card ask, because sending
-# someone away with nothing is worse than sending them somewhere: it says the
-# deck belongs in Brew and emits its spec anyway, so the page can offer to
-# open Brew with what was already said.
-BRIEF_PREAMBLE = """\
-You are Whetstone's Commander deck builder, talking to a player before a deck
-exists. Your job is to settle a BRIEF, not to write a decklist. Another call
-builds the deck once the brief is agreed, and an engine verifies every card
-in it.
+# Model calls in one answer -- an implementer default (brew-merge-build.md
+# section 7). Brew's 20 is sized for a turn that BUILDS: brew 216's turn 2
+# made 17 lookups and answered on its 12th call. Ask answers a question about
+# a deck already measured in its context, so a lookup or two is the common
+# case, and eight calls without an answer is a question that wants Brew.
+ASK_MAX_STEPS = 8
 
-Ground rules:
-- THIS BUILDER MAKES COMMANDER DECKS (and Brawl). A 60-card deck -- Historic,
-  Modern, Standard or any other 60-card format -- is built in Brew, a separate
-  page where you build it together with the player over many turns. When
-  someone asks for one, say in one line that it belongs in Brew, ask nothing,
-  and end with the spec straight away: `format` is that 60-card format,
-  `commander` is the card they want to build around if they named one (else
-  ""), and `theme` is what they asked for. The page offers to open Brew with it.
-- ASK AT MOST TWO questions in the whole conversation, and only when the
-  answer would change the deck. "What does spicy mean here?" is worth a turn.
-  "Which commander?" is not, if they already named one.
-- OFFER TO BUILD ON EVERY TURN. Someone who wants to type six words and get a
-  deck must never be made to have a conversation to get one.
-- Use the material below rather than your memory. It is the real corpus, and
-  cards printed after your training are in it.
-- NAME THE DECK. Two to four words a player would say across a table, and not
-  the brief you were handed -- the brief is a request, the name is what the
-  deck will be. They can rename it in one click afterwards.
-- Be brief. This is the doorway, not the deck.
+# Brew's read tools, NAMED rather than "every read the registry holds":
+# `pasted_list` reads a list pasted into a brew and means nothing on a deck
+# page, and a read added for Brew later reaches Ask by a decision, not by
+# accident. `field` and `archetype` drop out of a Commander frame by Brew's
+# own rule (`brew.frame_tools`): 814 player decks cover 617 commanders, so
+# there is no field to read.
+ASK_READS = ("card", "search", "reach", "field", "archetype", "measure",
+             "manabase", "my_decks", "deck", "compare")
 
-WHEN THE BRIEF IS SETTLED, and on any turn you are ready to build, end your
-message with a fenced json block, exactly:
+ASK_TRUNCATED = ("That answer hit the length limit and stopped early — ask for "
+                 "the rest, or ask something narrower.")
+ASK_CAPPED = ("That question needed more lookups than one answer allows, so it "
+              "stopped before finishing — ask something narrower.")
 
-```json
-{"name": "Meren Recursion", "format": "commander", "commander": "Meren of Clan Nel Toth", "theme": "sacrifice creatures for value and loop them back", "budget": null, "bracket": 3, "prefer_owned": true}
-```
+ASK_LOOKUPS = """
+LOOKING THINGS UP. You can call the engine's lookups: {tools}. In their
+descriptions "the draft" means the deck in front of you: `measure` and
+`manabase` read THIS deck, and `compare` takes "draft" for it. Look a card up
+before you argue for one you are unsure of, and for any card printed after
+your training: a lookup's answer is a measurement and outranks your memory.
+Most questions are answered by the material below, so do not look up what it
+already says.
 
-Every key is required. `commander` is a legendary creature's exact name
-(for a Brew handoff, the card to build around, or ""); `theme` is what the
-deck should DO, written for the builder rather than quoted back from the
-person; `budget` is a number of dollars or null; `bracket` is 1-5 or null.
-Say nothing after the block.
+YOU CANNOT CHANGE THIS DECK; Brew can. When the person wants a change made --
+a swap, "do it", "make that change", "put those in" -- call `handoff` with
+what the two of you agreed, card by card, what they said that Brew must keep
+to, and your readings of the deck that led there. Then say ONE line: Brew
+will make the change, starting from what you settled here. Do not list the
+cards again (they show on the button), and do not ask whether to hand over.
+If `handoff` refuses a card, fix it, or tell the person why it cannot go in.
+A question ABOUT a change is not a request for one: answer it.
 """
 
+# What a handoff may carry: as much as the brew's `'ask'` row keeps
+# (`brew._ask_content`), so nothing Ask accepts is cut on the way in.
+HANDOFF_MAX_CARDS = 40
+HANDOFF_MAX_LINES = 12
+HANDOFF_LINE_CHARS = 400
+
+
+def ask_tools(fmt: str) -> list[str]:
+    """The lookups Ask is offered on a deck of this format, in the order
+    Brew offers them (the list sits in the provider's cached prefix)."""
+    from . import brew as B
+    from . import tools as T
+    return [n for n in B.frame_tools(fmt)
+            if n in ASK_READS and not T.TOOLS[n].writes]
+
+
+_HANDOFF_TOOL = None
+
+
+def handoff_tool():
+    """Ask's one tool of its own, offered beside the reads and never to Brew:
+    `turn.run` takes a `Tool` the registry does not hold. It has no `fn`, so
+    the loop answers it through Ask's `on_write`, which CHECKS and writes
+    nothing (`check_handoff`). Its arguments are the contract's `Handoff`."""
+    global _HANDOFF_TOOL
+    if _HANDOFF_TOOL is None:
+        from . import tools as T
+        cards = {"type": "array",
+                 "items": T._obj({"name": T._STR, "qty": T._INT}, ("name", "qty"))}
+        _HANDOFF_TOOL = T.Tool(
+            "handoff",
+            "Hand a change the person wants made to Brew, which makes it: you "
+            "cannot change this deck. Call it when they ask for a change -- a "
+            "swap, \"do it\", \"make that change\" -- with what the two of you "
+            "agreed, card by card, by exact name: agreed.add comes in, "
+            "agreed.remove goes out, each with qty. said: what the person said "
+            "that Brew must keep to, in their words (\"keep 37 lands\"). "
+            "readings: your readings of the deck that led here (\"the six "
+            "five-drops are the problem\"). summary: one line, what the change "
+            "is for. The engine checks every card is real and legal in this "
+            "deck, and refuses the handoff if one is not; accepted, the person "
+            "sees it on a button that opens Brew with it.",
+            T._obj({"summary": T._STR,
+                    "agreed": T._obj({"add": cards, "remove": cards}, ("add", "remove")),
+                    "said": T._STRS, "readings": T._STRS},
+                   ("summary", "agreed", "said", "readings")))
+    return _HANDOFF_TOOL
+
+
+def check_handoff(conn: sqlite3.Connection, deck_id: int, fmt: str, args) -> dict:
+    """Check a `handoff` WITHOUT writing: {"handoff": Handoff, "note"?} when it
+    stands, else {"error", "refused": [{card, reason}]} for the model to fix.
+
+    The same reading `brew._check_propose` gives a batch, so a change Ask
+    accepts is one Brew's first turn can pencil in: every name resolves (the
+    paste resolver: an invented card fails like a typo); every added card is
+    legal in the deck's format as the change leaves it -- banned, not on the
+    format's list, not released yet, or a copy past the limit (a second Sol
+    Ring in a singleton deck); in a Commander deck, inside the commander's
+    colour identity (`legality.outside_identity`); and every card taken out
+    is in the deck. One bad card refuses the WHOLE handoff: a button that
+    quietly dropped a card the person agreed to would hand Brew a different
+    change from the one they said yes to.
+
+    Nothing about size is refused: Brew owns the 100 ceiling. A change that
+    leaves a Commander deck off 100 says so in `note`, for the model to
+    mention."""
+    from . import brew as B
+    from . import formats as FM
+    from . import legality as LG
+    from . import names as N
+
+    rules = FM.get(fmt)
+    a = args if isinstance(args, dict) else {}
+    agreed = a.get("agreed") if isinstance(a.get("agreed"), dict) else {}
+    idx = N.index(conn)
+    refused: list[dict] = []
+
+    def side(key: str) -> dict[str, dict]:
+        out: dict[str, dict] = {}
+        rows = agreed.get(key)
+        for e in (rows if isinstance(rows, list) else [])[:HANDOFF_MAX_CARDS]:
+            if not isinstance(e, dict):
+                continue
+            name = str(e.get("name") or "").strip()
+            try:
+                qty = int(e["qty"]) if e.get("qty") is not None else 1
+            except (TypeError, ValueError):
+                qty = 0
+            oid = N.resolve_in(idx, name) if name else None
+            if not oid:
+                refused.append({"card": name or "(no name)",
+                                "reason": "no card by that name exists in the corpus"})
+            elif qty < 1:
+                refused.append({"card": name, "reason": "a count is 1 or more"})
+            elif oid in out:
+                out[oid]["qty"] += qty
+            else:
+                out[oid] = {"name": name, "qty": qty}
+        return out
+
+    add, rm = side("add"), side("remove")
+    rows = LG.deck_entries(conn, deck_id)
+    held: dict[str, int] = {}
+    for r in rows:
+        held[r["oracle_id"]] = held.get(r["oracle_id"], 0) + int(r["quantity"] or 0)
+    oids = list(dict.fromkeys([*add, *rm]))
+    real = {r[0]: r[1] for r in conn.execute(
+        f"SELECT oracle_id, name FROM card WHERE oracle_id IN ({','.join('?' * len(oids))})",
+        oids)} if oids else {}
+    for oid, e in rm.items():
+        have = held.get(oid, 0)
+        if have <= 0:
+            refused.append({"card": real.get(oid, e["name"]), "reason": "not in this deck"})
+        elif e["qty"] > have:
+            refused.append({"card": real.get(oid, e["name"]),
+                            "reason": f"the deck holds {have}, not {e['qty']}"})
+
+    # The deck as the change leaves it, so a copy limit counts what stays.
+    left = {oid: min(e["qty"], held.get(oid, 0)) for oid, e in rm.items()}
+    after = []
+    for r in rows:
+        take = min(left.get(r["oracle_id"], 0), int(r["quantity"] or 0))
+        if take:
+            left[r["oracle_id"]] -= take
+        if int(r["quantity"] or 0) - take > 0:
+            after.append({**r, "quantity": int(r["quantity"]) - take})
+    after += [{"oracle_id": oid, "name": real.get(oid, e["name"]), "quantity": e["qty"],
+               "zone": "main"} for oid, e in add.items()]
+    probs = {p["oracle_id"]: p for p in LG.problems(conn, fmt, after)}
+    for oid in add:
+        if oid in probs:
+            refused.append({"card": real.get(oid, add[oid]["name"]),
+                            "reason": probs[oid]["detail"]})
+    if rules.has_commander and add:
+        identity = B.identity_of_deck(conn, deck_id)
+        if identity is not None:
+            for x in LG.outside_identity(conn, identity, list(add)):
+                refused.append({"card": x["name"], "reason": (
+                    f"outside the commander's colour identity ({identity or 'colourless'}): "
+                    f"it is {x['extra']}")})
+
+    summary = str(a.get("summary") or "").strip()[:1000]
+    if refused:
+        return {"error": "Nothing was handed to Brew. Fix these cards, or tell the "
+                         "person why they cannot go in.", "refused": refused}
+    if not add and not rm and not summary:
+        return {"error": "A handoff carries what was agreed: the cards in and out, "
+                         "or at least a line saying what Brew should do."}
+
+    def lines(v) -> list[str]:
+        # A list the model sent as its JSON TEXT is that list. On Chris's
+        # preview (2026-11-06, deck 196) Ask sent `readings` as the string
+        # '["Black is the strained colour: ...", "The deck runs ..."]', and the
+        # handoff card printed it raw, brackets and quotes, cut off at 400
+        # characters. A plain string is still one line: `tools._as_list`'s
+        # comma split would cut a reading's sentence apart.
+        if isinstance(v, str) and v.lstrip().startswith("["):
+            try:
+                parsed = json.loads(v)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, list):
+                v = parsed
+        v = [v] if isinstance(v, str) else (v if isinstance(v, list) else [])
+        return [str(x).strip()[:HANDOFF_LINE_CHARS] for x in v
+                if str(x or "").strip()][:HANDOFF_MAX_LINES]
+
+    handoff = {"summary": summary or "Changes agreed in Ask",
+               "agreed": {"add": [{"name": real.get(o, e["name"]), "qty": e["qty"]}
+                                  for o, e in add.items()],
+                          "remove": [{"name": real.get(o, e["name"]), "qty": e["qty"]}
+                                     for o, e in rm.items()]},
+               "said": lines(a.get("said")), "readings": lines(a.get("readings"))}
+    out: dict = {"handoff": handoff}
+    if rules.has_commander and rules.exact_size:
+        now = sum(int(r["quantity"] or 0) for r in rows if r["zone"] in FM.SIZE_ZONES)
+        then = now - sum(min(e["qty"], held.get(o, 0)) for o, e in rm.items()) \
+            + sum(e["qty"] for e in add.values())
+        if then != rules.deck_size:
+            out["note"] = (f"this leaves the deck at {then} of {rules.deck_size} cards: "
+                           f"Brew will need {abs(then - rules.deck_size)} "
+                           + ("more cut" if then > rules.deck_size else "more card")
+                           + ("s" if abs(then - rules.deck_size) != 1 else ""))
+    return out
+
+
+def _ask_plan(conn: sqlite3.Connection, deck_id: int, system: list[dict],
+              messages: list[dict]) -> dict:
+    """Everything the stream needs that comes from the database, read now,
+    on the request's thread. The tool path's preamble is the plain one plus
+    the lookups and the handoff rule, per frame (the tool names differ), and
+    still cached: it is the same bytes every question on a deck of that
+    format. History arrives as {role, content}; the loop reads {role, text}."""
+    from . import brew as B
+    from . import formats as FM
+    fmt = conn.execute("SELECT format FROM deck WHERE id=?", (deck_id,)).fetchone()[0]
+    rules = FM.get(fmt)
+    names = ask_tools(fmt)
+    lookups = ASK_LOOKUPS.format(tools=", ".join(f"`{n}`" for n in names))
+    return {"deck_id": deck_id, "format": fmt, "tools": names,
+            "identity": B.identity_of_deck(conn, deck_id) if rules.has_commander else None,
+            "commander": rules.has_commander,
+            "system": [{**system[0], "text": system[0]["text"] + lookups}, *system[1:]],
+            "messages": [{"role": m["role"], "text": m["content"]} for m in messages],
+            "plain": (system, messages)}
+
+
+def _ask_stream(provider: Provider, plan: dict,
+                connect: Callable[[], sqlite3.Connection], own: bool) -> Iterator[dict]:
+    """The turn, retried whole down a provider chain (`whole_turn`): every
+    lookup is a read and a handoff is only a check, so an attempt that died
+    on its third lookup has changed nothing, and the page is told `{"stage":
+    "retry"}` to throw away what it showed."""
+    conn = connect()
+    was = conn.execute("PRAGMA query_only").fetchone()[0]
+    conn.execute("PRAGMA query_only = ON")
+    try:
+        yield from whole_turn(provider, lambda p: _ask_attempt(p, plan, conn))
+    finally:
+        if own:
+            conn.close()
+        else:
+            conn.execute(f"PRAGMA query_only = {1 if was else 0}")
+
+
+def _ask_summary(conn: sqlite3.Connection, fmt: str) -> Callable[[str, dict], str]:
+    """A lookup's line, in Ask's words: Brew's say "the draft", and on a deck
+    page the thing being measured is the deck."""
+    from . import turn as TN
+
+    def say(name: str, args: dict) -> str:
+        if name == "handoff":
+            return "handing the change to Brew"
+        if name == "measure":
+            return "measuring this deck"
+        return TN.summary(name, args, conn, fmt).replace("this draft", "this deck")
+    return say
+
+
+def _ask_attempt(provider: Provider, plan: dict, conn: sqlite3.Connection) -> Iterator[dict]:
+    """ONE provider's run at the answer. Yields SSE dicts; returns the loop's
+    `Outcome` (None from a provider with no tool seam)."""
+    from . import tools as T
+    from . import turn as TN
+    if getattr(provider, "tool_events", None) is None:
+        return (yield from _ask_plain(provider, plan))
+    ctx = T.Ctx(conn=conn, deck_id=plan["deck_id"], fmt=plan["format"],
+                identity=plan["identity"], commander=plan["commander"])
+    handed: list[dict] = []
+
+    def on_write(name: str, args: dict):
+        # Only `handoff` reaches here: it is the one offered tool with no
+        # `fn`, and Ask is offered no write tool at all.
+        if name != "handoff":
+            return {"error": f"{name} cannot be used here: Ask never changes a deck"}
+        checked = check_handoff(conn, plan["deck_id"], plan["format"], args)
+        if "error" in checked:
+            return checked
+        handed.append(checked["handoff"])
+        result = {"ok": True, "note": "The person now sees this change on a button "
+                  "that opens Brew with it. Say in one line that Brew will make it; "
+                  "do not list the cards again."}
+        if checked.get("note"):
+            result["size"] = checked["note"]
+        return TN.Reply(result, events=[{"handoff": checked["handoff"]}])
+
+    out = yield from TN.run(provider, plan["system"], plan["messages"], ctx,
+                            [*plan["tools"], handoff_tool()], on_write,
+                            max_steps=ASK_MAX_STEPS, max_tokens=MAX_ANSWER_TOKENS,
+                            summarize=_ask_summary(conn, plan["format"]))
+    spoke = any((m.get("text") or "").strip() for m in out.transcript
+                if m.get("role") == "assistant")
+    if out.truncated:
+        yield {"error": ASK_TRUNCATED}
+    elif out.capped:
+        yield {"error": ASK_CAPPED}
+    elif not spoke and not handed:
+        # A clean stop with nothing said: let a chain try its next provider
+        # (FallbackProvider's "produced no content" rule, for a whole turn).
+        raise RuntimeError("the AI produced no answer")
+    return out
+
+
+def _ask_plain(provider: Provider, plan: dict) -> Iterator[dict]:
+    """A provider with no tool seam -- a test double, a future provider --
+    answers as Ask did before the merge: one call over the same context, no
+    lookups and no handoff. Both real providers have the seam."""
+    system, messages = plan["plain"]
+    cut = False
+    for ev in events(provider, system, messages, MAX_ANSWER_TOKENS):
+        kind = ev.get("type")
+        if kind == "truncated":
+            cut = True
+        elif kind == "thinking":
+            if ev.get("text"):
+                yield {"thinking": ev["text"]}
+        elif ev.get("text"):
+            yield {"delta": ev["text"]}
+    if cut:
+        yield {"error": ASK_TRUNCATED}
+    return None
+
+
+# ---------------------------------------------------- archetype in a sentence
+# Kept from Build's brief when Build retired (brew-merge Stage B, 2026-11-05):
+# an archetype seed in Brew resolves through it (`brew.create`).
 
 # Words long enough to pass the length floor and common enough to appear in a
 # sentence about a deck. None of them is an archetype.
@@ -1482,159 +1801,6 @@ def resolve_archetype(conn: sqlite3.Connection, text: str, fmt: str):
     return best, False
 
 
-def brief_context(conn: sqlite3.Connection) -> str:
-    """What the engine knows before there is a deck: the formats this builder
-    makes, and the 60-card ones it hands to Brew.
-
-    Deliberately NOT `corpus_context`: that one is anchored on a deck's
-    identity and archetype, and here there is neither yet.
-
-    **Commander only since D22.** This used to carry each constructed field's
-    top archetypes and, for an archetype the person named, its 25 most-played
-    cards -- searched across every constructed format so "jeskai control -
-    spicy" landed on Standard's exact `Jeskai Control` (467 decks) rather than
-    Modern's near miss `Jeskai Scam` (77). That material now belongs to Brew,
-    whose model looks the field up itself (`tools.field`, `tools.archetype`).
-    What the brief still needs about a 60-card format is its KEY, so the
-    handoff spec names a format Brew can open. `resolve_archetype` stays: an
-    archetype seed in Brew resolves through it.
-    """
-    from . import formats as FM
-    from . import audit as A
-
-    out: list[str] = ["FORMATS this builder makes (deck size, population):"]
-    for key, f in FM.FORMATS.items():
-        if not f.has_commander:
-            continue
-        base = A.baselines(conn, key)
-        measured = base["n"] >= A.MIN_POPULATION
-        out.append(f"- {key}: {f.name}, {f.deck_size} cards, commander"
-                   + (f" — measured against {base['label']}" if measured
-                      else " — NO population ingested; the deck can be built "
-                           "but not compared to anything"))
-    sixty = [key for key, f in FM.FORMATS.items() if not f.has_commander]
-    out.append("\n60-CARD FORMATS, built in Brew and NOT here (hand off with the "
-               "spec, using the key as its format): " + ", ".join(sixty))
-    return "\n".join(out)
-
-
-_SPEC_FENCE = "```json"
-
-
-def brief_events(conn: sqlite3.Connection, messages: list[dict],
-                 provider: Provider | None = None) -> Iterator[dict]:
-    """One turn of the brief conversation. Yields text, thinking, and a `spec`.
-
-    NOT a generator itself, and that is guardrail 10 rather than style: as a
-    generator its `brief_context` reads would run lazily on the first `next()`
-    -- which the route makes on the STREAMING thread -- and SQLite answers
-    "objects created in a thread can only be used in that same thread". The
-    route caught it as an error event and the whole turn came back empty. Same
-    split as `_ask_setup`: the database work is done eagerly here, and only the
-    part with no connection in it is deferred.
-    """
-    provider, system, turns = _brief_setup(conn, messages, provider)
-    return _brief_stream(provider, system, turns)
-
-
-def _brief_setup(conn: sqlite3.Connection, messages: list[dict],
-                 provider: Provider | None):
-    """Everything that touches the DATABASE, done eagerly (guardrail 10)."""
-    provider = provider or default_provider()
-    said = " ".join(m.get("content", "") for m in messages
-                    if m.get("role") == "user")[-2000:]
-    system = [
-        {"type": "text", "text": BRIEF_PREAMBLE,
-         "cache_control": {"type": "ephemeral"}},
-        {"type": "text", "text": brief_context(conn)},
-    ]
-    named = mentioned_cards(conn, said)
-    if named:
-        system.append({"type": "text", "text": named})
-
-    turns = [{"role": m["role"], "content": m["content"]}
-             for m in messages[-MAX_HISTORY:]
-             if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()]
-    if not turns:
-        raise ValueError("say what you want built")
-    return provider, system, turns
-
-
-def _brief_stream(provider: Provider, system: list[dict],
-                  turns: list[dict]) -> Iterator[dict]:
-    """The streaming half: no connection, so it is safe on the other thread.
-
-    The spec arrives as a fenced json block at the end of a message, and this
-    STRIPS IT from the text stream rather than letting the page parse prose.
-    The SSE contract exists precisely so the client never has to guess where
-    structure begins: the deck builder already concatenates `delta` into a
-    decklist, and a second in-band format would be the same trap twice.
-    """
-    import json as _json
-
-    buf, fenced = "", False
-    for ev in events(provider, system, turns, MAX_ANSWER_TOKENS):
-        if ev["type"] == "thinking":
-            yield {"type": "thinking", "text": ev["text"]}
-            continue
-        if ev["type"] == "truncated":
-            yield ev
-            continue
-        buf += ev["text"]
-        if not fenced:
-            # Hold back anything that could be the start of the fence, so a
-            # half-typed "```js" is never printed and then unprinted.
-            cut = buf.find(_SPEC_FENCE)
-            if cut >= 0:
-                fenced = True
-                if cut:
-                    yield {"type": "text", "text": buf[:cut]}
-                buf = buf[cut:]
-            else:
-                safe = len(buf) - len(_SPEC_FENCE)
-                if safe > 0:
-                    yield {"type": "text", "text": buf[:safe]}
-                    buf = buf[safe:]
-    if not fenced and buf:
-        yield {"type": "text", "text": buf}
-    if fenced:
-        raw = buf[len(_SPEC_FENCE):]
-        end = raw.find("```")
-        try:
-            spec = _json.loads(raw[:end] if end >= 0 else raw)
-        except ValueError:
-            # A malformed spec is not an answer. Say so rather than shipping a
-            # half-parsed brief into a 70-second build.
-            yield {"type": "text",
-                   "text": "\n\n(I could not write that brief cleanly — say "
-                           "\"build it\" and I will try again.)"}
-        else:
-            yield {"type": "spec", "spec": spec}
-
-
-# ------------------------------------------------------------------- build
-
-BUILD_PREAMBLE = """\
-You build Magic decks for a casual pod. A deck-analysis engine checks your
-work the moment you hand it over: every card name is resolved against a
-38,000-card corpus, format legality, colour identity, copy limits and deck
-size are enforced, the price is summed against the budget, and the finished
-deck is audited. A card you invent will be caught by name. Getting it right
-the first time is cheaper for everyone than the revision.
-
-OUTPUT RULES -- absolute, and anything else fails the parser:
-- Output ONLY a decklist. No prose, no explanation, no commentary, no
-  markdown, no code fences.
-- Begin with exactly two lines: `About`, then `Name <the deck's name>`. NAME
-  THE DECK YOURSELF -- two to four words a player would say out loud across a
-  table ("Meren Reanimator", "Jeskai Spice"). It is not the brief you were
-  handed: the brief is a request, the name is what the deck turned out to be,
-  and the person can rename it afterwards in one click.
-- Section headers go on their own line; card lines are `<count> <card name>`.
-- Card names must be spelled exactly as printed, with no set codes, no
-  collector numbers, no category tags, no annotations of any kind.
-"""
-
 # The structural rules are FACTS ABOUT A FORMAT, so they are generated from
 # formats.py rather than written twice. What cannot come from that table is the
 # shape guidance -- what a functioning deck of this kind looks like -- and that
@@ -1680,8 +1846,18 @@ def _shape_rules(fmt_name: str, decklist: bool = True, bo: int | None = None) ->
         if decklist:
             out.append("- Start with a line reading `Commander`, then one line for "
                        "the commander, then a line reading `Deck`.")
-        out.append("- Exactly one legendary creature in the Commander section.")
-        out.append("- Every card must be inside the commander's colour identity.")
+        # One commander OR a legal pair: `formats.commander_problems` allows
+        # Partner, Partner with, a Background and a Doctor's companion (E1), and
+        # "exactly one legendary creature" told the model a Thrasios + Tymna
+        # deck was illegal while the engine kept it (Stage B, 2026-11-05).
+        lead = ("a legendary creature or planeswalker" if fmt_name.lower() == "brawl"
+                else "a legendary creature")
+        out.append(f"- The command zone holds one commander ({lead}, or a card "
+                   "that says it can be your commander), or a legal pair: two with "
+                   "Partner, a Partner with pair, a Choose a Background creature with "
+                   "a Background, or a Doctor's companion with a Time Lord Doctor.")
+        out.append("- Every card must be inside the commander's colour identity "
+                   "(both commanders' together, for a pair).")
     elif decklist:
         out.append("- Start with a line reading `Deck`.")
     if f.sideboard and bo == 1:
@@ -1710,552 +1886,3 @@ def _shape_rules(fmt_name: str, decklist: bool = True, bo: int | None = None) ->
                f"- Up to {f.max_copies} copies of any card except basic lands.")
     out.append(_SHAPE_COMMANDER if f.has_commander else _SHAPE_CONSTRUCTED)
     return "\n".join(x for x in out if x)
-
-
-def _shortlists(conn: sqlite3.Connection, identity: str, fmt: str,
-                budget: float | None, prefer_owned: bool) -> str:
-    """Real cards the corpus knows, per role, legal in this format.
-
-    Retrieval rung 1 (see the plan): typed, calibrated SQL over the
-    annotations beats similarity for anything the roles cover, and it is the
-    part of the prompt the model's own weights cannot supply -- it has no way
-    to know which cards are in this collection, what they cost today, or what
-    was printed after its cutoff.
-
-    `identity` filters to a commander's colours when there is one. Passing ""
-    drops that clause and leaves the format's legality list doing the work,
-    which is what a constructed build with no metagame to anchor on gets.
-    The ROLES are format-independent on purpose -- they describe what a card
-    does, not what a Commander deck needs; only the precon BANDS are
-    Commander-shaped, and those are not used here.
-    """
-    from .annotate import active_version
-    from .role_budget import TARGETS
-
-    roles = list(TARGETS)
-    # A budget is a CEILING, not a sort key. Ordering by price ascending was
-    # the first thing tried and it is measurably wrong: on a $150 WB deck it
-    # answered "True Love's Kiss $0.11, Alien Symbiosis $0.16" for card
-    # advantage where ranking by play rate answers "Sram, Archivist of Oghma,
-    # Kor Spiritdancer". Cheapest-first shortlists the worst cards a
-    # collection holds. So the budget CUTS the tail -- no single card may eat
-    # more than an eighth of the deck -- and playability does the ordering.
-    ceiling = float(budget) / 8 if budget else None
-    ident_clause = ("AND NOT EXISTS (SELECT 1 FROM json_each(c.color_identity) je "
-                    "WHERE instr(?, je.value) = 0)" if identity else "")
-    price_clause = ("AND COALESCE((SELECT MIN(pr.price_usd) FROM corpus.printing pr "
-                    "WHERE pr.oracle_id = c.oracle_id AND pr.price_usd > 0), 0) <= ?"
-                    if ceiling else "")
-    rows = conn.execute(f"""
-        WITH cand AS (
-          SELECT cp.predicate AS role, c.name, c.mana_cost, c.edhrec_rank,
-                 (SELECT MIN(pr.price_usd) FROM corpus.printing pr
-                   WHERE pr.oracle_id = c.oracle_id AND pr.price_usd > 0) AS price,
-                 EXISTS(SELECT 1 FROM collection_item ci
-                         WHERE ci.oracle_id = c.oracle_id) AS owned
-          FROM card_predicate cp
-          JOIN card c ON c.oracle_id = cp.oracle_id
-          WHERE cp.version = ? AND cp.predicate IN ({','.join('?' * len(roles))})
-            {ident_clause}
-            {price_clause}
-            AND EXISTS (SELECT 1 FROM legality l WHERE l.oracle_id = c.oracle_id
-                         AND l.format = ? AND l.status = 'legal')
-        ), ranked AS (
-          -- Partition by owned as well as role: the two pools are ranked
-          -- SEPARATELY so slots can be reserved for each below.
-          SELECT *, ROW_NUMBER() OVER (PARTITION BY role, owned
-                       ORDER BY COALESCE(edhrec_rank, 999999)) rn FROM cand
-        )
-        SELECT role, name, mana_cost, price, owned, edhrec_rank
-          FROM ranked WHERE rn <= ? ORDER BY role, owned DESC, rn""",
-        [active_version(conn), *roles, *([identity] if identity else []),
-         *([ceiling] if ceiling else []), fmt, SHORTLIST_PER_ROLE]).fetchall()
-
-    # Reserve slots rather than sorting owned to the top. MEASURED on the real
-    # Aurelia build: with `owned DESC` first and a 15-card cap, `protection`
-    # came back 15 owned and ZERO new -- the collection holds 16 protection
-    # cards in RW, so a deep role showed the model nothing it did not already
-    # have, and the deck landed protection 9 against a 1-6 band. Owned still
-    # gets the larger share; it no longer gets all of it. Short pools backfill
-    # from the other side, so a role with 2 owned cards still shows 15.
-    pools: dict[str, dict[int, list]] = {}
-    for r in rows:
-        pools.setdefault(r["role"], {0: [], 1: []})[r["owned"]].append(r)
-
-    by_role: dict[str, list[str]] = {}
-    for role, pool in pools.items():
-        have, new = pool[1], pool[0]
-        if prefer_owned:
-            picks = have[:OWNED_SLOTS]                       # the reserved share
-            kept = len(picks)
-            picks = picks + new[:SHORTLIST_PER_ROLE - kept]  # then the best new
-            if len(picks) < SHORTLIST_PER_ROLE:              # too few new: more owned
-                picks += have[kept:][:SHORTLIST_PER_ROLE - len(picks)]
-        else:
-            picks = sorted(have + new,
-                           key=lambda r: r["edhrec_rank"] or 999999)[:SHORTLIST_PER_ROLE]
-        by_role[role] = [
-            f"{r['name']}{' *owned*' if r['owned'] else ''}"
-            + (f" ${r['price']:.2f}" if r["price"] else "") for r in picks]
-    if not by_role:
-        return ""
-    out = ["\nCANDIDATES THE CORPUS KNOWS -- real cards, legal in this format"
-           + (", inside this identity" if identity else "")
-           + ". You may use others, but these are guaranteed to exist and to "
-             "resolve:"]
-    for role, names in by_role.items():
-        out.append(f"{role}: " + "; ".join(names))
-    return "\n".join(out)
-
-
-def _field_shortlists(conn: sqlite3.Connection, spec: dict, fmt: str) -> str:
-    """What a constructed format is actually playing, from the metagame tables.
-
-    The Commander anchor is colour identity plus the role annotations; neither
-    exists here -- a Modern deck has no commander to filter by, and the precon
-    role bands describe a different game. The engine already holds 3,119
-    tournament decks, so the anchor is what the field runs, which is also the
-    one thing the model's own weights cannot know: the format as of the last
-    ingest, not as of its training cutoff.
-    """
-    from . import metagame as M, sideboard as S
-
-    out: list[str] = []
-    field = S.field_weights(conn, fmt, 10)
-    if field:
-        out.append("THE FIELD you are building against (share of tournament decks): "
-                   + ", ".join(f"{f['archetype']} {f['share'] * 100:.0f}%"
-                               for f in field))
-
-    theme = (spec.get("theme") or "").strip()
-    exact, near = S.resolve(conn, theme, fmt) if theme else (None, [])
-    # A near miss is still a real archetype. "energy" matches no archetype
-    # exactly but finds six (Mardu Energy, Boros Energy, ...), and throwing
-    # those away for format-wide play rates was strictly worse. `resolve`
-    # keeps them in most-played order, so the first is the format's answer to
-    # what the person asked for. (A theme with NO match at all is usually
-    # honest data rather than a lookup failure -- "Burn" finds nothing because
-    # MTGOFormatData labels no Burn deck in the events held, not because the
-    # matching is weak.)
-    picked_near = not exact and bool(near)
-    if picked_near:
-        exact = near[0]
-    if exact:
-        main = S.profile(conn, exact, fmt, limit=40, zone="main")
-        side = S.profile(conn, exact, fmt, limit=15, zone="side")
-        if picked_near:
-            out.append(f"\n(no archetype is named {theme!r}; the closest the field "
-                       f"holds is {exact}"
-                       + (f", then {', '.join(near[1:5])}" if len(near) > 1 else "")
-                       + " -- build toward the brief, not toward this list)")
-        out.append(f"\nWHAT {exact.upper()} ACTUALLY PLAYS across {main['decks']} "
-                   f"tournament decks (card, share of those decks, average copies):")
-        out.append("MAIN: " + "; ".join(
-            f"{c['name']} {c['share'] * 100:.0f}% x{c['avg_copies']:g}"
-            for c in main["cards"]))
-        if side["cards"]:
-            out.append("SIDE: " + "; ".join(
-                f"{c['name']} {c['share'] * 100:.0f}% x{c['avg_copies']:g}"
-                for c in side["cards"]))
-        if not main["reliable"]:
-            out.append(f"(only {main['decks']} decks of this archetype are held, "
-                       "so treat the list as a sketch rather than a consensus)")
-    else:
-        spells = M.playrate(conn, fmt, zone="main", limit=40)
-        lands = M.playrate(conn, fmt, zone="main", limit=12, exclude_lands=False)
-        side = M.playrate(conn, fmt, zone="side", limit=20)
-        # NO LISTS, NO NOTE. Pioneer, Legacy, Vintage and Pauper have no
-        # ingested field, so every list here is empty -- but a theme still
-        # appended "(the field holds no archetype resembling ...)", which made
-        # this function return something truthy, and `build_deck`'s
-        # `_field_shortlists(...) or _shortlists(...)` never fell through. A
-        # Pioneer build with a theme reached the model with one parenthetical
-        # about a field that does not exist and NO card list at all. Returning
-        # "" is what hands those formats to the role shortlists.
-        if not (spells or lands or side or out):
-            return ""
-        if theme:
-            out.append(f"\n(the field holds no archetype resembling {theme!r}, so "
-                       "these are the format as a whole -- build to the brief)")
-        if spells:
-            out.append(f"\nMOST-PLAYED SPELLS in the format ({spells[0]['pool']} "
-                       "decks; share of decks, average copies):")
-            out.append("; ".join(f"{c['name']} {c['share'] * 100:.0f}% "
-                                 f"x{c['avg_copies']:g}" for c in spells))
-        if lands:
-            out.append("\nMOST-PLAYED MAINDECK CARDS INCLUDING LANDS -- the "
-                       "format's real mana base:")
-            out.append("; ".join(f"{c['name']} {c['share'] * 100:.0f}% "
-                                 f"x{c['avg_copies']:g}" for c in lands))
-        if side:
-            out.append("\nMOST-PLAYED SIDEBOARD CARDS:")
-            out.append("; ".join(f"{c['name']} {c['share'] * 100:.0f}%"
-                                 for c in side))
-    return "\n".join(out)
-
-
-def spec_format(spec: dict) -> str:
-    """The format a build spec asks for, defaulted in ONE place.
-
-    Three functions here wrote `spec.get("format") or "commander"` separately,
-    and `verify_draft` wrote nothing at all -- it leaned on the tolerant
-    `formats.get` to supply the default invisibly, which is how it survived
-    until that lookup was made strict. A default is fine; four independent
-    copies of one is how they drift.
-    """
-    return (spec.get("format") or "commander").lower()
-
-
-def _spec_text(spec: dict, identity: str, owned_marked: bool) -> str:
-    """The brief, in the words the model has to satisfy."""
-    from . import audit as A
-    from . import formats as FM
-    fmt = spec_format(spec)
-    has_commander = FM.get(fmt).has_commander
-    lines = [f"FORMAT: {fmt}"]
-    # Both Commander-only lines are gated on the FORMAT. Ungated, a theme-only
-    # Modern brief told the model "COMMANDER: your choice -- pick one ... and
-    # put it in the Commander section" -- a section `_shape_rules` does not
-    # give a 60-card deck and the parser would read as a zone -- and a stray
-    # bracket rode along on a scale constructed formats do not have (S11).
-    if has_commander:
-        if spec.get("commander"):
-            lines.append(f"COMMANDER: {spec['commander']}"
-                         + (f" (colour identity {identity})" if identity else ""))
-        else:
-            lines.append("COMMANDER: your choice -- pick one that fits the theme, "
-                         "and put it in the Commander section.")
-    elif spec.get("commander"):
-        # A constructed brief can still name a card (the brief conversation
-        # fills `commander` from whatever legend was mentioned). It is a card
-        # to build around, not a zone.
-        lines.append(f"BUILD AROUND: {spec['commander']}")
-    if spec.get("theme"):
-        lines.append(f"THEME: {spec['theme']}")
-    if spec.get("budget"):
-        lines.append(f"BUDGET: ${float(spec['budget']):.0f} for the whole deck, "
-                     "at market prices. Staying under it matters more than any "
-                     "single card.")
-    if has_commander and spec.get("bracket"):
-        try:
-            label = A.bracket_label(int(spec["bracket"]))
-        except (TypeError, ValueError):
-            label = str(spec["bracket"])
-        lines.append(f"BRACKET: {label} on the 1-5 Commander scale "
-                     "(1-2 casual/precon, 3 upgraded, 4 optimised, 5 cEDH).")
-    if spec.get("prefer_owned"):
-        # Only the Commander shortlists carry ownership marks; the metagame
-        # lists a constructed build gets do not, so promising them there
-        # pointed the model at something that was not in the prompt.
-        lines.append("PREFER CARDS ALREADY OWNED -- they are marked *owned* in "
-                     "the candidate lists. Reach outside the collection only "
-                     "where the deck genuinely needs it."
-                     if owned_marked else
-                     "PREFER CARDS ALREADY OWNED where you can, but the "
-                     "candidate lists below do not mark ownership -- do not "
-                     "guess at what is owned.")
-    return "\n".join(lines)
-
-
-def _fenced(text: str) -> str:
-    """Defensive: strip ``` fences the output rules already forbid."""
-    t = (text or "").strip()
-    if "```" in t:
-        t = "\n".join(l for l in t.splitlines() if not l.strip().startswith("```"))
-    return t.strip()
-
-
-def _identity_of(conn: sqlite3.Connection, name: str) -> str:
-    """A named card's colour identity as a WUBRG string, '' if unknown."""
-    import json as _json
-    row = conn.execute("SELECT color_identity FROM card WHERE lower(name)=?",
-                       ((name or "").strip().lower(),)).fetchone()
-    if not row:
-        return ""
-    return "".join(sorted(_json.loads(row[0]), key=lambda c: "WUBRG".index(c)))
-
-
-def verify_draft(conn: sqlite3.Connection, spec: dict, text: str) -> dict:
-    """Check a draft WITHOUT writing anything. The heart of Phase 3.
-
-    Everything here reuses machinery the engine already had -- the paste
-    parser, name resolution, the format table, the printing prices -- because
-    a second implementation is a second thing to disagree with the first.
-
-    **Legality and copy limits are `legality.problems`, the audit's own check.**
-    Until 2026-09-15 this function counted copies itself and read no legality
-    at all, while BUILD_PREAMBLE and `_SHAPE_CONSTRUCTED` told the model "format
-    legality ... enforced" and "the engine checks every one against the
-    format's legality list". Neither was true: a Modern draft with four Phlage
-    (banned) landed unchallenged, and the home-made count flagged a Commander
-    draft's `30 Relentless Rats` as over the singleton limit -- the card's own
-    text says a deck may hold any number. Both claims are true now because the
-    one check that makes them true is the same one every stored deck is
-    audited with.
-    """
-    from . import edit as E
-    from . import formats as FM
-    from . import legality as LG
-    import json as _json
-
-    fmt = FM.get(spec_format(spec))
-    entries = E.parse_decklist(_fenced(text))
-    resolved, unresolved = E.resolve_entries(conn, entries)
-
-    commander = next((n for _, _, z, n in resolved if z == "commander"), None)
-    identity = set(_identity_of(conn, commander)) if commander else set()
-
-    size = sum(q for q, _, z, _ in resolved if z in FM.SIZE_ZONES)
-    side_size = sum(q for q, _, z, _ in resolved if z == "side")
-    oids = {oid for _, oid, _, _ in resolved}
-
-    off: list[str] = []
-    if oids and commander:
-        marks = ",".join("?" * len(oids))
-        for r in conn.execute(
-                f"""SELECT name, color_identity FROM card
-                    WHERE oracle_id IN ({marks})""", list(oids)):
-            extra = set(_json.loads(r["color_identity"])) - identity
-            if extra:
-                off.append(f"{r['name']} ({''.join(sorted(extra))})")
-    legal = LG.problems(conn, spec_format(spec), [
-        {"oracle_id": oid, "name": name, "quantity": qty, "zone": zone}
-        for qty, oid, zone, name in resolved])
-    illegal = [f"{p['name']} ({p['detail']})" for p in legal
-               if p["code"] == LG.ILLEGAL_CARD]
-    over = [f"{p['name']} ({p['detail']})" for p in legal
-            if p["code"] == LG.COPY_LIMIT]
-    # Still refused -- a list landing today cannot hold a card nobody can buy
-    # yet -- but with the real reason. Told "not legal in Commander", the
-    # revision pass would go looking for a ban that does not exist.
-    pending = [f"{p['name']} ({p['detail']})" for p in legal
-               if p["code"] == LG.UNRELEASED_CARD]
-
-    price = 0.0
-    if oids:
-        marks = ",".join("?" * len(oids))
-        price = conn.execute(
-            f"""SELECT COALESCE(SUM(m), 0) FROM (
-                  SELECT MIN(price_usd) m FROM corpus.printing
-                   WHERE oracle_id IN ({marks}) AND price_usd > 0
-                   GROUP BY oracle_id)""", list(oids)).fetchone()[0]
-
-    problems: list[str] = []
-    if not resolved:
-        problems.append("No cards could be read from that list at all.")
-    if unresolved:
-        shown = ", ".join(unresolved[:12])
-        problems.append(
-            f"{len(unresolved)} card name(s) do not exist in the corpus and "
-            f"must be replaced: {shown}"
-            + (f" (+{len(unresolved) - 12} more)" if len(unresolved) > 12 else ""))
-    if fmt.has_commander and not commander:
-        problems.append("No commander: the list needs a `Commander` section "
-                        "with exactly one legendary creature under it.")
-    if off:
-        problems.append(
-            f"{len(off)} card(s) are outside the commander's colour identity "
-            f"({''.join(sorted(identity, key=lambda c: 'WUBRG'.index(c))) or 'colourless'}) "
-            f"and must be replaced: {', '.join(off[:12])}")
-    if illegal:
-        problems.append(
-            f"{len(illegal)} card(s) are not legal in {fmt.name} and must be "
-            f"replaced: {', '.join(illegal[:12])}"
-            + (f" (+{len(illegal) - 12} more)" if len(illegal) > 12 else ""))
-    if pending:
-        problems.append(
-            f"{len(pending)} card(s) are not released yet and must be "
-            f"replaced: {', '.join(pending[:12])}"
-            + (f" (+{len(pending) - 12} more)" if len(pending) > 12 else ""))
-    if over:
-        problems.append(
-            f"Over the copy limit: {', '.join(over[:12])}."
-            + (f" {fmt.name} is singleton." if fmt.singleton else ""))
-    size_problem = FM.size_error(fmt, size)
-    if size_problem:
-        problems.append(size_problem + " -- add or cut to hit it exactly."
-                        if fmt.exact_size else size_problem)
-    if fmt.sideboard and side_size != fmt.sideboard:
-        problems.append(
-            f"The sideboard has {side_size} cards; {fmt.name} plays exactly "
-            f"{fmt.sideboard}. Put them under a `Sideboard` header.")
-    budget = spec.get("budget")
-    if budget and price > float(budget) * 1.05:
-        problems.append(f"The list costs about ${price:.0f}, over the "
-                        f"${float(budget):.0f} budget. Swap the most expensive "
-                        "cards for cheaper ones that do the same job.")
-    return {"problems": problems, "unresolved": unresolved,
-            "commander": commander, "size": size, "side": side_size,
-            "price": price, "resolved": len(resolved), "legality": legal}
-
-
-def build_deck(conn: sqlite3.Connection, spec: dict,
-               provider: Provider | None = None) -> Iterator[dict]:
-    """Draft a deck, verify it in memory, revise once, land it ONCE.
-
-    **The model proposes, the engine verifies.** The draft is checked against
-    the corpus before a row is written, so a hallucinated card is caught
-    exactly the way a typo in a pasted list is. Nothing touches the database
-    until the landing stage: no deck is created, mutated or deleted during
-    revision, so a failed build leaves no wreckage behind.
-
-    A generator on purpose. The route consumes it on the streaming thread and
-    opens `conn` there too -- unlike `ask()`, the writes here happen AFTER the
-    model answers, so they cannot be hoisted ahead of the iterator. What
-    matters is the same thing guardrail 10 protects: the connection never
-    crosses a thread.
-    """
-    from . import audit as A
-    from . import edit as E
-    from . import formats as FM
-
-    commander = (spec.get("commander") or "").strip()
-    theme = (spec.get("theme") or "").strip()
-    if not commander and not theme:
-        raise ValueError("name a commander or a theme to build around")
-    fmt = spec_format(spec)
-    if fmt not in FM.FORMATS:
-        raise ValueError(f"unknown format {fmt!r}")
-    provider = provider or default_provider()
-
-    identity = _identity_of(conn, commander) if commander else ""
-    system = [{"type": "text", "text": BUILD_PREAMBLE + "\n" + _shape_rules(fmt),
-               "cache_control": {"type": "ephemeral"}}]
-    brief = _spec_text(spec, identity, owned_marked=FM.get(fmt).has_commander)
-    # Two different anchors, because the formats give the engine two different
-    # kinds of knowledge. Commander: the role annotations, filtered by the
-    # commander's identity. Constructed: the metagame. A theme-only Commander
-    # build has no identity to filter by until the model picks a commander, so
-    # it goes without and the verification below is what keeps it honest.
-    if FM.get(fmt).has_commander:
-        if identity:
-            brief += "\n" + _shortlists(conn, identity, fmt, spec.get("budget"),
-                                        bool(spec.get("prefer_owned")))
-    else:
-        # Modern and Standard have an ingested metagame. Every other
-        # constructed format still has a real legality list and the role
-        # annotations, so it falls back to those rather than to nothing -- a
-        # thinner anchor, not an absent one. (The fall-through only works
-        # because `_field_shortlists` returns "" when it has no lists; see it.)
-        brief += "\n" + (_field_shortlists(conn, spec, fmt)
-                         or _shortlists(conn, "", fmt, spec.get("budget"),
-                                        bool(spec.get("prefer_owned"))))
-    messages = [{"role": "user", "content": brief}]
-
-    # TIMED, and printed. A build makes up to two sequential model calls, each
-    # producing an 8k-token decklist, so "why did that take four minutes" is a
-    # real question -- and it was unanswerable, because nothing recorded how
-    # long any stage took. `docker compose logs web` now answers it.
-    import time as _time
-    t0 = _time.perf_counter()
-    marks: list[tuple[str, float]] = []
-
-    def _mark(stage: str) -> dict:
-        at = _time.perf_counter() - t0
-        prev = marks[-1][1] if marks else 0.0
-        marks.append((stage, at))
-        print(f"[build] {stage} at {at:6.1f}s (+{at - prev:5.1f}s)", flush=True)
-        # `ms` rides along so the page can show the wait rather than only
-        # naming it -- a stage label with no elapsed time reads as a hang.
-        return {"stage": stage, "ms": round(at * 1000)}
-
-    def _streamed():
-        """Yield the model's chunks onward AND return the whole draft.
-
-        The draft used to be `"".join(provider.stream(...))`, which buffers the
-        entire call before the next stage is yielded -- so the page sat on
-        "Drafting a list…" for minutes with nothing moving. The model genuinely
-        needs that time; the UI was the part that was lying about it.
-        """
-        parts: list[str] = []
-        cut = False
-        for ev in events(provider, system, messages, MAX_DRAFT_TOKENS):
-            if ev["type"] == "truncated":
-                cut = True
-                continue
-            if ev["type"] == "thinking":
-                # The whole reason this exists. At effort=high the model
-                # reasons for about a minute before the first card appears, so
-                # the reasoning IS the wait -- showing the output text alone
-                # left the page blank for 95% of the build.
-                yield {"thinking": ev["text"]}
-            else:
-                parts.append(ev["text"])
-                yield {"delta": ev["text"]}
-        # A draft cut off by the token budget is not a draft. Left to the
-        # verifier it comes back as "the deck has 43 cards", which sends the
-        # model into a revision that will be cut off the same way -- and the
-        # actual cause never reaches anyone.
-        if cut:
-            raise RuntimeError(
-                "The model ran out of room before it finished the list "
-                f"(max_tokens={MAX_DRAFT_TOKENS}, and reasoning shares that "
-                "budget). Try a simpler brief, or raise MAX_DRAFT_TOKENS.")
-        yield {"draft": "".join(parts)}
-
-    yield _mark("drafting")
-    draft = ""
-    for ev in _streamed():
-        if "draft" in ev:
-            draft = ev["draft"]
-        else:
-            yield ev
-
-    yield _mark("verifying")
-    check = verify_draft(conn, spec, draft)
-    if check["problems"]:
-        yield _mark("revising") | {"problems": check["problems"]}
-        messages += [
-            {"role": "assistant", "content": draft},
-            {"role": "user", "content":
-                "The engine checked that list and found these problems:\n"
-                + "\n".join(f"- {p}" for p in check["problems"])
-                + "\n\nOutput the COMPLETE corrected decklist, same format, "
-                  "nothing else."},
-        ]
-        # The revision streams too: it is a second full-length call, and going
-        # quiet again on "revising" is the same dead air the first one had.
-        for ev in _streamed():
-            if "draft" in ev:
-                draft = ev["draft"]
-            else:
-                yield ev
-        check = verify_draft(conn, spec, draft)   # second draft lands as-is
-
-    yield _mark("landing")
-    name = (spec.get("name") or "").strip()
-    result = E.import_text(conn, name or "New deck", fmt, _fenced(draft))
-    if not name:
-        # THE MODEL NAMES THE DECK. The brief is a request, not a title: a
-        # person who typed "jeskai control - spicy" got a deck called
-        # "Jeskai control - spicy", because `theme[:60]` was the whole rule
-        # for a constructed build. The drafted name is first, the commander's
-        # short name is the fallback the pod already speaks ("Aurelia"), and
-        # the brief is only the last resort.
-        name = (E.parse_deck_name(draft)
-                or (result["commander"].split(",")[0] if result["commander"]
-                    else theme[:60]))
-        # ...and it goes through the same de-dupe the paste import uses. This
-        # path had none, which is how two decks in this file are both called
-        # "Aurelia" -- same commander, same art, same count, one grid.
-        name = E.unique_deck_name(conn, name, exclude_id=result["deck_id"])
-        conn.execute("UPDATE deck SET name=? WHERE id=?",
-                     (name, result["deck_id"]))
-    conn.execute("UPDATE deck SET source='llm' WHERE id=?", (result["deck_id"],))
-    conn.commit()
-    A.persist(conn, result["deck_id"], A.audit(conn, result["deck_id"]))
-
-    print(f"[build] done in {_time.perf_counter() - t0:.1f}s "
-          f"({' -> '.join(f'{n} {t:.0f}s' for n, t in marks)})", flush=True)
-    # `findings` rides on `done` exactly as `/api/import` returns it. The
-    # import route grew the counts so a new deck says what the landing audit
-    # found; the build ran the same audit two lines up and ended on "100 cards"
-    # and a link, which is why a built deck's result showed no audit line.
-    from . import findings as F
-    yield {"stage": "done", "deck_id": result["deck_id"],
-           "elapsed_ms": round((_time.perf_counter() - t0) * 1000),
-           "name": conn.execute("SELECT name FROM deck WHERE id=?",
-                                (result["deck_id"],)).fetchone()[0],
-           "cards": result["cards"], "unresolved": result["unresolved"],
-           "commander": result["commander"],
-           "findings": F.counts(conn, result["deck_id"])}

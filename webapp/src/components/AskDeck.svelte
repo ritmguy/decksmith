@@ -1,13 +1,16 @@
 <script lang="ts">
   // Renamed: `send` has its own `tick`, the one-second clock interval.
   import { tick as settled } from 'svelte'
-  import { askbus, focus } from '../lib/askbus.svelte'
+  import { askbus, focus, type Brewing, type Msg } from '../lib/askbus.svelte'
   import Prose from './Prose.svelte'
   import CardModal from './CardModal.svelte'
   import { readSse } from '../lib/stream'
+  import { createBrew } from '../lib/api'
+  import { firstTurn } from '../lib/brew'
+  import { link, navigate } from '../lib/router.svelte'
   import { matcher } from '../lib/cardrefs'
   import { deckmarks } from '../lib/deckmarks.svelte'
-  import type { BrewCardRef } from '../lib/types'
+  import type { AskTurn, BrewCardRef, CardQty, Handoff } from '../lib/types'
 
   // `scope` is the deck's identity, not its id -- ids are recycled, and a
   // recycled one let a deleted deck's conversation surface under its
@@ -19,8 +22,12 @@
   // it lights its row in the list beside the panel. Only the deck's own cards:
   // the exact-match rules of `cardrefs.ts` are unchanged, and a card the
   // answer suggests from outside the deck stays plain text.
-  let { deckId, scope, cards = [] }:
-    { deckId: number; scope: string; cards?: BrewCardRef[] } = $props()
+  //
+  // `brewing` is what a handoff needs to start a brew (brew-merge M4): Ask
+  // never writes, so when the talk becomes a change it offers "Brew these
+  // changes", and the press makes the brew. Without it no card shows a button.
+  let { deckId, scope, cards = [], brewing }:
+    { deckId: number; scope: string; cards?: BrewCardRef[]; brewing?: Brewing } = $props()
 
   // At init, so the conversation is scoped before the first render can show
   // another deck's log even for a frame...
@@ -90,18 +97,36 @@
     const tick = setInterval(() => (now = Date.now()), 1000)
     try {
       await readSse(`/api/deck/${deckId}/ask`, { question: text, history }, d => {
+        // A provider chain ran the whole answer again on its next provider
+        // (brew-merge: Ask is retried like a Brew turn). What the failed one
+        // showed goes, or two answers would splice mid-sentence.
+        if (d.stage === 'retry') {
+          reply.content = ''
+          reply.thinking = ''
+          reply.tools = []
+          reply.handoff = undefined
+        }
         // Reasoning, kept apart from the answer. Svelte 5: after
         // `arr.push(obj)` the reactive object is the one taken BACK OUT, so
         // this writes to `reply`, not to a detached literal.
         if (d.thinking) reply.thinking = (reply.thinking ?? '') + d.thinking
         if (d.delta) reply.content += d.delta
+        // A lookup, as one line: until the first word lands it is the only
+        // sign the answer is getting somewhere.
+        if (d.tool) reply.tools = [...(reply.tools ?? []), { name: d.tool, summary: d.summary ?? '' }]
+        // What Ask settled, typed, never on `delta`. Stamped with the deck's
+        // version, so the button knows if the deck moves on under it.
+        if (d.handoff) {
+          reply.handoff = d.handoff
+          reply.at = brewing?.version ?? null
+        }
       })
-      if (!reply.content) reply.content = '(no answer)'
+      if (!reply.content && !reply.handoff) reply.content = NO_ANSWER
     } catch (e: any) {
       // The reader outlives the page: say nothing if the deck moved on.
       if (askbus.scope !== mine) return
       askbus.error = String(e.message ?? e)
-      if (!reply.content) askbus.messages.pop()
+      if (!reply.content && !reply.handoff) askbus.messages.pop()
     } finally {
       // Unconditional, unlike the busy flag: the interval belongs to THIS
       // request, so it must stop even when the answer arrived for a deck the
@@ -109,6 +134,62 @@
       clearInterval(tick)
       askSince = 0
       if (askbus.scope === mine) askbus.busy = false
+    }
+  }
+
+  // ------------------------------------------------- the handoff (M4)
+  // Ask never writes. When the person wants a change, the answer carries a
+  // `handoff` and this draws it as "Take this to Brew": what was agreed, what
+  // they said, how Ask read the deck, and one button. The press starts a brew
+  // of this deck -- or continues the open one, the deck page's "Continue
+  // brew" -- holding this conversation (`from_ask`), and the brew's first
+  // turn pencils the agreed cards in.
+  const NO_ANSWER = '(no answer)'
+  const FIRST_TURN = 'Brew these changes'
+  const BASIC = /^(snow-covered )?(plains|island|swamp|mountain|forest|wastes)$/i
+  // A singleton deck holds one of each, so "out Gift of Paradise" is exact
+  // and a count is noise -- except on a basic, where "Swamp" could be all
+  // fifty. A 60-card list counts every card, as decklists do.
+  const counted = (c: CardQty) =>
+    c.qty > 1 || !brewing?.singleton || BASIC.test(c.name) ? `${c.qty} ${c.name}` : c.name
+  function agreed(h: Handoff): string {
+    const parts: string[] = []
+    if (h.agreed.remove.length) parts.push(`out ${h.agreed.remove.map(counted).join(', ')}`)
+    if (h.agreed.add.length) parts.push(`in ${h.agreed.add.map(counted).join(', ')}`)
+    return parts.join('; ') || h.summary
+  }
+  // Pressable while the deck reads as it did when Ask said it: an edit since
+  // (by hand, or a brew applied back) leaves the agreed cut pointing at a
+  // deck that is not there any more.
+  const fresh = (m: Msg) => !!brewing && (m.at ?? null) === brewing.version
+  let pressing = $state(-1)
+  let pressed = $state(-1)
+  let pressError = $state('')
+  async function brewIt(i: number) {
+    const m = askbus.messages[i]
+    if (!m?.handoff || !brewing || pressing >= 0 || !fresh(m)) return
+    pressing = pressed = i
+    pressError = ''
+    const mine = scope
+    try {
+      // The talk up to the handoff: what was settled there, not what was
+      // asked after it. The brew keeps its last eight turns.
+      const transcript: AskTurn[] = askbus.messages.slice(0, i + 1)
+        .filter(t => t.content.trim() && t.content !== NO_ANSWER)
+        .map(t => ({ role: t.role, content: t.content }))
+      const { deck_id } = await createBrew({
+        seed: { kind: 'list', text: '', deck_id: deckId }, format: brewing.format,
+        ...(brewing.bo ? { bo: brewing.bo } : {}),
+        from_ask: { transcript, handoff: m.handoff } })
+      if (askbus.scope === mine) m.brewed = deck_id
+      // Parked for the workspace, which sends it on arrival as it does a
+      // start from the box: a reload of the brew never sends it twice.
+      firstTurn.set(deck_id, FIRST_TURN)
+      navigate(`/brew/${deck_id}`)
+    } catch (e: any) {
+      pressError = String(e.message ?? e)
+    } finally {
+      pressing = -1
     }
   }
 
@@ -149,6 +230,47 @@
   })
 </script>
 
+{#snippet lookups(all: { name: string; summary: string }[], live: boolean)}
+  <!-- Brew's rule (BrewConversation): live, every lookup shows, as the
+       progress; once answered, more than three fold to one line. The handoff
+       is not a lookup and its card below says it, so it has no line. -->
+  {@const tools = all.filter(t => t.name !== 'handoff')}
+  {#if tools.length}
+    <div class="asklooks">
+      {#if tools.length > 3 && !live}
+        <details class="brewtools">
+          <summary class="brewquiet">looked up {tools.length} things</summary>
+          {#each tools as t, j (j)}<div class="brewquiet">{t.summary || t.name}</div>{/each}
+        </details>
+      {:else}
+        {#each tools as t, j (j)}<div class="brewquiet">{t.summary || t.name}</div>{/each}
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet handoff(m: Msg, i: number)}
+  {@const h = m.handoff as Handoff}
+  <div class="askhand" role="group" aria-label="Take this to Brew">
+    <div class="askhandk">Take this to Brew</div>
+    <ul class="askhandl">
+      <li><b>Agreed:</b> {agreed(h)}</li>
+      {#if h.said.length}<li><b>You said:</b> {h.said.join('; ')}</li>{/if}
+      {#if h.readings.length}<li><b>Ask's reading:</b> {h.readings.join('; ')}</li>{/if}
+    </ul>
+    {#if m.brewed}
+      <a class="askhandgo" href="/brew/{m.brewed}" use:link>Open the brew</a>
+    {:else if fresh(m)}
+      <button class="btn primary askhandbtn" type="button" disabled={pressing >= 0}
+              onclick={() => brewIt(i)}>{pressing === i ? 'Starting…' : 'Brew these changes'}</button>
+    {:else if brewing}
+      <div class="askhandold">The deck has changed since Ask said this. Ask again to hand
+        over a change.</div>
+    {/if}
+    {#if pressError && pressed === i && pressing < 0}<div class="formmsg err">{pressError}</div>{/if}
+  </div>
+{/snippet}
+
 <div class="chat">
   <!-- `chatscroll` has no style on the tab. In the deck page's panel it is the
        one region that scrolls, so the box stays pinned under it. -->
@@ -172,6 +294,7 @@
     {#each askbus.messages as m, i (i)}
       <div class="msg {m.role}">
         {#if m.role === 'assistant'}
+          {@render lookups(m.tools ?? [], askbus.busy && i === askbus.messages.length - 1)}
           <!-- Only while the answer is still empty. opus-5 is adaptive, so a
                question that makes it think shows a bare cursor until the first
                word lands; once words arrive the reasoning has served its
@@ -185,6 +308,7 @@
           {/if}
           <Prose text={m.content} cursor={askbus.busy && i === askbus.messages.length - 1}
                  {cards} oncard={oid => openCard(m.content, oid)} onlit={lit} />
+          {#if m.handoff}{@render handoff(m, i)}{/if}
         {:else}{m.content}{/if}
       </div>
     {/each}

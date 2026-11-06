@@ -19,13 +19,16 @@
 <script lang="ts">
   import EditField from './EditField.svelte'
   import Pips from '../Pips.svelte'
-  import { winconParts } from '../../lib/brew'
+  import { winconParts, winOdds } from '../../lib/brew'
   import type { ThesisPatch } from '../../lib/api'
   import type { Thesis, WinCons } from '../../lib/types'
 
-  let { thesis, wincons, disabled, onsave }: {
+  let { thesis, wincons, disabled, onsave, commander = false }: {
     thesis: Thesis
     wincons: WinCons
+    /** A Commander brew has no tournament field to sit in (brief E1: 814
+     *  player decks over 617 commanders), so "in the field" is not asked. */
+    commander?: boolean
     disabled: boolean
     onsave: (patch: ThesisPatch) => Promise<boolean>
   } = $props()
@@ -35,7 +38,6 @@
   const winText = $derived(thesis.win_cons.length ? thesis.win_cons.map(w => w.text).join('\n') : null)
   // The bar's phrase (D34): conditions written here, then the cards they name.
   const count = $derived(winconParts({ conditions: thesis.win_cons.length, cards: wincons.cards }))
-  const pct = (p: number | undefined) => `${Math.round((p ?? 0) * 100)}%`
   // Colours as pips, the way every deck in the app shows them (Stage 4):
   // "WU" read as two letters. Only when the field IS colour letters; words
   // ("Azorius, splashing red") stay words.
@@ -90,8 +92,9 @@
              paths (lib/measures.ts). -->
         <p class="brewwinsum">
           <span class="brewwincount">{count}</span>
-          <span>a win con seen by turn 4: {pct(wincons.p_by_turn['4'])} · turn 6:
-            {pct(wincons.p_by_turn['6'])} · turn 8: {pct(wincons.p_by_turn['8'])}</span>
+          <!-- The turns are the engine's: 4/6/8 for 60-card, 6/8/10 for a
+               Commander brew (brew-merge E1). -->
+          <span>a win con seen by {winOdds(wincons.p_by_turn)}</span>
         </p>
       {/if}
     </dd>
@@ -103,10 +106,12 @@
           class="vh">{thesis.colours}</span></span>{:else}{thesis.colours}{/if}
       {/snippet}
     </EditField></dd>
+    {#if !commander}
     <dt>in the field</dt>
     <dd><EditField value={thesis.field} label="Its place in the field" multiline {disabled}
                    empty="Where it sits among what people play, or the gap it fills"
                    onsave={v => onsave({ field: v })} /></dd>
+    {/if}
     <dt>notes</dt>
     <dd><EditField value={thesis.notes} label="Notes" multiline {disabled} empty="—"
                    onsave={v => onsave({ notes: v })} /></dd>

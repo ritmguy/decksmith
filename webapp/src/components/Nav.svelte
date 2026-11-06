@@ -44,22 +44,21 @@
   let { bare = false }: { bare?: boolean } = $props()
 
   // `user` and `admin` are exactly `Me` -- so the guide's `/api/auth/me` and
-  // every other page's `/api/meta` fill one slot. `llm` rides only on
-  // `/api/meta` (`_base()`), and decides whether Brew is offered at all:
-  // graceful absence means zero AI affordances without a provider.
-  let meta = $state<(Me & { llm?: boolean }) | null>(null)
+  // every other page's `/api/meta` fill one slot. `llm` used to ride along to
+  // decide whether Brew was offered; Brew always shows since Build retired
+  // into it (brew-merge Stage B), and its own page handles no provider.
+  let meta = $state<Me | null>(null)
   let out = $state(false)
   const guide = $derived(route.path === '/guide')
   $effect(() => {
     if (bare || meta) return
     if (guide) {
-      // Signed in is established first, by the one route that answers a
-      // stranger with a plain 401; only then is `/api/meta` safe to ask, for
-      // `llm`, so the guide's nav offers the same links as every other page.
+      // Signed in is established by the one route that answers a stranger
+      // with a plain 401, rather than `/api/meta`, whose 401 would bounce a
+      // signed-out reader away from the guide.
       get('/api/auth/me').then((m: Me) => {
         meta = m
         out = false
-        get('/api/meta').then(b => { if (meta) meta.llm = !!b.llm }).catch(() => {})
       }).catch(() => (out = true))
     } else {
       get('/api/meta').then(m => (meta = m)).catch(() => {})
@@ -159,13 +158,11 @@
       <span class="navlinks" bind:this={strip} onscroll={measure}>
         <a class="mark" href="/" use:link>Whetstone</a>
         <a class="navlink" href="/" use:link aria-current={here('/') ? 'page' : undefined}>Decks</a>
-        <a class="navlink" href="/build" use:link aria-current={here('/build') || here('/import') ? 'page' : undefined}>Build</a>
-        <!-- Beside Build, because it is the other way to make a deck: Build
-             for Commander, Brew for 60 cards (plans/brew.md D22). Only with
-             an AI provider -- without one every Brew route answers 503. -->
-        {#if meta?.llm}
-          <a class="navlink" href="/brew" use:link aria-current={here('/brew') ? 'page' : undefined}>Brew</a>
-        {/if}
+        <!-- The one way to make a deck since Build retired into it (brew-merge
+             M3): Commander and 60-card. Shown without an AI provider too --
+             the start page then offers only the import doorway and says why,
+             and a member with no key still needs a way to bring a deck in. -->
+        <a class="navlink" href="/brew" use:link aria-current={here('/brew') ? 'page' : undefined}>Brew</a>
         <a class="navlink" href="/command-zone" use:link aria-current={here('/command-zone') ? 'page' : undefined}>Command Zone</a>
         <a class="navlink" href="/sideboard" use:link aria-current={here('/sideboard') ? 'page' : undefined}>Sideboard</a>
         <!-- `Card data`, not `Corpus` (first-look D3): a software word on every

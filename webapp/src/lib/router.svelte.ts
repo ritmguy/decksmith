@@ -19,6 +19,18 @@
   }
 }
 
+// Addresses that moved. Build retired into Brew (brew-merge M3, Stage B,
+// 2026-11-05), and its `/import` dialog moved with it to the Brew start page.
+// A bookmark of either lands on the page that does the job now, with the
+// address rewritten in place (no history entry) so the nav lights Brew and a
+// reload stays put. Read at load, and again on every navigation and Back.
+const MOVED: Record<string, string> = { '/build': '/brew', '/import': '/brew?import' }
+function moved() {
+  const to = MOVED[location.pathname]
+  if (to) history.replaceState(history.state, '', to + location.hash)
+}
+moved()
+
 export const route = $state({
   path: location.pathname,
   params: new URLSearchParams(location.search),
@@ -29,6 +41,7 @@ export const route = $state({
 })
 
 function sync() {
+  moved()
   route.path = location.pathname
   route.params = new URLSearchParams(location.search)
   route.hash = location.hash

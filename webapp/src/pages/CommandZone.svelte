@@ -244,7 +244,7 @@
       </div>
     {:else}
       <State kind="empty" text="No Commander decks yet."
-             action={{ label: 'Import a deck', href: '/import' }}>
+             action={{ label: 'Import a deck', href: '/brew?import' }}>
         <p class="note">Constructed decks are measured against the tournament
           field instead — that reading lives on the metagame page.</p>
       </State>

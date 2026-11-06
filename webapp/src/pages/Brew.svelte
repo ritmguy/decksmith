@@ -1,24 +1,27 @@
 <!--
-  Brew -- building a 60-card deck WITH the AI (plans/brew.md).
+  Brew -- building a deck WITH the AI, Commander or 60-card (plans/brew.md;
+  plans/brew-merge.md M1-M3: one engine, and the Build page retires into it).
 
-  Two addresses, one page: `/brew` is the list of brews and the way to start
-  one; `/brew/<id>` is a build in progress. They share nothing but the name, so
-  this file only chooses, and each half is its own component.
+  Two addresses, one page: `/brew` is the way to start a brew (and to bring a
+  deck in) plus the list of brews; `/brew/<id>` is a build in progress. They
+  share nothing but the name, so this file only chooses, and each half is its
+  own component.
 
-  The model proposes, the engine measures, the person decides (D3). That is
-  why the workspace is two panes and not a chat: the conversation is where a
-  decision is talked through, and the draft beside it is where it is SEEN --
-  thesis, packages, what each card is for, and what is still pencilled in.
+  `openImport` opens the start page with the import dialog up. `/import` was
+  Build's address for that dialog, and Build retires (brief Stage B), so the
+  router can hand it here -- as can `/brew?import`, which `BrewHome` reads.
+
+  The model proposes, the engine measures, the person decides (D3).
 -->
 <script lang="ts">
   import BrewHome from '../components/brew/BrewHome.svelte'
   import BrewWorkspace from '../components/brew/BrewWorkspace.svelte'
 
-  let { id }: { id: number | null } = $props()
+  let { id, openImport = false }: { id: number | null; openImport?: boolean } = $props()
 </script>
 
 {#if id === null}
-  <BrewHome />
+  <BrewHome {openImport} />
 {:else}
   <BrewWorkspace {id} />
 {/if}

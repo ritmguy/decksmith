@@ -156,7 +156,6 @@ def test_slugs_match_the_rendered_guide():
                      "reading-a-deck-who-you-re-compared-with",   # you're
                      "upgrades-bracket-ceiling",
                      "findings-explain-this",                     # "Explain this →"
-                     "build-1-say-what-you-want",                 # "1. Say what you want"
                      "editing-a-deck-what-you-can-t-change",
                      "command-zone-your-decks-against-it",
                      "sideboard-how-it-is-moving",
@@ -171,6 +170,11 @@ def test_port_edge_cases():
     assert kebab("Café  crème →") == "cafe-creme"
     assert plain("**Bold** and [a link](/deck/1) and *it*") == "Bold and a link and it"
     assert heading_ids("s", "## A\n## A\n## →") == ["s-a", "s-a-2", "s-part"]
+    # A numbered heading. Read from the DOM on 2026-09-16 as
+    # "build-1-say-what-you-want"; the Build chapter that carried it retired
+    # with the Brew merge (plans/brew-merge.md M3) and no numbered heading is
+    # left in the guide, so the rule is pinned here instead.
+    assert heading_ids("build", "## 1. Say what you want") == ["build-1-say-what-you-want"]
 
 
 def test_every_help_link_points_at_the_guide():

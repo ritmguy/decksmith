@@ -10,7 +10,9 @@
   import { tip } from '../lib/tip'
   import { demandHeadline, fieldHeadline, monthName, planHeadline, staplesHeadline,
            trendHeadline } from '../lib/headlines'
-  import type { SideboardPayload, TrendMonth, TrendRow } from '../lib/types'
+  import BrewMtga from '../components/brew/BrewMtga.svelte'
+  import { fieldRecord } from '../lib/api'
+  import type { FieldRecord, FieldRow, SideboardPayload, TrendMonth, TrendRow } from '../lib/types'
 
   // The constructed metagame. Commander is NOT here and must not arrive: it
   // has no sideboard and no tournament field, and it has its own page.
@@ -42,6 +44,47 @@
       .then(d => (data = d)).catch(() => { data = null; failed = true })
   })
   const retry = () => tries++
+
+  // ---- Your field (brew-merge M7). The decks the member faced on MTGA and
+  // how they did against each, from their own log: the only Bo1 field there
+  // is (CLAUDE.md, Known state), so it sits above the tournament one, on the
+  // one tab the log feeds. Chris, 5 November: "On the sideboard page, for
+  // sure." Arena Standard maps to `standard` too, but M7 drew it for
+  // Historic alone, and every match in his log so far is Historic.
+  const MTGA_TABS = ['historic']
+  let record = $state<FieldRecord | null>(null)
+  let yoursWhy = $state(false)
+  async function loadRecord() {
+    const f = fmt
+    // A record that does not load costs the table, never the upload: adding
+    // a log is what fixes most reasons it would fail.
+    try { const r = await fieldRecord(f); if (f === fmt) record = r }
+    catch { if (f === fmt) record = null }
+  }
+  $effect(() => {
+    record = null
+    if (MTGA_TABS.includes(fmt)) loadRecord()
+  })
+  // "7 matches on Nov 4", "12 matches from Nov 4 to Nov 9": the dates in the
+  // member's own clock, with the year only when it is not this one.
+  function played(r: FieldRecord): string {
+    if (!r.first_at || !r.last_at) return ''
+    const a = new Date(r.first_at), b = new Date(r.last_at)
+    const year = a.getFullYear() !== b.getFullYear() || b.getFullYear() !== new Date().getFullYear()
+    const d = (t: Date) => t.toLocaleDateString(undefined,
+      { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}) })
+    return a.toDateString() === b.toDateString() ? ` on ${d(a)}` : ` from ${d(a)} to ${d(b)}`
+  }
+  // "won" / "lost" for one match; "won 2, lost 1" for more. A result the log
+  // never saw is counted in Faced and said as unknown, not guessed.
+  type Tally = { faced: number; won: number; lost: number }
+  function outcome(t: Tally) {
+    const unknown = t.faced - t.won - t.lost
+    if (t.faced === 1) return [{ word: t.won ? 'won' : t.lost ? 'lost' : 'unknown', n: null,
+                                 cls: t.won ? 'won' : 'lost' }]
+    return [{ word: 'won', n: t.won, cls: 'won' }, { word: 'lost', n: t.lost, cls: 'lost' },
+            { word: 'unknown', n: unknown, cls: 'lost' }].filter(p => p.n)
+  }
   const toTop = () => window.scrollTo({ top: 0 })
 
   function toggle(c: string) {
@@ -98,6 +141,16 @@
              part: part > lastIdx ? { x: x(part), y: y(r.shares[part] ?? 0) } : null }
   }
   const nm = (a: string) => nice(arch(a))
+
+  // A field with no published results says nothing about who is winning.
+  // Historic is one magic.gg event (AC12, 109 decks): decklists, no records
+  // and one month, so WINNING RECORDS read 0% and SINCE MAY 0.0 pts on every
+  // archetype and MATCHES "0 / 0 pairings" -- "no data" printed as a
+  // measurement. The engine sends null rates and moves there (refuse to
+  // report noise; brew-merge Stage B), and a column or stat of nothing is
+  // left out rather than drawn as dashes.
+  const rated = $derived((data?.field ?? []).some((r: FieldRow) => r.win_rate != null))
+  const moved = $derived((data?.field ?? []).some((r: FieldRow) => r.change != null))
   const trendHead = $derived(data ? trendHeadline(data.trend.rows, data.trend.months, data.field[0]?.archetype ?? '') : '')
 
   // The engine's note ends in a shell command (`sideboard.py`), which is right
@@ -110,6 +163,13 @@
     .replace(/^./, c => c.toUpperCase()))
 </script>
 
+<!-- Your result against one deck: the words in the reading face, the counts
+     in mono. -->
+{#snippet res(t: Tally)}
+  {#each outcome(t) as p, i (p.word)}{#if i}, {/if}<span class={p.cls}>{#if p.n === null}{p.word}{:else if p.word === 'unknown'}<span
+    class="num">{p.n}</span> unknown{:else}{p.word} <span class="num">{p.n}</span>{/if}</span>{/each}
+{/snippet}
+
 {#if data}
   <header class="pagehead">
     <p class="eyebrow"><span>metagame</span></p>
@@ -117,8 +177,10 @@
     <!-- What the page is FOR, where Command Zone says it. The nav says
          "Sideboard", the eyebrow "metagame" and the title "Modern", and not one
          of the three said this page never looks at your deck (first-look L13). -->
-    <p class="meta">The Modern and Standard tournament field: who you'll face,
-      what's winning, and what sideboards bring in.</p>
+    <!-- Per tab: it said "The Modern and Standard tournament field" on every
+         one, Historic included, right above Historic's Your field. -->
+    <p class="meta">The {titleCase(fmt)} tournament field: who you'll
+      face{rated ? ", what's winning," : ''} and what sideboards bring in.</p>
     <!-- Bare, not wrapped in `.controls`: that panel is sized for a row of
          inputs and draws a mostly-empty box around two links. -->
     <span class="views">
@@ -139,9 +201,59 @@
       <dd>{Math.round(data.demand.coverage * 100)}%<span class="base">of those slots</span></dd></div>
     <div class="stat"><dt>archetypes</dt>
       <dd>{data.field.length}<span class="base">shown</span></dd></div>
-    <div class="stat"><dt>matches</dt>
-      <dd>{data.matchups.matches.toLocaleString()}<span class="base">{data.matchups.pairings.toLocaleString()} pairings</span></dd></div>
+    {#if data.matchups.matches}
+      <div class="stat"><dt>matches</dt>
+        <dd>{data.matchups.matches.toLocaleString()}<span class="base">{data.matchups.pairings.toLocaleString()} pairings</span></dd></div>
+    {/if}
   </dl>
+
+  {#if MTGA_TABS.includes(fmt)}
+    <section class="layer yourfield" aria-labelledby="sb-yours">
+      <div class="layerhead kind-field"><h2 id="sb-yours">Your field</h2><Info bind:open={yoursWhy}
+        controls="sb-yours-why" /><span class="line"></span>
+        <span class="n">from your MTGA log · Bo1</span></div>
+      <div class="infonote" id="sb-yours-why" hidden={!yoursWhy}>
+        <p>The decks you meet on MTGA, read from your own log, and how you did against
+          each: the only Best-of-one field there is, so it sits above the tournament
+          one. Turn on <b>Detailed Logs</b> in MTGA first: Options, then Account. Name
+          an opponent once and later matches against the same cards take the name.
+          Brew reads your field when it builds a Historic deck. Adding a log costs
+          nothing: no AI is called.</p></div>
+      {#if record && !record.matches}
+        <p class="yfwhat">Add your MTGA log after you play, and this shows the decks you
+          faced and how you did against each.</p>
+      {/if}
+      <BrewMtga onchanged={loadRecord}>
+        {#snippet lead()}
+          {#if record?.matches}
+            <span class="yfrec"><span class="num">{record.matches}</span>
+              {record.matches === 1 ? 'match' : 'matches'}{played(record)} · you won
+              <span class="num">{record.won}</span></span>
+          {/if}
+        {/snippet}
+      </BrewMtga>
+      {#if record && (record.decks.length || record.unnamed.faced)}
+        <div class="tblwrap yfwrap">
+          <table class="yftable">
+            <caption class="vh">The decks you faced on MTGA in {titleCase(fmt)}, and your result against each</caption>
+            <thead><tr><th scope="col">Deck you faced</th><th scope="col" class="num">Faced</th>
+              <th scope="col" class="num">You</th></tr></thead>
+            <tbody>
+              {#each record.decks as d (d.name)}
+                <tr><td class="yfname">{d.name}</td><td class="num">{d.faced}</td>
+                  <td class="yfres">{@render res(d)}</td></tr>
+              {/each}
+              {#if record.unnamed.faced}
+                <tr class="yfnone"><td class="yfname">Not named yet</td>
+                  <td class="num">{record.unnamed.faced}</td>
+                  <td class="yfres">{@render res(record.unnamed)}</td></tr>
+              {/if}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+    </section>
+  {/if}
 
   <section class="layer">
     <div class="layerhead kind-field"><h2>The field</h2><Info bind:open={fieldWhy}
@@ -151,18 +263,26 @@
       <p>Shares are of every deck in the format. Piles that matched no
         archetype definition are bucketed as “&lt;Colour&gt; Unknown”, marked ?, and
         ranked in rather than dropped — which is why these sum to less than 100%.
-        Winning records is the share of that archetype's decks that finished with a
-        winning record — decks, not games.</p></div>
+        {#if rated}Winning records is the share of that archetype's decks that finished
+        with a winning record — decks, not games.{:else}This field's results aren't
+        published, only its decklists, so it shows who you'll face but not who is
+        winning.{/if}</p></div>
     <!-- "WIN RATE" was never a win rate, and every player read 45% as "loses
          more than half" when the truth is closer to the opposite (5a finding
          23). The column counts DECKS with a winning record. -->
     <p class="headline sm">{fieldHeadline(data.field)}</p>
-    <div class="sharehead moved" aria-hidden="true">
-      <span>archetype</span><span></span><span>share</span><span>winning records</span>
-      <span>since {monthName(firstMonth)}</span>
-    </div>
+    {#if rated}
+      <div class="sharehead" class:moved aria-hidden="true">
+        <span>archetype</span><span></span><span>share</span><span>winning records</span>
+        {#if moved}<span>since {monthName(firstMonth)}</span>{/if}
+      </div>
+    {/if}
+    <!-- Without a rate the bars carry one number, which labels itself
+         ("11.8% 12 decks"), so the head row goes too. A field with a trend
+         and no results is not one we hold; `moved` waits on `rated`. -->
     <Shares rows={data.field} valueKey="decks" labelKey="archetype"
-            unit="decks" rateKey="win_rate" moveKey="change" since={monthName(firstMonth)} />
+            unit="decks" rateKey={rated ? 'win_rate' : ''} moveKey={rated && moved ? 'change' : ''}
+            since={monthName(firstMonth)} />
   </section>
 
   {#if data.trend.months.length > 1}
@@ -248,21 +368,23 @@
         <span class="n">maindeck, lands excluded</span></div>
       <div class="infonote" id="sb-staples-why" hidden={!staplesWhy}>
         <p>Every deck runs lands, so lands are excluded — otherwise this
-          is a basic-land census. “In winning decks” is the share of the
+          is a basic-land census.{#if rated}{' '}“In winning decks” is the share of the
           {data.winner_pool.toLocaleString()} decks with a <em>strictly</em> winning record
           that run the card — compare it with the share beside it. A 3-3 finish is not
-          counted, and decks whose result never parsed are left out entirely.</p></div>
+          counted, and decks whose result never parsed are left out entirely.{/if}</p></div>
       <p class="headline sm">{staplesHeadline(data.staples)}</p>
       <div class="tblwrap">
         <table>
+          <!-- No "in winning decks" where no result was published: a column
+               of dashes on every row (Historic), the same noise as above. -->
           <thead><tr><th>card</th><th class="num">copies</th>
-            <th class="num">share</th><th class="num">in winning decks</th></tr></thead>
+            <th class="num">share</th>{#if rated}<th class="num">in winning decks</th>{/if}</tr></thead>
           <tbody>
             {#each data.staples as c (c.name)}
               <tr><td>{c.name}</td>
                 <td class="num">{c.avg_copies.toFixed(1)}</td>
                 <td class="num">{pct(c.share)}%</td>
-                <td class="num">{c.win_share == null ? '—' : pct(c.win_share) + '%'}</td>
+                {#if rated}<td class="num">{c.win_share == null ? '—' : pct(c.win_share) + '%'}</td>{/if}
               </tr>
             {/each}
           </tbody>
@@ -327,10 +449,15 @@
     {/if}
   </section>
 
-  {#if !data.matchups.usable}
+  {#if !data.matchups.usable && data.matchups.matches}
     <p class="changes"><b>No matchup win rates.</b> {matchnote} These are
       tournament results from the public decklist archive, ingested every
       morning, so the pairings fill in as more events are played.</p>
+  {:else if !data.matchups.usable}
+    <!-- No match was ever recorded (Historic's lists carry no results), so
+         "the pairings fill in as more events are played" was not true. -->
+    <p class="changes"><b>No matchup win rates.</b> This field's results aren't
+      published, only its decklists, so there are no matches to count.</p>
   {/if}
 {:else if failed}
   <State kind="failed" text="Couldn't reach Whetstone."

@@ -198,8 +198,11 @@ def test_a_card_seed_makes_a_real_deck_with_the_card_pencilled_in(conn, engine):
 
 
 def test_create_refuses_what_brew_does_not_build(conn, engine):
-    with pytest.raises(ValueError, match="60-card"):
-        brew.create(conn, {"kind": "idea", "text": "x"}, "commander")
+    # brew-merge M1 (2026-11-05): Brew builds Commander too, so the refusal of
+    # a Commander format that stood first here is gone; what a Commander
+    # create refuses is pinned in tests/test_brew_merge_e1.py.
+    with pytest.raises(ValueError, match="unknown format"):
+        brew.create(conn, {"kind": "idea", "text": "x"}, "pinochle")
     with pytest.raises(ValueError, match="no card called"):
         brew.create(conn, {"kind": "card", "text": "", "card": "Not A Real Card Name"},
                     "historic")

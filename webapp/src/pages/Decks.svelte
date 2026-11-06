@@ -57,7 +57,7 @@
          tile stays for the reader who has scrolled there anyway. -->
     <div class="headrow">
       <h1 class="title plain">Decks</h1>
-      {#if decks.length}<a class="btn" href="/import" use:link>Import a deck</a>{/if}
+      {#if decks.length}<a class="btn" href="/brew?import" use:link>Import a deck</a>{/if}
     </div>
     <!-- A status row (UI revamp Stage 5): the counts in the data face and the
          verdicts as the same chips the tiles wear, so the header and a tile
@@ -83,14 +83,14 @@
          sits directly beneath the final format's tiles and reads as "import a
          Modern deck" rather than "import anything". -->
     <div class="tiles addrow">
-      <a class="tile newdeck" href="/import" use:link>
+      <a class="tile newdeck" href="/brew?import" use:link>
         <span class="inner"><span class="plus">+</span>Import a deck<br>
           <span class="note">paste any decklist</span></span>
       </a>
     </div>
   {:else}
     <State kind="empty" text="No decks here yet."
-           action={{ label: 'Import your first deck', href: '/import' }}>
+           action={{ label: 'Import your first deck', href: '/brew?import' }}>
       <p class="note">Copy a decklist from Moxfield, Archidekt, Arena or ManaBox and paste it in.</p>
       <!-- The one nudge toward the guide, and only here: a member with no
            decks is the member who does not know what this page will do yet.

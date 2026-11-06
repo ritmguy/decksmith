@@ -259,7 +259,30 @@ def _measure(conn: sqlite3.Connection, deck_id: int) -> dict:
         "reliable": reliable,
         "archetype": cls,
         "draft": audit.draft_under_size(conn, deck_id, rules, s["size"]),
+        **_commander_numbers(conn, deck_id, fmt, rules, s),
     }
+
+
+def _commander_numbers(conn: sqlite3.Connection, deck_id: int, fmt: str,
+                       rules: formats.Format, s: dict) -> dict:
+    """`bill` and `bracket` for a Commander deck (brew-merge M9): paths like
+    any other, so a Brew risk kept over a budget or above a target bracket is
+    re-raised on evidence (D13) the way `sources.U` is. `bill` is the paper
+    cost at each card's cheapest printing (absent in Brawl, which is crafted:
+    `wildcards`); `bracket` the one `audit.detect_bracket` reads, as a number
+    (1 is "1-2"). A 60-card deck has neither: no bracket (S11), and its bill
+    is the page's business, not a measurement."""
+    if not rules.has_commander:
+        return {}
+    from . import brew
+    out = {"bracket": audit.detect_bracket(
+        conn, s, audit.combos_present(conn, deck_id, fmt=fmt))[0]}
+    if fmt not in brew._ARENA:
+        out["bill"] = brew.bill_usd(conn, [
+            {"oracle_id": o, "zone": z, "quantity": q} for o, z, q in conn.execute(
+                "SELECT oracle_id, zone, quantity FROM deck_card WHERE deck_id=?",
+                (deck_id,))])
+    return out
 
 
 def measure(conn: sqlite3.Connection, deck_id: int) -> dict:

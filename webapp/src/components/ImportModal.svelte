@@ -8,8 +8,9 @@
   transaction — you have the list, you paste it, you are done — which is what a
   dialog is for.
 
-  `/import` still routes here with the dialog open, so a bookmark keeps working
-  and the modal has a URL.
+  `/brew?import` opens the Brew start page with this dialog up, so the modal
+  has a URL; an old `/import` bookmark is rewritten to it (Build, whose page
+  this dialog lived on, retired into Brew in brew-merge Stage B).
 
   Props
     onresult  (payload) => void — the import result, owned by the page so both

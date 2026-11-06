@@ -255,8 +255,8 @@ Part 2; a `.env` variable reaches the container only if `compose.yaml` names it.
 | `OPENAI_BASE_URL` | points `openai` at Ollama/vLLM/LM Studio; configured without a key |
 | `DECKSMITH_CHAT_MODEL` | Anthropic model, then `DECKSMITH_MODEL`, then `claude-opus-5` |
 | `DECKSMITH_MODEL_<NAME>` | non-Anthropic model; falls back to `DECKSMITH_CHAT_MODEL`, else raises |
-| `DECKSMITH_CHAT_EFFORT` | Anthropic effort for ask, brief and build; default `medium` |
-| `DECKSMITH_BREW_EFFORT` | the default effort for a new brew; default `high`. After that, effort is per build (`default_provider(effort=…)`). Not yet named in `compose.yaml` |
+| `DECKSMITH_CHAT_EFFORT` | Anthropic effort for Ask and Explain; default `medium` (`high` in Doppler). A brew never reads it (brew-merge M10, 2026-11-05) |
+| `DECKSMITH_BREW_EFFORT` | the default effort for a new 60-card brew; default `high`. A Commander brew starts at `medium`, which no variable moves (M10). After that, effort is per build (`default_provider(effort=…)`). Not yet named in `compose.yaml` |
 
 `default_provider(effort=None)` keeps the chat default, so every caller from
 before Brew is unchanged. Only Anthropic reads effort: the OpenAI dialect's

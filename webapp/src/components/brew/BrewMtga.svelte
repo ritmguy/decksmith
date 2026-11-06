@@ -1,6 +1,7 @@
 <!--
-  BrewMtga -- "Add your MTGA log", at the top of the Brew page
-  (plans/brew-import.md D59; moved up from the foot 2026-11-04, see BrewHome).
+  BrewMtga -- "Add your MTGA log". Since brew-merge M7 (2026-11-05) the body
+  of Sideboard's "Your field" section, Historic tab; before that at the top of
+  the Brew page (plans/brew-import.md D59; moved up from the foot 2026-11-04).
 
   Not a page of its own. Chris, 2026-10-16: "I'm not sold on this being a new
   page that needs to surface." The log's readers are Brew, Ask and the deck
@@ -20,13 +21,31 @@
   name" link; after an upload, one sentence and "See what came in". The
   dialog never opens by itself. The explanation for a first-timer is behind
   an ⓘ (R3).
+
+  brew-merge M7 (2026-11-05): the upload moved to the Sideboard page, as the
+  body of its "Your field" section on the Historic tab; Brew's start page no
+  longer carries it. So there is no "MTGA" heading or ⓘ here (the section's
+  own head says what it is): the `lead` snippet -- the section's record line
+  -- comes first in the row, then the button and "N to name", as mockup v2
+  section 6 draws it. The path and the ⌘⇧G hint keep their own line under the
+  row, and `onchanged` tells the page to read its record again after an
+  upload, a name or a tidy. The old placement, with its own heading (the
+  `head` prop), went in Stage B once nothing asked for it.
+
+  Props
+    lead       placed first in the button's row
+    onchanged  an upload landed, or the dialog named or tidied something
 -->
 <script lang="ts">
   import { get, post } from '../../lib/api'
-  import { day, plural } from '../../lib/util'
-  import Info from '../Info.svelte'
   import MtgaModal from './MtgaModal.svelte'
+  import type { Snippet } from 'svelte'
   import type { MtgaStatus, MtgaUpload } from '../../lib/types'
+
+  let { lead, onchanged }: {
+    lead?: Snippet
+    onchanged?: () => void
+  } = $props()
 
   // Where a Mac keeps them. A Mac file window's ⌘⇧G ("Go to Folder") takes
   // this as typed.
@@ -74,6 +93,11 @@
     // the button: adding a log is what fixes most reasons it would fail.
     try { status = await get('/api/mtga') } catch { status = null }
   }
+  // After something changed, not on the first read: the page loads its own.
+  async function changed() {
+    await refresh()
+    onchanged?.()
+  }
   $effect(() => { refresh() })
 
   async function add(e: Event) {
@@ -86,7 +110,7 @@
       const body = { files: await Promise.all(
         files.map(async f => ({ name: f.name, text: await f.text() }))) }
       result = await post('/api/mtga/log', body)
-      await refresh()
+      await changed()
     } catch (err: any) {
       error = String(err?.message ?? err)
     } finally {
@@ -98,65 +122,52 @@
 
   // The dialog (U6): opened by a press, never by itself.
   let modal = $state<null | 'in' | 'name' | 'field'>(null)
-  let why = $state(false)
   const toName = $derived(status?.to_name ?? status?.unplaced.length ?? 0)
   // `plural` adds an s, and "matchs" is not a word.
   const matches = (n: number) => `${n} ${n === 1 ? 'match' : 'matches'}`
 </script>
 
-<section class="mtga" aria-labelledby="mtga-head">
-  <div class="layerhead kind-field">
-    <h2 id="mtga-head">MTGA</h2><Info bind:open={why} controls="mtga-why" /><span class="line"></span>
-    {#if status?.last}
-      <span class="n">last added {day(status.last.at)} · {matches(status.matches)}
-        · you won {status.record.won}</span>
-    {/if}
-  </div>
-  <!-- What the log is for, and the one setting it needs: an explanation,
-       so behind the ⓘ (R3), where it used to sit above the button. -->
-  <div class="infonote" id="mtga-why" hidden={!why}>
-    <p>Add your MTGA logs after you play, and Brew and your deck pages learn what you
-      faced and how your decks did. Turn on <b>Detailed Logs</b> in MTGA first: Options,
-      then Account. Adding a log costs nothing: no AI is called.</p></div>
-
+<!-- The body of Sideboard's "Your field" (M7). The record, the button and
+     "N to name" share one row; "rename or merge" is the dialog's Your field
+     tab, the one way left to put two spellings of a deck right without a
+     Brew turn now that the Brew page's "your field" link is gone. -->
+<div class="mtga mtgabare">
   <div class="mtgarow">
+    {@render lead?.()}
     <input class="mtgafile" type="file" multiple accept=".log,text/plain"
            bind:this={picker} onchange={add} disabled={busy} id="mtga-files"
            aria-describedby="mtga-where" />
     <button class="btn" class:primary={!status?.last} type="button" disabled={busy}
             onclick={choose}>{busy ? 'Reading your log…' : 'Add your MTGA log'}</button>
-    <span class="mtgawhere" id="mtga-where" aria-live="polite">
-      {#if copied}The folder is copied. In the window, press <b>⌘⇧G</b>, then <b>⌘V</b>
-        and <b>Return</b>, and pick Player.log and Player-prev.log.
-      {:else if MAC}Player.log and Player-prev.log, in
-        <span class="mtgapath">{WHERE}</span>. Finder hides that folder: in the window,
-        press <b>⌘⇧G</b> and paste it. The button copies it for you.
-      {:else}Player.log and Player-prev.log, on a Mac in
-        <span class="mtgapath">{WHERE}</span>{/if}</span>
+    {#if toName}
+      <button class="archbtn" type="button" onclick={() => (modal = 'name')}
+        >{toName} to name</button>
+    {/if}
+    {#if status?.last}
+      <button class="archbtn" type="button" onclick={() => (modal = 'field')}
+        >rename or merge</button>
+    {/if}
   </div>
-
+  <p class="mtgawhere mtgawhereline" id="mtga-where" aria-live="polite">
+    {#if copied}The folder is copied. In the window, press <b>⌘⇧G</b>, then <b>⌘V</b>
+      and <b>Return</b>, and pick Player.log and Player-prev.log.
+    {:else if MAC}Player.log and Player-prev.log, in
+      <span class="mtgapath">{WHERE}</span>. Finder hides that folder: in the window,
+      press <b>⌘⇧G</b> and paste it. The button copies it for you.
+    {:else}Player.log and Player-prev.log, on a Mac in
+      <span class="mtgapath">{WHERE}</span>{/if}</p>
   {#if error}
     <p class="formmsg err mtgamsg">That log didn't go in: {error}</p>
   {/if}
-
-  {#if result || toName || status?.last}
+  {#if result}
     <p class="mtgaline" role="status">
-      {#if result}
-        <span class="mtgahead">{#if result.added}Added {matches(result.added)}: you won
-          {result.record.won}.{:else}No new matches.{/if}</span>
-        <button class="btn" type="button" onclick={() => (modal = 'in')}>See what came in</button>
-      {/if}
-      {#if toName}
-        <button class="archbtn" type="button" onclick={() => (modal = 'name')}
-          >{toName} to name</button>
-      {/if}
-      {#if status?.last && !result}
-        <button class="archbtn" type="button" onclick={() => (modal = 'field')}>your field</button>
-      {/if}
+      <span class="mtgahead">{#if result.added}Added {matches(result.added)}: you won
+        {result.record.won}.{:else}No new matches.{/if}</span>
+      <button class="btn" type="button" onclick={() => (modal = 'in')}>See what came in</button>
     </p>
   {/if}
-</section>
+</div>
 
 {#if modal}
-  <MtgaModal {result} {status} start={modal} onClose={() => (modal = null)} onchanged={refresh} />
+  <MtgaModal {result} {status} start={modal} onClose={() => (modal = null)} onchanged={changed} />
 {/if}

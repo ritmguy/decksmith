@@ -1,7 +1,7 @@
 ---
 title: Scanning cards
 summary: Adding paper cards with your phone's camera, and what to do when the camera won't open.
-pages: /build /import /deck/*
+pages: /deck/*
 ---
 
 The scanner reads a card's name through your phone's camera, so you don't have to type a hundred names. It reads the name only, not the set, the printing or whether it's foil.
@@ -10,7 +10,7 @@ If you can't find a scan button anywhere, scanning isn't set up on your Whetston
 
 ## Start a scan
 
-- **A new deck:** on **Build**, press **Paste or scan it**. Fill in **Deck name** and **Format** first, because they apply to the scan too. Then press **Scan instead**.
+- **A new deck:** on **Brew**, press **Import a decklist** (or press the **Import a deck** tile on Decks). Fill in **Deck name** and **Format** first, because they apply to the scan too. Then press **Scan instead**.
 - **Adding to a deck:** on the deck's **Cards** tab, press **Scan a card**. Scanned cards go into the main deck.
 
 The first time, your phone asks whether Whetstone can use the camera. Allow it.

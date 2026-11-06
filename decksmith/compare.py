@@ -66,8 +66,11 @@ def _pasted_side(conn: sqlite3.Connection, ref: str, draft: int | None
                              f"not a list, so it cannot be measured (key cards: {names})")
         head = {"ref": f"field:{row['id']}", "name": row["name"], "at": row["seen_at"],
                 "deck_id": draft, "label": row["name"], "reason": "field"}
+    # The command zone too (brew-merge E1): a pasted Commander list keeps its
+    # commander, and measured without it a full deck reads 99.
     cards = [{"oracle_id": c["oracle_id"], "zone": c["zone"], "quantity": c["quantity"]}
-             for c in json.loads(row["cards"] or "[]") if c["zone"] in ("main", "side")]
+             for c in json.loads(row["cards"] or "[]")
+             if c["zone"] in ("main", "side", "commander")]
     return head, cards, M.measure_cards(conn, draft, cards)
 
 

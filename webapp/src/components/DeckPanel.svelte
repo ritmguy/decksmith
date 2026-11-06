@@ -20,6 +20,10 @@
   running brew turns from this page is the next item (deck-panel.md item 4).
   The status line says where that conversation is rather than pretend.
 
+  Ask never writes (brew-merge M4): a change it agrees with the person is
+  handed to Brew on a "Brew these changes" button. `brewing` is what that
+  press needs from the deck -- its format, Bo1/Bo3, and its version.
+
   Props
     bundle    the deck bundle
     view      'ask' | 'upgrades', bindable: "Explain this" on a finding sets it
@@ -32,7 +36,7 @@
 -->
 <script lang="ts">
   import { link } from '../lib/router.svelte'
-  import { scopeOf } from '../lib/askbus.svelte'
+  import { brewing, scopeOf } from '../lib/askbus.svelte'
   import AskDeck from './AskDeck.svelte'
   import Upgrade from './Upgrade.svelte'
   import type { BrewCardRef, Card, DeckBundle } from '../lib/types'
@@ -78,7 +82,8 @@
   </div>
   <div class="dpbody" class:asking>
     {#if asking}
-      <AskDeck deckId={id} scope={scopeOf(id, bundle.deck.created_at)} cards={refs} />
+      <AskDeck deckId={id} scope={scopeOf(id, bundle.deck.created_at)} cards={refs}
+               brewing={brewing(bundle, ceiling)} />
     {:else}
       <Upgrade deckId={id} {stamp} bracket={bundle.bracket ?? null} {ceiling} {cards} {onBundle}
                beside brewHref={bundle.brew ? `/brew/${id}` : undefined} cache={upCache} />

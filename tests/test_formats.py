@@ -66,7 +66,7 @@ def test_the_lookup_refuses_to_guess():
     against 190 Commander precons, which looks like an answer.
 
     It can only raise if a boundary check was missed -- `edit.create_deck` and
-    `/api/build` both reject an unknown format long before this."""
+    `POST /api/brew` both reject an unknown format long before this."""
     import pytest
     for bad in ("nonsense", "", None, "COMMANDER "):
         with pytest.raises(ValueError):

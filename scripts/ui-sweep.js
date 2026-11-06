@@ -11,7 +11,7 @@
 //
 //   docker run --rm --network host -v "$OUT":/out -v "$PWD/scripts":/s:ro \
 //     -w /usr/src/app -e NODE_PATH=/usr/src/app/node_modules \
-//     -e BASE=http://127.0.0.1:8814 -e SESSION="$SESSION" \
+//     -e BASE=http://127.0.0.1:8814 -e SESSION="$SESSION" [-e BREW_CMD=<id>] \
 //     --entrypoint node zenika/alpine-chrome:with-puppeteer /s/ui-sweep.js
 //
 // POSTs are aborted, so nothing is written and no paid call can start.
@@ -36,11 +36,21 @@ if (!SESSION) { console.error('SESSION is required'); process.exit(2); }
 
 // [name, path, tab to click]. Deck 196: 100-card Commander; 194: Modern with
 // a sideboard; 218: a Historic brew. Brew 218 is the longest conversation.
+// brew-merge Stage B (2026-11-05): `build` went with the Build page (`/build`
+// now rewrites to `/brew`). `deck196-ask` is Ask (the panel at 1600px, the
+// tab on a phone); `sideboard-historic` is the tab with Your field and no
+// published results. `brew-cmd` is a Commander brew, which a member's file
+// may not hold: give its id as BREW_CMD (on a data copy, a FIXTURE brew made
+// through the API), or the page is skipped.
 const T = [
   ['decks', '/'], ['deck196', '/deck/196'], ['deck196-findings', '/deck/196', 'Findings'],
+  ['deck196-ask', '/deck/196', 'Ask'],
   ['deck194', '/deck/194'], ['deck194-findings', '/deck/194', 'Findings'], ['deck218', '/deck/218'],
-  ['build', '/build'], ['brew', '/brew'], ['brew218', '/brew/218'], ['compare', '/compare?a=217&b=218'],
-  ['sideboard', '/sideboard'], ['commandzone', '/command-zone'], ['corpus', '/corpus'],
+  ['brew', '/brew'], ['brew218', '/brew/218'],
+  ...(process.env.BREW_CMD ? [['brew-cmd', `/brew/${process.env.BREW_CMD}`]] : []),
+  ['compare', '/compare?a=217&b=218'],
+  ['sideboard', '/sideboard'], ['sideboard-historic', '/sideboard?format=historic'],
+  ['commandzone', '/command-zone'], ['corpus', '/corpus'],
   ['corpus-ramp', '/corpus/ramp'], ['guide', '/guide'], ['account', '/account'], ['admin', '/admin'],
 ];
 // [tag, width, height, theme, screens to keep]

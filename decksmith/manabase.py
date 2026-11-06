@@ -422,9 +422,11 @@ def candidates(conn: sqlite3.Connection, deck_id: int, need: set[str],
     rules = formats.get(fmt)
     if not need:
         return [], "no coloured spells yet, so no colours to make"
+    # Main and command zone (brew-merge E1): what the deck plays, whatever
+    # leads it -- the same zones `formats.SIZE_ZONES` counts.
     in_deck = dict(conn.execute(
-        "SELECT oracle_id, SUM(quantity) FROM deck_card WHERE deck_id=? AND zone='main'"
-        " GROUP BY oracle_id", (deck_id,)))
+        "SELECT oracle_id, SUM(quantity) FROM deck_card WHERE deck_id=?"
+        " AND zone IN ('main', 'commander') GROUP BY oracle_id", (deck_id,)))
     rows = conn.execute(f"""
         SELECT c.oracle_id, c.name, c.produced_mana, {text_sql('c')} text, c.edhrec_rank
         FROM card c JOIN legality l ON l.oracle_id = c.oracle_id

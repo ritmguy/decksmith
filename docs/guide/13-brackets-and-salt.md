@@ -41,7 +41,7 @@ Bracket 4 and bracket 5 have no hard rules left: anything legal goes. What makes
 
 - [Upgrades](#upgrades) warns when a pick would raise your bracket, and **Bracket ceiling** hides those picks.
 - When combo suggestions are held back for power, a note under Suggested fixes says so, like "further combos excluded as too powerful for bracket 2".
-- [Build](#build) lets you choose a bracket for the new deck.
+- A Commander brew can aim at a bracket. [Build the rest](#brew-build-the-rest) adds no Game Changer or two-card combo above it, and a card you ask for that goes over turns the bracket amber on the strip. See [Budget and bracket](#brew-budget-and-bracket).
 
 ## Salt
 

@@ -12,9 +12,9 @@ On a deck page, press **versions** at the end of the line under the deck's name,
 
 A version is kept:
 
-- **what the brew started from**: when a brew starts from one of your decks or a pasted list, the list it started with is saved as soon as its cards come in. That's what the status bar's "changed since start" counts from. See [Brew](#brew);
+- **what the brew started from**: when a brew starts from one of your decks or a pasted list, the list it started with is saved as soon as its cards come in. See [Brew](#brew);
 - **before the list was replaced**: whenever you change the deck with **Update from list**, the list as it was just before is saved, so you can always see what an update changed. Applying a brew to the deck saves one too, labelled **before applying** and the brew's name. See [Apply to your deck](#brew-apply-to-your-deck);
-- **the list Apply sent**: on a brew, each time you apply it to the deck it came from. The status bar's "changed since you applied" counts from the latest one;
+- **the list Apply sent**: on a brew, each time you apply it to the deck it came from;
 - at each **Brew checkpoint**, when the AI marks a natural point in a build. See [Brew](#brew);
 - **before clearing the sideboard**, when a brew switches to Bo1 and you choose to clear it;
 - **saved by hand**: type a label if you like ("before the new set") and press **Save this version**.

@@ -14,15 +14,15 @@
     { id: 0, name: 'Graveyard recursion', format: 'commander', detected_bracket: 2,
       source: 'manabox', updated_at: daysAgo(2), cards: 100, identity: ['B', 'G'],
       errors: 1, warns: 2, audited: true, commander: 'Meren of Clan Nel Toth', art: null, brew_of: null,
-      lands: null, avg_mv: null, archetype: null },
+      lands: null, avg_mv: null, archetype: null, arena: null },
     { id: 0, name: 'Knights and equipment', format: 'commander', detected_bracket: 3,
       source: 'moxfield', updated_at: daysAgo(5), cards: 100, identity: ['W', 'R'],
       errors: 0, warns: 3, audited: true, commander: 'Aurelia, Exemplar of Justice', art: null, brew_of: null,
-      lands: null, avg_mv: null, archetype: null },
+      lands: null, avg_mv: null, archetype: null, arena: null },
     { id: 0, name: 'Boros energy', format: 'modern', detected_bracket: null,
       source: 'arena', updated_at: daysAgo(9), cards: 75, identity: ['R', 'W'],
       errors: 0, warns: 0, audited: true, commander: null, art: null, brew_of: null,
-      lands: 22, avg_mv: 1.83, archetype: 'Boros Energy' },
+      lands: 22, avg_mv: 1.83, archetype: 'Boros Energy', arena: null },
   ]
 </script>
 

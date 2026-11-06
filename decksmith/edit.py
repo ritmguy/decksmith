@@ -104,8 +104,12 @@ def search(conn: sqlite3.Connection, q: str, limit: int = 20,
 
 
 def add_card(conn: sqlite3.Connection, deck_id: int, oracle_id: str,
-             quantity: int = 1, zone: str = "main") -> dict:
-    """Add copies, or increase an existing entry."""
+             quantity: int = 1, zone: str = "main", *, commit: bool = True) -> dict:
+    """Add copies, or increase an existing entry.
+
+    `commit=False` leaves the write for the caller's one commit: a Brew
+    batch writes every card of a turn together (brew-merge E1), and a fill
+    of 37 cards that failed after 18 commits used to leave 18 behind."""
     if zone not in ZONES:
         raise EditError(f"unknown zone {zone!r}")
     if quantity < 1:
@@ -122,13 +126,16 @@ def add_card(conn: sqlite3.Connection, deck_id: int, oracle_id: str,
            ON CONFLICT(deck_id, oracle_id, zone)
            DO UPDATE SET quantity = excluded.quantity""",
         (deck_id, oracle_id, zone, now))
-    conn.commit()
+    if commit:
+        conn.commit()
     return {"name": card["name"], "quantity": now, "zone": zone}
 
 
 def remove_card(conn: sqlite3.Connection, deck_id: int, oracle_id: str,
-                quantity: int | None = None, zone: str = "main") -> dict:
-    """Remove copies; `quantity=None` removes the entry outright.
+                quantity: int | None = None, zone: str = "main", *,
+                commit: bool = True) -> dict:
+    """Remove copies; `quantity=None` removes the entry outright. `commit` as
+    `add_card`.
 
     A depleted entry is DELETEd rather than left at 0: `deck_stats` sums
     quantity but `coverage` counts rows, so a 0-quantity row would keep counting
@@ -149,7 +156,8 @@ def remove_card(conn: sqlite3.Connection, deck_id: int, oracle_id: str,
         conn.execute(
             "DELETE FROM deck_card WHERE deck_id=? AND oracle_id=? AND zone=?",
             (deck_id, oracle_id, zone))
-    conn.commit()
+    if commit:
+        conn.commit()
     return {"quantity": left}
 
 

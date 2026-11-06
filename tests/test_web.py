@@ -47,9 +47,10 @@ def test_health_reports_the_corpus():
 def test_every_page_path_serves_the_spa_shell():
     """The SPA owns routing; the server's job is to hand it the shell (or say
     plainly that the UI build is missing rather than 404 like a broken app)."""
-    # `/import` stays a real address after the builder took its page: it now
-    # opens /build with the paste dialog up, so a bookmark keeps working.
-    for path in ("/", f"/deck/{_a_deck()}", "/build", "/import", "/corpus"):
+    # `/build` and `/import` stay real addresses after Build retired
+    # (brew-merge Stage B): the SPA rewrites them to `/brew` and `/brew?import`,
+    # so a bookmark of either still lands on the page that does the job.
+    for path in ("/", f"/deck/{_a_deck()}", "/build", "/import", "/brew", "/corpus"):
         r = client.get(path)
         if (Path(__file__).parent.parent / "web" / "dist" / "index.html").exists():
             assert r.status_code == 200 and 'id="app"' in r.text, path
@@ -168,30 +169,6 @@ def test_a_created_deck_reports_what_the_audit_found():
     conn.execute("DELETE FROM deck WHERE id=?", (b["deck_id"],)); conn.commit()
 
 
-def test_build_openers_come_from_the_real_field():
-    """The empty state used to CLAIM the engine knows what the format plays and
-    then offer three hardcoded sentences. These are measurements: archetype,
-    format and the share of decks that registered it."""
-    b = client.get("/api/build/openers").json()
-    assert len(b["openers"]) <= 4, "a doorway, not the Sideboard page"
-    for o in b["openers"]:
-        assert o.keys() >= {"text", "format", "archetype", "share", "decks"}
-    # Commander is offered as itself, ONCE and first (first-look): with every
-    # starter Standard or Modern, a Commander pod read Build as not for them.
-    # It has no archetypes, so it carries no share for the page to draw.
-    cmdr = [o for o in b["openers"] if o["format"] == "commander"]
-    assert len(cmdr) == 1 and b["openers"][0]["format"] == "commander"
-    assert cmdr[0]["share"] is None and cmdr[0]["archetype"] is None
-    field = b["openers"][1:]
-    assert field, "no field ingested at all?"
-    for o in field:
-        assert 0 < o["share"] <= 1 and o["decks"] > 0
-        assert o["archetype"] in o["text"]
-    # most-played first
-    shares = [o["share"] for o in field]
-    assert shares == sorted(shares, reverse=True)
-
-
 def test_upgrade_plan_renders_as_card_lists():
     b = client.get(f"/api/deck/{_a_deck()}/upgrade").json()
     assert "plan" in b and isinstance(b["blocks"], list)
@@ -269,6 +246,13 @@ def test_sideboard_and_corpus_serialize():
     # Win rate is derived here because `winning` is a COUNT; a rate that came
     # back above 1.0 would mean the count was being read as one.
     assert all(0 <= f["win_rate"] <= 1 for f in sb["field"])
+    # A field with no published results (Historic, magic.gg) rates nothing:
+    # None, not 0% on every archetype, and one month moves nowhere (Stage B).
+    hist = client.get("/api/sideboard?format=historic").json()
+    if hist["field"]:
+        assert all(f["win_rate"] is None for f in hist["field"])
+        if len(hist["trend"]["months"]) == 1:
+            assert all(f["change"] is None for f in hist["field"])
     assert "commander" not in sb["formats"], (
         "Commander has no sideboard and no field; it must not be offered here")
     # `plan()` selects with a `roles` set and used to ship it. The wire shape
@@ -446,52 +430,6 @@ def test_a_truncated_answer_is_said_not_swallowed(monkeypatch):
     assert all(e.get("delta") != "" for e in events)
 
 
-def test_brief_streams_prose_and_a_typed_spec(monkeypatch):
-    """The builder's brief conversation. `spec` is a fifth event on the ONE SSE
-    contract, not a fenced block the page digs out of prose -- the deck builder
-    already concatenates `delta` into a decklist, and a second in-band format
-    would be that trap twice. The fence must not reach the client at all.
-
-    The brief is a Commander one since D22 (plans/brew.md): this used to be a
-    Standard "Jeskai Spice" brief, and a 60-card spec is now a handoff to
-    Brew rather than something /api/build drafts.
-    """
-    import json as _json
-    from web import app as webapp
-
-    class Brief:
-        def stream(self, system, messages, max_tokens):
-            yield 'Meren decks recur a creature a turn. Calling it "Meren Recursion".\n'
-            yield '```json\n{"name": "Meren Recursion", "format": "commander", '
-            yield '"commander": "Meren of Clan Nel Toth", "theme": "graveyard recursion", '
-            yield '"budget": 50, "bracket": 2, "prefer_owned": true}\n```'
-
-    monkeypatch.setattr(webapp.advisor, "available", lambda: True)
-    monkeypatch.setattr(webapp.advisor, "default_provider", lambda: Brief())
-    r = client.post("/api/build/brief",
-                    json={"messages": [{"role": "user", "content": "meren, graveyard, cheap"}]})
-    assert r.status_code == 200
-    events = [_json.loads(l[6:]) for l in r.text.splitlines() if l.startswith("data: ")]
-    text = "".join(e.get("delta", "") for e in events)
-    assert "Meren Recursion" in text
-    assert "```" not in text and "json" not in text, (
-        "the fence leaked into the prose the page renders")
-    spec = next(e["spec"] for e in events if "spec" in e)
-    assert spec["name"] == "Meren Recursion" and spec["format"] == "commander"
-    assert spec.keys() >= {"name", "format", "commander", "theme",
-                           "budget", "bracket", "prefer_owned"}
-    assert events[-1] == {"done": True}
-    # ...and the spec is exactly what /api/build reads: it streams, not 400s.
-    monkeypatch.setattr(webapp.advisor, "build_deck", lambda conn, s, provider=None: iter(
-        [{"stage": "done", "deck_id": 1, "name": s["name"], "cards": 100,
-          "unresolved": [], "commander": s["commander"]}]))
-    assert client.post("/api/build", json=spec).status_code == 200
-
-
-def test_a_brief_with_no_message_is_a_400_not_a_stream():
-    assert client.post("/api/build/brief", json={"messages": []}).status_code in (400, 503)
-
-
 def test_ask_streams_sse_and_hides_without_a_key(monkeypatch):
     """The ask route is SSE over the provider seam; without a key it is a
     clean 503 and the UI never shows the tab (llm=false in every bundle)."""
@@ -504,13 +442,16 @@ def test_ask_streams_sse_and_hides_without_a_key(monkeypatch):
 
     monkeypatch.setattr(webapp.advisor, "available", lambda: True)
     monkeypatch.setattr(webapp.advisor, "default_provider", lambda: object())
-    # The route consumes `ask_events` now: typed chunks, so reasoning can be
-    # shown without becoming part of the answer.
+    # The route consumes `ask_events`, so reasoning can be shown without
+    # becoming part of the answer. brew-merge M4 changed the shape this pins:
+    # Ask runs on the engine's tool loop, so `ask_events` yields the SSE
+    # contract's own dicts (as `brew.turn_events` does) and takes an opener
+    # for its lookups' connection on the streaming thread.
     monkeypatch.setattr(webapp.advisor, "ask_events",
-                        lambda conn, did, q, h, provider=None: iter([
-                            {"type": "thinking", "text": "weighing ramp"},
-                            {"type": "text", "text": "an "},
-                            {"type": "text", "text": "answer"}]))
+                        lambda conn, did, q, h, provider=None, **kw: iter([
+                            {"thinking": "weighing ramp"},
+                            {"delta": "an "},
+                            {"delta": "answer"}]))
     r = client.post(f"/api/deck/{_a_deck()}/ask", json={"question": "hi"})
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/event-stream")
@@ -540,67 +481,6 @@ def test_deleting_a_deck_takes_its_cards_and_findings_with_it():
     for table in ("deck_card", "finding"):
         assert conn.execute(f"SELECT COUNT(*) FROM {table} WHERE deck_id=?",
                             (did,)).fetchone()[0] == 0, table
-
-
-def test_build_streams_stages_and_validates_the_brief(monkeypatch):
-    """POST /api/build is the same SSE contract carrying `stage` events, and
-    everything that can be refused cheaply is refused as HTTP, not as text
-    inside a 200."""
-    from web import app as webapp
-
-    monkeypatch.setattr(webapp.advisor, "available", lambda: False)
-    assert client.post("/api/build", json={"commander": "x"}).status_code == 503
-
-    monkeypatch.setattr(webapp.advisor, "available", lambda: True)
-    # neither a commander nor a theme, and an unknown format: both 400
-    assert client.post("/api/build", json={}).status_code == 400
-    assert client.post("/api/build",
-                       json={"commander": "x", "format": "pinochle"}).status_code == 400
-    monkeypatch.setattr(webapp.advisor, "default_provider", lambda: object())
-    monkeypatch.setattr(webapp.advisor, "build_deck", lambda conn, spec, provider=None: iter([
-        {"stage": "drafting"}, {"stage": "landing"},
-        {"stage": "done", "deck_id": 1, "name": "Test", "cards": 100,
-         "unresolved": [], "commander": "Someone"}]))
-    r = client.post("/api/build", json={"commander": "Someone", "budget": 150})
-    assert r.status_code == 200
-    assert r.headers["content-type"].startswith("text/event-stream")
-    lines = [l for l in r.text.split("\n\n") if l.startswith("data: ")]
-    assert '"stage": "drafting"' in lines[0]
-    assert '"deck_id": 1' in lines[-2]
-    assert '"done": true' in lines[-1]
-
-
-def test_build_is_commander_only_and_hands_a_60_card_spec_to_brew(monkeypatch):
-    """D22 (plans/brew.md): the one-shot builder no longer drafts constructed.
-    Until 2026-10-08 a themed Standard or Modern spec streamed a 60-card draft
-    from this route; that intent -- "a 60-card request gets built" -- now
-    lives in Brew, so the same request is a cheap 400 that says where to go,
-    and carries a seed `POST /api/brew` reads so the page can hand it over
-    without the person retyping it. Nothing is drafted: `build_deck` is never
-    reached. Brawl keeps its place here, since it has a commander."""
-    from web import app as webapp
-
-    monkeypatch.setattr(webapp.advisor, "available", lambda: True)
-
-    def never(*a, **kw):
-        raise AssertionError("a constructed spec reached the drafter")
-    monkeypatch.setattr(webapp.advisor, "build_deck", never)
-    for fmt in ("standard", "modern", "historic", "pioneer"):
-        r = client.post("/api/build", json={
-            "theme": "punish opponents for drawing", "format": fmt,
-            "name": "Draw Punisher"})
-        assert r.status_code == 400, fmt
-        assert "Brew" in r.json()["detail"], r.json()
-        assert r.json()["brew"] == {
-            "format": fmt, "name": "Draw Punisher",
-            "seed": {"kind": "idea", "text": "punish opponents for drawing"}}
-    monkeypatch.setattr(webapp.advisor, "default_provider", lambda: object())
-    monkeypatch.setattr(webapp.advisor, "build_deck", lambda conn, spec, provider=None: iter(
-        [{"stage": "done", "deck_id": 1, "name": "B", "cards": 100,
-          "unresolved": [], "commander": "Someone"}]))
-    for fmt in ("commander", "brawl"):
-        r = client.post("/api/build", json={"commander": "Someone", "format": fmt})
-        assert r.status_code == 200, fmt
 
 
 # ----------------------------------------------------- session 5b contracts
@@ -688,8 +568,8 @@ def test_sideboard_line_describes_and_does_not_judge():
 
 
 def test_formats_endpoint_says_which_formats_are_measured():
-    """C5: the server owns which formats have a population; Import and
-    BuildDeck read it rather than each hardcoding a different subset."""
+    """C5: the server owns which formats have a population; Import and the
+    Brew start page read it rather than each hardcoding a different subset."""
     from decksmith import audit as A, formats as FM
     r = client.get("/api/formats")
     assert r.status_code == 200

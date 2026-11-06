@@ -194,60 +194,17 @@ def test_a_chain_reports_every_failure_not_just_the_last():
     assert "groq: produced no content" in str(e.value)
 
 
-def test_a_draft_cut_off_by_the_token_budget_says_so():
-    """`max_tokens` is a thinking PLUS output budget, and on a build the
-    thinking is most of it -- measured, 4,338 of 5,174 tokens. A brief that
-    thinks past the cap yields a message with a `thinking` block and NO text,
-    which the chain reads as an empty provider. The cause has to be named
-    where it happens or it never reaches anyone."""
-    conn = db.connect()
-    good, _, cmdr = _fixture_deck(conn)
-
-    class Cut:
-        def stream_events(self, system, messages, max_tokens):
-            yield {"type": "thinking", "text": "..."}
-            yield {"type": "truncated", "text": ""}
-
-        def stream(self, system, messages, max_tokens):   # pragma: no cover
-            yield ""
-
-    with pytest.raises(RuntimeError, match="ran out of room"):
-        list(advisor.build_deck(conn, {"commander": cmdr, "format": "commander"},
-                                provider=Cut()))
-    # ...and nothing was written on the way out.
-    assert not conn.execute("SELECT 1 FROM deck WHERE name='New deck'").fetchone()
-
-
 def test_ask_refuses_an_empty_question():
     with pytest.raises(ValueError):
         advisor.ask(db.connect(), _deck(), "   ", provider=FakeProvider())
 
 
-# ------------------------------------------------------------------- build
-
-def _decklist_of(conn, deck_id: int) -> str:
-    """A real deck, rendered back into the paste dialect.
-
-    The scripted "draft" is an EXISTING deck rather than a hand-written list:
-    it is guaranteed to resolve, to sit inside its commander's identity and to
-    be exactly 100 cards, so when the verifier complains the complaint is
-    about the code and not about a typo in the fixture.
-    """
-    rows = conn.execute(
-        """SELECT c.name, dc.quantity, dc.zone FROM deck_card dc
-           JOIN card c USING(oracle_id) WHERE dc.deck_id=? ORDER BY dc.zone, c.name""",
-        (deck_id,)).fetchall()
-    cmd = [r for r in rows if r["zone"] == "commander"]
-    main = [r for r in rows if r["zone"] == "main"]
-    out = []
-    if cmd:
-        out += ["Commander"] + [f"{r['quantity']} {r['name']}" for r in cmd]
-    out += ["Deck"] + [f"{r['quantity']} {r['name']}" for r in main]
-    return "\n".join(out)
-
+# --------------------------------------------------------------- shortlists
+# Build's tests (build_deck, verify_draft, the brief) went with Build in
+# brew-merge Stage B, 2026-11-05; the list is in plans/brew-merge/lanes/B-code.md.
 
 class ScriptedProvider:
-    """Returns each scripted draft in turn; records what it was asked."""
+    """Returns each scripted text in turn; records what it was asked."""
 
     def __init__(self, *drafts):
         self.drafts = list(drafts)
@@ -258,205 +215,17 @@ class ScriptedProvider:
         yield self.drafts[min(len(self.calls) - 1, len(self.drafts) - 1)]
 
 
-def _cleanup(conn, deck_id):
-    conn.execute("DELETE FROM finding WHERE deck_id=?", (deck_id,))
-    conn.execute("DELETE FROM deck_card WHERE deck_id=?", (deck_id,))
-    conn.execute("DELETE FROM deck WHERE id=?", (deck_id,))
-    conn.commit()
-
-
-def _fixture_deck(conn) -> tuple[str, int, str]:
-    """(decklist text, card count, commander name) for a real, LEGAL deck.
-
-    It has to be a 100-card one: the whole point of the clean-draft test is
-    that a valid list is not revised, and the verifier is right to complain
-    about the 95-card deck that also lives in this database.
-    """
-    row = conn.execute(
-        """SELECT dc.deck_id FROM deck_card dc
-           WHERE EXISTS(SELECT 1 FROM deck_card x WHERE x.deck_id=dc.deck_id
-                        AND x.zone='commander')
-           GROUP BY dc.deck_id HAVING SUM(dc.quantity) = 100
-           ORDER BY dc.deck_id LIMIT 1""").fetchone()
-    if not row:
-        import pytest as _p
-        _p.skip("no 100-card commander deck in the fixture database")
-    did = row[0]
-    n = conn.execute("SELECT SUM(quantity) FROM deck_card WHERE deck_id=?",
-                     (did,)).fetchone()[0]
-    cmdr = conn.execute(
-        """SELECT c.name FROM deck_card dc JOIN card c USING(oracle_id)
-           WHERE dc.deck_id=? AND dc.zone='commander'""", (did,)).fetchone()[0]
-    return _decklist_of(conn, did), n, cmdr
-
-
-def _stages(events):
-    """Just the stage transitions.
-
-    The stream interleaves `{"delta": ...}` events now — the model's list
-    arriving token by token, so the page can show the wait instead of naming a
-    stage and going quiet for minutes. These tests are about the SEQUENCE of
-    stages, which is unchanged.
-    """
-    return [e["stage"] for e in events if "stage" in e]
-
-
-def test_build_lands_a_verified_deck_audited_and_marked_llm():
-    conn = db.connect()
-    good, count, cmdr = _fixture_deck(conn)
-    fake = ScriptedProvider(good)
-    events = list(advisor.build_deck(
-        conn, {"commander": cmdr, "format": "commander"}, provider=fake))
-
-    stages = _stages(events)
-    assert stages == ["drafting", "verifying", "landing", "done"], stages
-    assert "".join(e["delta"] for e in events if "delta" in e) == good, (
-        "the draft must reach the page as it arrives, not only as a finished list")
-    done = events[-1]
-    deck_id = done["deck_id"]
-    try:
-        assert done["cards"] == count and not done["unresolved"]
-        row = conn.execute("SELECT source, name FROM deck WHERE id=?",
-                           (deck_id,)).fetchone()
-        assert row["source"] == "llm"
-        # This draft carries no `About` block, so the fallback names it after
-        # the commander, the way the paste import does -- possibly numbered,
-        # because the fixture deck it was copied from may hold that name.
-        assert row["name"].startswith(done["commander"].split(",")[0])
-        # the audit ran on landing -- the findings ARE the quality report
-        assert conn.execute("SELECT COUNT(*) FROM finding WHERE deck_id=?",
-                            (deck_id,)).fetchone()[0] > 0
-        # one call: a clean draft is not revised
-        assert len(fake.calls) == 1
-    finally:
-        _cleanup(conn, deck_id)
-
-
-def test_the_model_names_the_deck_and_the_brief_does_not():
-    """A brief is a request; a name is what the deck turned out to be.
-
-    Typing "jeskai control - spicy" produced a deck called "Jeskai control -
-    spicy", because `theme[:60]` was the whole naming rule for a constructed
-    build. The model is now asked for a name, and it travels in the `About`
-    block the importer already skips.
-    """
-    conn = db.connect()
-    good, _, cmdr = _fixture_deck(conn)
-    named = "About\nName Grave Business\n" + good
-    events = list(advisor.build_deck(
-        conn, {"theme": "graveyard value - spicy", "commander": cmdr,
-               "format": "commander"},
-        provider=ScriptedProvider(named)))
-    deck_id = events[-1]["deck_id"]
-    try:
-        assert events[-1]["name"] == "Grave Business"
-        assert conn.execute("SELECT name FROM deck WHERE id=?",
-                            (deck_id,)).fetchone()[0] == "Grave Business"
-    finally:
-        _cleanup(conn, deck_id)
-
-
-def test_two_builds_of_one_commander_do_not_land_on_the_same_name():
-    """The paste import guarded against this; the build path did not, and a
-    real user's file holds decks 193 and 195 BOTH called Aurelia -- same
-    commander, same art, same count, indistinguishable in the grid."""
-    conn = db.connect()
-    good, _, cmdr = _fixture_deck(conn)
-    named = "About\nName Twice Over\n" + good
-    first = list(advisor.build_deck(conn, {"commander": cmdr, "format": "commander"},
-                                    provider=ScriptedProvider(named)))[-1]
-    second = list(advisor.build_deck(conn, {"commander": cmdr, "format": "commander"},
-                                     provider=ScriptedProvider(named)))[-1]
-    try:
-        assert first["name"] == "Twice Over"
-        assert second["name"] == "Twice Over (2)"
-    finally:
-        _cleanup(conn, first["deck_id"])
-        _cleanup(conn, second["deck_id"])
-
-
-def test_the_build_prompt_asks_for_a_name():
-    """The instruction and the reader are one change: if the preamble stops
-    asking, `parse_deck_name` finds nothing and the brief silently becomes the
-    title again."""
-    conn = db.connect()
-    good, _, cmdr = _fixture_deck(conn)
-    fake = ScriptedProvider(good)
-    events = list(advisor.build_deck(
-        conn, {"commander": cmdr, "format": "commander"}, provider=fake))
-    try:
-        system = "".join(b["text"] for b in fake.calls[0][0])
-        assert "About" in system and "Name <the deck's name>" in system
-    finally:
-        _cleanup(conn, events[-1]["deck_id"])
-
-
-def test_build_revises_once_when_the_engine_finds_problems():
-    conn = db.connect()
-    good, count, cmdr = _fixture_deck(conn)
-    # A card that does not exist, in place of three that do.
-    lines = good.splitlines()
-    bad = "\n".join(lines[:-3] + ["1 Sword of Feast and Nonsense"])
-    fake = ScriptedProvider(bad, good)
-    events = list(advisor.build_deck(
-        conn, {"commander": cmdr, "format": "commander"}, provider=fake))
-
-    stages = _stages(events)
-    assert stages == ["drafting", "verifying", "revising", "landing", "done"]
-    # BOTH calls stream. Going quiet again on "revising" would be the same dead
-    # air the first call had, and it is a second full-length generation.
-    assert "".join(e["delta"] for e in events if "delta" in e) == bad + good
-    problems = next(e for e in events if e.get("stage") == "revising")["problems"]
-    assert any("Sword of Feast and Nonsense" in p for p in problems)
-    deck_id = events[-1]["deck_id"]
-    try:
-        # exactly one revision, and the problems were handed back to the model
-        assert len(fake.calls) == 2
-        followup = fake.calls[1][1]
-        assert [m["role"] for m in followup] == ["user", "assistant", "user"]
-        assert "Sword of Feast and Nonsense" in followup[-1]["content"]
-        # the second draft landed clean
-        assert events[-1]["cards"] == count and not events[-1]["unresolved"]
-    finally:
-        _cleanup(conn, deck_id)
-
-
-def test_build_writes_nothing_until_landing():
-    """A build that never reaches the landing stage leaves no deck behind."""
-    conn = db.connect()
-    before = conn.execute("SELECT COUNT(*) FROM deck").fetchone()[0]
-    gen = advisor.build_deck(conn, {"commander": "Killian, Decisive Mentor"},
-                             provider=ScriptedProvider("1 Nothing Real"))
-    # The stage, not the whole dict: each yield also carries `ms` now, and
-    # pinning the exact shape made a timing field look like a regression.
-    assert next(gen)["stage"] == "drafting"
-    # then the draft streams, and only after it does verification begin
-    ev = next(gen)
-    while "delta" in ev:
-        ev = next(gen)
-    assert ev["stage"] == "verifying"
-    assert conn.execute("SELECT COUNT(*) FROM deck").fetchone()[0] == before
-    gen.close()
-    assert conn.execute("SELECT COUNT(*) FROM deck").fetchone()[0] == before
-
-
-def test_build_refuses_an_empty_brief_and_an_unknown_format():
-    conn = db.connect()
-    for spec in ({}, {"commander": "  "},
-                 {"commander": "Killian, Decisive Mentor", "format": "pinochle"}):
-        with pytest.raises(ValueError):
-            next(advisor.build_deck(conn, spec, provider=ScriptedProvider("x")))
-
-
 def test_shortlists_reserve_slots_for_cards_you_do_not_own():
     """A deep collection must not crowd out everything new.
 
     This is a regression test for a MEASURED defect: sorting owned to the top
     under a 15-card cap returned `protection` as 15 owned and zero new, so a
-    build was shown nothing it did not already have.
+    build was shown nothing it did not already have. The rule moved with the
+    function to `shortlist` (brew-merge E2), and Ask and Build the rest read it.
     """
+    from decksmith import shortlist as SL
     conn = db.connect()
-    text = advisor._shortlists(conn, "RW", "commander", 200, prefer_owned=True)
+    text = SL.shortlists(conn, "RW", "commander", 200, prefer_owned=True)
     lines = [l for l in text.splitlines() if ":" in l and not l.startswith("\n")]
     roles = {l.split(":", 1)[0]: l.split(": ", 1)[1].split("; ")
              for l in lines if l.split(":", 1)[0] in
@@ -464,34 +233,9 @@ def test_shortlists_reserve_slots_for_cards_you_do_not_own():
     assert roles, text
     for role, items in roles.items():
         owned = [i for i in items if "*owned*" in i]
-        assert len(owned) <= advisor.OWNED_SLOTS, f"{role} crowded: {len(owned)} owned"
+        assert len(owned) <= SL.OWNED_SLOTS, f"{role} crowded: {len(owned)} owned"
         # and the slate is still full -- a shallow pool backfills from the other
-        assert len(items) == advisor.SHORTLIST_PER_ROLE, f"{role} short: {items}"
-
-
-def test_verify_reads_the_format_table_not_a_hardcoded_shape():
-    """Commander and the 60-card formats are checked by different rules, and
-    both come from formats.py rather than from a branch in the verifier."""
-    conn = db.connect()
-    names = [r[0] for r in conn.execute(
-        """SELECT c.name FROM card c JOIN legality l USING(oracle_id)
-           WHERE l.format='modern' AND l.status='legal'
-             AND c.type_line NOT LIKE '%Land%' AND c.name NOT LIKE '%//%'
-           ORDER BY c.name LIMIT 15""")]
-    four_ofs = "\n".join(["Deck"] + [f"4 {n}" for n in names])   # 60 cards
-
-    modern = advisor.verify_draft(conn, {"format": "modern"}, four_ofs)
-    assert modern["size"] == 60
-    # legal playsets at the right size: the sideboard is the only complaint
-    assert not any("copy limit" in p for p in modern["problems"])
-    assert not any("requires" in p for p in modern["problems"]), modern["problems"]
-    assert any("sideboard" in p.lower() for p in modern["problems"])
-
-    # The same 60 cards are three different problems under Commander's rules.
-    cmdr = advisor.verify_draft(conn, {"format": "commander"}, four_ofs)
-    assert any("singleton" in p.lower() for p in cmdr["problems"]), cmdr["problems"]
-    assert any("requires exactly 100" in p for p in cmdr["problems"])
-    assert any("No commander" in p for p in cmdr["problems"])
+        assert len(items) == SL.SHORTLIST_PER_ROLE, f"{role} short: {items}"
 
 
 def test_baselines_are_measured_per_format():
@@ -513,15 +257,6 @@ def test_baselines_are_measured_per_format():
     # A format with no ingested field must say so rather than compare to zero.
     empty = A.baselines(conn, "vintage")
     assert empty["n"] == 0 and empty["sources"] == 0
-
-
-def test_verify_catches_a_card_outside_the_commanders_identity():
-    conn = db.connect()
-    text = ("Commander\n1 Killian, Decisive Mentor\n"    # WB
-            "Deck\n1 Llanowar Elves\n1 Sol Ring\n")      # G, and colourless
-    out = advisor.verify_draft(conn, {"format": "commander"}, text)
-    off = [p for p in out["problems"] if "colour identity" in p]
-    assert off and "Llanowar Elves" in off[0] and "Sol Ring" not in off[0]
 
 
 def test_availability_follows_the_key(monkeypatch):
@@ -734,45 +469,7 @@ def test_the_context_tells_a_clean_deck_from_an_unchecked_one():
         conn.commit()
 
 
-def test_every_build_stage_reports_how_long_it_took():
-    """A build makes up to two sequential model calls, each producing an
-    8k-token decklist, so "why did that take four minutes" is a fair question.
-    It was unanswerable: nothing recorded a duration, so the logs had nothing
-    to show even before a container restart threw them away."""
-    conn = db.connect()
-    gen = advisor.build_deck(conn, {"commander": "Killian, Decisive Mentor"},
-                             provider=ScriptedProvider("1 Nothing Real"))
-    stages = [ev for ev in (next(gen) for _ in range(6)) if "stage" in ev]
-    assert stages, "no stage events at all"
-    for ev in stages:
-        assert isinstance(ev.get("ms"), int), ev
-    gen.close()
-
-
 # ---------------------------------------- reasoning, the widened seam (g2, g9)
-
-class ThinkingProvider:
-    """A provider that reasons before it writes -- the real shape.
-
-    MEASURED on a live build: 64.6s total, first output token at 61.2s. The
-    model thinks for a minute and then writes 100 cards in under two seconds,
-    which is why streaming the OUTPUT alone left the page blank for 95% of the
-    wait.
-    """
-    name = "thinker"
-
-    def __init__(self, thoughts, text):
-        self.thoughts, self.text = thoughts, text
-
-    def stream_events(self, system, messages, max_tokens=0):
-        for t in self.thoughts:
-            yield {"type": "thinking", "text": t}
-        for c in self.text:
-            yield {"type": "text", "text": c}
-
-    def stream(self, system, messages, max_tokens=0):
-        yield from self.text
-
 
 def test_events_wraps_a_provider_that_only_streams_text():
     """`stream_events` is optional. Every test double here, and any provider
@@ -780,31 +477,6 @@ def test_events_wraps_a_provider_that_only_streams_text():
     got = list(advisor.events(ScriptedProvider("a b"), [], [], 16))
     assert got and all(e["type"] == "text" for e in got)
     assert "".join(e["text"] for e in got) == "a b"
-
-
-def test_reasoning_never_reaches_the_decklist():
-    """The build concatenates `delta` events into a decklist and parses them.
-    Reasoning riding on `delta` would put prose in the deck -- which is why it
-    could not simply reuse the existing event type."""
-    conn = db.connect()
-    good, count, cmdr = _fixture_deck(conn)
-    fake = ThinkingProvider(["Let me consider ramp. ", "Aurelia wants haste."],
-                            [good])
-    events = list(advisor.build_deck(
-        conn, {"commander": cmdr, "format": "commander"}, provider=fake))
-    try:
-        assert "".join(e["delta"] for e in events if "delta" in e) == good
-        thought = "".join(e["thinking"] for e in events if "thinking" in e)
-        assert "Let me consider ramp" in thought
-        assert "Let me consider ramp" not in "".join(
-            e.get("delta", "") for e in events)
-        done = next(e for e in events if e.get("stage") == "done")
-        assert done["cards"] == count and not done["unresolved"]
-    finally:
-        did = next((e["deck_id"] for e in events if e.get("stage") == "done"), None)
-        if did:
-            conn.execute("DELETE FROM deck WHERE id=?", (did,))
-            conn.commit()
 
 
 def test_a_chain_falls_through_a_provider_that_only_thought():
@@ -825,149 +497,14 @@ def test_a_chain_falls_through_a_provider_that_only_thought():
     assert "".join(e["text"] for e in out if e["type"] == "text") == "the answer"
 
 
-def test_one_place_decides_a_specs_format():
-    """Four call sites defaulted a build spec's format independently -- three
-    writing `or "commander"` and `verify_draft` writing nothing at all, leaning
-    on the tolerant `formats.get` to supply it invisibly. That last one only
-    surfaced when the lookup was made strict and a test with no `format` key
-    started raising. One helper now, so they cannot drift apart again."""
-    assert advisor.spec_format({}) == "commander"
-    assert advisor.spec_format({"format": None}) == "commander"
-    assert advisor.spec_format({"format": ""}) == "commander"
-    assert advisor.spec_format({"format": "MODERN"}) == "modern"
-    assert advisor.spec_format({"format": "Standard"}) == "standard"
-
-
 # ------------------------------------------------- sweep fixes (2026-09-15)
 
-def _legal_modern_filler(conn, n_names: int, exclude: tuple[str, ...] = ()) -> list[str]:
-    """Nonland spells legal in Modern, singly named, alphabetical."""
-    marks = ",".join("?" * len(exclude)) or "''"
-    return [r[0] for r in conn.execute(
-        f"""SELECT c.name FROM card c JOIN legality l USING(oracle_id)
-            WHERE l.format='modern' AND l.status='legal'
-              AND c.type_line NOT LIKE '%Land%' AND c.name NOT LIKE '%//%'
-              AND c.oracle_text NOT LIKE '%A deck can have%'
-              AND c.name NOT IN ({marks})
-            ORDER BY c.name LIMIT ?""", (*exclude, n_names))]
-
-
-def test_verify_refuses_a_banned_card():
-    """C1. The build preamble promised "format legality ... enforced" and the
-    verifier never read the `legality` table: four Phlage in a Modern draft
-    (banned) raised no problem at all and would have landed."""
-    conn = db.connect()
-    filler = _legal_modern_filler(conn, 14, exclude=("Lightning Bolt",))
-    side = _legal_modern_filler(conn, 30)[-4:]
-    text = "\n".join(["Deck", "4 Phlage, Titan of Fire's Fury"]
-                     + [f"4 {n}" for n in filler]
-                     + ["Sideboard"] + [f"4 {n}" for n in side[:3]] + [f"3 {side[3]}"])
-    out = advisor.verify_draft(conn, {"format": "modern"}, text)
-    assert out["size"] == 60 and out["side"] == 15, out
-    bad = [p for p in out["problems"] if "not legal in Modern" in p]
-    assert bad and "Phlage, Titan of Fire's Fury (banned in Modern)" in bad[0], out["problems"]
-    assert [p["code"] for p in out["legality"]] == ["ILLEGAL_CARD"]
-
-
-def test_verify_counts_a_playset_across_main_and_sideboard():
-    """C1. Copies were summed over main + commander only, so four Lightning
-    Bolt in the main and one more in the sideboard -- five in the 75 -- passed."""
-    conn = db.connect()
-    filler = _legal_modern_filler(conn, 14, exclude=("Lightning Bolt",))
-    side = _legal_modern_filler(conn, 30)[-4:]
-    text = "\n".join(["Deck", "4 Lightning Bolt"] + [f"4 {n}" for n in filler]
-                     + ["Sideboard", "1 Lightning Bolt"]
-                     + [f"4 {n}" for n in side[:3]] + [f"2 {side[3]}"])
-    out = advisor.verify_draft(conn, {"format": "modern"}, text)
-    over = [p for p in out["problems"] if "copy limit" in p]
-    assert over and "Lightning Bolt (5 copies — Modern allows 4)" in over[0], out["problems"]
-
-
-def test_verify_lets_a_card_that_says_any_number_through():
-    """C1. `30 Relentless Rats` was flagged as over the singleton limit; the
-    card's own text says a deck may hold any number. A real duplicate is
-    still refused, and the sentence still says the format is singleton."""
-    conn = db.connect()
-    text = ("Commander\n1 Killian, Decisive Mentor\n"
-            "Deck\n30 Relentless Rats\n2 Sol Ring\n")
-    out = advisor.verify_draft(conn, {"format": "commander"}, text)
-    over = [p for p in out["problems"] if "copy limit" in p]
-    assert over, out["problems"]
-    assert "Relentless Rats" not in over[0]
-    assert "Sol Ring (2 copies — Commander allows 1)" in over[0]
-    assert "Commander is singleton" in over[0]
-
-
-def test_the_build_done_event_carries_the_audit_counts():
-    """C5. `/api/import` returns `findings: {errors, warns, total}` so a new
-    deck says what its landing audit found; the build ran the same audit and
-    ended on a card count and a link."""
-    from decksmith import findings as F
-    conn = db.connect()
-    good, _, cmdr = _fixture_deck(conn)
-    events = list(advisor.build_deck(
-        conn, {"commander": cmdr, "format": "commander"},
-        provider=ScriptedProvider(good)))
-    done = events[-1]
-    try:
-        assert done["findings"] == F.counts(conn, done["deck_id"])
-        assert set(done["findings"]) == {"errors", "warns", "total"}
-        json.dumps(done)                      # it rides an SSE line as-is
-    finally:
-        _cleanup(conn, done["deck_id"])
-
-
-class _Captured(Exception):
-    pass
-
-
-class _CaptureBrief:
-    """Records the brief and stops the build before anything is drafted."""
-
-    def __init__(self):
-        self.messages = None
-
-    def stream(self, system, messages, max_tokens):
-        self.messages = messages
-        raise _Captured()
-        yield  # pragma: no cover -- generator
-
-
-def _brief_for(conn, spec) -> str:
-    cap = _CaptureBrief()
-    with pytest.raises(Exception):
-        list(advisor.build_deck(conn, spec, provider=cap))
-    assert cap.messages, "the provider was never called"
-    return cap.messages[0]["content"]
-
-
-def test_a_format_with_no_field_still_gets_a_card_list():
-    """C3. Pioneer has no ingested field, but a theme made `_field_shortlists`
-    return one parenthetical about a field that does not exist -- truthy, so
-    `or _shortlists(...)` never fell through and the model got NO cards."""
-    conn = db.connect()
-    brief = _brief_for(conn, {"format": "pioneer", "theme": "mono red burn"})
-    assert "CANDIDATES THE CORPUS KNOWS" in brief, brief
-    assert "the field holds no archetype" not in brief
-
-
-def test_a_constructed_brief_has_no_commander_or_bracket_line():
-    """C3 / S11. A theme-only Modern brief said "COMMANDER: your choice --
-    pick one ... and put it in the Commander section"."""
-    conn = db.connect()
-    brief = _brief_for(conn, {"format": "modern", "theme": "energy aggro",
-                              "bracket": 3})
-    assert "COMMANDER:" not in brief and "BRACKET:" not in brief, brief
-    cmdr = _brief_for(conn, {"format": "commander", "theme": "tokens",
-                             "bracket": 1})
-    assert "COMMANDER: your choice" in cmdr
-    assert "BRACKET: 1-2 on the 1-5 Commander scale" in cmdr
-
-
-def test_a_brief_names_no_false_legality():
-    """C2. The brief conversation has no format, and the lookup ran with
+def test_a_lookup_with_no_format_names_no_false_legality():
+    """C2. Build's brief conversation had no format, and the lookup ran with
     `fmt=""`: no legality row matches the empty string, so Sol Ring came back
-    "NOT LEGAL in " under a header saying these override the model's memory."""
+    "NOT LEGAL in " under a header saying these override the model's memory.
+    The brief retired with Build (Stage B); `mentioned_cards` keeps its
+    no-format reading, so this keeps the lookup half."""
     conn = db.connect()
     got = advisor.mentioned_cards(conn, "a deck around sol ring and lightning bolt")
     assert "Sol Ring" in got and "Lightning Bolt" in got, got
@@ -975,12 +512,6 @@ def test_a_brief_names_no_false_legality():
     sol = next(l for l in got.splitlines() if l.startswith("- Sol Ring"))
     assert "LEGAL in commander" in sol and "NOT LEGAL in" in sol and "modern" in sol
     assert "No format is settled yet" in got
-    # and the brief path is the one that passes no format
-    fake = FakeProvider()
-    list(advisor.brief_events(conn, [{"role": "user",
-                                      "content": "build me something with sol ring"}],
-                              provider=fake))
-    assert "LEGAL in commander" in fake.system[-1]["text"]
 
 
 def test_band_rows_carry_their_magnitude_to_the_model():

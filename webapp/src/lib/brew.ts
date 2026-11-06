@@ -2,7 +2,8 @@
 // its panes share. No fetching here -- that is `api.ts` -- and no state but
 // `firstTurn`, which exists precisely because it must outlive a component.
 
-import type { BrewBatch, BrewChip, BrewGuide, BrewRisk, PackageKind, Wildcards, FieldEdit } from './types'
+import type { BrewBatch, BrewBatchCard, BrewChip, BrewGuide, BrewRisk, BrewStripItem, PackageKind,
+              Wildcards, FieldEdit } from './types'
 import { plural } from './util'
 
 /** The first turn of a brew that was just created, carried across the
@@ -184,6 +185,106 @@ export type LocalTurn = {
   applied: boolean
   /** Field tidy-ups this turn proposed (U6), drawn as buttons under it. */
   field_edits: FieldEdit[]
+  /** A Build-the-rest turn (M2): sent as `{fill: true}` with no words, and
+   *  shown as the member saying "Build the rest". */
+  fill?: boolean
+  /** The batch this turn pencilled, once its `batch` event lands: the chat
+   *  draws it under the answer straight away (brew-merge M8). */
+  batch?: number | null
+}
+
+// ------------------------------------------------------- brew-merge (U2)
+
+/** The member's line for a Build-the-rest turn, here and in the transcript
+ *  the engine saves (brief 5.3: "the transcript records the member's line as
+ *  'Build the rest'"). */
+export const FILL_LINE = 'Build the rest'
+
+/** A strip item as words and numbers, in the order a player reads it: "22
+ *  lands", "✎ 5 waiting", "63 of 100", but "bracket 2", "wishboard 3 of 7",
+ *  "to craft 8M 16R". The ENGINE picks and orders the items per frame (M8);
+ *  this only decides which side of its number a label sits on, by the kind
+ *  of word it is -- a count's noun follows the number, a named quantity
+ *  leads it. An empty label is just the number. */
+const LEADS = new Set<BrewStripItem['key']>(['bracket', 'side', 'wildcards', 'bill'])
+export function stripWords(i: BrewStripItem): { t: string; n?: boolean }[] {
+  const nums: { t: string; n?: boolean }[] = [{ t: i.value, n: true }]
+  if (i.of) nums.push({ t: ' of ' }, { t: i.of, n: true })
+  const label = (i.label ?? '').trim()
+  const out = !label ? nums
+    : LEADS.has(i.key) ? [{ t: `${label} ` }, ...nums]
+    : [...nums, { t: ` ${label}` }]
+  return i.key === 'waiting' ? [{ t: '✎ ' }, ...out] : out
+}
+
+/** "turn 4: 99% · turn 6: 100%": the chance of having seen a win con, at
+ *  whichever turns the ENGINE measured -- 4/6/8 for 60-card, 6/8/10 for a
+ *  Commander brew (brew-merge E1, an implementer default). */
+export function winOdds(p: Record<string, number> | null | undefined): string {
+  return Object.keys(p ?? {}).sort((a, b) => +a - +b)
+    .map(t => `turn ${t}: ${Math.round((p![t] ?? 0) * 100)}%`).join(' · ')
+}
+
+/** "0:41" -- the fill's clock in the strip, as a stopwatch reads. */
+export const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+
+/** A batch drawn in the chat (M8): its adds grouped by package in the order
+ *  the AI filed them, then what it takes out, then what the engine refused.
+ *  A card with no package files under `NEW`, so it still has a place to be
+ *  struck from. */
+export type BatchRow = { key: string; card: BrewBatchCard; out: boolean; struck: boolean }
+export type BatchGroup = { name: string; kind: 'add' | 'out'; rows: BatchRow[]; copies: number }
+const NEW = 'New cards'
+export const OUT_GROUP = 'Out'
+export function batchGroups(b: BrewBatch): BatchGroup[] {
+  const groups = new Map<string, BatchGroup>()
+  for (const c of b.add) {
+    const name = c.package?.trim() || NEW
+    if (!groups.has(name)) groups.set(name, { name, kind: 'add', rows: [], copies: 0 })
+    const g = groups.get(name)!
+    g.rows.push({ key: `b${b.id}|${c.oracle_id}|${c.zone}`, card: c, out: false, struck: isStruck(b, c) })
+    g.copies += c.qty
+  }
+  const out = [...groups.values()]
+  if (b.remove.length)
+    out.push({ name: OUT_GROUP, kind: 'out', copies: b.remove.reduce((s, c) => s + c.qty, 0),
+               rows: b.remove.map(c => ({ key: `b${b.id}|${c.oracle_id}|${c.zone}`, card: c,
+                                          out: true, struck: isStruck(b, c) })) })
+  return out
+}
+
+/** Past this many rows a batch folds to a line per package, each opened on
+ *  its own: Build the rest lands ~37 cards at once, and 37 rows of strike
+ *  buttons is a screen and a half of a phone before the AI's next sentence
+ *  (mockup section 3). A normal batch is 2-10 rows and shows whole. */
+export const FOLD_ROWS = 12
+
+/** Is the drawer pinned beside the chat for this browser (M8)? A preference,
+ *  not server state, so `localStorage` -- read and written in try/catch:
+ *  a private window or blocked site data throws, and the drawer then just
+ *  starts closed, which is the default anyway. */
+const DRAWER_KEY = 'brew.drawer'
+export function drawerPinned(): boolean {
+  try { return localStorage.getItem(DRAWER_KEY) === 'pinned' } catch { return false }
+}
+export function rememberDrawer(pinned: boolean) {
+  try {
+    if (pinned) localStorage.setItem(DRAWER_KEY, 'pinned')
+    else localStorage.removeItem(DRAWER_KEY)
+  } catch { /* not remembered; the drawer still works this visit */ }
+}
+
+/** What each target bracket means, in the words Build's form used for the
+ *  pod (Build.svelte, retiring in Stage B). */
+export const BRACKETS: Record<number, string> = {
+  1: 'just for fun', 2: 'precon strength', 3: 'upgraded', 4: 'optimised', 5: 'cEDH',
+}
+
+/** A dollar figure as the strip and bill print one: "$68", "$68.40" under
+ *  $100 where cents still matter to a $100 budget, whole dollars above. */
+export function dollars(v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return '—'
+  return v < 100 ? `$${v.toFixed(2)}` : `$${Math.round(v).toLocaleString()}`
 }
 
 const same = (a: { oracle_id: string; zone: string }, b: { oracle_id: string; zone: string }) =>

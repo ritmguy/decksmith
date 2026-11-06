@@ -289,11 +289,13 @@ export function matchesPage(pattern: string, path: string): boolean {
 
 /** The sections about a route, narrowest first, file order within a tie.
  *
- *  Narrowest = fewest patterns. File order alone opened "Adding a deck" on
- *  `/build`, because 02 lists `/ /build /import` and outranks 08, which lists
- *  `/build` and nothing else -- so the page's own section was third in the
- *  drawer and closed. A section written for one page is about that page; one
- *  written for three is about something those pages share. */
+ *  Narrowest = fewest patterns. File order alone once opened "Adding a deck"
+ *  on Build's page, because 02 listed `/ /build /import` and outranked 08,
+ *  which listed `/build` alone -- so the page's own section was third in the
+ *  drawer and closed. Build is gone (brew-merge M3), and the rule now orders
+ *  the deck page: 15 lists `/compare /deck/*`, so it comes after 03-07 and
+ *  09, which list `/deck/*` alone. A section written for one page is about
+ *  that page; one written for several is about something those pages share. */
 export const sectionsFor = (path: string): Section[] =>
   sections.filter(s => s.pages.some(p => matchesPage(p, path)))
     .map((s, i) => ({ s, i }))

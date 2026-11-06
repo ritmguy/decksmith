@@ -443,45 +443,19 @@ def test_the_brew_default_effort_reads_the_environment(monkeypatch):
     assert brew.default_effort() == "high"
 
 
+def test_a_commander_brew_starts_at_medium_whatever_the_chat_effort(monkeypatch):
+    """M10. Doppler sets DECKSMITH_CHAT_EFFORT=high for Ask, and while the
+    Commander default followed it, Chris's first Build the rest ran at high
+    and took ~2 minutes (2026-11-05). Neither knob moves it now."""
+    from decksmith import brew
+    monkeypatch.setenv("DECKSMITH_CHAT_EFFORT", "high")
+    monkeypatch.setenv("DECKSMITH_BREW_EFFORT", "low")
+    assert brew.default_effort("commander") == "medium"
+    assert brew.default_effort("historic") == "low"
+
+
 def test_each_provider_gets_the_tool_schemas_in_its_own_dialect(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk")
     a = advisor.tool_schemas(advisor.AnthropicProvider(model="m"))
     o = advisor.tool_schemas(advisor.OpenAICompatProvider("groq", model="m"))
     assert a == tools.anthropic_tools() and o == tools.openai_tools()
-
-
-# ---------------------------------------------------- D22, the brief
-
-def test_the_brief_offers_only_commander_formats():
-    """D22: every 60-card request goes to Brew. The brief still knows the
-    60-card format KEYS, so its handoff spec names one Brew can open."""
-    ctx = advisor.brief_context(db.connect())
-    offered = ctx.split("60-CARD FORMATS")[0]
-    assert "- commander:" in offered and "- brawl:" in offered
-    for key in ("modern", "standard", "historic"):
-        assert f"- {key}:" not in offered
-        assert key in ctx.split("60-CARD FORMATS")[1]
-    assert "FIELD:" not in ctx and "PLAYS in" not in ctx
-    assert "Brew" in advisor.BRIEF_PREAMBLE
-    assert '"format": "commander"' in advisor.BRIEF_PREAMBLE
-
-
-def test_a_sixty_card_ask_still_emits_its_spec_for_the_handoff():
-    """The page offers "Open in Brew" from the spec, so the brief must emit
-    one with the 60-card format rather than refuse with prose alone."""
-    class Handoff:
-        def stream(self, system, messages, max_tokens):
-            self.system = system
-            yield "A Historic deck is built in Brew; here is your start.\n"
-            yield ('```json\n{"name": "Theorist Control", "format": "historic", '
-                   '"commander": "The Theorist, Jace Beleren", "theme": "blue control", '
-                   '"budget": null, "bracket": null, "prefer_owned": false}\n```')
-
-    fake = Handoff()
-    evs = list(advisor.brief_events(
-        db.connect(), [{"role": "user", "content": "build me a historic theorist deck"}],
-        provider=fake))
-    spec = next(e["spec"] for e in evs if e["type"] == "spec")
-    assert spec["format"] == "historic" and spec["commander"].startswith("The Theorist")
-    assert "Brew" in "".join(e.get("text", "") for e in evs)
-    assert "Commander deck builder" in fake.system[0]["text"]

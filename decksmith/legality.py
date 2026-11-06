@@ -9,9 +9,11 @@ that flagged `Relentless Rats x30` as over the limit and never looked at the
 `legality` table at all. A pasted, scanned or imported deck got no check of
 either kind.
 
-So there is one implementation, used by both `audit` (every deck, as
-`ILLEGAL_CARD` / `COPY_LIMIT` error findings) and `verify_draft` (a draft is
-refused before it lands). Two implementations would be two things to disagree.
+So there is one implementation, used by `audit` (every deck, as
+`ILLEGAL_CARD` / `COPY_LIMIT` error findings), by Brew's `propose` check (a
+card is refused before it is pencilled) and by Ask's handoff check. Build's
+`verify_draft` was the second caller until Build retired (brew-merge Stage B,
+2026-11-05). Two implementations would be two things to disagree.
 
 **Measured 2026-09-15.** None of the seven decks in the live user file has a
 card that is not `legal` in its format. The tournament field is a different
@@ -206,3 +208,53 @@ def deck_entries(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
                 """SELECT dc.oracle_id, c.name, dc.quantity, dc.zone
                      FROM deck_card dc JOIN card c USING(oracle_id)
                     WHERE dc.deck_id = ?""", (deck_id,))]
+
+
+# ------------------------------------------------------------ colour identity
+#
+# Lifted out of `advisor.verify_draft` (brew-merge E1), the only place the
+# rule lived until 2026-11-05: Brew now builds Commander a batch at a time,
+# and its `propose` check must refuse a card outside the commander's colours
+# with the same reading the one-shot builder used. One implementation, two
+# callers, for the reason this module exists at all.
+
+_WUBRG = "WUBRG"
+
+
+def identity_of(conn: sqlite3.Connection, oracle_ids) -> str:
+    """The colour identity of these cards together -- a commander, or a pair
+    -- as WUBRG letters in that order; "" for colourless or no cards."""
+    import json
+    oids = [o for o in dict.fromkeys(oracle_ids) if o]
+    if not oids:
+        return ""
+    marks = ",".join("?" * len(oids))
+    seen: set[str] = set()
+    for (raw,) in conn.execute(
+            f"SELECT color_identity FROM card WHERE oracle_id IN ({marks})", oids):
+        seen |= set(json.loads(raw or "[]"))
+    return "".join(c for c in _WUBRG if c in seen)
+
+
+def outside_identity(conn: sqlite3.Connection, identity: str,
+                     oracle_ids) -> list[dict]:
+    """The cards whose colour identity reaches outside `identity`:
+    [{oracle_id, name, extra}], `extra` the colours past it in WUBRG order.
+    A hybrid or Phyrexian pip counts as its colour, and a colour indicator or
+    a mana symbol in rules text does too: Scryfall's `color_identity` is the
+    rules' own reading, so nothing here re-reads a card's text."""
+    import json
+    oids = [o for o in dict.fromkeys(oracle_ids) if o]
+    if not oids:
+        return []
+    allowed = set(identity or "")
+    marks = ",".join("?" * len(oids))
+    out = []
+    for oid, name, raw in conn.execute(
+            f"""SELECT oracle_id, name, color_identity FROM card
+                 WHERE oracle_id IN ({marks})""", oids):
+        extra = set(json.loads(raw or "[]")) - allowed
+        if extra:
+            out.append({"oracle_id": oid, "name": name,
+                        "extra": "".join(c for c in _WUBRG if c in extra)})
+    return out

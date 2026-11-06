@@ -1,13 +1,14 @@
 /**
- * The one SSE reader. Three surfaces stream from this engine — the deck's Ask
- * tab, the builder's brief, and the build itself — and each had (or was about
- * to have) its own copy of the same twenty lines: read, decode, split on a
- * blank line, strip `data: `, JSON.parse.
+ * The one SSE reader. Two surfaces stream from this engine — the deck's Ask
+ * tab and the Brew turn (Build's brief and one-shot build did too, until
+ * Build retired in brew-merge Stage B) — and each had, or was about to have,
+ * its own copy of the same twenty lines: read, decode, split on a blank line,
+ * strip `data: `, JSON.parse.
  *
  * Copies of a parser are how a contract drifts. The contract is one thing
- * (`{delta} | {thinking} | {stage} | {spec} | {error} | {done}`, plus Brew's
- * `{tool} | {batch} | {thesis} | {risk}`), so its
- * reader is one thing too.
+ * (`{delta} | {thinking} | {stage} | {error} | {done}`, plus the tool loop's
+ * `{tool, summary}`, Brew's `{batch} | {thesis} | {risk} | {field_edit}` and
+ * Ask's `{handoff}`), so its reader is one thing too.
  *
  * `on` is called per event with the parsed object. It throws whatever the
  * server sent as `error`, so every caller's try/catch keeps working the way
@@ -17,14 +18,14 @@
  * same way `api.ts` sends one -- one rule for "signed out", in one place.
  */
 import { ApiError, signedOut, never } from './api'
-import type { BrewBatch, BrewRisk, Thesis, FieldEdit } from './types'
+import type { BrewBatch, BrewRisk, Thesis, FieldEdit, Handoff } from './types'
 
 export type SseEvent = {
   delta?: string
   thinking?: string
   stage?: string
-  spec?: Record<string, unknown>
-  /** Brew only (plans/brew.md): a lookup the model made, as one line. */
+  /** Brew and Ask (the tool loop, `turn.py`): a lookup the model made, as one
+   *  line. */
   tool?: string
   summary?: string
   /** Brew only: a batch, after the engine checked it, now pencilled in. */
@@ -34,6 +35,12 @@ export type SseEvent = {
   /** Brew only (UI revamp U6): a field tidy-up the turn PROPOSED; the page
    *  draws it as a button and nothing changes until the member presses it. */
   field_edit?: FieldEdit
+  /** Ask only (brew-merge M4): what Ask settled, offered as "Brew these
+   *  changes". Typed, never on `delta`: a fenced json block dug out of prose
+   *  would put structure where the page renders words. */
+  handoff?: Handoff
+  /** Brew's fill turn opens with `{stage: 'filling', slots: N}` (M2). */
+  slots?: number
   error?: string
   done?: boolean
   [k: string]: unknown
@@ -53,9 +60,10 @@ export async function readSse(
   })
   // A non-200 carries FastAPI's `detail`, which is the sentence worth showing
   // — "no LLM provider is configured" beats "Service Unavailable". Thrown as
-  // an `ApiError` so the rest of the body survives too: `/api/build` answers a
-  // 60-card spec with a 400 whose `brew` is a ready-made Brew handoff (D22),
-  // and a plain Error would have thrown that away. `.message` is unchanged.
+  // an `ApiError` so the status and the rest of the body survive for a caller
+  // that wants them (Build's 400 carried a ready-made Brew handoff in its body
+  // until Build retired); a plain Error would throw them away. `.message` is
+  // what Ask and the Brew turn show, unchanged.
   if (!r.ok || !r.body) {
     if (signedOut(url, r.status)) return never()
     const payload = await r.json().catch(() => null)

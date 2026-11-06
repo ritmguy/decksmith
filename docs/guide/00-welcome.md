@@ -25,9 +25,10 @@ Whetstone reads a decklist and tells you how it measures up. It compares your de
 **Decks** is home. Every deck gets a tile, grouped by format, with the decks you changed most recently first. A Commander deck's tile shows its commander's art. A 60-card deck has no commander, so its tile shows its lands and average cost instead, and the archetype Whetstone reads it as, like **plays like Boros Energy**, when it can tell. Every tile ends in a band of the deck's colours, one stripe per colour.
 
 - The coloured pips are the deck's colours. For Commander that's its colour identity. For a 60-card deck it's the colours its spells are cast with, so a card whose back face is green doesn't make a blue deck look green.
-- The small grey tag says how long ago you last changed the deck. **made with Build**, beside the commander's name, means the deck came from [Build](#build).
+- The small grey tag says how long ago you last changed the deck. **made with Brew**, beside the commander's name or the archetype, means you built the deck in [Brew](#brew). **made with Build** means it came from Build, the page Brew replaced.
+- If you've [added your MTGA log](#sideboard-adding-your-mtga-log), a deck you've played on Arena in the past seven days shows its record on its tile, like **Arena 3–3 · last 7 days**: matches won, then lost. A week is too few games for a percentage, so it's just the count. The deck's page has the rest under [On MTGA](#reading-a-deck-on-mtga).
 - The badges on the bottom line say how the deck is doing: **3 to fix**, **3 worth a look**, **nothing flagged** or **not checked yet**. A deck with both kinds shows both, so the tiles add up to the badges at the top of the page. [Findings](#findings) explains each one.
-- The **Import a deck** tile at the bottom adds another deck. See [Adding a deck](#adding-a-deck).
+- The **Import a deck** tile at the bottom adds another deck you already have. See [Adding a deck](#adding-a-deck).
 
 > On a phone, the menu along the top scrolls sideways; a **›** at the right edge means there's more. Only **?** and your name stay put. **Sign out** lives on your account page — tap your name to get there.
 
@@ -37,17 +38,16 @@ The colour of a section's heading says what the section is about. **Violet** is 
 
 ## Around the app
 
-- [Build](/build) makes a new Commander deck with the AI, or takes a pasted or scanned deck of any format.
-- [Brew](/brew) builds a 60-card deck together with the AI, a few cards at a time. Only when the AI is switched on.
+- [Brew](/brew) builds a deck together with the AI, Commander or 60-card: a few cards at a time, or the rest of the deck in one go. It's also where you import a decklist or scan your paper cards. Building needs the AI to be switched on; importing doesn't.
 - [Command Zone](/command-zone) shows what Commander decks are measured against.
-- [Sideboard](/sideboard) shows the Modern and Standard tournament field.
+- [Sideboard](/sideboard) shows the tournament field for Modern, Standard and Historic, and on Historic, your own field from your MTGA log.
 - [Card data](/corpus) shows how every card's roles were decided, for the curious.
 
 ## Who can see your decks
 
 - Your decks belong to your account. Other members can't open them, even with a link.
 - To share a deck, press **Export** on its page and send your friend the list. They paste it into their own account.
-- Ask, Build and Brew cost real money, so whoever runs Whetstone can see how often each member uses them. That view shows usage, not decks.
+- Ask and Brew cost real money, so whoever runs Whetstone can see how often each member uses them. That view shows usage, not decks.
 
 ## Getting help
 

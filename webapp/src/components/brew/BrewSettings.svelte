@@ -14,13 +14,28 @@
   this app, so the switch asks "clear the 15?" in place, and either answer
   goes to Bo1. Clearing saves a version first (server side), so even a yes
   can be walked back from the deck page's history.
+
+  Frame-aware since brew-merge (M1, M9): a Commander brew has no games
+  setting -- the server refuses `bo` there -- and sets its budget, its target
+  bracket and whether to prefer cards the member owns instead. Budget and
+  bracket are HARD limits on Build the rest and soft on cards the member
+  asks for (M9), which is what the notes under them say. Effort starts at
+  medium for Commander and high for 60-card (M10), changeable here.
 -->
 <script lang="ts">
   import type { BrewPatch, Effort } from '../../lib/api'
   import { plural } from '../../lib/util'
-  import { WISHBOARD } from '../../lib/brew'
+  import { BRACKETS, WISHBOARD } from '../../lib/brew'
+  import type { BrewFrame } from '../../lib/types'
 
-  let { bo, effort, status, side = 0, disabled, pending = '', onchange }: {
+  let { frame = 'constructed', bo, effort, status, side = 0, budget = null, bracket = null,
+        prefer_owned = false, disabled, pending = '', onchange }: {
+    frame?: BrewFrame
+    /** Commander only: the pod's budget in dollars, null for none. */
+    budget?: number | null
+    /** Commander only: the target, and the bracket the draft reads as now. */
+    bracket?: { target: number | null; detected: string | null } | null
+    prefer_owned?: boolean
     bo: 1 | 3
     effort: Effort
     status: 'draft' | 'done'
@@ -46,11 +61,56 @@
     asking = false
     onchange(clear ? { bo: 1, clear_side: true } : { bo: 1 })
   }
+
+  // The budget box commits on Enter or leaving it, like every field edited
+  // in place here (EditField's rules); an empty box is "no budget", not $0.
+  // svelte binds a number input's value as a number, or null when empty.
+  let money = $state<number | null>(null)
+  $effect(() => { money = budget })
+  function saveBudget() {
+    const v = money === null || Number.isNaN(money) ? null : Math.max(0, Math.round(money))
+    if (v !== budget) onchange({ budget: v })
+  }
+  const TARGETS = [null, 1, 2, 3, 4, 5] as const
 </script>
 
 <section class="brewsec" aria-labelledby="bs2-head">
   <div class="brewhead"><h3 id="bs2-head">Settings</h3><span class="line"></span></div>
   <div class="brewsettings">
+    {#if frame === 'commander'}
+    <label class="brewlabel" for="bs2-budget">budget</label>
+    <div class="brewsetval">
+      <span class="bsmoney">$<input id="bs2-budget" type="number" min="0" step="10" inputmode="numeric"
+             bind:value={money} {disabled} placeholder="none"
+             onkeydown={e => { if (e.key === 'Enter') { e.preventDefault(); saveBudget() } }}
+             onblur={saveBudget} /></span>
+      {#if pending === 'budget'}<span class="note">Saving…</span>{/if}
+      <span class="note">For the whole deck. Build the rest stays inside it; a card you
+        ask for can go over, and the AI says so once.</span>
+    </div>
+
+    <span class="brewlabel" id="bs2-bracket">bracket</span>
+    <div class="brewsetval">
+      <div class="segctl" role="group" aria-labelledby="bs2-bracket">
+        {#each TARGETS as t (t)}
+          <button type="button" aria-pressed={(bracket?.target ?? null) === t} {disabled}
+                  title={t === null ? 'no target' : BRACKETS[t]}
+                  onclick={() => (bracket?.target ?? null) !== t && onchange({ bracket: t })}
+            >{t === null ? 'none' : t}</button>
+        {/each}
+      </div>
+      <span class="note">{bracket?.target ? `${bracket.target}: ${BRACKETS[bracket.target]}. ` : ''}{bracket?.detected
+        ? `The draft reads as ${bracket.detected} now.` : ''} Build the rest adds no Game
+        Changer or two-card combo above the target.</span>
+    </div>
+
+    <span class="brewlabel">cards</span>
+    <div class="brewsetval">
+      <label class="bsowned"><input type="checkbox" checked={prefer_owned} {disabled}
+             onchange={e => onchange({ prefer_owned: (e.currentTarget as HTMLInputElement).checked })} />
+        Prefer cards I own</label>
+    </div>
+    {:else}
     <span class="brewlabel" id="bs2-bo">games</span>
     <div class="brewsetval">
       <div class="segctl" role="group" aria-labelledby="bs2-bo">
@@ -79,6 +139,7 @@
           : 'A 15-card sideboard, built last.'}</span>
       {/if}
     </div>
+    {/if}
 
     <span class="brewlabel" id="bs2-effort">effort</span>
     <div class="brewsetval">

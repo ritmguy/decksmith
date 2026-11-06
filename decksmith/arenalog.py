@@ -1086,6 +1086,72 @@ def results(conn, fmt: str | None = None, *, resolve=None) -> dict:
     }
 
 
+def field_record(conn, fmt: str) -> dict:
+    """FieldRecord: the decks a member faced on MTGA in `fmt`, and how they did
+    against each -- the "Your field" section on Sideboard's Historic tab
+    (brew-merge M7). A read; it writes nothing.
+
+    Counted from the MATCHES, never from the field's rows. On chris, 2026-11-05,
+    the field held 12 Historic rows for 7 matches: the 5 log opponents he had
+    named (rows 1, 2, 4, 5, 7) each have a `said` twin (rows 8-12), which naming
+    writes as the anchor for later placements (D54, `name_opponent`), and the
+    other 2 are still "Unplaced". A count over rows read every named deck twice.
+    A match counts once, under the name of the row it points at.
+
+    A name is matched case-insensitively, as `name_opponent` and the field's
+    rename and merge match it, so "goblins" typed in the dialog and the
+    "Goblins" already in the field are one deck. It is SHOWN in the member's
+    own spelling: their named or pasted entry's, else the first log row's.
+
+    - `unnamed`: matches whose opponent is still "Unplaced", or showed nothing
+      (no row, D56's "Nothing seen"). Named once, they move to `decks`.
+    - A "Don't know" opponent (`dropped_at`, U6) is listed nowhere: not a deck,
+      not unnamed. Its match still counts in `matches` and `won`, so the table
+      can add up to fewer than the record.
+    - `won`/`lost` count matches with a known result; `faced` counts them all.
+    - Decks sort by most faced, then first faced: on chris that is the order
+      he played them, Mono Black Aggro first.
+
+    Counts only, never a rate: 7 matches, one per deck, is not a matchup
+    number (MIN_GAMES is 25 games), and nothing here pretends otherwise.
+
+    {format, matches, won, first_at, last_at, decks: [{name, faced, won,
+    lost}], unnamed: {faced, won, lost}}
+    """
+    rows = conn.execute(
+        """SELECT m.played_at, m.won, m.field_ref, f.name, f.dropped_at
+             FROM arena_match m LEFT JOIN field_deck f ON f.id = m.field_ref
+            WHERE m.format = ? ORDER BY m.played_at, m.match_id""", (fmt,)).fetchall()
+    spelled = {r[0].lower(): r[0] for r in conn.execute(
+        """SELECT name FROM field_deck WHERE format=? AND source IN ('said','paste')
+           ORDER BY id""", (fmt,))}
+    decks: dict[str, dict] = {}
+    unnamed = {"faced": 0, "won": 0, "lost": 0}
+    order: dict[str, int] = {}
+    for i, r in enumerate(rows):
+        name = (r["name"] or "").strip()
+        if r["field_ref"] is not None and r["dropped_at"]:
+            continue                          # "Don't know": listed nowhere
+        if not name or name == UNPLACED:
+            t = unnamed
+        else:
+            key = name.lower()
+            order.setdefault(key, i)
+            t = decks.setdefault(key, {"name": spelled.get(key, name),
+                                       "faced": 0, "won": 0, "lost": 0})
+        t["faced"] += 1
+        t["won"] += r["won"] == 1
+        t["lost"] += r["won"] == 0
+    when = [r["played_at"] for r in rows if r["played_at"]]
+    return {"format": fmt, "matches": len(rows),
+            "won": sum(1 for r in rows if r["won"] == 1),
+            "first_at": min(when) if when else None,
+            "last_at": max(when) if when else None,
+            "decks": [d for _, d in sorted(decks.items(),
+                                           key=lambda kv: (-kv[1]["faced"], order[kv[0]]))],
+            "unnamed": unnamed}
+
+
 # ========================================================= the page's shapes
 #
 # What the three routes and the deck page answer (plans/brew-import.md D59):
@@ -1310,6 +1376,64 @@ def named(conn, field_id: int, name: str, *, resolve=None) -> dict:
     return {"field_id": r["field_id"], "name": r["name"], "placed": r["placed"]}
 
 
+def _placed(conn, rows, resolve) -> list[tuple]:
+    """(match, `which_deck`) for each match that played one of the member's
+    decks (D48's `same`), read from the cards as things stand -- the reading
+    `for_deck` and `week_records` share, so the deck page's "on MTGA" line
+    and the Decks tile can never credit a match to two different decks. A
+    match whose list is no deck of theirs is left out."""
+    ids: set[int] = set()
+    for r in rows:
+        ids |= _ids(json.loads(r["deck_cards"]))
+    oid = {int(k): v for k, v in (resolve(sorted(ids)) or {}).items() if v} if ids else {}
+    lib = _library(conn)
+    cache: dict[str, dict | None] = {}
+    out = []
+    for r in rows:
+        k = r["deck_cards"]
+        if k not in cache:
+            cache[k] = which_deck(conn, json.loads(k)["main"], oid, lib)
+        w = cache[k]
+        if w and w["same"]:
+            out.append((r, w))
+    return out
+
+
+# M13's window. Rolling, not a calendar week: "this week" would read 0-0 on
+# a Monday morning after thirty matches on Sunday.
+WEEK_DAYS = 7
+
+
+def week_records(conn, *, days: int = WEEK_DAYS, now: datetime | None = None,
+                 resolve=None) -> dict[int, dict]:
+    """{deck_id: {matches, won, lost}}: each deck's MTGA record over the last
+    `days` days, for its tile on the Decks page (M13, Chris 2026-11-05). A
+    deck with no match in the window is absent, so its tile says nothing.
+
+    A raw record, never a win rate. One week is a handful of matches --
+    Chris's first log held 6 for deck 217 (3-3) -- and `MIN_GAMES` (25) is
+    the floor for a rate anywhere in this module; a tile is no place to
+    print the noise the deck page refuses to.
+
+    Counted in MATCHES, as the deck page's "on MTGA" line counts them
+    (`_add`: a match with no result is a match, neither won nor lost), each
+    match credited to the deck `_placed` reads it as -- which is `for_deck`'s
+    reading, so the tile and the deck page agree. One query for every deck:
+    the matches in the window, read once. Played times are ISO UTC
+    (`_when`), so the window is a string comparison."""
+    since = ((now or datetime.now(timezone.utc)) - timedelta(days=days)) \
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = conn.execute("SELECT * FROM arena_match WHERE played_at >= ? ORDER BY played_at",
+                        (since,)).fetchall()
+    if not rows:
+        return {}
+    tally: dict[int, dict] = {}
+    for r, w in _placed(conn, rows, _resolver(conn, resolve)):
+        _add(tally.setdefault(w["deck_id"], _tally()), r, [])
+    return {did: {"matches": t["matches"], "won": t["wins"], "lost": t["losses"]}
+            for did, t in tally.items()}
+
+
 def for_deck(conn, deck_id: int, *, resolve=None, recent: int = 20) -> dict | None:
     """DeckMtga: one deck's results on MTGA, for the "on MTGA" line (D57, D59).
 
@@ -1330,20 +1454,7 @@ def for_deck(conn, deck_id: int, *, resolve=None, recent: int = 20) -> dict | No
     if not rows:
         return None
     resolve = _resolver(conn, resolve)
-    ids: set[int] = set()
-    for r in rows:
-        ids |= _ids(json.loads(r["deck_cards"]))
-    oid = {int(k): v for k, v in (resolve(sorted(ids)) or {}).items() if v}
-    lib = _library(conn)
-    cache: dict[str, dict | None] = {}
-    mine = []
-    for r in rows:
-        k = r["deck_cards"]
-        if k not in cache:
-            cache[k] = which_deck(conn, json.loads(k)["main"], oid, lib)
-        w = cache[k]
-        if w and w["same"] and w["deck_id"] == deck_id:
-            mine.append((r, w))
+    mine = [(r, w) for r, w in _placed(conn, rows, resolve) if w["deck_id"] == deck_id]
     if not mine:
         return None
     labels = _labels(conn)

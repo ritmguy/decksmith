@@ -14,29 +14,36 @@
   Props
     text    the box's text
     format  the build's format, for the parser's one format-aware dialect
+    read    the reading, when the parent already asks for it. The start page
+            asks on every pause, for the line saying what the WORDS read as
+            (brew-merge M6), and the one endpoint answers both; given, this
+            only draws, so a pause costs one call and not two.
 -->
 <script lang="ts">
   import { readBrewText } from '../../lib/api'
   import type { BrewListRead } from '../../lib/types'
 
-  let { text, format }: { text: string; format?: string } = $props()
+  let { text, format, read: given }:
+    { text: string; format?: string; read?: BrewListRead | null } = $props()
 
-  let read = $state<BrewListRead | null>(null)
+  let fetched = $state<BrewListRead | null>(null)
+  const read = $derived(given !== undefined ? given : fetched)
   let seq = 0
 
   $effect(() => {
+    if (given !== undefined) return
     const t = text
     const f = format
     // Eight lines is the server's own floor for a list; below it there is
     // nothing to ask about, and the hint stays empty.
     if (t.split('\n').filter(l => l.trim()).length < 8) {
-      read = null
+      fetched = null
       return
     }
     const mine = ++seq
     const timer = setTimeout(() => {
-      readBrewText(t, f).then(r => { if (mine === seq) read = r })
-        .catch(() => { if (mine === seq) read = null })
+      readBrewText(t, f).then(r => { if (mine === seq) fetched = r })
+        .catch(() => { if (mine === seq) fetched = null })
     }, 450)
     return () => clearTimeout(timer)
   })

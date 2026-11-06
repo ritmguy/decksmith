@@ -396,7 +396,11 @@ def trend(conn: sqlite3.Connection, fmt: str,
     decks against ~3,100 for a full month, and CHANGE was being computed from
     it -- a "-9.3" on four days of data, printed with the weight of a trend.
     `change` is the last complete month minus the first, and None when there
-    is no complete month to read it from. `today` is injectable for tests.
+    is no complete month to read it from -- or when the only complete month IS
+    the first: a month minus itself is 0.0 by construction, and the Sideboard
+    page printed "0.0 pts since May" down every Historic row (one magic.gg
+    event, AC12, so one month; brew-merge Stage B, 2026-11-05). `today` is
+    injectable for tests.
     """
     # A NULL event date would group every undated event under one nameless
     # column; there is no month to place them in, so they are left out.
@@ -438,11 +442,25 @@ def trend(conn: sqlite3.Connection, fmt: str,
     last = complete[-1] if complete else None
     for s in out:
         s["change"] = (s["shares"][last] - s["shares"][0]
-                       if last is not None else None)
+                       if last else None)       # None, and 0: nothing to move from
     return {"format": fmt,
             "months": [{"month": m, "decks": n, "partial": m == now}
                        for m, n in months],
             "rows": out}
+
+
+def recorded(conn: sqlite3.Connection, fmt: str) -> bool:
+    """Does any deck in this format carry a result (wins not NULL)?
+
+    magic.gg's Historic lists carry no records at all: all 109 AC12 decks have
+    NULL wins. Every count of "winning" decks there is 0 by absence, and "0%
+    winning records" reads as a field that lost every match -- so a caller
+    asks this first and says nothing, rather than a confident zero. Modern
+    and Standard have results for 7,393 of 18,287 and 1,345 of 8,106 decks.
+    """
+    return conn.execute("""
+        SELECT 1 FROM meta_deck d JOIN meta_event e ON e.id = d.event_id
+        WHERE e.format = ? AND d.wins IS NOT NULL LIMIT 1""", (fmt,)).fetchone() is not None
 
 
 def summary(conn: sqlite3.Connection, fmt: str) -> dict:
@@ -450,13 +468,8 @@ def summary(conn: sqlite3.Connection, fmt: str) -> dict:
         SELECT COUNT(DISTINCT e.id), COUNT(d.id), MIN(e.date), MAX(e.date)
         FROM meta_event e LEFT JOIN meta_deck d ON d.event_id=e.id
         WHERE e.format=?""", (fmt,)).fetchone()
-    # None, not 0, where no result was ever published: magic.gg's Historic
-    # lists carry no records at all (all 109 AC12 decks have NULL wins), and
-    # "0 winning decks" reads as a field that lost every match.
-    recorded = conn.execute("""
-        SELECT 1 FROM meta_deck d JOIN meta_event e ON e.id = d.event_id
-        WHERE e.format = ? AND d.wins IS NOT NULL LIMIT 1""", (fmt,)).fetchone()
-    winners = len(_deck_pool(conn, fmt, True)) if recorded else None
+    # None, not 0, where no result was ever published (`recorded`).
+    winners = len(_deck_pool(conn, fmt, True)) if recorded(conn, fmt) else None
     return {"format": fmt, "events": row[0], "decks": row[1],
             "from": row[2], "to": row[3], "winning_decks": winners}
 

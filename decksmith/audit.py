@@ -947,8 +947,8 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     # Legality and copy limits, on every deck however it arrived (S2). The
     # builder's prompt and the help text both promised this check for months
     # while nothing ran it; `legality.py` is the one implementation, shared
-    # with `advisor.verify_draft` so a draft and a pasted list are refused for
-    # the same reasons.
+    # with Brew's `propose` check (Build's `verify_draft` until Stage B) so a
+    # pencilled card and a pasted list are refused for the same reasons.
     probs = legality.problems(conn, fmt, legality.deck_entries(conn, deck_id))
     illegal = [p for p in probs if p["code"] == legality.ILLEGAL_CARD]
     over = [p for p in probs if p["code"] == legality.COPY_LIMIT]

@@ -28,7 +28,39 @@
 // ran svelte-check. It is the first thing that tooling ever caught. Optional
 // because only an assistant reply carries one, and only when the model streams
 // reasoning; `content` is always present.
-export type Msg = { role: 'user' | 'assistant'; content: string; thinking?: string }
+import type { DeckBundle, Handoff } from './types'
+
+export type Msg = {
+  role: 'user' | 'assistant'
+  content: string
+  thinking?: string
+  /** The lookups an answer made (brew-merge M4: Ask runs on the engine's tool
+   *  loop), one line each, as the stream's `tool` events said them. */
+  tools?: { name: string; summary: string }[]
+  /** What Ask settled when the person asked for a change: Ask never writes,
+   *  so this is offered as "Brew these changes". */
+  handoff?: Handoff
+  /** The deck's `updated_at` when the handoff arrived. The button stands
+   *  while the deck still reads the same; an edit since makes it stale. */
+  at?: string | null
+  /** The brew the button opened, once pressed: pressed again it would hand
+   *  the same change over twice, so it becomes a link instead. */
+  brewed?: number
+}
+
+/** What Ask needs from the deck page to start a brew from a handoff
+ *  (`createBrew`): the format, Bo1 for a 60-card deck with no sideboard as
+ *  "Brew this deck" sends it (none for Commander, which has no best-of), and
+ *  the deck's version, so a handoff from before an edit is not pressed.
+ *  `singleton`: a Commander-frame deck, one of each card. */
+export type Brewing = { format: string; bo?: 1 | 3; version: string | null; singleton: boolean }
+
+export const brewing = (b: DeckBundle, commander: boolean | null): Brewing => ({
+  format: b.deck.format,
+  version: b.deck.updated_at,
+  singleton: !!commander,
+  ...(commander ? {} : { bo: b.sideboard?.size ? 3 : 1 }),
+})
 
 export const askbus = $state({
   pending: '',

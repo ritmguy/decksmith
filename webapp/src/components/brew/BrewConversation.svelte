@@ -1,5 +1,6 @@
 <!--
-  BrewConversation -- the left pane: what was said, and the box to say more.
+  BrewConversation -- the workspace's one column: what was said, and the box
+  to say more. (It was the left pane until brew-merge M8.)
 
   An instrument, not a chat app: no bubbles, no avatars, no alignment by
   speaker. A column of prose, each turn headed by who spoke in tiny mono caps,
@@ -13,7 +14,10 @@
       turn restarted on the next one (D10) -- the half-written answer it
       replaces is DISCARDED by the parent, never left on screen to be
       mistaken for part of the real one;
-    - the batch a turn pencilled in, with a way to go and look at it;
+    - the batch a turn pencilled in, AS the batch: its cards by package,
+      with strike on each (brew-merge M8, the `batch` snippet the workspace
+      passes in -- the strike and price wiring lives there);
+    - "From Ask" where a brew began from Ask's handoff (M4);
     - "Nothing was pencilled" under an answer that describes changes the turn
       never made, even after the engine asked it again (D30) -- brew 218's
       turns 3 and 4 said "I took the Ornithopters" and wrote nothing.
@@ -30,11 +34,12 @@
                hold yet -- the live one, and any that failed or were stopped
     busy       a turn is streaming
     waited     seconds since it started, for the clock
-    batches    to say what a turn's batch was
+    batch      snippet: the batch block for a batch id
     draft      the box's text (bindable)
-    pencilled  an open batch is waiting on the person
     why        (oracle_id) => the draft's why for that card, or null
-    onsend / onstop / onseebatch
+    onsend
+  Stop moved to the strip with Build the rest (M8): one place for "a turn is
+  running", at the top of the screen, beside what started it.
 -->
 <script lang="ts">
   import Prose from '../Prose.svelte'
@@ -42,26 +47,27 @@
   import BrewPastedList from './BrewPastedList.svelte'
   import BrewListHint from './BrewListHint.svelte'
   import BrewFieldEdits from './BrewFieldEdits.svelte'
+  import BrewFromAsk from './BrewFromAsk.svelte'
   import { when } from '../../lib/util'
   import { matcher } from '../../lib/cardrefs'
-  import type { LocalTurn } from '../../lib/brew'
-  import type { BrewBatch, BrewCardRef, BrewMessage, BrewPastedList as Pasted } from '../../lib/types'
+  import { FILL_LINE, type LocalTurn } from '../../lib/brew'
+  import type { Snippet } from 'svelte'
+  import type { BrewCardRef, BrewMessage, BrewPastedList as Pasted } from '../../lib/types'
 
-  let { messages, local, busy, waited, batches, draft = $bindable(), pencilled, why,
-        format, onsend, onstop, onseebatch }: {
+  let { messages, local, busy, waited, batch, draft = $bindable(), why, format, singleton = false,
+        onsend }: {
     messages: BrewMessage[]
     local: LocalTurn[]
     busy: boolean
     waited: number
-    batches: BrewBatch[]
+    batch: Snippet<[number]>
     draft: string
-    pencilled: boolean
     why: (oracle_id: string) => string | null
     /** The build's format, for the box's "reads as a decklist" line. */
     format?: string
+    /** A Commander-frame brew: one of each card, so From Ask counts as Ask does. */
+    singleton?: boolean
     onsend: () => void
-    onstop: () => void
-    onseebatch: () => void
   } = $props()
 
   // A person's message in order: their words, and each pasted list where its
@@ -81,18 +87,6 @@
     const rest = m.text.slice(at).trim()
     if (rest || !out.length) out.push(rest)
     return out
-  }
-
-  // The batch a saved turn pencilled in, by its place in this build.
-  const order = $derived(new Map([...batches].sort((a, b) => a.id - b.id).map((b, i) => [b.id, i + 1])))
-  const qty = (cs: { qty: number }[]) => cs.reduce((s, c) => s + c.qty, 0)
-  function batchLine(id: number): string {
-    const b = batches.find(x => x.id === id)
-    if (!b) return 'pencilled in a batch'
-    const parts = [b.add.length ? `+${qty(b.add)}` : '', b.remove.length ? `−${qty(b.remove)}` : '']
-      .filter(Boolean).join(' ')
-    return `batch ${order.get(id) ?? ''}${parts ? ` · ${parts}` : ''}`
-      + (b.refused.length ? ` · ${b.refused.length} refused` : '')
   }
 
   // The card viewer, over ONE answer's linked cards: flipping through it is
@@ -146,29 +140,31 @@
   {#if !messages.length && !local.length}
     <div class="brewopen">
       <p class="invite">Say what you're building, or why.</p>
-      <p class="grounding">The AI looks up cards and the field as it goes, and
-        pencils cards into the draft beside this. Strike what you don't want;
-        whatever your next message leaves alone is kept.</p>
+      <p class="grounding">The AI looks up cards as it goes and pencils them in
+        right here. Strike what you don't want; whatever your next message
+        leaves alone is kept.</p>
     </div>
   {/if}
 
   {#each messages as m (m.id)}
+    {#if m.role === 'ask'}
+      <BrewFromAsk {m} {singleton} />
+    {:else}
     <div class="brewmsg {m.role}">
       {@render who(m.role === 'user' ? 'you' : 'AI', m.at)}
       {#if m.role === 'assistant'}
         {@render lookups(m.tools, false)}
         <div class="brewprose"><Prose text={m.text} cards={m.cards}
                                       oncard={oid => openCard(m, oid)} /></div>
-        {#if m.batch_id !== null}
-          <p class="brewbatchline">✎ {batchLine(m.batch_id)}
-            <button class="archbtn" type="button" onclick={onseebatch}>see it in the draft</button></p>
-        {/if}
+        {#if m.batch_id !== null}{@render batch(m.batch_id)}{/if}
         {#if m.field_edits?.length}<BrewFieldEdits edits={m.field_edits} />{/if}
         {#if m.unwritten}
           <p class="brewquiet brewunwritten"><span aria-hidden="true">✎</span> Nothing was
             pencilled. The answer above describes changes the AI didn't make; ask it to
             pencil them.</p>
         {/if}
+      {:else if m.text.trim() === FILL_LINE}
+        <p class="brewsaid bwfill">{FILL_LINE}</p>
       {:else}
         <!-- A pasted decklist stands in its marker's place (D45). -->
         {#each said(m) as part, j (j)}
@@ -180,6 +176,7 @@
         {/each}
       {/if}
     </div>
+    {/if}
   {/each}
 
   {#each local as t, i (i)}
@@ -187,7 +184,9 @@
     {@const lines = t.user.split('\n')}
     <div class="brewmsg user">
       {@render who('you', null)}
-      {#if lines.length > 14}
+      {#if t.fill}
+        <p class="brewsaid bwfill">{FILL_LINE}</p>
+      {:else if lines.length > 14}
         <!-- Not saved yet, so not read yet: a pasted list shows as sent,
              folded, until the turn lands and the transcript reloads with it
              read (D45). -->
@@ -209,6 +208,7 @@
         <p class="thinkfeed waitonly">thinking… <span class="waited">{waited}s</span></p>
       {/if}
       <div class="brewprose"><Prose text={t.text} cursor={busy && last} /></div>
+      {#if t.batch}{@render batch(t.batch)}{/if}
       {#if t.field_edits.length}<BrewFieldEdits edits={t.field_edits} />{/if}
       {#if t.stopped}<p class="brewquiet">stopped{t.applied ? ''
         : ' before the end of the turn, so nothing was pencilled in'}</p>{/if}
@@ -226,22 +226,14 @@
 {/if}
 
 <form class="brewcomposer" onsubmit={e => { e.preventDefault(); if (!busy) onsend() }}>
-  {#if pencilled}
-    <p class="brewpencil"><span aria-hidden="true">✎</span> Pencilled cards are waiting
-      in the draft. Strike what you don't want — your next message keeps the rest.</p>
-  {/if}
   <div class="brewcomprow">
     <textarea bind:value={draft} onkeydown={key} rows="2" aria-label="Your message"
               placeholder={messages.length || local.length
                 ? 'answer, push back, or ask for the next batch…'
                 : 'a card, an idea, a deck you want to change…'}></textarea>
-    {#if busy}
-      <!-- Stop is SAFE: write tools are applied at the END of a turn (D10), so
-           a turn stopped partway has pencilled nothing in. -->
-      <button class="btn" type="button" onclick={onstop}>Stop</button>
-    {:else}
-      <button class="btn primary" type="submit" disabled={!draft.trim()}>Send</button>
-    {/if}
+    <!-- While a turn runs the box stays open for the next message, but it
+         sends once this one is answered; Stop is on the strip. -->
+    <button class="btn primary" type="submit" disabled={busy || !draft.trim()}>Send</button>
   </div>
   <BrewListHint text={draft} {format} />
   <p class="sendhint"><span class="keyhint">Enter to send, Shift+Enter for a new

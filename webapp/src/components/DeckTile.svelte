@@ -64,6 +64,13 @@
         <span class="tfacts"><span><b>{d.lands}</b> lands</span>{#if d.avg_mv != null}<span>avg cost
           <b>{d.avg_mv.toFixed(2)}</b></span>{/if}</span>
       {/if}
+      <!-- The week on MTGA (M13): a raw record, never a rate -- a week is a
+           handful of matches (Chris's first: 6). Its own line, with the
+           facts and above the verdicts; absent, not "0–0", on a deck that
+           played nothing in the window, which is every Commander deck. -->
+      {#if d.arena}
+        <span class="tfacts tarena"><span>Arena <b>{d.arena.won}–{d.arena.lost}</b> · last 7 days</span></span>
+      {/if}
       <!-- A deliberate break. Line one is what the deck is, line two is how
            it is doing -- so a tile's second line holds its verdict words and
            nothing else, and never wraps on some tiles and not others. -->

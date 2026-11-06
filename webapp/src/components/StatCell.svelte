@@ -34,10 +34,13 @@
 </script>
 
 <!-- Four lines, one job each (UI revamp 1.4): label, number, verdict word,
-     middle deck -- and one row on a phone (Stage 5), where "middle" is the
-     word that goes (`.mid`): the ? drawer says what "precon 38" means.
-     Kept, it wrapped: "▲ above · middle player 3.09" is wider than the 136px
-     a 390px row leaves beside the number. A cell with no band (combos) has only the first two. Off the
+     middle deck -- and one row on a phone (Stage 5). "middle" stays on the
+     phone too (Chris, 2026-11-05): Stage 5 dropped it to fit, and TUTORS
+     read "typical · player 1" -- seat 1 at the table again, the misreading
+     the word was brought in to end. "▲ above · middle player 3.09" is wider
+     than the ~136px a 390px row leaves beside the number, so the middle deck
+     wraps to a second line inside the row rather than losing its word
+     (app.css 5.4). A cell with no band (combos) has only the first two. Off the
      band, the whole cell takes its direction's colour (2.4) -- blue below,
      amber above, never red, because outside is unusual, not wrong -- and the
      arrow and the word stay, so the meaning never rests on colour alone. -->
@@ -45,5 +48,5 @@
   <dt>{s.label}</dt>
   <dd><span class="v">{s.value}</span>{#if s.verdict}<span class="verdict {s.verdict}"
     >{ARROW[s.verdict]} {s.verdict}</span>{/if}{#if s.base !== null}<span class="base"
-    ><span class="mid">middle</span> {who} <span class="n">{s.base}</span></span>{/if}</dd>
+    >middle {who} <span class="n">{s.base}</span></span>{/if}</dd>
 </div>

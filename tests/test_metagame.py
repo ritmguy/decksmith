@@ -383,3 +383,30 @@ def test_active_version_cache_invalidates_when_annotations_change():
         conn.execute("DELETE FROM card_predicate WHERE version=?", (ver,))
         conn.commit()
     assert annotate.active_version(conn) == before
+
+
+# ------------------------------------- the Historic zeros (brew-merge Stage B)
+
+def test_a_field_with_no_published_results_is_not_recorded():
+    """magic.gg publishes Historic decklists and no results: all 109 AC12
+    decks have NULL wins. `recorded` is what lets a caller say nothing rather
+    than "0% winning records" on every archetype."""
+    conn = db.connect()
+    assert metagame.recorded(conn, "modern")
+    assert not metagame.recorded(conn, "pauper")          # nothing ingested at all
+    hist = conn.execute("""SELECT COUNT(*), SUM(d.wins IS NOT NULL) FROM meta_deck d
+        JOIN meta_event e ON e.id = d.event_id WHERE e.format = 'historic'""").fetchone()
+    if not hist[0]:
+        pytest.skip("no Historic field in the test copy")
+    assert metagame.recorded(conn, "historic") == bool(hist[1])
+
+
+def test_a_trend_of_one_month_has_no_change():
+    """A month minus itself is 0.0 by construction, and the Sideboard page
+    printed "0.0 pts since May" down every Historic row. With the first month
+    the only complete one there is nothing to move from: None, not 0."""
+    conn = db.connect()
+    t = metagame.trend(conn, "historic")
+    if len(t["months"]) != 1:
+        pytest.skip("the test copy's Historic field is not one month")
+    assert t["rows"] and all(r["change"] is None for r in t["rows"])

@@ -1,17 +1,17 @@
 ---
 title: Adding a deck
 summary: Pasting a list from Moxfield, Arena, MTGO or anywhere else, picking the format, and fixing lines that didn't match.
-pages: / /build /import
+pages: /
 ---
 
-There are three ways to get a deck in: paste a list, scan your paper cards, or have the AI build one. This section covers pasting. See [Scanning cards](#scanning-cards), and [Build](#build) for Commander or [Brew](#brew) for 60-card decks, for the other two.
+There are three ways to get a deck in: paste a list, scan your paper cards, or build one with the AI. This section covers pasting. See [Scanning cards](#scanning-cards) and [Brew](#brew) for the other two.
 
 ## Open the paste box
 
 - On **Decks**, press the **Import a deck** tile (or **Import your first deck** if you have none yet).
-- Or on **Build**, press **Paste or scan it** next to "Already have a deck?". It says **Paste a decklist** if scanning isn't set up.
+- Or on **Brew**, press **Import a decklist** next to "Already have a deck?".
 
-Either way, a box opens called **Add a deck you have**.
+Either way, a box opens over the Brew page, called **Add a deck you have**. Importing doesn't use the AI, so it works even when the AI isn't switched on.
 
 ## Paste your list
 

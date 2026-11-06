@@ -1,6 +1,12 @@
 <!--
   BrewPackages -- the draft as a decklist annotated by a careful player.
 
+  In the drawer since brew-merge M8: each package is one line -- its name,
+  how many of its copies are still pencilled (✎ 4), and its count -- and
+  opens to its cards with strike. Closed, eight packages are eight lines,
+  which is what lets the plan, the bands and the bill sit beside them in a
+  23rem drawer. The bill moved to BrewBill.
+
   Grouped by PACKAGE, not by card type, because packages are what a brew
   edits: cards sit together by what they do for the thesis, and each one
   records why it is in. That is what makes reopening a batch safe -- "swapping
@@ -30,20 +36,14 @@
 <script lang="ts">
   import Mana from '../Mana.svelte'
   import CardModal from '../CardModal.svelte'
-  import { KIND, isOpen, isStruck, wildcardParts, type Mark, type Row } from '../../lib/brew'
-  import { day } from '../../lib/util'
-  import type { BrewBatch, BrewPackage, CraftBill, PackageKind, Wildcards } from '../../lib/types'
+  import { KIND, isOpen, isStruck, type Mark, type Row } from '../../lib/brew'
+  import type { BrewBatch, BrewPackage, PackageKind } from '../../lib/types'
 
   type Group = { name: string; kind: PackageKind | null; n: number; rows: Row[] }
 
-  let { packages, batches, wildcards, bill = null, price, disabled, pending = '', onstrike }: {
+  let { packages, batches, disabled, pending = '', onstrike }: {
     packages: BrewPackage[]
     batches: BrewBatch[]
-    wildcards: Wildcards | null
-    /** D58: the bill after what the player is known to own. When it is set
-     *  it replaces the whole-draft `wildcards`, which stays as the fallback. */
-    bill?: CraftBill | null
-    price: number | null
     disabled: boolean
     /** The draft edit in flight; `strike:<row key>` is one of these rows. */
     pending?: string
@@ -116,30 +116,25 @@
   }
   const whyOf = (rows: Row[]) => (oid: string) => rows.find(r => r.oracle_id === oid)?.why ?? null
 
-  const wc = $derived(wildcards ? wildcardParts(wildcards) : [])
-  // D58. "at most": a card owned but never in one of the player's decks or a
-  // list MTGA played is not known to be owned, so the true bill can only be
-  // smaller than this. Nothing is dropped from the draft for costing.
-  const craft = $derived(bill ? wildcardParts(bill.to_craft) : [])
-  const hand = $derived(bill?.on_hand ? wildcardParts({ ...bill.on_hand, unknown: 0 }) : [])
-  let showCraft = $state(false)
-  const RARITY = { mythic: 'M', rare: 'R', uncommon: 'U', common: 'C' } as const
+  // Copies of a package still under the pencil and not struck: what "✎ 4"
+  // on its line counts, the strip's "waiting" for one package.
+  const waitingIn = (g: Group) =>
+    g.rows.filter(r => r.mark === 'pencil' || r.mark === 'out').reduce((s, r) => s + r.qty, 0)
 </script>
 
-<section class="brewsec" id="brew-packages" aria-labelledby="bp-head">
-  <div class="brewhead"><h3 id="bp-head">Packages</h3><span class="line"></span></div>
+<div class="bdpkgs" id="brew-packages">
   {#if !groups.length}
     <p class="brewunset brewempty">No cards yet. The AI pencils them in as you
       talk, and you strike what you don't want.</p>
   {/if}
   {#each groups as g (g.name)}
-    <div class="brewpkg">
-      <div class="brewpkhead">
-        <h4>{g.name}</h4>
-        {#if g.kind}<span class="brewkind">{KIND[g.kind]}</span>{/if}
-        <span class="line"></span>
-        <span class="n">{g.n}</span>
-      </div>
+    {@const w = waitingIn(g)}
+    <details class="bdpkg">
+      <summary>
+        <span class="bdpkgname" title={g.kind ? KIND[g.kind] : undefined}>{g.name}</span>
+        {#if w}<span class="bdpen" aria-label="{w} pencilled">✎ {w}</span>{/if}
+        <span class="bdpkgn">{g.n}</span>
+      </summary>
       <ul class="brewcards">
         {#each g.rows as r (r.key)}
           <li class="brewcard {r.mark}">
@@ -152,7 +147,8 @@
             <button class="brewcname" type="button" aria-haspopup="dialog"
                     onclick={e => openCard(g, r, e)}>{r.name}</button>
             {#if r.mana_cost}<span class="brewcost"><Mana cost={r.mana_cost} /></span>{/if}
-            {#if r.zone === 'side'}<span class="tag">side</span>{/if}
+            {#if r.zone === 'side'}<span class="tag">side</span>{:else if r.zone === 'commander'}<span
+              class="tag">commander</span>{/if}
             <!-- The thesis's count, on every card it counts and on no other,
                  whatever the package's kind: Psychic Frog under card flow
                  still wins games, and a "win condition" package can hold an
@@ -173,7 +169,7 @@
           </li>
         {/each}
       </ul>
-    </div>
+    </details>
   {/each}
 
   {#if viewing}
@@ -181,61 +177,4 @@
                onIndex={i => viewing && (viewing = { ...viewing, i })}
                onClose={closeCard} />
   {/if}
-
-  {#if bill}
-    <!-- The bill (D58): what is left to craft after what the player owns,
-         then the wildcards they hold, dated by the log they came from. -->
-    <p class="brewbill">
-      <span class="brewlabel">to craft</span>
-      {#if craft.length}
-        <span class="brewwcnote">at most</span>
-        {#each craft as p (p.letter)}<span class="brewwc" title={p.word}
-          aria-label={`${p.n} ${p.word}`}>{p.n}{p.letter}</span>{/each}
-      {:else}<span class="brewwc">nothing</span>{/if}
-      <span class="brewwcnote">· {bill.owned_copies} of {bill.draft_copies} owned</span>
-      {#if bill.to_craft.unknown}<span class="brewwcnote">· {bill.to_craft.unknown} with no Arena rarity on file</span>{/if}
-      {#if bill.cards.length}
-        <button class="archbtn" type="button" aria-expanded={showCraft}
-                onclick={() => (showCraft = !showCraft)}>which cards</button>
-      {/if}
-    </p>
-    {#if bill.on_hand}
-      <p class="brewbill brewhand">
-        <span class="brewlabel">on hand</span>
-        {#each hand as p (p.letter)}<span class="brewwc" title={p.word}
-          aria-label={`${p.n} ${p.word}`}>{p.n.toLocaleString()}{p.letter}</span>{/each}
-        <span class="brewwcnote">from your MTGA log, {day(bill.on_hand.at)}</span>
-      </p>
-    {/if}
-    {#if showCraft && bill.cards.length}
-      <ul class="brewcraft">
-        {#each bill.cards as c (c.name)}
-          <li>
-            <span class="qty">{c.need}</span>
-            <span class="brewcraftname">{c.name}</span>
-            <span class="brewwc" title={c.rarity ?? 'no Arena rarity on file'}>{c.rarity ? RARITY[c.rarity] : '?'}</span>
-            <span class="brewwcnote">{c.owned ? `you own ${c.owned} of ${c.in_draft}` : `${c.in_draft} in the draft`}</span>
-          </li>
-        {/each}
-      </ul>
-      <p class="note brewcraftnote">Owned means in another of your Historic, Pioneer or
-        Modern decks, or in a list MTGA played. Cards you own but haven't put in a deck
-        here can't be seen, so this is the most it could take.</p>
-    {/if}
-  {:else if wc.length || (wildcards && wildcards.unknown) || price !== null}
-    <!-- The bill, under the list it pays for: wildcards on Arena (D16, no
-         ceiling yet), dollars on paper. -->
-    <p class="brewbill">
-      {#if wildcards}
-        <span class="brewlabel">wildcards</span>
-        {#each wc as p (p.letter)}<span class="brewwc" title={p.word}
-          aria-label={`${p.n} ${p.word}`}>{p.n}{p.letter}</span>{/each}
-        {#if !wc.length}<span class="brewwc">none</span>{/if}
-        {#if wildcards.unknown}<span class="brewwcnote">· {wildcards.unknown} with no Arena rarity on file</span>{/if}
-      {:else if price !== null}
-        <span class="brewlabel">paper price</span>
-        <span class="brewwc">${Math.round(price).toLocaleString()}</span>
-      {/if}
-    </p>
-  {/if}
-</section>
+</div>

@@ -97,7 +97,14 @@ def _state(deck_id: int) -> dict:
                       "win_cons": {"conditions": 0, "cards": 0, "copies": 0},
                       "core": {"cards": 0, "packages": 0}, "main": 0, "side": 0,
                       "lands": 0, "size": 60, "sideboard": 15, "drift": None},
-            "wildcards": None, "bill": None, "price": None}
+            "wildcards": None, "bill": None, "price": None,
+            # brew-merge (Stage 0's contract, lane E1 sends them).
+            "frame": "constructed", "commander": [], "budget": None, "bracket": None,
+            "prefer_owned": False, "empty": 60,
+            "strip": [{"key": "count", "label": "cards", "value": "0", "of": "60",
+                       "tone": None}],
+            # brew-merge Stage 0b's contract (lane E2 sends them).
+            "bands": [], "bands_source": None, "side": 0, "owned": None}
 
 
 class Engine:
@@ -236,29 +243,37 @@ def test_another_members_brew_is_a_404(pod):
 
 
 def test_the_listing_is_the_members_own(pod):
-    pod.eng.allow(webapp.brew, "listing", lambda conn: [
-        {"deck_id": 1, "name": "Theorist", "format": "historic",
-         "status": "draft", "main": 16, "updated_at": NOW}])
+    # brew-merge (Stage 0's contract): a row also carries its frame, bo, the
+    # count with the commander and the size, for "Commander · 63 of 100".
+    row = {"deck_id": 1, "name": "Theorist", "format": "historic",
+           "status": "draft", "main": 16, "updated_at": NOW,
+           "frame": "constructed", "bo": 3, "count": 16, "size": 60}
+    pod.eng.allow(webapp.brew, "listing", lambda conn: [dict(row)])
     r = pod.me.get("/api/brew")
     assert r.status_code == 200
-    assert r.json() == {"brews": [{"deck_id": 1, "name": "Theorist",
-                                   "format": "historic", "status": "draft",
-                                   "main": 16, "updated_at": NOW}]}
+    assert r.json() == {"brews": [row]}
     assert set(r.json()["brews"][0]) == _declared("BrewSummary")
 
 
 # ---------------------------------------------------------------- create
 
 def test_create_refuses_what_the_page_could_not_have_sent(pod):
-    """D1/D22: Brew is the 60-card surface, so Commander and Brawl are
-    refused with a sentence that says where they DO get built. `bo` and
-    `effort` are checked against the two settings the page offers; `True`
-    is not Bo1 even though Python thinks `True == 1`."""
+    """`bo` and `effort` are checked against the two settings the page
+    offers; `True` is not Bo1 even though Python thinks `True == 1`.
+
+    brew-merge M1 changed this test (2026-11-05): Commander and Brawl were
+    refused here (D1/D22, "built on the Build page") and are Brew's now; the
+    rows that pinned the refusal became the new settings' shapes."""
     seed = {"kind": "card", "text": "I just opened it", "card": THEORIST}
     ok = {"seed": seed, "format": "historic"}
     for body, why in (
-            ({**ok, "format": "commander"}, "Build"),
-            ({**ok, "format": "brawl"}, "Build"),
+            ({**ok, "format": "commander", "bracket": 7}, "bracket"),
+            ({**ok, "format": "commander", "bracket": True}, "bracket"),
+            ({**ok, "budget": "lots"}, "budget"),
+            ({**ok, "budget": -5}, "budget"),
+            ({**ok, "prefer_owned": "yes"}, "prefer_owned"),
+            ({**ok, "commander": 7}, "commander"),
+            ({**ok, "from_ask": {"handoff": {}}}, "from_ask"),
             ({**ok, "format": "pinochle"}, "unknown"),
             ({k: v for k, v in ok.items() if k != "format"}, "format"),
             ({**ok, "bo": 2}, "bo"),
@@ -360,7 +375,9 @@ def test_strike_checks_the_batch_is_this_brews_and_reaudits(pod):
                        ({**ok, "batch_id": str(bid)}, 400),
                        ({**ok, "batch_id": True}, 400),
                        ({**ok, "oracle_id": ""}, 400),
-                       ({**ok, "zone": "commander"}, 400),
+                       # brew-merge 5.3 changed this row (2026-11-05): the
+                       # command zone is strikeable now; `maybe` never is.
+                       ({**ok, "zone": "maybe"}, 400),
                        ({k: v for k, v in ok.items() if k != "zone"}, 400),
                        ({**ok, "batch_id": other_bid}, 404),     # another brew's
                        ({**ok, "batch_id": 999999}, 404)):
@@ -926,7 +943,10 @@ def test_the_box_can_ask_what_its_text_reads_as(pod):
     assert r.status_code == 200, r.text
     (l,) = r.json()["lists"]
     assert l["main"] == 60 and l["side"] == 0 and l["unresolved"] == []
-    assert pod.me.post("/api/brew/read", json={"text": "just words"}).json() == \
-        {"lists": [], "near": []}
+    # brew-merge M6 widened the answer (2026-11-05): `reads`, what the words
+    # ask for. Words that name nothing read as "not sure yet".
+    words = pod.me.post("/api/brew/read", json={"text": "just words"}).json()
+    assert {k: words[k] for k in ("lists", "near")} == {"lists": [], "near": []}
+    assert words["reads"]["sure"] is False and words["reads"]["format"] is None
     assert pod.me.post("/api/brew/read", json={"text": 3}).status_code == 400
     assert pod.me.get("/api/decks").json() == before

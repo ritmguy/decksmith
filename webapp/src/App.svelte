@@ -4,7 +4,6 @@
   import State from './components/State.svelte'
   import Decks from './pages/Decks.svelte'
   import Deck from './pages/Deck.svelte'
-  import Build from './pages/Build.svelte'
   import Sideboard from './pages/Sideboard.svelte'
   import CommandZone from './pages/CommandZone.svelte'
   import Corpus from './pages/Corpus.svelte'
@@ -40,15 +39,11 @@
     <Decks />
   {:else if deckMatch}
     {#key deckMatch[1]}<Deck id={Number(deckMatch[1])} />{/key}
-  {:else if route.path === '/build' || route.path === '/import'}
-    <!-- One doorway. `/import` is kept as a URL rather than a page: it opens
-         this one with the paste dialog up, so a bookmark still works and the
-         modal is linkable. Keyed so arriving at one from the other remounts
-         and the dialog state matches the address. -->
-    {#key route.path}<Build />{/key}
   {:else if brewMatch}
     <!-- Keyed, like the deck page: one brew's stream and draft must not carry
-         over into the next one opened from the list. -->
+         over into the next one opened from the list. `/build` and `/import`
+         arrive here too, rewritten by the router to `/brew` and
+         `/brew?import` (Build retired into Brew, brew-merge Stage B). -->
     {#key brewMatch[1] ?? ''}<Brew id={brewMatch[1] ? Number(brewMatch[1]) : null} />{/key}
   {:else if route.path === '/compare'}
     <!-- Not keyed: `?a=&b=` changing is the same page reading new refs. -->

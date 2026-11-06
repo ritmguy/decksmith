@@ -70,6 +70,13 @@ class Ctx:
     # the draft AS THIS TURN LEAVES IT -- brew 218's `start_from` turn
     # measured an empty draft without it (2026-10-13).
     pending: dict | None = None
+    # brew-merge E1. A Commander frame (Commander, Brawl): `reach` answers
+    # like-it only, since there is no field to be played in. `identity` is the
+    # commander's colour identity as WUBRG letters ("UB", "" for colourless)
+    # once there is a commander, else None: `search` keeps to it, because a
+    # card outside it is one the engine would refuse in `propose` anyway.
+    identity: str | None = None
+    commander: bool = False
 
 
 @dataclass(frozen=True)
@@ -154,10 +161,28 @@ def search(ctx: Ctx, colours: str, roles: list[str] | None = None,
     total, note}: `note` says so when fewer were shown than matched.
     A list filter sent as one string is read as a comma-separated list."""
     from . import reach as _m
-    return _m.search(ctx.conn, ctx.fmt, colours, roles=_as_list(roles),
-                     gives=_as_list(gives), wants=_as_list(wants),
-                     mv_min=mv_min, mv_max=mv_max, types=_as_list(types), text=text,
-                     set_code=set, since=since, limit=limit)
+    note = None
+    if ctx.identity is not None:
+        # Commander: the colours asked for, inside the commander's identity.
+        # Asked for none of them ("R" in a UB deck), it searches colourless,
+        # which every identity allows, and says why.
+        # `frozenset`, not `set`: this function's `set` argument (a set code)
+        # shadows the builtin.
+        asked = _m._parse_colours(colours)
+        outside = asked - frozenset(ctx.identity)
+        keep = "".join(c for c in "WUBRG" if c in asked and c in ctx.identity)
+        if outside:
+            note = (f"kept to the commander's colour identity "
+                    f"({ctx.identity or 'colourless'}): "
+                    + "".join(c for c in "WUBRG" if c in outside) + " is outside it")
+        colours = keep or "C"
+    out = _m.search(ctx.conn, ctx.fmt, colours, roles=_as_list(roles),
+                    gives=_as_list(gives), wants=_as_list(wants),
+                    mv_min=mv_min, mv_max=mv_max, types=_as_list(types), text=text,
+                    set_code=set, since=since, limit=limit)
+    if note and isinstance(out, dict):
+        out["identity_note"] = note
+    return out
 
 
 def reach(ctx: Ctx, card: str) -> dict:
@@ -166,7 +191,16 @@ def reach(ctx: Ctx, card: str) -> dict:
      per_deck, castable: p(on time), sources_median}], open: [{colours, why}],
      reliable, population}"""
     from . import reach as _m
-    return _m.reach(ctx.conn, ctx.fmt, card)
+    out = _m.reach(ctx.conn, ctx.fmt, card)
+    if ctx.commander and isinstance(out, dict):
+        # brew-merge E1: a pod has no field. `like_it` is the job reading and
+        # stands; who plays it, and where nobody does, describe a tournament
+        # field Commander does not have (814 player decks, 617 commanders).
+        out["played_by"], out["open"] = [], []
+        out["notes"] = [n for n in out.get("notes") or [] if "field" not in n] + [
+            "Commander has no field to be played in: this is the job reading "
+            "only (cards like it). EDHREC rank is how often decks play a card."]
+    return out
 
 
 def field(ctx: Ctx) -> dict:
@@ -215,7 +249,8 @@ def measure(ctx: Ctx) -> dict:
      themes: [..], wildcards: {mythic, rare, uncommon, common},
      wincons: {cards, copies, p_by_turn: {"4", "6", "8"}} | null,
      pairings: [{subject, wanted_by, fed_by, wants, fed}],
-     findings: [{code, severity, claim}], population, reliable}
+     findings: [{code, severity, claim}], population, reliable,
+     bracket, bill}   (Commander only: the detected bracket, the $ bill)
     `wincons` is the thesis's win conditions and the cards filed as one,
     counted once (brew.wincon_numbers); null for a deck that is not a brew.
     Mid-turn it measures the draft with this turn's pencilled cards in, and
@@ -314,10 +349,12 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
     # Applied by brew.py at the end of the turn. See the module docstring.
     Tool("propose", "Pencil cards into the draft (and out of it). Every card "
          "needs a package, a kind and a one-line why. The person keeps or "
-         "strikes them; do not ask permission card by card.",
+         "strikes them; do not ask permission card by card. Zone `side` is a "
+         "60-card deck's sideboard; `commander` is a Commander deck's "
+         "command zone.",
          _obj({"add": {"type": "array", "items": _obj({
                    "card": _STR, "qty": _INT,
-                   "zone": {"type": "string", "enum": ["main", "side"]},
+                   "zone": {"type": "string", "enum": ["main", "side", "commander"]},
                    "package": _STR,
                    "kind": {"type": "string", "enum": [
                        "wincon", "engine", "interaction", "cardflow", "mana",
@@ -325,7 +362,7 @@ TOOLS: dict[str, Tool] = {t.name: t for t in (
                    "why": _STR}, ("card", "qty", "zone", "package", "kind", "why"))},
                "remove": {"type": "array", "items": _obj({
                    "card": _STR, "qty": _INT,
-                   "zone": {"type": "string", "enum": ["main", "side"]},
+                   "zone": {"type": "string", "enum": ["main", "side", "commander"]},
                    "why": _STR}, ("card", "qty", "zone", "why"))}}),
          writes=True),
     Tool("thesis", "Update the deck's thesis: what it is trying to do and how "
@@ -412,15 +449,18 @@ def call(ctx: Ctx, name: str, args: dict) -> Any:
         return {"error": str(e)}
 
 
-def anthropic_tools() -> list[dict]:
-    """The registry in the Anthropic Messages API's `tools` shape."""
+def anthropic_tools(only: list[Tool] | None = None) -> list[dict]:
+    """The registry in the Anthropic Messages API's `tools` shape. `only` is
+    the tools one conversation is offered (`turn.offered`): a Commander turn
+    is not offered the field tools, and Ask is offered no write tool."""
     return [{"name": t.name, "description": t.description,
-             "input_schema": t.params} for t in TOOLS.values()]
+             "input_schema": t.params}
+            for t in (TOOLS.values() if only is None else only)]
 
 
-def openai_tools() -> list[dict]:
+def openai_tools(only: list[Tool] | None = None) -> list[dict]:
     """The registry in the OpenAI chat-completions `tools` shape, which all
-    nine OPENAI_COMPAT providers speak."""
+    nine OPENAI_COMPAT providers speak. `only` as `anthropic_tools`."""
     return [{"type": "function", "function": {
         "name": t.name, "description": t.description, "parameters": t.params}}
-        for t in TOOLS.values()]
+        for t in (TOOLS.values() if only is None else only)]
