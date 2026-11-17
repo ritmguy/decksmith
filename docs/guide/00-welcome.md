@@ -26,7 +26,7 @@ Whetstone reads a decklist and tells you how it measures up. It compares your de
 
 - The coloured pips are the deck's colours. For Commander that's its colour identity. For a 60-card deck it's the colours its spells are cast with, so a card whose back face is green doesn't make a blue deck look green.
 - The small grey tag says how long ago you last changed the deck. **made with Brew**, beside the commander's name or the archetype, means you built the deck in [Brew](#brew). **made with Build** means it came from Build, the page Brew replaced.
-- If you've [added your MTGA log](#sideboard-adding-your-mtga-log), a deck you've played on Arena in the past seven days shows its record on its tile, like **Arena 3–3 · last 7 days**: matches won, then lost. A week is too few games for a percentage, so it's just the count. The deck's page has the rest under [On MTGA](#reading-a-deck-on-mtga).
+- If you've [added your MTGA log](#match-log-adding-your-mtga-log), a deck you've played on Arena in the past seven days shows its record on its tile, like **Arena 3–3 · last 7 days**: matches won, then lost. A week is too few games for a percentage, so it's just the count. The deck's page has the rest under [On MTGA](#reading-a-deck-on-mtga).
 - The badges on the bottom line say how the deck is doing: **3 to fix**, **3 worth a look**, **nothing flagged** or **not checked yet**. A deck with both kinds shows both, so the tiles add up to the badges at the top of the page. [Findings](#findings) explains each one.
 - The **Import a deck** tile at the bottom adds another deck you already have. See [Adding a deck](#adding-a-deck).
 

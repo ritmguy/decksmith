@@ -56,6 +56,8 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePath
 
+from . import arenagame
+
 # The `MIN_DECKS = 25` posture for results: below this many games a win rate
 # is noise (+-18 points at 30 games, +-10 at 100), so it is not given at all.
 MIN_GAMES = 25
@@ -176,6 +178,9 @@ class _Reader:
                 "matches": 0, "first": None, "last": None}
         self.files.append(info)
         self._file, self._seat, self._match, self._pending = info, None, None, None
+        # The game being recorded (arenagame, plans/game-memory.md B1): what the
+        # client answers and the plays it is offered belong to it.
+        self._rec: arenagame.Recorder | None = None
         self._ts: str | None = None
         self._account: str | None = None   # raw, in memory only, for "which team is me"
         self._inv: dict | None = None
@@ -267,6 +272,8 @@ class _Reader:
             if isinstance(p, dict) and p.get("type") == "ClientMessageType_SubmitDeckResp":
                 deck = (p.get("submitDeckResp") or {}).get("deck") or {}
                 self._sideboarded(deck)
+            if isinstance(p, dict) and self._rec is not None:
+                self._rec.sent(p)
         elif api.startswith("EventSetDeck"):
             if response:
                 self._course(obj)
@@ -354,7 +361,7 @@ class _Reader:
     def _game(self, m: dict, n: int) -> dict:
         return m["games"].setdefault(n, {"won": None, "winner": None, "turns": 0, "first": None,
                                          "mulligans": 0, "deck": None, "seat": None,
-                                         "opp": set()})
+                                         "opp": set(), "rec": None})
 
     def _room(self, info: dict):
         cfg = info.get("gameRoomConfig") or {}
@@ -403,24 +410,40 @@ class _Reader:
     def _gre(self, msg: dict):
         t = msg.get("type")
         seats = msg.get("systemSeatIds") or []
-        if seats:
+        # The local seat is the one a message is addressed to ALONE. 178 of
+        # 2,311 game messages on 11/15 went to both seats (timers, prompts,
+        # the die roll), and the first seat listed is 1 whoever you are. The
+        # match's seat survived only because ConnectResp, addressed to you
+        # alone, binds it first; a game record follows every message.
+        if len(seats) == 1:
             self._seat = seats[0]
         if t == "GREMessageType_ConnectResp":
             dm = (msg.get("connectResp") or {}).get("deckMessage") or {}
             self._pending = {"main": _counts(dm.get("deckCards")),
                              "side": _counts(dm.get("sideboardCards")), "seat": self._seat}
             return
+        if t == "GREMessageType_ActionsAvailableReq":
+            if self._rec is not None:
+                self._rec.offer(msg.get("actionsAvailableReq") or {})
+            return
+        if t == "GREMessageType_MulliganReq":
+            if self._rec is not None:
+                self._rec.mulligan()
+            return
         if t not in ("GREMessageType_GameStateMessage", "GREMessageType_QueuedGameStateMessage"):
             return
         self._file["game_states"] += 1
         gsm = msg.get("gameStateMessage")
         if not isinstance(gsm, dict):
+            if self._rec is not None:
+                self._rec.summarized += 1   # the record says it has a gap
             return          # a "[Message summarized ...]" stand-in
         gi = gsm.get("gameInfo") or {}
         if gi.get("matchID"):
             self._match = self._get(gi["matchID"])
         m = self._match
         if m is None or m["completed"]:
+            self._rec = None
             return
         if "Best2of3" in (gi.get("matchWinCondition") or ""):
             m["bo3"] = True
@@ -433,6 +456,12 @@ class _Reader:
         # The local seat can change between Bo3 games: each game keeps its own.
         g["seat"] = g["seat"] or self._seat
         seat = g["seat"]
+        if g["rec"] is None:
+            g["rec"] = arenagame.Recorder(seat)
+        elif g["rec"].me is None:
+            g["rec"].me = seat
+        self._rec = g["rec"]
+        self._rec.state(gsm)
         ti = gsm.get("turnInfo") or {}
         if ti.get("turnNumber"):
             g["turns"] = max(g["turns"], ti["turnNumber"])
@@ -469,7 +498,7 @@ class _Reader:
         did = m["arena_deck"]
         lib = self.decks.get(did) if did else None
         deck = m["deck"] or {"main": {}, "side": {}}
-        games = []
+        games, records = [], []
         for n, g in sorted(m["games"].items()):
             if not (g["turns"] or g["winner"] is not None or g["deck"]):
                 continue
@@ -481,12 +510,18 @@ class _Reader:
             if n > 1 and g["deck"]:
                 e["deck"] = g["deck"]
             games.append(e)
+            if g["rec"] is not None:
+                size = sum((g["deck"] or deck)["main"].values()) or None
+                r = g["rec"].finish(size)
+                if r:
+                    records.append({"n": n, "won": e["won"], "mulligans": e["mulligans"],
+                                    "record": r})
         return {"match_id": m["match_id"], "played_at": m["played_at"], "event": m["event"],
                 "format": arena_format(lib and lib["arena_format"], m["event"]),
                 "bo": 3 if m["bo3"] else 1, "won": won(m["result"]), "games": games,
                 "deck": {"main": dict(deck["main"]), "side": dict(deck["side"])},
                 "deck_name": lib and lib["name"], "arena_deck_id": did,
-                "opp_cards": sorted(m["opp"])}
+                "opp_cards": sorted(m["opp"]), "records": records}
 
 
 def parse(files: list[tuple[str, str]]) -> dict:
@@ -749,8 +784,14 @@ def ingest(conn, parsed: dict, *, resolve=None, at: str | None = None) -> dict:
     a deck in the field. Then `rematch`, so earlier unplaced opponents meet
     anything new.
 
+    Each game's turn-by-turn record (`arenagame`, plans/game-memory.md B1)
+    goes into `arena_game` / `arena_turn` / `arena_event` for EVERY match the
+    log holds that has none yet, new or already here: a match uploaded before
+    records existed gets its record when its log comes in again (the B1
+    backfill), and a record is never replaced, since its log is gone.
+
     Returns {upload_id, new, already, incomplete, skipped, record: {won,
-    lost, unknown}, matches: [{match_id, played_at, format, bo, won,
+    lost, unknown}, recorded, partial, matches: [{match_id, played_at, format, bo, won,
     deck_name, deck: which_deck() | None, opponent: {field_id, name, by,
     hits, of} | None}], decks_not_here: [{arena_id, name, format, cards,
     closest}], unread, inventory, account: {hash, changed}, files}.
@@ -809,6 +850,13 @@ def ingest(conn, parsed: dict, *, resolve=None, at: str | None = None) -> dict:
                      "format": m["format"], "bo": m["bo"], "won": m["won"],
                      "deck_name": m["deck_name"], "deck": deck,
                      "opponent": placed and {"field_id": opp, **placed}})
+    have_record = arenagame.stored(conn)
+    recorded = partial = 0
+    for m in parsed.get("matches") or []:
+        if m["match_id"] in have_record or not m.get("records"):
+            continue
+        recorded += arenagame.store(conn, m["match_id"], m["records"])
+        partial += sum(1 for g in m["records"] if not g["record"]["complete"])
     conn.commit()
     healed = rematch(conn, resolve=resolve)
 
@@ -829,6 +877,7 @@ def ingest(conn, parsed: dict, *, resolve=None, at: str | None = None) -> dict:
             "incomplete": len(parsed.get("incomplete") or []),
             "skipped": parsed.get("skipped", 0),
             "record": {"won": won, "lost": lost, "unknown": len(new) - won - lost},
+            "recorded": recorded, "partial": partial,
             "matches": rows, "decks_not_here": not_here,
             "unread": len(ids - set(oid)), "replaced": healed["placed"],
             "inventory": parsed.get("inventory"),
@@ -1361,7 +1410,14 @@ def upload(conn, files: list[tuple[str, str]], *, resolve=None, at: str | None =
     if res["account"]["changed"]:
         warnings.append("This log is from a different MTGA account than the logs you added "
                         "before.")
+    if res["partial"]:
+        n = res["partial"]
+        warnings.append(f"Whetstone couldn't follow every turn of {n} game{'s' if n > 1 else ''}. "
+                        f"{'Their results count' if n > 1 else 'Its result counts'}, and "
+                        f"{'their' if n > 1 else 'its'} turn-by-turn record is marked as "
+                        "incomplete.")
     return {"added": res["new"], "already": res["already"], "unfinished": res["incomplete"],
+            "recorded": res["recorded"],
             "record": res["record"], "matches": matches, "bring_in": bring_in,
             "unplaced": _unplaced(conn, unplaced_ids, limit=len(unplaced_ids) or 1),
             "unread": res["unread"],

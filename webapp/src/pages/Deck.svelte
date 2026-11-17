@@ -564,7 +564,7 @@
 
     <!-- The deck's results on MTGA (brew-import D57, D59), from the player's
          own logs. After the caption, which belongs to the strip. -->
-    {#if bundle.mtga}<DeckMtga m={bundle.mtga} />{/if}
+    {#if bundle.mtga}<DeckMtga m={bundle.mtga} deckId={id} />{/if}
 
     <!-- Above the tabs with the strip, not inside one: like the strip it is about
          the whole deck, and it is the Commander counterpart of the archetype

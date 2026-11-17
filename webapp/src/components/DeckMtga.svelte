@@ -17,7 +17,11 @@
   import { day } from '../lib/util'
   import type { DeckMtga } from '../lib/types'
 
-  let { m }: { m: DeckMtga } = $props()
+  import { link } from '../lib/router.svelte'
+
+  // `deckId`: the Match log's `?deck=` (plans/game-memory.md B2), this
+  // deck's games turn by turn.
+  let { m, deckId }: { m: DeckMtga; deckId: number } = $props()
   let open = $state(false)
 
   const matches = (n: number) => `${n} ${n === 1 ? 'match' : 'matches'}`
@@ -52,6 +56,8 @@
     {/if}
     <span class="seg"><span class="dot">·</span> <button class="archbtn" type="button"
       aria-expanded={open} onclick={() => (open = !open)}>matches</button></span>
+    <span class="seg"><span class="dot">·</span> <a class="archbtn" href={`/match-log?deck=${deckId}`}
+      use:link>turn by turn</a></span>
   </p>
 
   {#if open}

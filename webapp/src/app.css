@@ -3582,3 +3582,57 @@ table.heat tbody tr:last-child td.ch.fa{border-bottom-color:color-mix(in srgb,va
   .cardlink{padding:.5rem 0}
   .share button.lbl.pick{padding:.35rem 0}
 }
+
+/* ---- The Match log (plans/game-memory.md B2): your MTGA games and one game
+   turn by turn. Every head is the member's own (no kind: violet). Numbers in
+   mono, labels in capitals, deck names in Cinzel, card names in the reading
+   face like every other card list; a turn is a block, not a table row, so a
+   phone gets whole sentences instead of a sideways scroll. */
+.mllayer .num{font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;
+  font-size:.92em}
+.mllayer .sblabel{font:500 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2);margin-right:.35rem}
+.mllayer .mldeck{font:600 var(--t-xs)/1.4 "Cinzel",Georgia,serif;color:var(--ink)}
+.mlquiet{color:var(--ink-3)}
+.mlwon{color:var(--good);font-weight:500}
+.mllost{color:var(--ink-2);font-weight:500}
+.mlhead{margin:0 0 .2rem}
+.mlhead .mlwon,.mlhead .mllost{text-transform:capitalize}
+.mlwho{margin:0 0 var(--s2);font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.formmsg.mlgap{margin:0 0 var(--s2);border-left-color:var(--warn);max-width:46rem}
+.mlopen,.mlhand{margin:0 0 .3rem;font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;color:var(--ink)}
+.mlx{color:var(--ink-3)}
+.mlturns{list-style:none;margin:var(--s2) 0 0;padding:0;display:grid;gap:var(--s1);max-width:52rem}
+.mlturn{padding:.45rem .7rem .5rem;border-left:3px solid var(--rule)}
+.mlturn.mine{border-left-color:var(--link);background:var(--accent-bg);border-radius:0 var(--radius) var(--radius) 0}
+.mlthead{display:flex;flex-wrap:wrap;gap:.15rem .9rem;align-items:baseline;margin:0 0 .25rem;
+  font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.mltn{font:500 var(--t-s)/1.4 "Alegreya Sans",sans-serif;color:var(--ink)}
+.mltwho{text-transform:uppercase;letter-spacing:.06em;font-weight:500}
+.mlline{margin:.1rem 0 0;font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;color:var(--ink)}
+.mlactor{font-weight:600;margin-right:.3rem}
+.mlline.mlshown .mlactor{color:var(--ink-2)}
+.mlline.mlstuck .mlactor{color:var(--warn)}
+.mlline.mlheld .mlactor{color:var(--ink-2);font-weight:500}
+.mlend{margin:var(--s2) 0 0;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif}
+table.mltable{max-width:52rem}
+table.mltable td{font-size:var(--t-s);padding-top:.45rem;padding-bottom:.45rem;vertical-align:baseline}
+table.mltable td small{display:block;font-size:var(--t-xs)}
+table.mltable td.mlday{white-space:nowrap;color:var(--ink-2)}
+table.mltable td.mlgo{text-align:right;padding-right:0;white-space:nowrap}
+.mtgaline.yfline{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);align-items:center;margin:0}
+.mlphone{display:none}
+/* A phone gets each game as a block: as a table it scrolled sideways, and
+   the two columns that matter, the result and "turn by turn", sat off the
+   right edge (screenshot, 390px, 2026-11-16). */
+@media (max-width:40rem){
+  .mlturn{padding:.4rem .55rem .45rem}
+  table.mltable,table.mltable tbody{display:block}
+  table.mltable thead{display:none}
+  table.mltable tr{display:grid;grid-template-columns:1fr auto;gap:.1rem var(--s2);
+    padding:.55rem 0;border-bottom:1px solid var(--rule)}
+  table.mltable td{display:block;padding:0;border:0;grid-column:1}
+  table.mltable td.mlday{font-size:var(--t-xs)}
+  table.mltable td.mlgo{grid-column:2;grid-row:1 / span 4;align-self:center}
+  .mlphone{display:inline;color:var(--ink-3)}
+}

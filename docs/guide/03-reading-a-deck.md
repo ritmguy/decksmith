@@ -71,11 +71,12 @@ Cards printed after mid-September 2026 aren't read, and the list says how many o
 
 ## On MTGA
 
-If you add your MTGA logs (on the [Sideboard](#sideboard-adding-your-mtga-log) page's historic tab), a deck you've played on MTGA gets an **on MTGA** line under the strip: **1 match, won 1**.
+If you add your MTGA logs (on the [Match log](#match-log-adding-your-mtga-log)), a deck you've played on MTGA gets an **on MTGA** line under the strip: **1 match, won 1**.
 
 - Whetstone matches what you played to this deck when at least 50 of the 60 main-deck cards are the same, or the same as one of its older versions.
 - **MTGA has an older list** means the list you played on MTGA isn't this deck as it is now, like when you've applied a brew here but haven't updated the deck in MTGA. To bring MTGA up to date, use **Export** on this page and import the list in MTGA.
 - Press **matches** to see each one: the date, best of one or three, on the play or the draw, how many turns, and what your opponent showed.
+- Press **turn by turn** to open the [Match log](#match-log-your-games) with this deck's games, each one a turn at a time.
 - A **win rate** only shows once a deck has 25 games. Before that the line counts wins and losses, because a percentage from a handful of games would swing by 20 points either way and mean nothing.
 
 ## The tabs

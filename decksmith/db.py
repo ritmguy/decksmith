@@ -453,6 +453,59 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     matches_dup INTEGER NOT NULL DEFAULT 0,
     account     TEXT,
     inventory   TEXT
+)""",
+# --- The game record (plans/game-memory.md B1, D1/D2). One Arena game turn by
+# turn, built from the log at upload and kept as derived facts; the log itself
+# still never is (D50). Tables, not a JSON blob, because a note's query runs
+# over them (D5b). Seats are "you" and "them", card ids raw grpIds as in
+# `arena_match`. `arenagame.py` says what each column means and which traps
+# wrote the rules. Keyed on (match, game) like `arena_match` is on the match,
+# with no foreign key for the same reason: a match outlives what it refers to.
+# About 3.8 KB a game measured with names (P1); 1,500 games a year is ~6 MB.
+"""CREATE TABLE IF NOT EXISTS arena_game (
+    match_id    TEXT NOT NULL,
+    game        INTEGER NOT NULL,
+    record      INTEGER NOT NULL,
+    on_play     INTEGER,
+    won         INTEGER,
+    turns       INTEGER NOT NULL,
+    mulligans   INTEGER NOT NULL DEFAULT 0,
+    ended       TEXT,
+    conceded    TEXT,
+    life_you    INTEGER,
+    life_them   INTEGER,
+    opening     TEXT,
+    keeps       TEXT,
+    complete    INTEGER NOT NULL,
+    checks      TEXT NOT NULL,
+    PRIMARY KEY (match_id, game)
+)""",
+"""CREATE TABLE IF NOT EXISTS arena_turn (
+    match_id    TEXT NOT NULL,
+    game        INTEGER NOT NULL,
+    turn        INTEGER NOT NULL,
+    whose       TEXT NOT NULL,
+    life_you    INTEGER,
+    life_them   INTEGER,
+    lands       INTEGER,
+    lands_left  INTEGER,
+    spent_you   INTEGER NOT NULL DEFAULT 0,
+    spent_them  INTEGER NOT NULL DEFAULT 0,
+    hand        TEXT,
+    PRIMARY KEY (match_id, game, turn)
+)""",
+"""CREATE TABLE IF NOT EXISTS arena_event (
+    match_id    TEXT NOT NULL,
+    game        INTEGER NOT NULL,
+    seq         INTEGER NOT NULL,
+    turn        INTEGER NOT NULL,
+    who         TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    grp_id      INTEGER,
+    mana        INTEGER,
+    phase       TEXT,
+    zone        TEXT,
+    PRIMARY KEY (match_id, game, seq)
 )""")
 
 

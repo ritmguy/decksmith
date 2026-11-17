@@ -9,6 +9,11 @@
                                              17lands and Scryfall lack; the
                                              file is read, never kept
     decksmith import <manabox.csv>
+    decksmith arena add <folder or Player.log>...
+                                             add MTGA logs as the web upload
+                                             does: matches, your field and each
+                                             game's turn-by-turn record; one
+                                             upload per folder
     decksmith commander <deck_id> "<card name>"
     decksmith decks
     decksmith audit [deck_id]
@@ -951,7 +956,42 @@ def _user(args):
     return 1
 
 
-COMMANDS = {"ingest": _ingest, "import": _import, "commander": _commander,
+def _arena(args):
+    """`arena add <folder or files>...`: MTGA logs from the command line,
+    through exactly the path the web upload takes (`arenalog.upload`). Built
+    for plans/game-memory.md B1's backfill: the 10/16 and 11/15 logs in
+    `data/raw/arena/` predate game records.
+
+    One upload per FOLDER. A folder is one copy of MTGA's log folder, and two
+    of them each hold a `Player.log`, which `arenalog.parse` tells apart by
+    file NAME only: read together, a match completed in one could not be told
+    from a repeat in the other. Loose files count as one folder."""
+    if len(args) < 2 or args[0] != "add":
+        print("usage: decksmith arena add <folder or Player.log>..."); return 1
+    from . import arenalog
+    groups: dict[str, list[Path]] = {}
+    for a in args[1:]:
+        p = Path(a)
+        if p.is_dir():
+            groups[str(p)] = sorted(p.glob("*.log"))
+        elif p.is_file():
+            groups.setdefault("(files)", []).append(p)
+        else:
+            print(f"no such file or folder: {a}"); return 1
+    conn = db.connect()
+    for where, paths in groups.items():
+        if not paths:
+            print(f"{where}: no .log files"); continue
+        files = [(f.name, f.read_text(encoding="utf-8", errors="replace")) for f in paths]
+        r = arenalog.upload(conn, files)
+        print(f"{where}: {r['added']} new, {r['already']} already here, "
+              f"{r['recorded']} games recorded turn by turn")
+        for w in r["warnings"]:
+            print(f"  ! {w}")
+    return 0
+
+
+COMMANDS = {"ingest": _ingest, "import": _import, "arena": _arena, "commander": _commander,
             "decks": _decks, "audit": _audit, "annotate": _annotate,
             "upgrade": _upgrade, "meta": _meta, "sideboard": _sideboard,
             "user": _user, "serve": _serve, "annotations": _annotations,

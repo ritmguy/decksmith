@@ -38,7 +38,7 @@
   import { tick } from 'svelte'
   import { get, post } from '../lib/api'
   import { link, route } from '../lib/router.svelte'
-  import type { Me } from '../lib/types'
+  import type { NavMe } from '../lib/types'
   import HelpDrawer from './HelpDrawer.svelte'
 
   let { bare = false }: { bare?: boolean } = $props()
@@ -47,7 +47,7 @@
   // every other page's `/api/meta` fill one slot. `llm` used to ride along to
   // decide whether Brew was offered; Brew always shows since Build retired
   // into it (brew-merge Stage B), and its own page handles no provider.
-  let meta = $state<Me | null>(null)
+  let meta = $state<NavMe | null>(null)
   let out = $state(false)
   const guide = $derived(route.path === '/guide')
   $effect(() => {
@@ -56,9 +56,13 @@
       // Signed in is established by the one route that answers a stranger
       // with a plain 401, rather than `/api/meta`, whose 401 would bounce a
       // signed-out reader away from the guide.
-      get('/api/auth/me').then((m: Me) => {
+      get('/api/auth/me').then((m: NavMe) => {
         meta = m
         out = false
+        // Signed in, so `/api/meta` can't bounce anyone now: it carries
+        // `arena`, without which Match log vanished from the nav on this one
+        // page (screenshot, 2026-11-16).
+        get('/api/meta').then((x: NavMe) => (meta = x)).catch(() => {})
       }).catch(() => (out = true))
     } else {
       get('/api/meta').then(m => (meta = m)).catch(() => {})
@@ -165,6 +169,12 @@
         <a class="navlink" href="/brew" use:link aria-current={here('/brew') ? 'page' : undefined}>Brew</a>
         <a class="navlink" href="/command-zone" use:link aria-current={here('/command-zone') ? 'page' : undefined}>Command Zone</a>
         <a class="navlink" href="/sideboard" use:link aria-current={here('/sideboard') ? 'page' : undefined}>Sideboard</a>
+        <!-- Only once a log has come in (plans/game-memory.md D3): pod members
+             who don't play Arena never see it. Sideboard links here for a
+             first upload. -->
+        {#if meta?.arena || here('/match-log')}
+          <a class="navlink" href="/match-log" use:link aria-current={here('/match-log') ? 'page' : undefined}>Match log</a>
+        {/if}
         <!-- `Card data`, not `Corpus` (first-look D3): a software word on every
              page. It names both halves of what is there -- every card's role
              tags, and how fresh the sources are. The route stays `/corpus`. -->

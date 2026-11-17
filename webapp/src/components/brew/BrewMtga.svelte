@@ -32,6 +32,13 @@
   upload, a name or a tidy. The old placement, with its own heading (the
   `head` prop), went in Stage B once nothing asked for it.
 
+  plans/game-memory.md D3 (2026-11-16): the upload moved again, to the Match
+  log page, with each game kept turn by turn. Sideboard's "Your field" keeps
+  its table and links there. And an upload's warnings now show HERE, under
+  the result line, not only inside the dialog: on 2026-11-15 Chris's new
+  MacBook had Detailed Logs off, the server said so, and the sentence sat in
+  "See what came in", unread, while the page said only "No new matches."
+
   Props
     lead       placed first in the button's row
     onchanged  an upload landed, or the dialog named or tidied something
@@ -162,9 +169,12 @@
   {#if result}
     <p class="mtgaline" role="status">
       <span class="mtgahead">{#if result.added}Added {matches(result.added)}: you won
-        {result.record.won}.{:else}No new matches.{/if}</span>
+        {result.record.won}.{:else if result.recorded}No new matches, and
+        {result.recorded === 1 ? 'one game' : `${result.recorded} games`} can now be read turn
+        by turn.{:else}No new matches.{/if}</span>
       <button class="btn" type="button" onclick={() => (modal = 'in')}>See what came in</button>
     </p>
+    {#each result.warnings as w}<p class="formmsg mtgamsg">{w}</p>{/each}
   {/if}
 </div>
 

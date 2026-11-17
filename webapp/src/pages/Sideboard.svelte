@@ -10,7 +10,6 @@
   import { tip } from '../lib/tip'
   import { demandHeadline, fieldHeadline, monthName, planHeadline, staplesHeadline,
            trendHeadline } from '../lib/headlines'
-  import BrewMtga from '../components/brew/BrewMtga.svelte'
   import CardModal from '../components/CardModal.svelte'
   import FieldList from '../components/FieldList.svelte'
   import { fieldRecord } from '../lib/api'
@@ -188,7 +187,7 @@
 <!-- Your result against one deck: the words in the reading face, the counts
      in mono. -->
 {#snippet res(t: Tally)}
-  {#each outcome(t) as p, i (p.word)}{#if i}, {/if}<span class={p.cls}>{#if p.n === null}{p.word}{:else if p.word === 'unknown'}<span
+  {#each outcome(t) as p, i (p.word)}{#if i}{', '}{/if}<span class={p.cls}>{#if p.n === null}{p.word}{:else if p.word === 'unknown'}<span
     class="num">{p.n}</span> unknown{:else}{p.word} <span class="num">{p.n}</span>{/if}</span>{/each}
 {/snippet}
 
@@ -246,15 +245,20 @@
         <p class="yfwhat">Add your MTGA log after you play, and this shows the decks you
           faced and how you did against each.</p>
       {/if}
-      <BrewMtga onchanged={loadRecord}>
-        {#snippet lead()}
-          {#if record?.matches}
-            <span class="yfrec"><span class="num">{record.matches}</span>
-              {record.matches === 1 ? 'match' : 'matches'}{played(record)} · you won
-              <span class="num">{record.won}</span></span>
-          {/if}
-        {/snippet}
-      </BrewMtga>
+      <!-- The upload moved to the Match log (plans/game-memory.md D3); naming
+           the decks you faced went with it, since an upload is what brings
+           them in. This section keeps the table: it is field data. -->
+      <p class="mtgaline yfline">
+        {#if record?.matches}
+          <span class="yfrec"><span class="num">{record.matches}</span>
+            {record.matches === 1 ? 'match' : 'matches'}{played(record)} · you won
+            <span class="num">{record.won}</span></span>
+        {/if}
+        <a class="btn" class:primary={!record?.matches} href="/match-log" use:link>{record?.matches
+          ? 'Match log' : 'Add your MTGA log'}</a>
+        {#if record?.unnamed.faced}<span class="mtgaquiet">Name the decks you faced on the
+          Match log.</span>{/if}
+      </p>
       {#if record && (record.decks.length || record.unnamed.faced)}
         <div class="tblwrap yfwrap">
           <table class="yftable">

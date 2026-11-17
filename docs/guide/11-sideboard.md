@@ -23,44 +23,14 @@ Switch formats with **modern**, **standard** and **historic** under the title. T
 
 ## Your field
 
-On the **historic** tab, above the tournament field, **Your field** shows the decks you've faced on MTGA and how you did against each. It comes from your own MTGA log, so it's best of one, and it's yours alone: nobody else in the pod sees it.
+On the **historic** tab, above the tournament field, **Your field** shows the decks you've faced on MTGA and how you did against each. It comes from your own MTGA log, so it's best of one, and it's yours alone: nobody else in the pod sees it. You add your log on the [Match log](#match-log-adding-your-mtga-log) page.
 
-- The line at the top counts your matches and your wins, like **7 matches on Nov 4 · you won 3**.
+- The line at the top counts your matches and your wins, like **7 matches on Nov 4 · you won 3**, beside a **Match log** button. Before your first log, the button says **Add your MTGA log** and takes you there.
 - The table lists each deck you faced, how many times, and your result: **won** or **lost**, or counts like **won 2, lost 1** when you've met it more than once. **Not named yet** holds the opponents you haven't named, and any who showed no cards before the match ended.
-- **2 to name** opens the decks Whetstone couldn't recognise, one at a time. See [Naming the decks you faced](#sideboard-naming-the-decks-you-faced).
-- **rename or merge** puts right a deck you've spelled two ways.
+- To name the decks Whetstone couldn't recognise, or put right a deck you've spelled two ways, use the Match log. See [Naming the decks you faced](#match-log-naming-the-decks-you-faced).
 - Brew reads your field when it builds a 60-card deck, and so does Ask on a 60-card deck.
 
 Other tabs don't show it.
-
-### Adding your MTGA log
-
-MTG Arena writes a log of what happens in your games. Add it to Whetstone after you play, and your field, Brew, Ask and your deck pages learn what you faced and how your decks did. Adding a log doesn't use the AI and costs nothing.
-
-**Before your first one:** in MTGA, open **Options**, then **Account**, and turn on **Detailed Logs (Plugin Support)**. Then quit MTGA and start it again. Games played before that aren't in the log.
-
-**Adding it:**
-
-1. On **Sideboard**, open the **historic** tab and press **Add your MTGA log** under **Your field**.
-2. Pick **Player.log** and **Player-prev.log**. You can pick both at once. On a Mac they're in `~/Library/Logs/Wizards Of The Coast/MTGA/`, and Finder hides that folder, so you can't click your way to it. Pressing the button copies the folder for you: in the window that opens, press **⌘⇧G**, then **⌘V** and **Return**.
-3. Whetstone reads them and says what came in, like **Added 3 matches: you won 2.** Press **See what came in** for the rest. It opens a window with three tabs, and it never opens by itself.
-
-**Add them every other day you play.** MTGA keeps only your last two sessions: **Player.log** is this one and **Player-prev.log** the one before. Each time MTGA starts, the oldest is gone. Adding the same log twice is fine: matches already in are counted once.
-
-### Naming the decks you faced
-
-The MTGA window has three tabs:
-
-- **What came in** lists each match, the deck you played and whether you won, and the wildcards you had. **On MTGA, not in your decks** lists decks you played, queued or saved in MTGA that aren't in your Whetstone decks. Press **bring it in** to add one. Nothing is added unless you press it. At the end, **Next: name N opponents** takes you on.
-- **To name** shows one opponent at a time whose cards don't match any deck Whetstone knows: the day, your deck, whether you won, and what they showed. Type what deck it was, like "Goblins". The box suggests names you've used before and the archetypes Whetstone knows, but what you type is kept exactly as you typed it. Press **Name it**: you only name a deck once, because later matches with the same cards get the name too. **Skip** leaves it for next time. **Don't know** means it's never asked about again: the match still counts in your record, but it isn't listed in the table. The **2 to name** link under **Your field** opens straight on this tab, and the AI may also ask you what one was.
-- **Your field** lists the decks you've named or pasted, with **rename**, **merge** and **forget**. Use **merge** when two names mean one deck, like "Azorious Control" and "Azorius Control": pick the name to keep, and their sightings and key cards add up. **Forget** removes one, and its MTGA matches go back to **To name**. Merge and forget ask once more, because they can't be undone. **rename or merge** on the page opens this tab.
-- A match that was still going when the log ended comes in with your next log.
-
-### What's kept, and what isn't
-
-Whetstone keeps your matches: when you played, won or lost, on the play or the draw, mulligans and turns, the deck you played, the cards your opponents showed, and your wildcards. The log file itself is thrown away as soon as it's read, along with every name in it, yours and your opponents', and your account. Like your decks, what's kept is only yours.
-
-**Cards they showed** are the ones that hit the table or were revealed. A card they never drew is never seen, so "Thoughtseize in 3 of 20 matches" means at least 3.
 
 ## The field
 

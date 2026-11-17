@@ -45,6 +45,12 @@ export type Me = {
   admin: boolean
 }
 
+/** What the nav reads: `Me`, plus, from `/api/meta` only, `arena`: the member
+ *  has added an MTGA log, so the nav shows Match log (plans/game-memory.md D3).
+ *  Not on `Me`, which is exactly what sign-in and `/api/auth/me` send (the
+ *  guide's nav reads the latter, signed in or not). */
+export type NavMe = Me & { arena?: boolean }
+
 /** One member's row on the admin page. Every member is a row, including one
  *  who has never made a call -- zero is a measurement. TOKENS, never dollars:
  *  there is no price table in the repo (D16), and a dollar column computed
@@ -1046,6 +1052,10 @@ export type MtgaUpload = {
   already: number
   /** Matches the log ended in the middle of: the next upload completes them. */
   unfinished: number
+  /** Games given a turn-by-turn record by this upload (plans/game-memory.md
+   *  B1), new matches or ones already here that had none. 0 when Detailed
+   *  Logs was off. */
+  recorded: number
   record: { won: number; lost: number; unknown: number }
   matches: { match_id: string; played_at: string | null; format: string | null; bo: 1 | 3;
              won: boolean | null; deck_name: string | null;
@@ -1081,6 +1091,87 @@ export type MtgaStatus = {
   /** Every opponent still to name -- `unplaced` is the newest ten. */
   to_name: number
   inventory: MtgaInventory | null
+}
+
+/** One game on the Match log (plans/game-memory.md B2). Every game of every
+ *  match is listed; `recorded` says whether it can be opened turn by turn
+ *  (no for games uploaded before records, or played with Detailed Logs off). */
+export type ArenaGameHead = {
+  match_id: string
+  /** The game's number in its match: 1, or 2-3 in best-of-three. */
+  n: number
+  played_at: string | null
+  format: string | null
+  bo: number
+  /** MTGA's name for the deck you played, and the deck here it matched. */
+  deck_name: string | null
+  deck: { deck_id: number; name: string } | null
+  /** The deck you faced, once named; null for one not named yet. */
+  opponent: string | null
+  won: boolean | null
+  on_play: boolean | null
+  turns: number | null
+  mulligans: number
+  recorded: boolean
+  /** False when the record has a gap (a turn it couldn't follow). */
+  complete: boolean | null
+  /** How the game ended ('concede', 'game', ...), and who conceded. */
+  ended: string | null
+  conceded: 'you' | 'them' | null
+}
+
+/** `GET /api/arena/games[?deck=]`. */
+export type ArenaGames = {
+  games: ArenaGameHead[]
+  /** The deck `?deck=` asked for, or null. */
+  deck: { deck_id: number; name: string } | null
+  recorded: number
+}
+
+/** A card in a game. `oracle_id` is null for a card the corpus can't name
+ *  yet, whose `name` is then MTGA's own or `#<id>`. */
+export type ArenaCard = { name: string; oracle_id: string | null }
+
+/** One thing that happened. `held` / `stuck` split what you could still have
+ *  cast as you passed: held is an instant or flash card (a choice), stuck is
+ *  sorcery speed; `unused` when the card's speed isn't known. `seen` is a card
+ *  their hand showed; `took` the one you chose from it. `card` is null for a
+ *  card you couldn't see (their draws). */
+export type ArenaEvent = {
+  who: 'you' | 'them' | '?'
+  kind: string
+  card: ArenaCard | null
+  zone: string | null
+  mana: number | null
+}
+
+/** One turn. `lands` / `lands_left` / `hand` are yours, on your turns only:
+ *  lands at the start of your main phase, untapped as the turn ended. */
+export type ArenaTurn = {
+  turn: number
+  whose: 'you' | 'them' | '?'
+  life_you: number | null
+  life_them: number | null
+  lands: number | null
+  lands_left: number | null
+  spent_you: number
+  spent_them: number
+  hand: ArenaCard[] | null
+  events: ArenaEvent[]
+}
+
+/** `GET /api/arena/game/{match_id}/{n}`: one game, turn by turn. */
+export type ArenaGame = ArenaGameHead & {
+  /** The record's format version. */
+  record: number
+  /** The checks this record failed; empty when every turn was followed. */
+  gaps: string[]
+  life_you: number | null
+  life_them: number | null
+  /** The hand you kept, before any card went to the bottom. */
+  opening: ArenaCard[] | null
+  keeps: string[]
+  turn_rows: ArenaTurn[]
 }
 
 /** `POST /api/mtga/opponent/{field_id}` body and answer. Naming one also places

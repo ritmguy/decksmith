@@ -47,7 +47,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from decksmith import (advisor, archetypes as AR, arenalog as AL,  # noqa: E402
+from decksmith import (advisor, archetypes as AR, arenagame as AG, arenalog as AL,  # noqa: E402
                        audit as A, auth, brew, compare, upgrade as B, role_budget as BU,
                        corpus as CO, db, edit as E, field as FD, findings as F,
                        formats as FM, mechanics as ME, metagame as MG, names as N,
@@ -834,8 +834,12 @@ def _pinned(chunks: Generator[str, None, None]):
 
 @app.get("/api/meta")
 def meta(user: str = Depends(_me)):
-    _conn(user)
-    return _base(user)
+    conn = _conn(user)
+    # `arena`: the nav shows Match log only once a member has added a log
+    # (plans/game-memory.md D3, Chris): pod members who don't play Arena never
+    # see it. Here, not in `_base`, which every API answer carries.
+    return _base(user) | {
+        "arena": conn.execute("SELECT 1 FROM arena_upload LIMIT 1").fetchone() is not None}
 
 
 @app.get("/api/formats")
@@ -1865,6 +1869,24 @@ def api_mtga_log(body: dict = Body(...), user: str = Depends(_me)):
 def api_mtga(user: str = Depends(_me)):
     """MtgaStatus: the line under "Add your MTGA log"."""
     return _j(AL.status(_conn(user)))
+
+
+# The Match log (plans/game-memory.md B2): your games, and one game turn by
+# turn. Reads only; the record is written by an upload (B1).
+
+@app.get("/api/arena/games")
+def api_arena_games(deck: int | None = None, user: str = Depends(_me)):
+    """ArenaGames, newest first; `?deck=` keeps one deck's games."""
+    return _j(AG.games(_conn(user), deck_id=deck))
+
+
+@app.get("/api/arena/game/{match_id}/{n}")
+def api_arena_game(match_id: str, n: int, user: str = Depends(_me)):
+    """ArenaGame: one game, turn by turn."""
+    g = AG.game(_conn(user), match_id, n)
+    if g is None:
+        raise HTTPException(404, "That game has no turn-by-turn record.")
+    return _j(g)
 
 
 @app.post("/api/mtga/opponent/{field_id}")

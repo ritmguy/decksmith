@@ -14,6 +14,7 @@
   import Guide from './pages/Guide.svelte'
   import Brew from './pages/Brew.svelte'
   import Compare from './pages/Compare.svelte'
+  import MatchLog from './pages/MatchLog.svelte'
 
   const deckMatch = $derived(route.path.match(/^\/deck\/(\d+)$/))
   const roleMatch = $derived(route.path.match(/^\/corpus\/([^/]+)$/))
@@ -50,6 +51,10 @@
     <Compare />
   {:else if route.path === '/sideboard'}
     <Sideboard />
+  {:else if route.path === '/match-log'}
+    <!-- Not keyed: `?deck=` and `?game=` are the same page reading new
+         params (plans/game-memory.md B2). -->
+    <MatchLog />
   {:else if route.path === '/command-zone'}
     <CommandZone />
   {:else if route.path === '/corpus'}
