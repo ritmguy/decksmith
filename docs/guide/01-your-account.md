@@ -8,14 +8,16 @@ Everyone in the pod has their own account. It's just a name and a password. Ther
 
 ## Joining
 
-1. Open Whetstone. You'll land on **Sign in or join**.
-2. Under **New here? Create an account**, pick a **Name**: letters, numbers, - and _, up to 32 characters.
-3. Type a **Password** of at least 8 characters, then type it again in **Password again**.
-4. Press **Create account**. You're in.
+Whoever runs Whetstone makes your account for you. They'll give you a **name** and a **password**.
 
-- Capitals are saved as lowercase, so "Mike" and "mike" are the same account.
-- If someone already has the name, you'll see that it "is already taken — pick another name, or sign in if it's you."
+1. Open Whetstone. You'll land on **Sign in**.
+2. Type the name and password into the **Sign in** panel, and press **Sign in**.
+3. Then change the password to one only you know, on your account page. See [Changing your password](#your-account-changing-your-password).
+
+- Capitals don't matter in your name: "Mike" and "mike" are the same account.
 - Pick a password you don't use anywhere else.
+
+If your Whetstone has sign-up turned on, the page is called **Sign in or join**, and it has a **Create account** panel instead. Pick a name (letters, numbers, - and _, up to 32 characters) and a password of at least 8 characters, type the password again, and press **Create account**.
 
 ## Signing in
 

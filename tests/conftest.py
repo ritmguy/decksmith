@@ -37,8 +37,43 @@ def _copy(src: Path, dst: Path) -> None:
             shutil.copy2(side, dst.with_name(dst.name + suffix))
 
 
+def _operator(files: list[Path]) -> list[Path]:
+    """The one member file the suite reads: `DECKSMITH_USER`, else the admin.
+
+    The suite was written when Chris was the only member, and five modules
+    still ask `db.resolve_user()` for "the" user at import time. The first pod
+    sign-up (`pattrick`, 2026-11-17 21:33) made that raise SystemExit at
+    collection: **no tests ran**, not a single red one. Copying every file
+    would also copy another member's private decks into /tmp on every run.
+    So the copy holds the operator alone, and the single-user premise is true
+    of the copy whatever the live directory holds. Tests that need two members
+    make them (test_tenancy, test_auth).
+    """
+    if len(files) <= 1:
+        return files
+    want = os.environ.get("DECKSMITH_USER")
+    if want:
+        return [f for f in files if f.stem == want]
+    import sqlite3
+    admins = []
+    for f in files:
+        c = sqlite3.connect(f"file:{f}?mode=ro", uri=True)
+        try:
+            row = c.execute("SELECT value FROM user_meta WHERE key='admin'").fetchone()
+        finally:
+            c.close()
+        if row and row[0] == "1":
+            admins.append(f)
+    if len(admins) != 1:
+        raise SystemExit(
+            f"conftest: {len(files)} members and {len(admins)} admins -- name the "
+            f"one the suite reads: DECKSMITH_USER=<name> pytest")
+    return admins
+
+
 _copy(REAL_DIR / "corpus.sqlite", _tmp / "corpus.sqlite")
-for _u in sorted((REAL_DIR / "users").glob("*.sqlite")) if (REAL_DIR / "users").exists() else []:
+_users = sorted((REAL_DIR / "users").glob("*.sqlite")) if (REAL_DIR / "users").exists() else []
+for _u in _operator(_users):
     _copy(_u, _tmp / "users" / _u.name)
 
 os.environ["DECKSMITH_DB_DIR"] = str(_tmp)

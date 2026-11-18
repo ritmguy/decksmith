@@ -1714,9 +1714,10 @@ table.trend th.partial,table.trend td.partial{color:var(--ink-3);opacity:.72}
 .d-chg .dmark{color:var(--warn)}
 
 /* ------------------------------------------------------------- accounts */
-/* Sign in and join side by side, equal weight (plan multi-user D3: sign-up is
-   open, and a newcomer sent a deck link should not have to hunt for how to
-   join). `min(100%,19rem)` so the two panels stack on a phone instead of
+/* Sign in and join side by side, equal weight: a newcomer sent a deck link
+   should not have to hunt for how to join. Since 2026-11-18 sign-up is closed
+   by default, and the join panel then holds one sentence saying who to ask
+   (multi-user D3 amended). `min(100%,19rem)` so the two panels stack on a phone instead of
    forcing a 19rem column wider than a 390px screen's content box. */
 .authgrid{display:grid;gap:var(--s3);max-width:52rem;align-items:start;
   grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))}
@@ -1725,6 +1726,8 @@ table.trend th.partial,table.trend td.partial{color:var(--ink-3);opacity:.72}
 .authpanel h2{font:600 var(--t-m)/1.25 "Alegreya Sans",sans-serif;margin:0 0 .3rem}
 .authlede{font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
   margin:0 0 var(--s2)}
+/* Closed sign-up's panel ends on its lede; the margin was for a form below. */
+.authlede:last-child{margin-bottom:0}
 .authform{display:grid;gap:var(--s2)}
 .authform label{display:grid;gap:.35rem;
   font:500 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2)}

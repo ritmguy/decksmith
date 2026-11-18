@@ -443,7 +443,11 @@ def test_archetype_typical_list(conn):
 
 
 def test_unknown_archetype_lists_the_near_ones(conn):
-    out = tools.call(ctx(conn), "archetype", {"name": "Esper Control"})
+    """The name asked for must be one the field can never hold. It was "Esper
+    Control" until 2026-11-17, when 6 Modern decks became exactly that and the
+    lookup answered instead of erroring. The classifier names colour first, so
+    "Control Esper" cannot become an archetype, and it holds the same words."""
+    out = tools.call(ctx(conn), "archetype", {"name": "Control Esper"})
     assert "Esper GenericControl" in out["error"] and "Azorius Control" in out["error"]
 
 

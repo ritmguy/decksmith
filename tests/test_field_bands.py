@@ -77,11 +77,24 @@ def test_band_contains_the_population_it_came_from(conn):
 
 
 def _big_archetypes(conn) -> list[str]:
-    return [r[0] for r in conn.execute("""
+    """Archetypes big enough for a band that `field_baselines` gives one.
+
+    Deck count alone is not the gate: `field_baselines` also drops decks that
+    fail `COVERAGE_GATE` on annotated cards, and returns None ("no band") when
+    too few are left. That is the refuse-to-report-noise posture, not a bug.
+    Simic Loki reached exactly `MIN_FIELD_N` = 30 Modern decks on 2026-11-17
+    with one under the gate, and both tests below indexed into its None. The
+    floor keeps this from passing vacuously: on that day 51 of 52 had a band.
+    """
+    sized = [r[0] for r in conn.execute("""
         SELECT d.archetype FROM meta_deck d JOIN meta_event e ON e.id = d.event_id
         WHERE e.format = ? AND d.archetype_kind = 'archetype'
         GROUP BY d.archetype HAVING COUNT(*) >= ?""",
         (FMT, role_budget.MIN_FIELD_N))]
+    banded = [a for a in sized if role_budget.field_baselines(conn, FMT, a) is not None]
+    assert len(banded) >= 0.9 * len(sized), (
+        f"only {len(banded)} of {len(sized)} archetypes have a band")
+    return banded
 
 
 def test_a_rare_archetype_gets_no_band_rather_than_a_noisy_one(conn):

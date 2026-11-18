@@ -271,6 +271,24 @@ def normalise(name: str | None) -> str:
     return (name or "").strip().lower()
 
 
+_SIGNUP_OPEN = {"open", "on", "true", "yes", "1"}
+
+
+def signup_open() -> bool:
+    """Whether a stranger can make an account from the sign-in page.
+
+    Open was D3 (2026-09-15): "reaching the network is the gate". That gate is
+    wider than the pod, because the port answers on the LAN as well as the
+    tailnet. Chris closed it 2026-11-18, before the first non-technical
+    member, having made that member's account from the shell the day before.
+    Closed unless `DECKSMITH_SIGNUP` says open, so a missing or mistyped value
+    fails safe. `off`, `false`, `closed` and a typo all read as closed.
+    The operator's `decksmith user add` never came through here and is
+    unaffected. Read per request, so a restart is the only step to change it.
+    """
+    return (os.environ.get("DECKSMITH_SIGNUP") or "").strip().lower() in _SIGNUP_OPEN
+
+
 def signup(name: str, password: str) -> tuple[str, int]:
     """Create an account. Returns (name, epoch) for the first session."""
     name = normalise(name)

@@ -4,9 +4,11 @@
   One page and not two because the person arriving here is often someone a
   friend just sent a deck link to: they have no account yet, and a sign-in form
   with a small "register" link under it makes joining look like the exception.
-  Sign-up is open (plan multi-user D3 -- reaching the network is the gate), so
-  it gets a panel of equal weight beside the sign-in form, stacked under it on a
-  phone.
+  So joining gets a panel of equal weight beside the sign-in form, stacked under
+  it on a phone. Since 2026-11-18 sign-up is CLOSED unless the operator opens
+  it (`auth.signup_open`; multi-user D3 amended). Then the panel still answers
+  "how do I join?" with a sentence instead of a form: the newcomer's question
+  doesn't change when the answer does.
 
   Arrived at by a full page load and left by one (D20). `?next=` is where the
   401 came from; it is honoured only when it resolves to THIS origin, or a
@@ -21,7 +23,7 @@
 <script lang="ts">
   import { get, post, ApiError } from '../lib/api'
   import { link, route } from '../lib/router.svelte'
-  import type { Me } from '../lib/types'
+  import type { Me, SignupState } from '../lib/types'
 
   $effect(() => { document.title = 'sign in · Whetstone' })
 
@@ -95,6 +97,14 @@
   }
 
   // ------------------------------------------------------ create account
+  // null until the server says. Neither the form nor the "ask" line renders
+  // before then, so a closed page never flashes a form it would take back.
+  // A failed check reads as closed, the server's own default.
+  let signupOpen = $state<boolean | null>(null)
+  $effect(() => {
+    get('/api/auth/signup').then((s: SignupState) => (signupOpen = !!s.open))
+      .catch(() => (signupOpen = false))
+  })
   let upName = $state('')
   let upPass = $state('')
   let upConfirm = $state('')
@@ -124,7 +134,7 @@
 </script>
 
 <header class="pagehead">
-  <h1 class="title plain">Sign in or join</h1>
+  <h1 class="title plain">{signupOpen ? 'Sign in or join' : 'Sign in'}</h1>
   <p class="meta">Whetstone measures your decks against what the format really
     plays. Your decks are private to your account.</p>
   <!-- For the person a friend just sent here, deciding whether to join: the
@@ -140,7 +150,7 @@
 <div class="authgrid">
   <section class="authpanel" aria-labelledby="in-h">
     <h2 id="in-h">Sign in</h2>
-    <p class="authlede">Already a member? Use the name and password you picked.</p>
+    <p class="authlede">Already a member? Use your name and password.</p>
     <form class="authform" onsubmit={signIn} novalidate>
       <label>Name
         <input name="username" autocomplete="username" autocapitalize="none"
@@ -164,6 +174,13 @@
       ask whoever runs this Whetstone to set a new one for you.</p>
   </section>
 
+  {#if signupOpen === false}
+  <section class="authpanel" aria-labelledby="up-h">
+    <h2 id="up-h">New here?</h2>
+    <p class="authlede">Accounts are made by whoever runs this Whetstone. Ask
+      them for one: they'll give you a name and a password to sign in with.</p>
+  </section>
+  {:else if signupOpen}
   <section class="authpanel" aria-labelledby="up-h">
     <h2 id="up-h">New here? Create an account</h2>
     <p class="authlede">A name and a password is all it takes. No email.</p>
@@ -193,4 +210,5 @@
       </div>
     </form>
   </section>
+  {/if}
 </div>

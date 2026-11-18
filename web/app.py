@@ -670,8 +670,21 @@ def _signed_in(name: str, session_epoch: int, admin: bool) -> JSONResponse:
 
 # Sync `def` on purpose: scrypt is ~50ms of CPU, which belongs on the
 # threadpool, not on the event loop every other request is waiting on.
+@app.get("/api/auth/signup")
+def api_signup_state():
+    """Whether the sign-in page offers "Create account" (`auth.signup_open`).
+    Under `/api/auth/`, so the signed-out page can ask."""
+    return {"open": auth.signup_open()}
+
+
 @app.post("/api/auth/signup")
 def api_signup(body: dict = Body(...)):
+    # The page hides the form when sign-up is closed, but the page is not
+    # the lock: a POST from anywhere else is refused here before a file exists.
+    if not auth.signup_open():
+        return JSONResponse(
+            {"detail": "new accounts are made by whoever runs Whetstone -- ask them for one"},
+            status_code=403)
     try:
         name, ep = auth.signup(body.get("name"), body.get("password"))
     except auth.AuthError as e:

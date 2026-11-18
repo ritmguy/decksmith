@@ -45,6 +45,11 @@ export type Me = {
   admin: boolean
 }
 
+/** `GET /api/auth/signup`: whether the sign-in page offers "Create account". */
+export type SignupState = {
+  open: boolean
+}
+
 /** What the nav reads: `Me`, plus, from `/api/meta` only, `arena`: the member
  *  has added an MTGA log, so the nav shows Match log (plans/game-memory.md D3).
  *  Not on `Me`, which is exactly what sign-in and `/api/auth/me` send (the

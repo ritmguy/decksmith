@@ -635,8 +635,10 @@ def test_duplicate_auto_names_fall_back_to_the_full_commander_name(monkeypatch, 
 
 @pytest.fixture
 def pod(monkeypatch, tmp_path):
-    """An empty pod: no copied users, a clean throttle."""
+    """An empty pod: no copied users, a clean throttle, sign-up open (it is
+    closed by default since 2026-11-18; the closed tests unset it)."""
     monkeypatch.setattr(db, "USERS_DIR", tmp_path)
+    monkeypatch.setenv("DECKSMITH_SIGNUP", "open")
     auth._FAILS.clear()
     yield tmp_path
     auth._FAILS.clear()
@@ -669,6 +671,33 @@ def test_sign_up_refusals_have_their_own_statuses(pod):
     assert b.post("/api/auth/signup", json={"name": "../x", "password": "longenough"}).status_code == 400
     assert b.post("/api/auth/signup", json={"name": "ok", "password": "short"}).status_code == 400
     assert b.post("/api/auth/signup", json={}).status_code == 400
+
+
+def test_sign_up_is_closed_unless_the_operator_opens_it(pod, monkeypatch):
+    """Chris closed open sign-up 2026-11-18 (multi-user D3 amended). Closed is
+    the default and fails safe: unset, off, false and a typo are all closed,
+    and a refused POST leaves no account file behind. The page hides the form,
+    but this route is the lock."""
+    b = TestClient(app)
+    for value in (None, "", "off", "false", "closed", "0", "opne"):
+        if value is None:
+            monkeypatch.delenv("DECKSMITH_SIGNUP", raising=False)
+        else:
+            monkeypatch.setenv("DECKSMITH_SIGNUP", value)
+        assert b.get("/api/auth/signup").json() == {"open": False}, value
+        r = b.post("/api/auth/signup", json={"name": "sam", "password": "longenough"})
+        assert r.status_code == 403 and "ask" in r.json()["detail"], value
+        assert "ws_session" not in r.headers.get("set-cookie", "")
+        assert db.users() == [], f"{value!r}: a refused sign-up made a file"
+    for value in ("open", "On", " TRUE ", "1", "yes"):
+        monkeypatch.setenv("DECKSMITH_SIGNUP", value)
+        assert b.get("/api/auth/signup").json() == {"open": True}, value
+    assert not _declared("SignupState") - set(b.get("/api/auth/signup").json())
+    # The operator's path never went through the route.
+    monkeypatch.delenv("DECKSMITH_SIGNUP")
+    db.create_user("pattrick")
+    auth.set_password(db.connect("pattrick"), "longenough")
+    assert b.post("/api/auth/login", json={"name": "pattrick", "password": "longenough"}).status_code == 200
 
 
 def test_login_failures_are_one_message_then_a_429(pod):

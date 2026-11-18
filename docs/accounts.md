@@ -1,11 +1,12 @@
 # Accounts
 
 Whetstone has name + password accounts. Each member's decks are private to
-them, anyone who can reach the app can create an account, and every model call
-is logged against the member who made it. An admin can see everyone's usage in
-tokens, and nobody else's decks.
+them, and every model call is logged against the member who made it. An admin
+can see everyone's usage in tokens, and nobody else's decks. **Since
+2026-11-18 the operator makes accounts** (`decksmith user add`); open sign-up
+is off unless `DECKSMITH_SIGNUP=open`.
 
-Last verified against the code: 2026-09-15
+Last verified against the code: 2026-11-18
 
 Before this, the app assumed that reaching the host *was* the login: `?user=`
 in the URL chose whose decks to show, and nothing said who was asking. That
@@ -17,9 +18,12 @@ existed three things broke at once — see [What went wrong first](#what-went-wr
 
 ## For a member
 
-- **Join** at `/login` → *Create account*: a name (lowercase letters, digits,
-  `-`, `_`, up to 32; capitals are saved as lowercase, so `Mike` and `mike` are
-  the same person) and a password of at least 8 characters. No email.
+- **Join** by asking the operator, who makes the account and tells you its
+  name and password. Sign in at `/login`, then change the password on the
+  account page. With sign-up open (below), `/login` also has *Create account*:
+  a name (lowercase letters, digits, `-`, `_`, up to 32; capitals are saved as
+  lowercase, so `Mike` and `mike` are the same person) and a password of at
+  least 8 characters. No email.
 - **Sign in** once per device; the session lasts 180 days.
 - **Your decks are yours.** A deck link someone else sends you opens as
   "There's no deck N in your account" — deck ids are per member. To share a
@@ -121,7 +125,8 @@ deck 3.
 
 | call | answers |
 |---|---|
-| `POST /api/auth/signup {name, password}` | 200 `{user, admin}` + cookie · 400 bad name / short password · 409 taken |
+| `GET /api/auth/signup` | 200 `{open}`: whether the page offers *Create account* |
+| `POST /api/auth/signup {name, password}` | 200 `{user, admin}` + cookie · 400 bad name / short password · 403 sign-up closed · 409 taken |
 | `POST /api/auth/login {name, password}` | 200 `{user, admin}` + cookie · 401 · 429 `{detail, retry_after}` |
 | `POST /api/auth/logout` | 200, cookie cleared |
 | `GET /api/auth/me` | 200 `{user, admin}` · 401 |
@@ -158,8 +163,12 @@ built (2026-09-15). All three fired the moment a second user file existed:
 
 - **Plain HTTP.** On the LAN a password crosses the network unencrypted; the
   tailnet path is WireGuard-encrypted.
-- **Open sign-up.** Anyone who can reach the port can make an account and use
-  the model on the operator's key. A join code was considered and declined.
+- **Sign-up is closed by default** (2026-11-18). Opened, anyone who can reach
+  the port (the LAN as well as the tailnet) can make an account and use the
+  model on the operator's key. `DECKSMITH_SIGNUP` opens it with `open`, `on`,
+  `true`, `yes` or `1`; anything else, unset included, is closed. It is read
+  per request, and the container sees a Doppler change after
+  `docker compose restart web`. A join code was considered and declined.
 - **No sharing.** Decks are strictly private; if sharing is ever wanted, the
   shape is an explicit share link, not a return of the old user list.
 - **Collections** still import only from the CLI:
