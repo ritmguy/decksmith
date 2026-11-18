@@ -535,6 +535,53 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     model       TEXT,
     text        TEXT NOT NULL,
     PRIMARY KEY (match_id, game)
+)""",
+# --- The board, turn by turn (plans/game-memory.md D30, record format 3). Every
+# permanent on the battlefield as each turn's first main phase begins, both
+# sides', one row each. The first "What to try" on live ("when their board is
+# light ... spend the mana") could not be counted without it: rebuilt from
+# cast/died/exile events in a query, the battlefield is exactly where a written
+# query goes wrong. `who` is the controller; `n` orders a snapshot. A format 1
+# or 2 game has no rows here, and `arena_game.record` says which games could.
+"""CREATE TABLE IF NOT EXISTS arena_board (
+    match_id    TEXT NOT NULL,
+    game        INTEGER NOT NULL,
+    turn        INTEGER NOT NULL,
+    n           INTEGER NOT NULL,
+    who         TEXT NOT NULL,
+    grp_id      INTEGER,
+    types       TEXT,
+    power       INTEGER,
+    toughness   INTEGER,
+    loyalty     INTEGER,
+    tapped      INTEGER NOT NULL DEFAULT 0,
+    token       INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (match_id, game, turn, n)
+)""",
+# --- A note (plans/game-memory.md B4, D30-D36): a claim the model proposed
+# from a kept review, and the query that counts it. The engine owns every
+# number: the query returns one row per game (or turn) it applies to, with
+# whether it held there (D36), and `count` is what the engine made of those
+# rows the last time it ran them (at each upload and nightly, D35). `deck` is
+# `arenagame.group_key`, so a note never folds two 60s that share an MTGA name.
+# `at` splits old games from new: "held up" is judged on games played after it.
+# `status` is the model side (proposed / checked / rejected) or Chris's
+# (dismissed); hunch, finding, held up and retired are read from `count`.
+"""CREATE TABLE IF NOT EXISTS arena_note (
+    id          INTEGER PRIMARY KEY,
+    deck        TEXT NOT NULL,
+    at          TEXT NOT NULL,
+    match_id    TEXT,
+    game        INTEGER,
+    claim       TEXT NOT NULL,
+    query       TEXT NOT NULL,
+    cards       TEXT,
+    writer      TEXT,
+    status      TEXT NOT NULL,
+    verdict     TEXT,
+    reviewer    TEXT,
+    count       TEXT,
+    counted_at  TEXT
 )""")
 
 

@@ -1182,6 +1182,20 @@ export type ArenaTurn = {
   spent_them: number
   hand: ArenaCard[] | null
   events: ArenaEvent[]
+  /** Null on a record older than format 3, which never read the board. */
+  board: ArenaPermanent[] | null
+}
+
+/** One permanent as a turn's first main phase began (record 3, game-memory D30). */
+export type ArenaPermanent = {
+  who: 'you' | 'them' | '?'
+  card: ArenaCard | null
+  types: string
+  power: number | null
+  toughness: number | null
+  loyalty: number | null
+  tapped: boolean
+  token: boolean
 }
 
 /** `GET /api/arena/game/{match_id}/{n}`: one game, turn by turn. */
@@ -1392,3 +1406,67 @@ export type BrewBand = {
   high: number
   status: 'low' | 'in' | 'high'
 }
+
+// ------------------------------------------------------------------ notes
+// plans/game-memory.md B4 (D30-D36): a claim from a kept review, and the
+// engine's count of it. The model writes the sentence and the query; every
+// number here is the engine's.
+
+/** What the engine made of a note's rows the last time it ran them. `unit` is
+ *  what one row is: a game, or a turn of a game. `games` counts the games it
+ *  applies in (D6's thresholds count games); `units` and `held` count rows.
+ *  `older` is the deck's games whose record is too old for what the note reads
+ *  (no combat or no board). `new` is the same tally over games played after
+ *  the note was written. `applies_in` / `held_in` are "match/game" keys.
+ *  A count that stopped working is `{error}` alone. */
+export type ArenaNoteCount = {
+  error?: string
+  unit: 'game' | 'turn'
+  needs: number
+  deck_games: number
+  counted_games: number
+  older: number
+  games: number
+  units: number
+  held: number
+  held_games: number
+  new: { games: number; units: number; held: number; held_games: number }
+  applies_in: string[]
+  held_in: string[]
+}
+
+/** The note's standing, in the plain words the page shows (D35). */
+export type ArenaNoteStanding = 'proposed' | 'rejected' | 'waiting' | 'hunch' | 'finding'
+  | 'held up' | 'retired' | 'broken' | 'dismissed'
+
+export type ArenaNote = {
+  id: number
+  /** `arenagame.group_key`: the deck the note counts. */
+  deck: string
+  at: string
+  /** The review it came from. */
+  from: { match_id: string; n: number } | null
+  claim: string
+  query: string
+  cards: string[]
+  writer: string | null
+  /** The model side (proposed / checked / rejected) or Chris's (dismissed). */
+  status: 'proposed' | 'checked' | 'rejected' | 'dismissed'
+  /** The checker's one line. */
+  verdict: string | null
+  reviewer: string | null
+  count: ArenaNoteCount | null
+  counted_at: string | null
+  standing: ArenaNoteStanding
+  /** Why it stands there, in a sentence. */
+  why: string
+}
+
+/** `GET /api/arena/notes`, and what the note actions answer with. `llm`: an
+ *  AI is configured, so notes can be made and checked (graceful absence). */
+export type ArenaNotes = { notes: ArenaNote[]; llm: boolean }
+
+/** `POST /api/arena/game/{match_id}/{n}/notes`: the deck's notes, plus which
+ *  were made from this review. `new` false: they were made by an earlier
+ *  press, and no model was called. */
+export type ArenaNotesMade = ArenaNotes & { made: number[]; new: boolean; errors: string[] }

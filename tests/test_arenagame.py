@@ -427,7 +427,7 @@ def test_combat_is_in_the_record_with_its_targets_and_causes():
     its source, a target read once, an activation, life lost beyond damage, and
     what removed each card. Every check holds, "life adds up" with them."""
     r = record(combat_game())["record"]
-    assert r["record"] == G.RECORD == 2
+    assert r["record"] == G.RECORD >= 2
     assert r["complete"], {k: v for k, v in r["checks"].items() if not v[0]}
     assert r["checks"]["life adds up"][0]
     pick = lambda kind: [(e["turn"], e["who"], e["grp_id"], e.get("target_grp"),
@@ -452,11 +452,96 @@ def test_combat_is_in_the_record_with_its_targets_and_causes():
     assert not [e for e in r["events"] if e["kind"] in ("land", "cast") and e.get("cause_grp")]
 
 
+def test_the_board_is_read_as_each_turns_first_main_phase_begins():
+    """Format 3 (D30, 2026-11-18): every permanent, both sides', once a turn.
+    The first "What to try" on live ("when their board is light ... spend the
+    mana") needed it, and a query rebuilding the battlefield from events is
+    where a written query goes wrong. Turns 5 and 7 here never reach a main
+    phase (combat, then a concession), so they have no board; turn 1 begins
+    with nothing out, before their land drop."""
+    r = record(combat_game())["record"]
+    assert r["record"] == G.RECORD == 3
+    assert r["complete"] and r["checks"]["board lands match"] == (True, "3 of 3 of your turns")
+    by = {}
+    for b in r["board"]:
+        by.setdefault(b["turn"], []).append((b["who"], b["grp_id"], b["types"], b["token"]))
+    assert sorted(by) == [2, 3, 4, 6]                       # 1 empty; 5 and 7 no main phase
+    assert by[2] == [("them", THEIR_LAND, "Land", False)]
+    assert by[4] == [("them", THEIR_LAND, "Land", False), ("you", LAND, "Land", False),
+                     ("you", BEAR, "Creature", False), ("them", THEIR_BEAR, "Creature", False),
+                     ("them", TOKEN, "Creature", True), ("them", TOKEN, "Creature", True)]
+    # Turn 6: their bear destroyed, one token died in combat; your enchantment is out.
+    assert Counter(by[6]) == Counter([
+        ("them", THEIR_LAND, "Land", False), ("you", LAND, "Land", False),
+        ("you", LAND, "Land", False), ("you", BEAR, "Creature", False),
+        ("them", TOKEN, "Creature", True), ("you", DRAIN, "Enchantment", False)])
+    assert [b["n"] for b in r["board"] if b["turn"] == 4] == [1, 2, 3, 4, 5, 6]
+
+
+def test_a_permanents_stats_read_as_arena_sends_them():
+    """Field names checked on the 11/15 log: `power`, `toughness` and `loyalty`
+    are `{"value": n}` (Liliana entered as `{"value": 3}`), and Arena's JSON
+    drops a zero, so `"power": {}` is a 0/x, while no key at all is a card with
+    no such stat. Types read in type-line order whatever order Arena lists
+    them; anything in the zone that is not a card or a token is not counted."""
+    rec = G.Recorder(ME)
+    objs = [
+        {"instanceId": 1, "grpId": 11, "type": "GameObjectType_Card", "controllerSeatId": ME,
+         "cardTypes": ["CardType_Creature", "CardType_Artifact"],
+         "power": {}, "toughness": {"value": 4}},
+        {"instanceId": 2, "grpId": 12, "type": "GameObjectType_Card", "controllerSeatId": THEM,
+         "cardTypes": ["CardType_Planeswalker"], "loyalty": {"value": 3}},
+        {"instanceId": 3, "grpId": 13, "type": "GameObjectType_Card", "controllerSeatId": ME,
+         "cardTypes": ["CardType_Land"], "isTapped": True},
+        {"instanceId": 4, "grpId": 14, "type": "GameObjectType_Token", "controllerSeatId": THEM,
+         "cardTypes": ["CardType_Creature"], "subtypes": ["SubType_Elf", "SubType_Warrior"],
+         "power": {"value": 1}, "toughness": {"value": 1}},
+        {"instanceId": 5, "grpId": 18643, "type": "GameObjectType_Ability",
+         "controllerSeatId": THEM, "objectSourceGrpId": 12},
+    ]
+    rec.state({"type": "GameStateType_Full",
+               "zones": [{"zoneId": 28, "type": "ZoneType_Battlefield",
+                          "objectInstanceIds": [1, 2, 3, 4, 5]}],
+               "gameObjects": objs,
+               "turnInfo": {"turnNumber": 1, "activePlayer": ME, "phase": "Phase_Main1"}})
+    board = rec.T[1]["board"]
+    assert [(b["who"], b["grp_id"], b["types"], b["power"], b["toughness"], b["loyalty"],
+             b["tapped"], b["token"]) for b in board] == [
+        ("you", 11, "Artifact Creature", 0, 4, None, False, False),
+        ("them", 12, "Planeswalker", None, None, 3, False, False),
+        ("you", 13, "Land", None, None, None, True, False),
+        ("them", 14, "Creature", 1, 1, None, False, True)]
+    # Read once a turn: a later message in the same main phase changes nothing.
+    rec.state({"type": "GameStateType_Diff", "gameObjects": [{**objs[2], "isTapped": False}],
+               "turnInfo": {"turnNumber": 1, "activePlayer": ME, "phase": "Phase_Main1"}})
+    assert rec.T[1]["board"][2]["tapped"] is True
+
+
 def test_life_that_does_not_add_up_marks_the_record_incomplete():
     text = combat_game().text().replace('"valueInt32": [-2]', '"valueInt32": [-5]', 1)
     p = A.parse([("Player.log", text)])
     r = p["matches"][0]["records"][0]["record"]
     assert not r["complete"] and not r["checks"]["life adds up"][0]
+
+
+def test_the_board_is_stored_and_named_on_the_page(member):
+    """`arena_board` holds one row a permanent a turn; the reader names each
+    one like the rest of the record, tokens included. An older record never
+    read the board, so its turns say None (unknown), never [] (empty)."""
+    p = A.parse([("Player.log", combat_game().text())])
+    A.ingest(member, p, resolve=lambda ids: {})
+    assert member.execute("SELECT COUNT(*) FROM arena_board").fetchone()[0] == 16
+    g = G.game(member, MID, 1, resolve=lambda ids: {})
+    boards = {t["turn"]: t["board"] for t in g["turn_rows"]}
+    assert boards[1] == [] and boards[5] == []
+    toks = [b for b in boards[4] if b["token"]]
+    assert [b["card"]["name"] for b in toks] == ["Elf Warrior token"] * 2
+    assert toks[0]["who"] == "them" and toks[0]["types"] == "Creature"
+    assert set(boards[4][0]) == {"who", "card", "types", "power", "toughness", "loyalty",
+                                 "tapped", "token"}
+    member.execute("UPDATE arena_game SET record = 2")
+    g = G.game(member, MID, 1, resolve=lambda ids: {})
+    assert all(t["board"] is None for t in g["turn_rows"])
 
 
 def test_a_token_reads_by_its_name_on_the_page(member):
@@ -474,9 +559,10 @@ def test_a_token_reads_by_its_name_on_the_page(member):
 # ===================================================================== store
 
 def test_a_newer_reading_replaces_an_older_record_but_never_the_current(member):
-    """D28: the games whose logs are on disk get combat. A format-1 record of a
-    match is replaced by a format-2 reading; a format-2 record never is; a kept
-    review stays (it was paid for)."""
+    """D28: the games whose logs are on disk get combat (and since D30, the
+    board). A format-1 record of a match is replaced by a reading of the
+    current format; a current record never is; a kept review stays (it was
+    paid for)."""
     p = A.parse([("Player.log", combat_game().text())])
     old = copy.deepcopy(p)
     for m in old["matches"]:
@@ -491,7 +577,7 @@ def test_a_newer_reading_replaces_an_older_record_but_never_the_current(member):
     assert MID not in G.stored(member)                     # an upload re-reads it
     again = A.ingest(member, p, resolve=lambda ids: {})
     assert again["recorded"] == 1
-    assert member.execute("SELECT record FROM arena_game").fetchone()[0] == 2
+    assert member.execute("SELECT record FROM arena_game").fetchone()[0] == G.RECORD
     assert member.execute("SELECT COUNT(*) FROM arena_event WHERE cause_grp IS NOT NULL"
                           ).fetchone()[0] >= 2
     assert member.execute("SELECT text FROM arena_review").fetchone()[0] == "kept"

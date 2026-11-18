@@ -200,7 +200,7 @@ def available() -> bool:
     return any(configured(name) for name in chain())
 
 
-def default_provider(effort: str | None = None) -> Provider:
+def default_provider(effort: str | None = None, model: str | None = None) -> Provider:
     """The configured chain as one provider. Falls back in order.
 
     `effort` is per BUILD in Brew (plans/brew.md D12): Chris asked for "more
@@ -209,11 +209,15 @@ def default_provider(effort: str | None = None) -> Provider:
     caller is unchanged. Only Anthropic has the knob; the OpenAI dialect's
     `reasoning_effort` exists on some models and is a 400 on others, so it is
     not sent -- the same posture that kept `include_usage` the only extra field.
+
+    `model` is the Anthropic model for this call, when it is not the chat
+    model: a note's writer is Sonnet and its checker Opus (game-memory D7,
+    D31, D33). Other providers keep their own configured model.
     """
     usable = [name for name in chain() if configured(name)]
     if not usable:
         raise RuntimeError("no LLM provider is configured")
-    made = [AnthropicProvider(effort=effort) if n == "anthropic"
+    made = [AnthropicProvider(model=model, effort=effort) if n == "anthropic"
             else OpenAICompatProvider(n) for n in usable]
     return made[0] if len(made) == 1 else FallbackProvider(made)
 

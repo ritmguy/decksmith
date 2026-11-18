@@ -28,9 +28,16 @@
   a deck that isn't in Decks, or `all`; with none, the deck played last
   (D18). The games list follows that deck, and a count's "show these games"
   narrows it further (D19).
+
+  B4 (D30-D36, Chris 2026-11-18): "Notes" sits under "How you're playing".
+  A note is a sentence the AI proposed from a review plus the engine's count
+  of it (MatchNotes). Notes are made automatically when a review finishes
+  (D31); an older review gets a button. A second AI checks each before it
+  counts (D33). The section shows only when there are notes or an AI to make
+  them: with the AI off, nothing that makes one is drawn.
 -->
 <script lang="ts">
-  import { get } from '../lib/api'
+  import { get, post } from '../lib/api'
   import { link, route, setParams } from '../lib/router.svelte'
   import { day } from '../lib/util'
   import BrewMtga from '../components/brew/BrewMtga.svelte'
@@ -38,10 +45,11 @@
   import GameReview from '../components/GameReview.svelte'
   import HelpLink from '../components/HelpLink.svelte'
   import Info from '../components/Info.svelte'
+  import MatchNotes from '../components/MatchNotes.svelte'
   import MatchStats from '../components/MatchStats.svelte'
   import State from '../components/State.svelte'
-  import type { ArenaCard, ArenaEvent, ArenaGame, ArenaGameHead, ArenaGames, ArenaStats, ArenaTurn,
-                BrewCardRef } from '../lib/types'
+  import type { ArenaCard, ArenaEvent, ArenaGame, ArenaGameHead, ArenaGames, ArenaNote, ArenaNotes,
+                ArenaNotesMade, ArenaStats, ArenaTurn, BrewCardRef } from '../lib/types'
 
   const deckParam = $derived(route.params.get('deck'))
   const opened = $derived(route.params.get('game'))
@@ -77,6 +85,54 @@
   const listed = $derived((data?.games ?? []).filter(g =>
     (selected === '*' || g.group === selected) &&
     (!shown || shown.games.includes(`${g.match_id}:${g.n}`))))
+
+  // Notes (B4): every note, read once; the page keeps the picked deck's, as it
+  // does the games.
+  let notes = $state<ArenaNote[]>([])
+  let notesLlm = $state(false)
+  let notesFailed = $state(false)
+  async function loadNotes() {
+    try {
+      const r: ArenaNotes = await get('/api/arena/notes')
+      notes = r.notes; notesLlm = r.llm; notesFailed = false
+    } catch { notesFailed = true }
+  }
+  loadNotes()
+  const deckNotes = $derived(selected === '*' ? notes : notes.filter(n => n.deck === selected))
+  let whyNotes = $state(false)
+  let noteBusy = $state<number | null>(null)
+  let noteErr = $state('')
+  async function noteAct(id: number, act: 'dismiss' | 'check') {
+    noteBusy = id; noteErr = ''
+    try { await post(`/api/arena/note/${id}/${act}`); await loadNotes() }
+    catch (e: any) { noteErr = String(e?.message ?? e) }
+    finally { noteBusy = null }
+  }
+
+  // Notes from the review on screen: made when a review finishes (D31), or on
+  // a press for a review kept before notes existed. `tried` remembers a
+  // review the AI found nothing countable in, so its button doesn't return.
+  let making = $state<string | null>(null)
+  let makeErr = $state<{ key: string; text: string } | null>(null)
+  let tried = $state<string[]>([])
+  async function makeNotes(key: string) {
+    making = key; makeErr = null
+    const at = key.lastIndexOf(':')
+    try {
+      const r: ArenaNotesMade = await post(
+        `/api/arena/game/${encodeURIComponent(key.slice(0, at))}/${encodeURIComponent(key.slice(at + 1))}/notes`)
+      await loadNotes()
+      tried = [...tried, key]
+      if (r.errors.length)
+        makeErr = { key, text: "A note's check didn't finish. It's under “Set aside” in Notes, where you can ask again." }
+    } catch (e: any) {
+      makeErr = { key, text: String(e?.message ?? e) }
+    } finally {
+      if (making === key) making = null
+    }
+  }
+  const fromReview = (r: ArenaGame) => !r.review ? [] : notes.filter(n =>
+    n.from?.match_id === r.match_id && n.from?.n === r.n && n.at >= r.review!.at)
 
   let rec = $state<ArenaGame | null>(null)
   let recFailed = $state('')
@@ -414,6 +470,33 @@
   {/if}
 </section>
 
+{#if notes.length || notesLlm}
+<section class="layer mllayer" aria-labelledby="ml-notes" hidden={!!opened}>
+  <div class="layerhead"><h2 id="ml-notes">Notes</h2><Info bind:open={whyNotes}
+    controls="ml-notes-why" /><span class="line"></span>
+    {#if label}<span class="n">for {label}</span>{/if}</div>
+  <div class="infonote" id="ml-notes-why" hidden={!whyNotes}>
+    <p>A note is something a review noticed that might be a habit, like “When a game goes
+      past turn 12, you lose.” Whetstone counts it across every game of this deck, so the
+      number is never the AI's word. A second AI checks each note first, and tries to show
+      the count doesn't match the sentence. A note is a <b>hunch</b> from 3 games and a
+      <b>finding</b> from 25. It has <b>held up</b> when games you play after it agree, and
+      it's <b>retired</b> when they don't. Games added before combat or the board were kept
+      can't count a note that needs them.</p></div>
+  {#if noteErr}<p class="formmsg err">{noteErr}</p>{/if}
+  {#if notesFailed}
+    <State kind="failed" text="Couldn't read your notes." action={{ label: 'Try again', onclick: loadNotes }} />
+  {:else}
+    <MatchNotes notes={deckNotes} llm={notesLlm} busy={noteBusy} onopen={openKey}
+      ondismiss={id => noteAct(id, 'dismiss')} oncheck={id => noteAct(id, 'check')}
+      onshow={(games, text) => {
+        shown = { games, text }
+        requestAnimationFrame(() => document.getElementById('ml-games')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+      }} />
+  {/if}
+</section>
+{/if}
+
 {#if opened}
   <section class="layer mllayer" aria-labelledby="ml-game">
     <div class="layerhead"><h2 id="ml-game">Turn by turn</h2><Info bind:open={whyTurns}
@@ -439,7 +522,35 @@
           what's below may be missing.</p>
       {/if}
       <GameReview game={rec} cards={recCards} onturn={goTurn} oncard={viewId}
-                  onkept={() => opened && readGame(opened, true)} />
+                  onkept={() => { if (opened) { readGame(opened, true); makeNotes(opened) } }}>
+        {#snippet after()}
+          {@const key = `${rec!.match_id}:${rec!.n}`}
+          {@const made = fromReview(rec!)}
+          <div class="mlrevnotes">
+            {#if making === key}
+              <p class="mlquiet" aria-live="polite">Making notes from this review. A second AI checks
+                each one before Whetstone counts it…</p>
+            {:else if made.length}
+              <p class="mlrevnoteshead"><span class="k">Notes from this review</span>
+                <button class="archbtn" type="button" onclick={back}>all notes</button></p>
+              <ul class="mlrevnotelist">
+                {#each made as n (n.id)}
+                  <li>{n.claim} <span class="mlquiet">· {n.standing === 'rejected' ? "didn't pass the check"
+                    : n.standing === 'proposed' ? 'waiting for the check' : n.why}</span></li>
+                {/each}
+              </ul>
+            {:else if tried.includes(key)}
+              <p class="mlquiet">No notes from this review: nothing in its “What to try” could be
+                counted across games.</p>
+            {:else if notesLlm}
+              <p class="mlrevnotebar"><button class="archbtn" type="button" onclick={() => makeNotes(key)}>make notes from this review</button>
+                <span class="mlquiet">The AI turns its “What to try” into notes Whetstone counts across
+                  your games.</span></p>
+            {/if}
+            {#if makeErr?.key === key}<p class="formmsg err">{makeErr.text}</p>{/if}
+          </div>
+        {/snippet}
+      </GameReview>
       {#if rec.opening}
         <p class="mlopen"><span class="sblabel">you kept</span> {@render list(rec.opening)}</p>
       {/if}
@@ -457,6 +568,15 @@
               {/if}</p>
             {#if t.hand}
               <p class="mlhand"><span class="sblabel">hand</span> {#if t.hand.length}{@render list(t.hand)}{:else}empty{/if}</p>
+            {/if}
+            {#if t.board}
+              <!-- Record 3 (D30): both sides as the main phase began. The model
+                   reads the same line, with power, toughness and loyalty. -->
+              {@const mine = t.board.filter(p => p.who === 'you' && p.card).map(p => p.card!)}
+              {@const theirs = t.board.filter(p => p.who === 'them' && p.card).map(p => p.card!)}
+              <p class="mlline mlboard"><span class="mlactor">Battlefield</span>
+                yours: {#if mine.length}{@render list(mine)}{:else}nothing{/if};
+                theirs: {#if theirs.length}{@render list(theirs)}{:else}nothing{/if}</p>
             {/if}
             {#each r.lines as l (l.who)}
               <p class="mlline">{#if l.parts.length}<span class="mlactor">{l.who === 'you' ? 'You' : 'They'}</span>

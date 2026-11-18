@@ -10,6 +10,7 @@
                                              file is read, never kept
     decksmith import <manabox.csv>
     decksmith arena add <folder or Player.log>...
+    decksmith arena recount            # every member's notes, queries only
                                              add MTGA logs as the web upload
                                              does: matches, your field and each
                                              game's turn-by-turn record; one
@@ -966,8 +967,18 @@ def _arena(args):
     of them each hold a `Player.log`, which `arenalog.parse` tells apart by
     file NAME only: read together, a match completed in one could not be told
     from a repeat in the other. Loose files count as one folder."""
+    from . import gamenotes
+    if args[:1] == ["recount"]:
+        # Nightly from cron (game-memory D35), for every member: a note's count
+        # moves when games arrive, and an upload already re-counts; this is the
+        # belt for one that failed, and for a query the record outgrew.
+        for user in db.users():
+            r = gamenotes.recount_member(user)
+            if r["notes"]:
+                print(f"{user}: {r['notes']} notes re-counted, {r['failed']} failed", flush=True)
+        return 0
     if len(args) < 2 or args[0] != "add":
-        print("usage: decksmith arena add <folder or Player.log>..."); return 1
+        print("usage: decksmith arena add <folder or Player.log>... | arena recount"); return 1
     from . import arenalog
     groups: dict[str, list[Path]] = {}
     for a in args[1:]:
@@ -988,6 +999,10 @@ def _arena(args):
               f"{r['recorded']} games recorded turn by turn")
         for w in r["warnings"]:
             print(f"  ! {w}")
+        if r["recorded"]:
+            c = gamenotes.recount_member(db.resolve_user())
+            if c["notes"]:
+                print(f"  {c['notes']} notes re-counted, {c['failed']} failed")
     return 0
 
 

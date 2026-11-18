@@ -62,6 +62,12 @@
 # sequential requests, so this is monthly rather than weekly.
 0 7 1 * *    python -m decksmith ingest precons
 
+# NOTES (plans/game-memory.md D35): each note's query re-run over the game
+# record, queries only, no model. An upload re-counts already; this catches a
+# count that failed then, and a note whose newest games make it hold up or
+# retire. Before the hourly audit, after the corpus writers.
+10 6 * * *   python -m decksmith arena recount
+
 # FINDINGS go stale when the data under a deck moves -- every day, after the
 # ingests above -- and nothing re-audited a deck until someone edited it
 # (plans/stale-findings.md). Hourly, so it follows any ingest whatever its

@@ -51,7 +51,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import (advisor, archetypes as AR, arenagame as AG, arenalog as AL,  # noqa: E402
                        audit as A, auth, brew, compare, upgrade as B, role_budget as BU,
                        corpus as CO, db, edit as E, field as FD, findings as F,
-                       formats as FM, gamereview as GR, mechanics as ME, metagame as MG,
+                       formats as FM, gamenotes as GN, gamereview as GR, mechanics as ME, metagame as MG,
                        names as N,
                        scanner as SC, sheet, sideboard as S, usage, versions)
 
@@ -1877,7 +1877,11 @@ def api_mtga_log(body: dict = Body(...), user: str = Depends(_me)):
         raise HTTPException(413, "That's more than 60 MB of logs at once. Add Player.log "
                                  "and Player-prev.log on their own, or older logs a few "
                                  "at a time.")
-    return _j(AL.upload(_conn(user), pairs))
+    out = AL.upload(_conn(user), pairs)
+    if out.get("recorded"):
+        # New games move every note's count (D35): re-run them now, queries only.
+        GN.recount_member(user)
+    return _j(out)
 
 
 @app.get("/api/mtga")
@@ -1974,6 +1978,106 @@ def api_arena_review(match_id: str, n: int, user: str = Depends(_me)):
             _record_usage(user, "review", provider, ok)
     return StreamingResponse(_pinned(sse()), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store"})
+
+
+# Notes (plans/game-memory.md B4, D30-D36): claims from a kept review that the
+# engine counts. The writer (Sonnet) and the checker (Opus) are each their own
+# metered route; the counting is queries only.
+
+def _note_provider(model_var: str, model: str, effort_var: str, effort: str):
+    try:
+        return advisor.default_provider(effort=os.environ.get(effort_var, effort),
+                                        model=os.environ.get(model_var, model))
+    except (RuntimeError, ValueError) as e:
+        raise HTTPException(503, str(e))
+
+
+def _note_models():
+    return (os.environ.get("DECKSMITH_NOTE_WRITER_MODEL", GN.WRITER_MODEL),
+            os.environ.get("DECKSMITH_NOTE_CHECKER_MODEL", GN.REVIEWER_MODEL))
+
+
+def _notes(conn, deck: str | None) -> dict:
+    """ArenaNotes, with `llm`: notes are counted by the engine and show with
+    the AI off, but nothing that makes or checks one is drawn then."""
+    return _j(GN.notes(conn, deck) | {"llm": advisor.available()})
+
+
+@app.get("/api/arena/notes")
+def api_arena_notes(deck: str | None = None, user: str = Depends(_me)):
+    """ArenaNotes: every note, or one deck's (`arenagame.group_key`)."""
+    return _notes(_conn(user), deck)
+
+
+@app.post("/api/arena/game/{match_id}/{n}/notes")
+def api_arena_make_notes(match_id: str, n: int, user: str = Depends(_me)):
+    """ArenaNotesMade: notes from this game's kept review (D31), each counted,
+    then checked (D33). Plain `def`, not a stream: two short calls, and the
+    page shows a line while it waits. A second press of the same review calls
+    no model. Metered as `note-write` and `note-check`."""
+    if not advisor.available():
+        raise HTTPException(503, "no LLM provider is configured")
+    wm, cm = _note_models()
+    writer = _note_provider("DECKSMITH_NOTE_WRITER_MODEL", GN.WRITER_MODEL,
+                            "DECKSMITH_NOTE_WRITER_EFFORT", "medium")
+    checker = _note_provider("DECKSMITH_NOTE_CHECKER_MODEL", GN.REVIEWER_MODEL,
+                             "DECKSMITH_NOTE_CHECKER_EFFORT", "high")
+    conn = _conn(user)
+    q = GN.open_query(_conn(user))
+    ok = False
+    try:
+        try:
+            made = GN.make(conn, q, match_id, n, writer, checker,
+                           writer_model=wm, checker_model=cm)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except Exception as e:
+            raise HTTPException(502, f"The AI couldn't make notes: {e}")
+        ok = True
+        deck = (AG.game(conn, match_id, n) or {}).get("group")
+        return _notes(conn, deck) | _j(made)
+    finally:
+        q.close()
+        conn.close()
+        _record_usage(user, "note-write", writer, ok)
+        _record_usage(user, "note-check", checker, ok)
+
+
+@app.post("/api/arena/note/{note_id}/check")
+def api_arena_check_note(note_id: int, user: str = Depends(_me)):
+    """Ask the checker again about a note left "proposed" (its first check failed)."""
+    if not advisor.available():
+        raise HTTPException(503, "no LLM provider is configured")
+    _, cm = _note_models()
+    checker = _note_provider("DECKSMITH_NOTE_CHECKER_MODEL", GN.REVIEWER_MODEL,
+                             "DECKSMITH_NOTE_CHECKER_EFFORT", "high")
+    conn = _conn(user)
+    q = GN.open_query(_conn(user))
+    ok = False
+    try:
+        try:
+            GN.check_note(conn, q, note_id, checker, cm)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except Exception as e:
+            raise HTTPException(502, f"The checker didn't answer: {e}")
+        ok = True
+        deck = conn.execute("SELECT deck FROM arena_note WHERE id=?", (note_id,)).fetchone()[0]
+        return _notes(conn, deck)
+    finally:
+        q.close()
+        conn.close()
+        _record_usage(user, "note-check", checker, ok)
+
+
+@app.post("/api/arena/note/{note_id}/dismiss")
+def api_arena_dismiss_note(note_id: int, user: str = Depends(_me)):
+    """Chris has the last word on any note (D35): dismissed is kept, not deleted."""
+    conn = _conn(user)
+    if not GN.dismiss(conn, note_id):
+        raise HTTPException(404, f"no note {note_id}")
+    deck = conn.execute("SELECT deck FROM arena_note WHERE id=?", (note_id,)).fetchone()[0]
+    return _notes(conn, deck)
 
 
 @app.post("/api/mtga/opponent/{field_id}")

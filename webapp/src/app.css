@@ -3620,6 +3620,8 @@ table.heat tbody tr:last-child td.ch.fa{border-bottom-color:color-mix(in srgb,va
 /* Combat (record format 2): its own line under the players' lines, labelled
    like "Their hand", because it is neither player's line alone. */
 .mlline.mlcombat .mlactor{color:var(--ink-2)}
+.mlline.mlboard{color:var(--ink-2)}
+.mlline.mlboard .mlactor{color:var(--ink-2)}
 .mlend{margin:var(--s2) 0 0;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif}
 table.mltable{max-width:52rem}
 table.mltable td{font-size:var(--t-s);padding-top:.45rem;padding-bottom:.45rem;vertical-align:baseline}
@@ -3732,6 +3734,37 @@ table.mltable tr.flash td{background:var(--accent-bg)}
    advisor's voice is the same left rule Ask's answers wear (`.msg.assistant`,
    --info); its section heads are labels, like every other head inside a
    section. A turn it names is a link that lights that turn below. */
+/* Notes (game-memory B4, D35): a sentence the AI proposed and the engine's
+   count of it. The rail says how far the count has got: held up and finding
+   in --good, a hunch in --info, a count that stopped working in --warn, and
+   everything not yet counted or set aside in the plain rule. */
+.mlnotes{list-style:none;margin:0;padding:0;display:grid;gap:var(--s2);max-width:52rem}
+.mlnote{border-left:3px solid var(--rule);padding:.3rem 0 .35rem .8rem}
+.mlnote[data-st="held up"],.mlnote[data-st="finding"]{border-left-color:var(--good)}
+.mlnote[data-st="hunch"]{border-left-color:var(--info)}
+.mlnote[data-st="broken"]{border-left-color:var(--warn)}
+.mlnoteclaim{margin:0 0 .15rem;font:500 var(--t-m)/1.45 "Alegreya Sans",sans-serif;color:var(--ink)}
+.mlnotemeta{margin:0;display:flex;flex-wrap:wrap;gap:.15rem .8rem;align-items:baseline;
+  font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.mlnotest{font-weight:500;letter-spacing:.06em;text-transform:uppercase}
+.mlnotecount .num{font-size:var(--t-xs)}
+.mlnotewhy{margin:.1rem 0 0;max-width:46rem;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+.mlnoteacts{margin:.15rem 0 0;display:flex;flex-wrap:wrap;gap:.1rem .9rem}
+.mlnoteaside{margin:var(--s3) 0 0;max-width:52rem}
+.mlnoteaside summary{cursor:pointer;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.mlnoteaside .num{font-size:var(--t-xs)}
+.mlnoteaside .mlnotes{margin-top:var(--s2)}
+.mlnoteaside .mlnoteclaim{font-size:var(--t-s);color:var(--ink-2)}
+.mlrevnotes{margin:.5rem 0 0;padding-top:.55rem;border-top:1px solid var(--rule)}
+.mlrevnotes .mlquiet{margin:0;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif}
+.mlrevnotes .formmsg{margin:.4rem 0 0}
+.mlrevnoteshead{display:flex;gap:.8rem;align-items:baseline;margin:0 0 .3rem}
+.mlrevnoteshead .k{font:500 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2)}
+.mlrevnotelist{margin:0;padding-left:1.1rem;display:grid;gap:.25rem;
+  font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif;color:var(--ink)}
+.mlrevnotebar{margin:0;display:flex;flex-wrap:wrap;gap:.2rem .8rem;align-items:baseline}
+@media(max-width:44rem){.mlnoteacts .archbtn,.mlrevnotebar .archbtn{min-height:44px}}
 .mlrevbar{display:flex;flex-wrap:wrap;gap:.5rem var(--s2);align-items:center;margin:var(--s2) 0 var(--s3);max-width:52rem}
 .mlrevbar .mlquiet{font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif}
 .mlreverr{margin:0 0 var(--s2);max-width:52rem}

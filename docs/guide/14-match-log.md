@@ -4,7 +4,7 @@ summary: Your MTG Arena games, read from your own MTGA log — what you played, 
 pages: /match-log
 ---
 
-The **Match log** is for players who play MTG Arena. MTGA writes a log of what happens in your games. Add it to Whetstone after you play, and it keeps your games: the deck you played, the deck you faced, whether you won, and each game turn by turn. The top of the page counts how you're playing with each deck, the AI can review any game you open, and your [field](#sideboard-your-field), Brew, Ask and your deck pages learn from it too. It's yours alone: nobody else in the pod sees it. Adding a log doesn't use the AI and costs nothing; only a review does.
+The **Match log** is for players who play MTG Arena. MTGA writes a log of what happens in your games. Add it to Whetstone after you play, and it keeps your games: the deck you played, the deck you faced, whether you won, and each game turn by turn. The top of the page counts how you're playing with each deck, the AI can review any game you open and turn what it notices into notes Whetstone counts, and your [field](#sideboard-your-field), Brew, Ask and your deck pages learn from it too. It's yours alone: nobody else in the pod sees it. Adding a log doesn't use the AI and costs nothing; only a review does.
 
 **Match log** shows in the menu once you've added your first log. Before that, get to it from **Your field** on the [Sideboard](#sideboard-your-field) page's historic tab.
 
@@ -49,7 +49,8 @@ One game, a turn at a time, as your log recorded it. It says what happened, not 
 - **Their hand showed** is what a card like Thoughtseize revealed, and **you took** the card you picked from it.
 - **Combat** is its own line: what attacked and what it attacked, what blocked what, and each hit. **Hit you for 3** adds up one attacker's damage to you; damage to a creature is said hit by hit, because that's what killed it. A token is named by its creature types, like **Elf Warrior token**.
 - Lines also say what did things: **died to** an Elf Warrior token, **was destroyed by** Go for the Throat, **discarded** a card **to** Hopeless Nightmare. A planeswalker's ability shows as its loyalty cost, like **used Liliana of the Veil's +1**. Life lost or gained other than by damage says where it came from, like **lost 2 life to Hopeless Nightmare**.
-- Games added before Whetstone kept combat don't have these lines, unless their log is added again.
+- **Battlefield** is everything on each side as the turn's main phase began. The AI's review also knows each creature's power and toughness and each planeswalker's loyalty.
+- Games added before Whetstone kept combat or the battlefield don't have those lines, unless their log is added again.
 - **Could have cast** is a card you could still have paid for, with the lands you had untapped, when you passed the turn, and couldn't cast later in the turn because it's sorcery speed.
 - **Held** is an instant, or a card with flash, that you kept with the mana up for it. That's usually a choice, not a mistake.
 - Mana from something other than a land, like a creature or a Treasure, isn't counted, so a card can be missing from those two lines, but it's never in them by mistake.
@@ -67,6 +68,23 @@ Open a game turn by turn and press **Review this game**. The AI reads the game's
 - The review is kept with the game, so it's there next time you open it. **Review again** writes a new one and replaces it.
 - If a review stops partway, nothing is kept, and the one you had before stays.
 
+## Notes
+
+A note is something a review noticed that might be a habit, like **When a game goes past turn 12, you lose.** When a review finishes, the AI turns its **What to try** into up to two notes, and they show under the review. For a review written before notes existed, press **make notes from this review**. Making notes uses the AI, so it costs a little; counting them doesn't.
+
+- **Whetstone counts every note itself**, across all your games with that deck, so the number is never the AI's word: **held in 5 of 9 games**. A note about turns counts turns instead: **held on 9 of 13 turns, in 9 games**.
+- **A second AI checks each note first.** It reads the note and three of your games, and tries to show that the count doesn't match the sentence. A note that fails is set aside, with what the check said.
+- **How sure a note is** follows the count:
+  - **too few games yet**: it applies in fewer than 3 games, so it says nothing yet;
+  - **hunch**: 3 games or more;
+  - **finding**: 25 games or more;
+  - **held up**: games you played *after* the note was written agree with it, the strongest test there is;
+  - **retired**: it held in half its games or fewer, or the games after it disagree.
+- Counts update every time you add a log, and once a night.
+- A note that needs combat or the battlefield only counts games whose record has them, and says how many older games it left out.
+- **Show these games** narrows **Your games** to the ones the note applies in. **The game it came from** opens the reviewed game.
+- **Set aside** holds the notes waiting for the check, the ones that didn't pass it, retired ones, and the ones you dismissed. **Dismiss** sets a note aside; it's kept, not deleted. **Check again** asks the checker about a note whose check didn't finish.
+
 ## Naming the decks you faced
 
 The MTGA window has three tabs:
@@ -78,6 +96,6 @@ The MTGA window has three tabs:
 
 ## What's kept, and what isn't
 
-Whetstone keeps your matches and each game turn by turn: when you played, won or lost, on the play or the draw, mulligans and turns, the deck you played, your hand, what each of you drew, played and cast, life totals, the cards your opponents showed, and your wildcards. The log file itself is thrown away as soon as it's read, along with every name in it, yours and your opponents', and your account. Like your decks, what's kept is only yours.
+Whetstone keeps your matches and each game turn by turn: when you played, won or lost, on the play or the draw, mulligans and turns, the deck you played, your hand, what each of you drew, played and cast, combat, what was on the battlefield, life totals, the cards your opponents showed, and your wildcards. Reviews and notes are kept with your games. The log file itself is thrown away as soon as it's read, along with every name in it, yours and your opponents', and your account. Like your decks, what's kept is only yours.
 
 **Cards they showed** are the ones that hit the table or were revealed. A card they never drew is never seen, so "Thoughtseize in 3 of 20 matches" means at least 3.

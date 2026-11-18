@@ -55,9 +55,16 @@ from collections import Counter
 #      review of a loss "couldn't tell me what killed my creatures and
 #      planeswalker"; P2 (`scripts/arena_combat_probe.py`) found all of it in
 #      the log, 35 of 35 checks holding on the 7 games on disk.
-# A format-2 reading of a match REPLACES its format-1 record (D28); a record of
-# the current format is never replaced.
-RECORD = 2
+#   3: + the board (D30, 2026-11-18): every permanent on the battlefield as
+#      each turn's first main phase begins, both sides', with its types,
+#      power, toughness, loyalty, whether it is tapped and whether it is a
+#      token. The first "What to try" a live review wrote ("when their board is
+#      light and your hand has discard, spend the mana", 11/17) could not be
+#      counted: a query would have had to rebuild the battlefield from cast,
+#      died and exile events, exactly where a written query goes wrong.
+# A newer reading of a match REPLACES its older record (D28); a record of the
+# current format is never replaced.
+RECORD = 3
 
 _NO_CARD = {0, 3, None}
 _CARDISH = {"GameObjectType_Card", "GameObjectType_SplitCard"}
@@ -67,6 +74,13 @@ _CARDISH = {"GameObjectType_Card", "GameObjectType_SplitCard"}
 _NOT_A_PLACE = {"ZoneType_Limbo", "ZoneType_Revealed", "ZoneType_Pending",
                 "ZoneType_Suppressed", "ZoneType_Sideboard"}
 _MAIN = {"Phase_Main1", "Phase_Main2"}
+# What can sit on the battlefield as a permanent: a card (a split card is one)
+# or a token. Anything else in that zone is not a permanent to count.
+_PERMANENT = {"GameObjectType_Card", "GameObjectType_SplitCard", "GameObjectType_Token"}
+# A type line's order, so an artifact creature always reads "Artifact Creature"
+# whatever order Arena lists `cardTypes` in. Types only: no supertypes.
+_TYPE_ORDER = ("Kindred", "Battle", "Enchantment", "Artifact", "Land", "Creature",
+               "Planeswalker")
 # Zone transfers and their event kind. MEASURED: the 17 categories in all four
 # real logs (8 games, 10/16 and 11/15), most common first: Draw 80, CastSpell
 # 76, Resolve 75, PlayLand 54, Discard 19, Sacrifice 17, Put 12, SBA_Damage 9,
@@ -109,6 +123,20 @@ def _details(a: dict) -> dict:
                 out[x.get("key")] = v[0] if len(v) == 1 else v
                 break
     return out
+
+
+def _value(x):
+    """A `{"value": n}` stat. Arena's JSON drops a zero (proto3), so a key
+    that is there with no value is 0, and a key that is absent is None."""
+    if not isinstance(x, dict):
+        return None
+    return x.get("value", 0)
+
+
+def _types(o: dict) -> str:
+    ts = [t.replace("CardType_", "") for t in o.get("cardTypes") or []]
+    rank = {t: k for k, t in enumerate(_TYPE_ORDER)}
+    return " ".join(sorted(set(ts), key=lambda t: (rank.get(t, len(rank)), t)))
 
 
 def _mana(cost) -> int | None:
@@ -157,7 +185,7 @@ class Recorder:
         if r is None:
             r = self.T[n] = {"active": None, "life": {}, "hand": None, "lands": None,
                              "left": None, "census": None, "spent": Counter(),
-                             "offered": {}, "mana": {}, "drew": 0}
+                             "offered": {}, "mana": {}, "drew": 0, "board": None}
         return r
 
     def _ids(self, ztype: str, owner=None) -> list[int]:
@@ -260,6 +288,22 @@ class Recorder:
                 out.append(o)
         return out
 
+    def _board(self) -> list[dict]:
+        """Every permanent on the battlefield, both sides', in the zone's own
+        order (roughly the order they arrived). Format 3 (D30)."""
+        out = []
+        for i in self._ids("ZoneType_Battlefield"):
+            o = self.objs.get(i)
+            if not o or o.get("type") not in _PERMANENT:
+                continue
+            out.append({"who": self._who(o.get("controllerSeatId")), "grp_id": self._gid(i),
+                        "types": _types(o), "power": _value(o.get("power")),
+                        "toughness": _value(o.get("toughness")),
+                        "loyalty": _value(o.get("loyalty")),
+                        "tapped": bool(o.get("isTapped")),
+                        "token": o.get("type") == "GameObjectType_Token"})
+        return out
+
     def _census(self) -> dict:
         """Where your cards are: what `deck accounted for` sums to the deck."""
         c = Counter()
@@ -353,6 +397,10 @@ class Recorder:
             return
         rec["active"] = self.active
         rec["life"] = dict(self.life)
+        # The board once a turn, both players' turns, at the moment `hand` is
+        # read on yours: the first main phase, after untap, upkeep and draw.
+        if self.phase == "Phase_Main1" and rec["board"] is None:
+            rec["board"] = self._board()
         if self.active == self.me:
             rec["left"] = sum(1 for o in self._lands() if not o.get("isTapped"))
             if self.phase == "Phase_Main1" and rec["hand"] is None:
@@ -512,9 +560,11 @@ class Recorder:
         if not self.T or not self.zones:
             return None
         last = max(self.T)
-        turns, unused = [], []
+        turns, unused, board = [], [], []
         for n in sorted(self.T):
             r = self.T[n]
+            for k, row in enumerate(r["board"] or [], 1):
+                board.append({"turn": n, "n": k, **row})
             mine = r["active"] == self.me
             them = next((s for s in r["life"] if s != self.me), None)
             turns.append({"turn": n, "whose": self._who(r["active"]),
@@ -553,7 +603,7 @@ class Recorder:
                 "life_you": self.life.get(self.me), "life_them": self.life.get(them),
                 "opening": self.opening, "keeps": self.keeps,
                 "tokens": dict(self.tokens),
-                "turn_rows": turns, "events": events}
+                "turn_rows": turns, "events": events, "board": board}
 
     def _checks(self, size: int | None) -> dict:
         out = {}
@@ -591,6 +641,16 @@ class Recorder:
                     off.append(n)
                 prev[seat] = now
         out["life adds up"] = (not off, f"{len(self.T)} turns" + (f"; not turn {off[0]}" if off else ""))
+        # Format 3: the board's own count of your lands at your first main phase
+        # is the turn's `lands`. Both are read from the same message, through
+        # different code, so this guards the board's who/types mapping.
+        seen = [(n, r) for n, r in sorted(self.T.items())
+                if r["active"] == self.me and r["board"] is not None and r["lands"] is not None]
+        off = [n for n, r in seen
+               if sum(1 for b in r["board"] if b["who"] == "you"
+                      and "Land" in b["types"].split()) != r["lands"]]
+        out["board lands match"] = (not off, f"{len(seen) - len(off)} of {len(seen)} of your turns"
+                                    + (f"; not turn {off[0]}" if off else ""))
         out["no summarized states"] = (self.summarized == 0, f"{self.summarized} stand-ins")
         return out
 
@@ -623,7 +683,7 @@ def store(conn, match_id: str, games: list[dict]) -> int:
         fmt = min(g["record"]["record"] for g in new)
         if min(have.values()) >= fmt or not set(have) <= {g["n"] for g in new}:
             return 0
-        for t in ("arena_event", "arena_turn", "arena_game"):
+        for t in ("arena_board", "arena_event", "arena_turn", "arena_game"):
             conn.execute(f"DELETE FROM {t} WHERE match_id=?", (match_id,))
     n = 0
     for g in new:
@@ -651,6 +711,12 @@ def store(conn, match_id: str, games: list[dict]) -> int:
             [(match_id, g["n"], e["seq"], e["turn"], e["who"] or "?", e["kind"], e["grp_id"],
               e.get("mana"), e.get("phase"), e.get("zone"), e.get("target_grp"),
               e.get("target_who"), e.get("amount"), e.get("cause_grp")) for e in r["events"]])
+        conn.executemany(
+            """INSERT INTO arena_board (match_id, game, turn, n, who, grp_id, types, power,
+                   toughness, loyalty, tapped, token) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            [(match_id, g["n"], b["turn"], b["n"], b["who"] or "?", b["grp_id"], b["types"],
+              b["power"], b["toughness"], b["loyalty"], int(b["tapped"]), int(b["token"]))
+             for b in r.get("board") or []])
         n += 1
     return n
 
@@ -756,11 +822,13 @@ def game(conn, match_id: str, n: int, *, resolve=None) -> dict | None:
                          (match_id, n)).fetchall()
     events = conn.execute("SELECT * FROM arena_event WHERE match_id=? AND game=? ORDER BY seq",
                           (match_id, n)).fetchall()
+    boards = conn.execute("SELECT * FROM arena_board WHERE match_id=? AND game=? ORDER BY turn, n",
+                          (match_id, n)).fetchall()
     opening = json.loads(g["opening"]) if g["opening"] else None
     hands = {t["turn"]: json.loads(t["hand"]) for t in turns if t["hand"]}
     ids = set(opening or []) | {x for h in hands.values() for x in h} | {
         x for e in events for x in (e["grp_id"], e["target_grp"], e["cause_grp"])
-        if x is not None}
+        if x is not None} | {b["grp_id"] for b in boards if b["grp_id"] is not None}
     tokens = json.loads(g["tokens"]) if g["tokens"] else {}
     named = _cards(conn, ids, resolve, tokens)
 
@@ -786,6 +854,17 @@ def game(conn, match_id: str, n: int, *, resolve=None) -> dict | None:
              "mana": e["mana"], "target": card(e["target_grp"]),
              "target_who": e["target_who"], "amount": e["amount"],
              "cause": card(e["cause_grp"])})
+    # Format 3 (D30): the board as each turn's first main phase began. None on
+    # an older record, which never read it; [] when nothing was out (turn 1),
+    # or on a last turn that ended before its main phase.
+    on_board: dict[int, list] | None = None
+    if g["record"] >= 3:
+        on_board = {}
+        for b in boards:
+            on_board.setdefault(b["turn"], []).append(
+                {"who": b["who"], "card": card(b["grp_id"]), "types": b["types"],
+                 "power": b["power"], "toughness": b["toughness"], "loyalty": b["loyalty"],
+                 "tapped": bool(b["tapped"]), "token": bool(b["token"])})
     checks = json.loads(g["checks"])
     return {**head, "record": g["record"],
             "gaps": [k for k, v in checks.items() if not v[0]],
@@ -797,6 +876,7 @@ def game(conn, match_id: str, n: int, *, resolve=None) -> dict | None:
                            "lands": t["lands"], "lands_left": t["lands_left"],
                            "spent_you": t["spent_you"], "spent_them": t["spent_them"],
                            "hand": hand(hands[t["turn"]]) if t["turn"] in hands else None,
+                           "board": None if on_board is None else on_board.get(t["turn"], []),
                            "events": by_turn.get(t["turn"], [])} for t in turns]}
 
 

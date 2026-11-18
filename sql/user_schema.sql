@@ -257,3 +257,36 @@ CREATE TABLE IF NOT EXISTS arena_review (
     text        TEXT NOT NULL,
     PRIMARY KEY (match_id, game)
 );
+-- The board, turn by turn (game-memory D30, record 3); db.py says why.
+CREATE TABLE IF NOT EXISTS arena_board (
+    match_id    TEXT NOT NULL,
+    game        INTEGER NOT NULL,
+    turn        INTEGER NOT NULL,
+    n           INTEGER NOT NULL,
+    who         TEXT NOT NULL,
+    grp_id      INTEGER,
+    types       TEXT,
+    power       INTEGER,
+    toughness   INTEGER,
+    loyalty     INTEGER,
+    tapped      INTEGER NOT NULL DEFAULT 0,
+    token       INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (match_id, game, turn, n)
+);
+-- A note and the query that counts it (game-memory B4, D30-D36); db.py says why.
+CREATE TABLE IF NOT EXISTS arena_note (
+    id          INTEGER PRIMARY KEY,
+    deck        TEXT NOT NULL,
+    at          TEXT NOT NULL,
+    match_id    TEXT,
+    game        INTEGER,
+    claim       TEXT NOT NULL,
+    query       TEXT NOT NULL,
+    cards       TEXT,
+    writer      TEXT,
+    status      TEXT NOT NULL,
+    verdict     TEXT,
+    reviewer    TEXT,
+    count       TEXT,
+    counted_at  TEXT
+);

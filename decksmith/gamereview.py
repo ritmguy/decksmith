@@ -117,9 +117,18 @@ _HAS_NOT = {
 }
 
 
+# Format 3 (D30) adds the board: every permanent, both sides, as each turn's
+# main phase began. Said in one sentence on top of format 2's paragraph.
+_HAS_BOARD = ("THIS RECORD ALSO HAS THE BOARD: every permanent on each side as each turn's main "
+              "phase began, with power and toughness, loyalty, and whether it was tapped. "
+              "Use it as fact.\n\n")
+
+
 def preamble(record_format: int | None) -> str:
-    """The preamble for a record of this format: 2 and later have combat."""
-    return _PREAMBLE.format(has_not=_HAS_NOT[2 if (record_format or 1) >= 2 else 1])
+    """The preamble for a record of this format: 2 and later have combat, 3
+    and later the board."""
+    f = record_format or 1
+    return _PREAMBLE.format(has_not=(_HAS_BOARD if f >= 3 else "") + _HAS_NOT[2 if f >= 2 else 1])
 
 
 # The format-1 preamble under its old name, for anything that read it before B1b.
@@ -165,6 +174,37 @@ def _grouped(cards) -> str:
             n[k] = 0
         n[k] += 1
     return ", ".join(k + (f" ×{n[k]}" if n[k] > 1 else "") for k in order)
+
+
+def _permanent(p: dict) -> str:
+    """One permanent as the model reads it: "Orcish Bowmasters 1/1",
+    "Liliana of the Veil (loyalty 3)", "(tapped)" when it was."""
+    s = _name(p.get("card"))
+    if p.get("power") is not None and "Creature" in (p.get("types") or ""):
+        s += f" {p['power']}/{p.get('toughness')}"
+    if p.get("loyalty") is not None:
+        s += f" (loyalty {p['loyalty']})"
+    return s + (" (tapped)" if p.get("tapped") else "")
+
+
+def _board(board: list) -> str:
+    """Both sides of one turn's board (record 3, D30), each grouped like a
+    hand: "yours: Swamp ×4, Hopeless Nightmare; theirs: Forest". Identical
+    permanents (same name, stats and tapped state) share one ×N."""
+    parts = []
+    for who, label in (("you", "yours"), ("them", "theirs")):
+        order, n = [], {}
+        for p in board or []:
+            if p.get("who") != who:
+                continue
+            k = _permanent(p)
+            if k not in n:
+                order.append(k)
+                n[k] = 0
+            n[k] += 1
+        parts.append(f"{label}: " + (", ".join(k + (f" ×{n[k]}" if n[k] > 1 else "") for k in order)
+                                    or "nothing"))
+    return "; ".join(parts)
 
 
 def _where(kind: str, zone: str | None, who: str) -> str:
@@ -387,6 +427,8 @@ def record_text(g: dict) -> str:
         if t.get("hand") is not None:
             # Read as your first main phase began: after the draw, before the land.
             out.append(f"  Your hand as your main phase began: {_grouped(t['hand']) or 'empty'}.")
+        if t.get("board") is not None:
+            out.append(f"  On the battlefield as the main phase began: {_board(t['board'])}.")
         out += ["  " + s for s in _turn_lines(t)]
     if g.get("life_you") is not None:
         out.append(f"The game ended with you on {g['life_you']} and them on {g['life_them']}"

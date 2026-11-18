@@ -18,18 +18,21 @@
   any, comes back.
 -->
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import Prose from './Prose.svelte'
   import { readSse } from '../lib/stream'
   import { day } from '../lib/util'
   import type { ArenaGame, BrewCardRef } from '../lib/types'
 
-  let { game, cards, onturn, oncard, onkept }: {
+  let { game, cards, onturn, oncard, onkept, after }: {
     game: ArenaGame
     cards: BrewCardRef[]
     onturn: (turn: number) => void
     oncard: (oracle_id: string) => void
     /** A review finished and was kept: the page reads the game again. */
     onkept: () => void
+    /** Drawn under a kept review, above the rule: the notes made from it (B4). */
+    after?: Snippet
   } = $props()
 
   let busy = $state(false)
@@ -91,6 +94,7 @@
         <p class="formmsg err">{failed} The review below is the one you had.</p>
       {/if}
       <div class="mlrevbody"><Prose text={game.review.text} {cards} {oncard} {onturn} /></div>
+      {@render after?.()}
     </div>
   {:else}
     <div class="mlrevbar">

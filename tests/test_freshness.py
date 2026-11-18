@@ -155,7 +155,9 @@ def test_every_logging_crontab_job_is_a_scheduled_source():
     counts, or be a job that writes no `ingest_log` row at all."""
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
-    logs_nothing = ("annotations export", "audit --stale")
+    # `arena recount` (game-memory D35) re-runs notes' queries in each member's
+    # file: like `audit --stale`, member-side work with no corpus source to log.
+    logs_nothing = ("annotations export", "audit --stale", "arena recount")
     for ln in (root / "crontab").read_text().splitlines():
         if not ln.strip() or ln.lstrip().startswith("#"):
             continue
