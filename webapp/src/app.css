@@ -3614,6 +3614,9 @@ table.heat tbody tr:last-child td.ch.fa{border-bottom-color:color-mix(in srgb,va
 .mlline.mlshown .mlactor{color:var(--ink-2)}
 .mlline.mlstuck .mlactor{color:var(--warn)}
 .mlline.mlheld .mlactor{color:var(--ink-2);font-weight:500}
+/* Combat (record format 2): its own line under the players' lines, labelled
+   like "Their hand", because it is neither player's line alone. */
+.mlline.mlcombat .mlactor{color:var(--ink-2)}
 .mlend{margin:var(--s2) 0 0;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif}
 table.mltable{max-width:52rem}
 table.mltable td{font-size:var(--t-s);padding-top:.45rem;padding-bottom:.45rem;vertical-align:baseline}
@@ -3636,3 +3639,125 @@ table.mltable td.mlgo{text-align:right;padding-right:0;white-space:nowrap}
   table.mltable td.mlgo{grid-column:2;grid-row:1 / span 4;align-self:center}
   .mlphone{display:inline;color:var(--ink-3)}
 }
+
+/* ---- How you're playing (game-memory B2b, D16-D21, settled on a mock of
+   Chris's real data 2026-11-17). The upload is one row under the title; the
+   record opens the page. Charts are inline SVG drawn to the box's measured
+   width, so labels stay at the type scale's 14px at any width (a viewBox
+   scaled them to 8px on a phone). Wins are the app's --good, losses ink, as
+   the games list already colours them; a loss is also HOLLOW on the trend
+   and in the last-ten squares, so the two never rest on colour alone. */
+.mlupslim{margin:calc(var(--s3) * -1) 0 var(--s4)}
+.mlupslim .mtgarow{gap:var(--s1) var(--s2)}
+.mlremind{font:400 var(--t-xs)/1.45 "Alegreya Sans",sans-serif}
+.mldecks{display:flex;flex-wrap:wrap;gap:.35rem;margin:0 0 var(--s3)}
+.mldecks button{font:500 var(--t-xs)/1.25 "Alegreya Sans",sans-serif;padding:.45rem .75rem;
+  border:1px solid var(--rule-2);background:var(--panel);color:var(--ink-2);
+  border-radius:var(--radius);cursor:pointer;display:flex;gap:.45rem;align-items:baseline}
+.mldecks button .dn{font:600 var(--t-xs)/1.25 "Cinzel",Georgia,serif}
+.mldecks button .num{font:400 var(--t-xs)/1 "IBM Plex Mono",monospace;color:var(--ink-3)}
+.mldecks button:hover{color:var(--ink);border-color:var(--ink-3)}
+.mldecks button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--ground)}
+.mldecks button[aria-pressed=true] .num{color:var(--ground);opacity:.75}
+.mldecks button:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+.mlstats .stats.mlstrip{margin:0 0 .4rem;max-width:52rem}
+.mlstats .wlp{display:flex;align-items:baseline;gap:.5rem}
+.mlstats .pct{font:400 var(--t-m)/1 "IBM Plex Mono",monospace;color:var(--ink-2)}
+.mlform{display:flex;gap:3px;flex-wrap:wrap;align-items:center;min-height:1.6rem}
+.mlform i{width:13px;height:13px;border-radius:2px;display:block}
+.mlform i.w{background:var(--good)}
+.mlform i.l{box-shadow:inset 0 0 0 1.5px var(--ink-3)}
+.mlform i.u{box-shadow:inset 0 0 0 1.5px var(--ink-4)}
+.mlcount{margin:0 0 var(--s3);max-width:52rem;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+.mlcount .num{font-family:"IBM Plex Mono",monospace}
+.mlsub{display:flex;gap:.6rem;align-items:baseline;flex-wrap:wrap;margin:var(--s3) 0 .35rem;
+  font:500 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2);max-width:52rem}
+.mlsub .mlquiet{text-transform:none;letter-spacing:0;font-weight:400}
+.mlchart{max-width:52rem;position:relative}
+.mlchart svg{display:block;overflow:visible}
+.mlchart .tk{fill:var(--ink-3);font:400 14px "IBM Plex Mono",monospace}
+.mlchart .rl{fill:var(--ink-2);font:500 14px "Alegreya Sans",sans-serif}
+.mlchart .ax,.mlchart .gr{stroke:var(--rule)}
+.mlchart circle{cursor:pointer}
+.mlchart circle:focus{outline:none}
+.mlchart circle:focus-visible{stroke:var(--info);stroke-width:3}
+.mltrend .ref{stroke:var(--rule-2);stroke-dasharray:4 4}
+.mltrend .ln{fill:none;stroke:var(--bar);stroke-width:2;stroke-linejoin:round}
+.mltrend .tw{fill:var(--good);stroke:var(--ground);stroke-width:2}
+.mltrend .tl{fill:var(--ground);stroke:var(--ink-3);stroke-width:2}
+.mltrend .endl{fill:var(--ink);font:500 14px "IBM Plex Mono",monospace}
+.mltrend .chg{cursor:help}
+.mltrend .chg line{stroke:var(--ink-3);stroke-dasharray:3 3}
+.mltrend .chg text{fill:var(--ink-2);font:400 14px "Alegreya Sans",sans-serif}
+.mltrend .chg:focus{outline:none}
+.mltrend .chg:hover text,.mltrend .chg:focus-visible text{fill:var(--link);text-decoration:underline}
+.mlends .dw{fill:var(--good);stroke:var(--ground);stroke-width:2}
+.mlends .dl{fill:var(--ink-3);stroke:var(--ground);stroke-width:2}
+.mltip{position:absolute;z-index:20;pointer-events:none;transform:translateY(calc(-100% - 10px));
+  background:var(--panel);border:1px solid var(--rule-2);border-radius:var(--radius);
+  padding:.35rem .55rem;font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink);
+  box-shadow:0 3px 14px rgba(0,0,0,.12);max-width:min(22rem,calc(100vw - 2rem))}
+.mltip .mlquiet{display:block}
+.mlnone{margin:0 0 var(--s2);color:var(--ink-3);font:400 var(--t-s)/1.5 "Alegreya Sans",sans-serif}
+.mlmeasures{list-style:none;padding:0;margin:0;border-top:1px solid var(--rule);max-width:52rem}
+.mlmeasures > li{display:grid;grid-template-columns:minmax(0,10rem) minmax(0,8.5rem) minmax(0,1fr) auto;
+  gap:.15rem var(--s2);padding:.6rem 0;border-bottom:1px solid var(--rule);align-items:baseline}
+.mlmk{font:500 var(--t-s)/1.4 "Alegreya Sans",sans-serif;color:var(--ink)}
+.mlmk.stuck{color:var(--warn)}
+.mlmn{font:400 var(--t-s)/1.4 "IBM Plex Mono",monospace;color:var(--ink);font-variant-numeric:tabular-nums}
+.mlmn small{font-family:"Alegreya Sans",sans-serif;color:var(--ink-3);font-size:var(--t-xs)}
+.mlmw{font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+.mlmgo{white-space:nowrap}
+.mltook{grid-column:1 / -1;margin:.2rem 0 0;padding:0;list-style:none;display:grid;gap:.1rem;
+  font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2)}
+.mltook .num{font-family:"IBM Plex Mono",monospace;color:var(--ink-3)}
+.mltook b{font-weight:500;color:var(--ink)}
+.mlfilter{display:flex;gap:.3rem var(--s2);align-items:baseline;flex-wrap:wrap;margin:0 0 var(--s2);
+  padding:.45rem .7rem;background:var(--accent-bg);border-radius:var(--radius);max-width:52rem;
+  font:400 var(--t-s)/1.45 "Alegreya Sans",sans-serif;color:var(--ink)}
+.mlfilter .archbtn{color:var(--link)}
+table.mltable tr.flash td{background:var(--accent-bg)}
+@media (max-width:40rem){
+  .mlmeasures > li{grid-template-columns:minmax(0,1fr) auto}
+  .mlmk,.mlmn{grid-column:1}
+  .mlmw{grid-column:1 / -1}
+  .mlmgo{grid-column:2;grid-row:1 / span 2;align-self:center}
+}
+
+/* ---- The review, above the turns (game-memory B3, D12-D15, D22-D25). The
+   advisor's voice is the same left rule Ask's answers wear (`.msg.assistant`,
+   --info); its section heads are labels, like every other head inside a
+   section. A turn it names is a link that lights that turn below. */
+.mlrevbar{display:flex;flex-wrap:wrap;gap:.5rem var(--s2);align-items:center;margin:var(--s2) 0 var(--s3);max-width:52rem}
+.mlrevbar .mlquiet{font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif}
+.mlreverr{margin:0 0 var(--s2);max-width:52rem}
+.mlrev{margin:var(--s2) 0 var(--s3);max-width:52rem;border-left:2px solid var(--info);padding:.15rem 0 .2rem .9rem}
+.mlrevhead{display:flex;flex-wrap:wrap;gap:.2rem .8rem;align-items:baseline;margin:0 0 .5rem}
+.mlrevhead .k{font:500 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2)}
+.mlrevhead .mlquiet{font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif}
+.mlrevhead .archbtn{margin-left:auto}
+.mlrev .formmsg{margin:0 0 .6rem;font-size:var(--t-xs)}
+.mlrevbody p,.mlrevbody li{font:400 var(--t-s)/1.55 "Alegreya Sans",sans-serif;color:var(--ink)}
+.mlrevbody > p:first-child{font:500 var(--t-m)/1.5 "Alegreya Sans",sans-serif;margin:0 0 .8rem}
+.mlrevbody p{margin:0 0 .7rem}
+.mlrevbody .ph{margin:.9rem 0 .3rem;font:500 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;
+  letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
+.mlrevbody .pul{margin:0 0 .4rem;padding-left:1.1rem;display:grid;gap:.35rem}
+.mlrevbody li{margin:0}
+.mlrevbody strong{font-weight:600}
+.mlrevbody em{font-style:italic;color:var(--ink-2)}
+.mlrevbody .cursor{color:var(--ink-4);animation:blink 1s step-end infinite}
+.turnref{font:inherit;color:var(--link);background:none;border:0;padding:0;margin:0;cursor:pointer;
+  text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+.turnref:hover{color:var(--ink)}
+.turnref:focus-visible{outline:2px solid var(--info);outline-offset:1px;border-radius:2px}
+.mlturn.lit{outline:2px solid var(--info);outline-offset:2px}
+/* The line between the review and the record: a label and a rule, the same
+   device as a section head's `.line`, so the turns read as their own part. */
+.mlrevsep{display:flex;align-items:center;gap:.75rem;max-width:52rem;margin:var(--s4) 0 var(--s2);
+  font:500 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--ink-2)}
+.mlrevsep::after{content:"";flex:1;height:1px;background:var(--rule-2)}
+@media(prefers-reduced-motion:reduce){.mlrevbody .cursor{animation:none}}

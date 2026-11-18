@@ -29,7 +29,7 @@
   import { matcher } from '../lib/cardrefs'
   import type { BrewCardRef } from '../lib/types'
 
-  let { text, cursor = false, cards, oncard, onlit }: {
+  let { text, cursor = false, cards, oncard, onlit, onturn }: {
     text: string
     cursor?: boolean
     cards?: BrewCardRef[]
@@ -38,6 +38,10 @@
      *  is let go. The deck page's panel lights that card's row in the list
      *  beside it (plans/deck-panel.md F1). */
     onlit?: (oracle_id: string | null) => void
+    /** The Match log's game review (game-memory B3, D12/D23): "turn 14" and
+     *  "turns 7–12" become buttons that go to that turn of the record below.
+     *  Only when given; Ask and Brew never pass it. */
+    onturn?: (turn: number) => void
   } = $props()
 
   const names = $derived(oncard ? matcher(cards) : null)
@@ -108,7 +112,12 @@
   // mention" is decided by position in the answer rather than by whichever
   // snippet happens to render first. One `seen` set per answer: each Prose
   // is one answer (Brew's turn, Ask's reply).
-  type Piece = { mana: string } | { text: string; ref?: BrewCardRef }
+  type Piece = { mana: string } | { text: string; ref?: BrewCardRef; turn?: number }
+  // "turn 14", "Turns 7–12", "turns 5-6": the link goes to the first turn
+  // named. Whole words, so "return 3" never matches.
+  const TURN = /(\b[Tt]urns?\s+\d{1,3}(?:\s*[–-]\s*\d{1,3})?\b)/
+  const turnOf = (s: string) => TURN.test(s) && new RegExp(`^${TURN.source}$`).test(s)
+    ? Number(s.match(/\d+/)![0]) : null
   type Node = { t: 'b' | 'i'; kids: Node[] } | { t: 'code'; s: string } | { t: 'words'; parts: Piece[] }
   type Out = { k: 'p' | 'h'; nodes: Node[] } | { k: 'ul'; items: Node[][] }
   function cut(toks: Tok[], seen: Set<string>): Node[] {
@@ -116,14 +125,18 @@
       if (tk.t === 'b' || tk.t === 'i') return { t: tk.t, kids: cut(inline(tk.s), seen) }
       if (tk.t === 'code') return { t: 'code', s: tk.s }
       const parts: Piece[] = []
-      for (const w of words(tk.s)) {
-        if (isMana(w)) { parts.push({ mana: w }); continue }
+      for (const w0 of words(tk.s)) {
+        if (isMana(w0)) { parts.push({ mana: w0 }); continue }
+        for (const w of onturn ? w0.split(TURN).filter(Boolean) : [w0]) {
+        const t = onturn ? turnOf(w) : null
+        if (t !== null) { parts.push({ text: w, turn: t }); continue }
         if (!names) { parts.push({ text: w }); continue }
         for (const pc of names.split(w)) {
           if (pc.ref && !seen.has(pc.ref.oracle_id)) {
             seen.add(pc.ref.oracle_id)
             parts.push({ text: pc.text, ref: pc.ref })
           } else parts.push({ text: pc.text })
+        }
         }
       }
       return { t: 'words', parts }
@@ -141,7 +154,8 @@
   {#each parts as pc}{#if 'mana' in pc}<Mana cost={pc.mana} />{:else if pc.ref}{@const r = pc.ref}<button
     class="cardref" type="button" onclick={() => oncard?.(r.oracle_id)}
     onmouseenter={() => onlit?.(r.oracle_id)} onmouseleave={() => onlit?.(null)}
-    onfocus={() => onlit?.(r.oracle_id)} onblur={() => onlit?.(null)}>{pc.text}</button>{:else}{pc.text}{/if}{/each}
+    onfocus={() => onlit?.(r.oracle_id)} onblur={() => onlit?.(null)}>{pc.text}</button>{:else if pc.turn != null}{@const n = pc.turn}<button
+    class="turnref" type="button" onclick={() => onturn?.(n)}>{pc.text}</button>{:else}{pc.text}{/if}{/each}
 {/snippet}
 
 <!-- Bold and italic re-read their own words, so the one level of nesting

@@ -1106,6 +1106,10 @@ export type ArenaGameHead = {
   /** MTGA's name for the deck you played, and the deck here it matched. */
   deck_name: string | null
   deck: { deck_id: number; name: string } | null
+  /** Which deck the game counts for on "How you're playing": `deck:<id>` when
+   *  it matched a deck here, else `name:<MTGA name>` (B2b; a name alone once
+   *  folded a different 60 into Affinity). */
+  group: string
   /** The deck you faced, once named; null for one not named yet. */
   opponent: string | null
   won: boolean | null
@@ -1143,6 +1147,21 @@ export type ArenaEvent = {
   card: ArenaCard | null
   zone: string | null
   mana: number | null
+  /** Combat and what things did to each other (record format 2, game-memory
+   *  B1b, D26-D29). Kinds: `attack` (card attacked; target is a planeswalker,
+   *  or null when it attacked the player `target_who`), `block` (card blocked
+   *  `target`), `combat_damage` / `damage` (card dealt `amount` to `target`, or
+   *  to the player `target_who` when target is null), `target` (a spell or an
+   *  ability of `card` targeted `target` or the player), `activate` (a
+   *  planeswalker used the ability costing `amount` loyalty, +1 or -2),
+   *  `life` (the player `who` gained or lost `amount` life because of `card`,
+   *  beyond damage). On a removal (`destroy`, `exile`, `sacrifice`, `died`,
+   *  ...) `cause` is what did it. All null on a format-1 record. A token is
+   *  named from its creature types ("Elf Warrior token"), oracle_id null. */
+  target: ArenaCard | null
+  target_who: 'you' | 'them' | null
+  amount: number | null
+  cause: ArenaCard | null
 }
 
 /** One turn. `lands` / `lands_left` / `hand` are yours, on your turns only:
@@ -1172,6 +1191,79 @@ export type ArenaGame = ArenaGameHead & {
   opening: ArenaCard[] | null
   keeps: string[]
   turn_rows: ArenaTurn[]
+  /** The kept review (B3, D13), or null before the first press. */
+  review: ArenaReview | null
+  /** Whether a review can be asked for at all (`advisor.available()`). */
+  llm: boolean
+}
+
+/** A game's review, kept with it; "review again" replaces it (D13). `text`
+ *  is the model's words in the fixed sections of D23. */
+export type ArenaReview = { text: string; at: string; model: string | null }
+
+/** A W–L with its win %: the % is null with no results. Shown at any count
+ *  since D16, always beside its n. */
+export type ArenaWL = { won: number; lost: number; pct: number | null }
+
+/** One match on a deck's trend (D21): the running record after it, and the
+ *  cards that changed since the match before, when the 60 changed. */
+export type ArenaTrendPoint = {
+  /** `match_id:n`, the game the point opens. */
+  game: string
+  at: string | null
+  won: boolean
+  opponent: string | null
+  won_so_far: number
+  lost_so_far: number
+  pct: number | null
+  /** "+1 Path to Exile", "−1 Hallowed Fountain"; null when the 60 didn't change. */
+  change: string[] | null
+}
+
+/** A count from the turn-by-turn records, and the games behind it (D19). */
+export type ArenaCount = { count: number; games: string[] }
+
+/** One deck's "How you're playing" (B2b, D16–D21), or all decks together
+ *  (`key: '*'`). The record and trend count matches; play/draw, mulligans and
+ *  `ends` count games. */
+export type ArenaDeckStats = {
+  /** `deck:<id>`, `name:<MTGA name>` or `*`. */
+  key: string
+  label: string
+  deck_id: number | null
+  matches: number
+  games: number
+  /** Games with a turn-by-turn record. */
+  recorded: number
+  last_at: string | null
+  record: ArenaWL
+  play: ArenaWL & { games: number }
+  draw: ArenaWL & { games: number }
+  /** Games with at least one mulligan, and how they went. */
+  mulligans: ArenaWL & { games: number }
+  /** The last ten matches, oldest first. */
+  last10: { game: string; at: string | null; won: boolean | null; opponent: string | null }[]
+  trend: ArenaTrendPoint[]
+  /** When each game ended, for "When games end" (D20). */
+  ends: { game: string; at: string | null; turns: number; won: boolean;
+          conceded: 'you' | 'them' | null; opponent: string | null; recorded: boolean }[]
+  counts: {
+    stuck: ArenaCount
+    held: ArenaCount
+    took: ArenaCount & { picks: { game: string; at: string | null; turn: number;
+                                  card: ArenaCard; opponent: string | null }[] }
+  }
+}
+
+/** `GET /api/arena/stats`. `decks` newest first; a deck gets a button from
+ *  `min_deck_matches` matches. `pick` is the deck played last that has one
+ *  (D18), or '*'. */
+export type ArenaStats = {
+  decks: ArenaDeckStats[]
+  all: ArenaDeckStats | null
+  pick: string
+  min_deck_matches: number
+  min_games: number
 }
 
 /** `POST /api/mtga/opponent/{field_id}` body and answer. Naming one also places

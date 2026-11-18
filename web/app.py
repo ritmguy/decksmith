@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sqlite3
 import sys
 import threading
@@ -50,7 +51,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from decksmith import (advisor, archetypes as AR, arenagame as AG, arenalog as AL,  # noqa: E402
                        audit as A, auth, brew, compare, upgrade as B, role_budget as BU,
                        corpus as CO, db, edit as E, field as FD, findings as F,
-                       formats as FM, mechanics as ME, metagame as MG, names as N,
+                       formats as FM, gamereview as GR, mechanics as ME, metagame as MG,
+                       names as N,
                        scanner as SC, sheet, sideboard as S, usage, versions)
 
 
@@ -1874,6 +1876,12 @@ def api_mtga(user: str = Depends(_me)):
 # The Match log (plans/game-memory.md B2): your games, and one game turn by
 # turn. Reads only; the record is written by an upload (B1).
 
+@app.get("/api/arena/stats")
+def api_arena_stats(user: str = Depends(_me)):
+    """ArenaStats: "How you're playing", per deck and for all decks (B2b)."""
+    return _j(AG.stats(_conn(user)))
+
+
 @app.get("/api/arena/games")
 def api_arena_games(deck: int | None = None, user: str = Depends(_me)):
     """ArenaGames, newest first; `?deck=` keeps one deck's games."""
@@ -1882,11 +1890,77 @@ def api_arena_games(deck: int | None = None, user: str = Depends(_me)):
 
 @app.get("/api/arena/game/{match_id}/{n}")
 def api_arena_game(match_id: str, n: int, user: str = Depends(_me)):
-    """ArenaGame: one game, turn by turn."""
-    g = AG.game(_conn(user), match_id, n)
+    """ArenaGame: one game, turn by turn, with its kept review (B3, D13) and
+    `llm`, which says whether a Review button can work: this payload has no
+    `_base`, and the Match log reads nothing else when a game opens."""
+    conn = _conn(user)
+    g = AG.game(conn, match_id, n)
     if g is None:
-        raise HTTPException(404, "That game has no turn-by-turn record.")
-    return _j(g)
+        raise HTTPException(404, GR.NO_RECORD)
+    return _j(g | {"review": GR.kept(conn, match_id, n), "llm": advisor.available()})
+
+
+@app.post("/api/arena/game/{match_id}/{n}/review")
+def api_arena_review(match_id: str, n: int, user: str = Depends(_me)):
+    """Review one recorded game (plans/game-memory.md B3), streamed as SSE:
+    the contract's `delta`, `thinking`, `tool`, `stage: retry` and `error`,
+    framed as `gamereview.review_events` yields them, and `done`, which is
+    this route's.
+
+    Ask's two connections on two threads (guardrail 10): the game, its 60 and
+    its card text are read HERE on the read-only `_conn`, closed before the
+    stream starts; the model's lookups run on a connection the stream opens
+    through `_opener` on the one thread `_pinned` runs it on, `query_only`
+    for the turn. The review is KEPT (D13) only once the stream has ended
+    cleanly, on a writable connection opened on that same streaming thread:
+    a review cut off at the length limit ends in `error` and nothing is kept,
+    and "review again" replaces what was. Metered as route `review` (D24), at
+    its own effort, `DECKSMITH_REVIEW_EFFORT` (D15), high unless turned down.
+    """
+    if not advisor.available():
+        raise HTTPException(503, "no LLM provider is configured")
+    provider = _provider(os.environ.get("DECKSMITH_REVIEW_EFFORT", "high"))
+    conn = _conn(user)
+    try:
+        try:
+            stream = GR.review_events(conn, match_id, n, provider, connect=_opener(user))
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+    finally:
+        conn.close()
+
+    def sse():
+        ok = False
+        said: list[str] = []
+        failed = False
+        try:
+            for ev in stream:
+                if ev.get("done"):
+                    continue
+                if ev.get("stage") == "retry":
+                    said.clear()               # the page throws away what it showed
+                if ev.get("delta"):
+                    said.append(ev["delta"])
+                if ev.get("error"):
+                    failed = True
+                yield f"data: {json.dumps(_j(ev))}\n\n"
+            ok = True
+            text = "".join(said).strip()
+            if not failed and text:
+                rows = list(getattr(provider, "usage", None) or [])
+                model = rows[-1].get("model") if rows else None
+                w = db.connect(user)
+                try:
+                    GR.keep(w, match_id, n, text, model)
+                finally:
+                    w.close()
+            yield 'data: {"done": true}\n\n'
+        except Exception as e:                 # surfaced on the page, not a 500
+            yield f"data: {json.dumps({'error': str(e)})}\n\n"
+        finally:
+            _record_usage(user, "review", provider, ok)
+    return StreamingResponse(_pinned(sse()), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/mtga/opponent/{field_id}")

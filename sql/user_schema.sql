@@ -215,6 +215,7 @@ CREATE TABLE IF NOT EXISTS arena_game (
     keeps       TEXT,
     complete    INTEGER NOT NULL,
     checks      TEXT NOT NULL,
+    tokens      TEXT,
     PRIMARY KEY (match_id, game)
 );
 CREATE TABLE IF NOT EXISTS arena_turn (
@@ -242,5 +243,17 @@ CREATE TABLE IF NOT EXISTS arena_event (
     mana        INTEGER,
     phase       TEXT,
     zone        TEXT,
+    target_grp  INTEGER,
+    target_who  TEXT,
+    amount      INTEGER,
+    cause_grp   INTEGER,
     PRIMARY KEY (match_id, game, seq)
+);
+CREATE TABLE IF NOT EXISTS arena_review (
+    match_id    TEXT NOT NULL,
+    game        INTEGER NOT NULL,
+    at          TEXT NOT NULL,
+    model       TEXT,
+    text        TEXT NOT NULL,
+    PRIMARY KEY (match_id, game)
 );

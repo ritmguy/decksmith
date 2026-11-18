@@ -4,7 +4,7 @@ summary: Your MTG Arena games, read from your own MTGA log — what you played, 
 pages: /match-log
 ---
 
-The **Match log** is for players who play MTG Arena. MTGA writes a log of what happens in your games. Add it to Whetstone after you play, and it keeps your games: the deck you played, the deck you faced, whether you won, and each game turn by turn. Your [field](#sideboard-your-field), Brew, Ask and your deck pages learn from it too. It's yours alone: nobody else in the pod sees it. Adding a log doesn't use the AI and costs nothing.
+The **Match log** is for players who play MTG Arena. MTGA writes a log of what happens in your games. Add it to Whetstone after you play, and it keeps your games: the deck you played, the deck you faced, whether you won, and each game turn by turn. The top of the page counts how you're playing with each deck, the AI can review any game you open, and your [field](#sideboard-your-field), Brew, Ask and your deck pages learn from it too. It's yours alone: nobody else in the pod sees it. Adding a log doesn't use the AI and costs nothing; only a review does.
 
 **Match log** shows in the menu once you've added your first log. Before that, get to it from **Your field** on the [Sideboard](#sideboard-your-field) page's historic tab.
 
@@ -20,9 +20,20 @@ The **Match log** is for players who play MTG Arena. MTGA writes a log of what h
 
 **Add them after every session or two.** MTGA keeps only your last two sessions: **Player.log** is this one and **Player-prev.log** the one before. Each time MTGA starts, the oldest is gone, and the games in it go with it. Adding the same log twice is fine: matches already in are counted once.
 
+## How you're playing
+
+The top of the page counts your games, one deck at a time. It opens on the deck you played last; the buttons above it switch decks, and **All decks** counts everything together. A deck gets a button once you've played it three times.
+
+- **Record** is your wins and losses in matches, with the win %. **On the play** and **On the draw** split your games by who went first. **Mulligans** counts the games you sent a hand back. **Last 10** is your last ten matches, oldest on the left: a filled square is a win.
+- These are counts, and small ones say little. Whetstone only calls a difference a pattern, like doing better on the draw than on the play, once there are 25 games on each side. Until then, read 3–2 as "five games", not as "60%".
+- **How this deck is trending** is your win % after each match, oldest on the left, so the line ends on the record's own %. A dashed **new list** line marks where the deck's 60 changed in MTGA: point at it, or tap it, to see the cards that came in and went out.
+- **When games end** puts each game on the turn it ended, wins on one row and losses on the other. Turns count both players', so turn 10 is your fifth turn or theirs.
+- Press a point in either chart to open that game turn by turn. A game with no record is found in the list instead.
+- **From the turn-by-turn records** counts three things across the deck's games: cards you **could have cast**, cards you **held** (both explained under [Turn by turn](#match-log-turn-by-turn)), and your **discard picks**, the cards you took after seeing their hand. **Show these games** narrows the list below to the games behind a count; **show all** brings the rest back.
+
 ## Your games
 
-Every game in the logs you've added, newest first: the day, the deck you played, the deck you faced, and whether you won, with on the play or the draw, how many turns, and who conceded. Press **turn by turn** to open one.
+Every game in the logs you've added for the deck picked above, newest first: the day, the deck you played, the deck you faced, and whether you won, with on the play or the draw, how many turns, and who conceded. Press **turn by turn** to open one.
 
 - A game added before Whetstone kept games turn by turn, or played with Detailed Logs off, says **no record**. Its result still counts, but it can't be opened.
 - On a deck's page, **turn by turn** in the [on MTGA](#reading-a-deck-on-mtga) line opens the Match log with just that deck's games.
@@ -36,11 +47,25 @@ One game, a turn at a time, as your log recorded it. It says what happened, not 
 - Each turn says whose it was and both life totals at its end. Your turns also say how many lands you had by the end of the turn, how much mana you spent, and your **hand** after your draw.
 - **You** and **They** say what each of you drew, played and cast, in order. Their draws are hidden from you, so they're counted, not named.
 - **Their hand showed** is what a card like Thoughtseize revealed, and **you took** the card you picked from it.
+- **Combat** is its own line: what attacked and what it attacked, what blocked what, and each hit. **Hit you for 3** adds up one attacker's damage to you; damage to a creature is said hit by hit, because that's what killed it. A token is named by its creature types, like **Elf Warrior token**.
+- Lines also say what did things: **died to** an Elf Warrior token, **was destroyed by** Go for the Throat, **discarded** a card **to** Hopeless Nightmare. A planeswalker's ability shows as its loyalty cost, like **used Liliana of the Veil's +1**. Life lost or gained other than by damage says where it came from, like **lost 2 life to Hopeless Nightmare**.
+- Games added before Whetstone kept combat don't have these lines, unless their log is added again.
 - **Could have cast** is a card you could still have paid for, with the lands you had untapped, when you passed the turn, and couldn't cast later in the turn because it's sorcery speed.
 - **Held** is an instant, or a card with flash, that you kept with the mana up for it. That's usually a choice, not a mistake.
 - Mana from something other than a land, like a creature or a Treasure, isn't counted, so a card can be missing from those two lines, but it's never in them by mistake.
 - If Whetstone couldn't follow every turn of a game, it says so at the top, and some of the turns may be missing things.
 - Card names open the card viewer.
+
+## Reviewing a game
+
+Open a game turn by turn and press **Review this game**. The AI reads the game's record and explains what happened. It takes about a minute, and it uses the AI, so it costs a little.
+
+- A review always has the same parts: the game in one sentence, the **turning points**, **what the counts mean in this game** (which "could have cast" and "held" lines were mistakes and which were right, like a spare copy of a card already on the battlefield), **what to try**, and **what the record can't tell**.
+- **What to try** is the AI's opinion from one game. One game can't say how a deck plays in general; that takes counting many games.
+- A turn named in the review, like "turn 14", is a link: press it to jump to that turn, which lights up.
+- The AI only sees the record, the 60 you played and what each card does, and the deck you faced if you've named it. For a game with combat in its record, it knows what attacked, blocked, hit and killed what. For an older game without it, it reads damage from life totals and says so when it can't tell.
+- The review is kept with the game, so it's there next time you open it. **Review again** writes a new one and replaces it.
+- If a review stops partway, nothing is kept, and the one you had before stays.
 
 ## Naming the decks you faced
 

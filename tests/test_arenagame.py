@@ -8,6 +8,7 @@ session from `data/raw/arena/` (gitignored) and skips when it is absent.
 """
 import copy
 import json
+from collections import Counter
 import sys
 from pathlib import Path
 
@@ -73,7 +74,7 @@ class Table:
                  **({"ownerSeatId": o} if o else {}), "objectInstanceIds": list(self.ids[k])}
                 for k, (zid, t, o) in Z.items()]
 
-    def send(self, ann=(), *, full=False, over=None):
+    def send(self, ann=(), *, full=False, over=None, persist=()):
         gi = {"matchID": MID, "gameNumber": 1, "stage": "GameStage_Play",
               "matchWinCondition": "MatchWinCondition_SingleElimination"}
         if over:
@@ -90,15 +91,18 @@ class Table:
                           "players": [{"systemSeatNumber": s, "lifeTotal": v,
                                        "teamId": 1 if s == ME else 2}
                                       for s, v in self.life.items()],
-                          "annotations": list(ann)}})
+                          "annotations": list(ann),
+                          **({"persistentAnnotations": list(persist)} if persist else {})}})
 
     def at(self, turn, active, phase):
         self.turn, self.active, self.phase = turn, active, phase
         self.send()
 
-    def move(self, iid, src, dst, category, grp=None, owner=ME, **kw):
+    def move(self, iid, src, dst, category, grp=None, owner=ME, affector=None, **kw):
         """A card changing zones: a new instance id, ObjectIdChanged and the
-        ZoneTransfer, as Arena does it. Returns the new id."""
+        ZoneTransfer, as Arena does it. Returns the new id. `affector` is what
+        moved it (a removal spell); `grp=None` sends no new object, as for a
+        token that ceases, or a card going somewhere hidden."""
         self.n += 1
         new = self.n
         self.ids[src].remove(iid)
@@ -108,10 +112,18 @@ class Table:
         self.send([{"id": self.n, "type": ["AnnotationType_ObjectIdChanged"],
                     "affectedIds": [iid], "details": [_d("orig_id", iid), _d("new_id", new)]},
                    {"id": self.n + 1, "type": ["AnnotationType_ZoneTransfer"],
+                    **({"affectorId": affector} if affector else {}),
                     "affectedIds": [new], "details": [_d("zone_src", Z[src][0]),
                                                       _d("zone_dest", Z[dst][0]),
                                                       _d("category", category)]}])
         return new
+
+    def note(self, kind, affector, affected, **details):
+        """One annotation: `note("DamageDealt", src, [ME], damage=3, type=1)`."""
+        self.n += 1
+        return {"id": self.n, "type": [f"AnnotationType_{kind}"],
+                **({"affectorId": affector} if affector is not None else {}),
+                "affectedIds": list(affected), "details": [_d(k, v) for k, v in details.items()]}
 
     def pay(self, land, spell):
         self.objs[land]["isTapped"] = True
@@ -182,7 +194,7 @@ def played_game() -> Log:
     t.at(3, THEM, "Phase_Beginning")
     t.move(2100, "lib1", "hand1", "Draw", None, owner=THEM)
     t.at(3, THEM, "Phase_Main1")
-    t.move(2001, "hand1", "stack", "CastSpell", THEIR_BEAR, owner=THEM)
+    their_bear = t.move(2001, "hand1", "stack", "CastSpell", THEIR_BEAR, owner=THEM)
 
     # T4, yours: Thoughtseize shows their hand, you take one; the sorcery is
     # still castable with a land up as you pass: unused. So is the shock (an
@@ -209,12 +221,117 @@ def played_game() -> Log:
     t.move(seize, "stack", "gy2", "Resolve", SEIZE)
     t.offer((hand[3], True), (hand[5], True))
 
-    # T5, theirs: they hit you; you concede.
+    # T5, theirs: their bear attacks you and hits for 3; you concede. The hit
+    # is a DamageDealt and a ModifiedLife, as Arena sends both (format 2's
+    # "life adds up": every life change has its ModifiedLife).
     t.at(5, THEM, "Phase_Combat")
+    t.objs[their_bear].update(attackState="AttackState_Attacking", attackInfo={"targetId": ME})
     t.life[ME] = 17
-    t.send()
+    t.send([t.note("DamageDealt", their_bear, [ME], damage=3, type=1, markDamage=1),
+            t.note("ModifiedLife", their_bear, [ME], life=-3)])
     t.answer({"type": "ClientMessageType_ConcedeReq",
               "concedeReq": {"scope": "MatchScope_Game"}})
+    t.send(over=2)
+    log.room(MID, "MatchGameRoomStateType_MatchCompleted", me=ME, winner=2, games=[2])
+    return log
+
+
+# ---- Format 2 (B1b): combat, causes, a planeswalker, a token, life beyond damage.
+WALKER, KILL, DRAIN, TOKEN = 108, 109, 110, 905
+LOYALTY_UP = 5555                       # the walker's +1, an ability id no card list knows
+TYPES.update({WALKER: ["CardType_Planeswalker"], KILL: ["CardType_Instant"],
+              DRAIN: ["CardType_Enchantment"], TOKEN: ["CardType_Creature"]})
+COMBAT_DECK = {LAND: 24, BEAR: 12, KILL: 8, DRAIN: 8, WALKER: 8}      # 60
+COMBAT_HAND = [LAND, LAND, BEAR, KILL, DRAIN, WALKER, LAND]
+
+
+def combat_game() -> Log:
+    """Seven turns, them on the play, in the shapes P2 measured on 11/15:
+    T3 they make two Elf Warrior tokens; T4 you kill their bear (TargetSpec in
+    persistentAnnotations, sent twice as Arena repeats it) and your enchantment
+    makes them lose 2; T5 both tokens attack, your bear blocks one and kills it
+    (it ceases: no new object) while the other hits you; T6 your walker enters
+    at 3 and uses +1; T7 a token attacks the walker, and you concede."""
+    log = Log(detailed="ENABLED")
+    log.secrets()
+    log.set_deck("DECK-B", "Deck B", COMBAT_DECK)
+    log.connect(COMBAT_DECK, seat=ME)
+    log.room(MID, "MatchGameRoomStateType_Playing", me=ME)
+    t = Table(log)
+    for k, iid in enumerate(list(t.ids["hand2"])):
+        t.objs[iid].update(grpId=COMBAT_HAND[k], cardTypes=TYPES[COMBAT_HAND[k]])
+    t.send(full=True)
+    hand = list(t.ids["hand2"])           # LAND LAND BEAR KILL DRAIN WALKER LAND
+
+    t.at(1, THEM, "Phase_Main1")
+    t.move(2000, "hand1", "bf", "PlayLand", THEIR_LAND, owner=THEM)
+
+    t.at(2, ME, "Phase_Beginning")
+    t.move(1100, "lib2", "hand2", "Draw", LAND)
+    t.at(2, ME, "Phase_Main1")
+    t.move(hand[0], "hand2", "bf", "PlayLand", LAND)
+    bear = t.move(t.move(hand[2], "hand2", "stack", "CastSpell", BEAR), "stack", "bf", "Resolve", BEAR)
+
+    t.at(3, THEM, "Phase_Main1")
+    their_bear = t.move(t.move(2001, "hand1", "stack", "CastSpell", THEIR_BEAR, owner=THEM),
+                        "stack", "bf", "Resolve", THEIR_BEAR, owner=THEM)
+    toks = []
+    for iid in (3001, 3002):
+        t._put("bf", iid, TOKEN, THEM, type="GameObjectType_Token",
+               subtypes=["SubType_Elf", "SubType_Warrior"])
+        toks.append(iid)
+    t.send([t.note("TokenCreated", their_bear, toks)])
+
+    t.at(4, ME, "Phase_Beginning")
+    t.move(1101, "lib2", "hand2", "Draw", LAND)
+    t.at(4, ME, "Phase_Main1")
+    t.move(hand[1], "hand2", "bf", "PlayLand", LAND)
+    kill = t.move(hand[3], "hand2", "stack", "CastSpell", KILL)
+    spec = t.note("TargetSpec", kill, [their_bear], abilityGrpId=0, index=1)
+    t.send(persist=[spec])
+    t.send(persist=[spec])                 # repeated while on the stack: read once
+    t.move(their_bear, "bf", "gy1", "Destroy", THEIR_BEAR, owner=THEM, affector=kill)
+    t.move(kill, "stack", "gy2", "Resolve", KILL)
+    drain = t.move(t.move(hand[4], "hand2", "stack", "CastSpell", DRAIN), "stack", "bf", "Resolve", DRAIN)
+    t.life[THEM] = 18
+    t.send([t.note("ModifiedLife", drain, [THEM], life=-2)])
+
+    t.at(5, THEM, "Phase_Combat")
+    for iid in toks:
+        t.objs[iid].update(attackState="AttackState_Attacking", attackInfo={"targetId": ME})
+    t.objs[bear].update(blockState="BlockState_Blocking", blockInfo={"attackerIds": [toks[0]]})
+    t.send()
+    t.life[ME] = 19
+    t.send([t.note("DamageDealt", toks[1], [ME], damage=1, type=1),
+            t.note("DamageDealt", bear, [toks[0]], damage=2, type=1),
+            t.note("DamageDealt", toks[0], [bear], damage=1, type=1),
+            t.note("ModifiedLife", toks[1], [ME], life=-1)])
+    t.move(toks[0], "bf", "gy1", "SBA_Damage", None, owner=THEM)       # the token ceases
+    for iid in (toks[1], bear):
+        for k in ("attackState", "attackInfo", "blockState", "blockInfo"):
+            t.objs[iid].pop(k, None)
+    t.send()
+
+    t.at(6, ME, "Phase_Beginning")
+    t.move(1102, "lib2", "hand2", "Draw", LAND)
+    t.at(6, ME, "Phase_Main1")
+    walker = t.move(t.move(hand[5], "hand2", "stack", "CastSpell", WALKER), "stack", "bf", "Resolve", WALKER)
+    t.send([t.note("CounterAdded", walker, [walker], counter_type=7, transaction_amount=3)])
+    t.objs[7001] = {"instanceId": 7001, "grpId": LOYALTY_UP, "type": "GameObjectType_Ability",
+                    "zoneId": 27, "ownerSeatId": ME, "controllerSeatId": ME,
+                    "objectSourceGrpId": WALKER, "parentId": walker}
+    t.ids["stack"].append(7001)
+    t.send([t.note("CounterAdded", 7001, [walker], counter_type=7, transaction_amount=1)])
+    t.ids["stack"].remove(7001)
+    t.objs.pop(7001)
+    t.send()
+
+    t.at(7, THEM, "Phase_Combat")
+    t.objs[toks[1]].update(attackState="AttackState_Attacking", attackInfo={"targetId": walker})
+    t.send()
+    t.send([t.note("DamageDealt", toks[1], [walker], damage=1, type=1),
+            t.note("CounterRemoved", toks[1], [walker], counter_type=7, transaction_amount=1)])
+    t.answer({"type": "ClientMessageType_ConcedeReq", "concedeReq": {"scope": "MatchScope_Game"}})
     t.send(over=2)
     log.room(MID, "MatchGameRoomStateType_MatchCompleted", me=ME, winner=2, games=[2])
     return log
@@ -303,6 +420,101 @@ def test_a_match_with_no_turns_has_no_record():
 def test_nothing_identifying_is_in_a_record():
     g = record(played_game())
     assert not [x for x in SECRETS if x in json.dumps(g)]
+
+
+def test_combat_is_in_the_record_with_its_targets_and_causes():
+    """Format 2 (B1b, D27): who attacked what, who blocked whom, the damage and
+    its source, a target read once, an activation, life lost beyond damage, and
+    what removed each card. Every check holds, "life adds up" with them."""
+    r = record(combat_game())["record"]
+    assert r["record"] == G.RECORD == 2
+    assert r["complete"], {k: v for k, v in r["checks"].items() if not v[0]}
+    assert r["checks"]["life adds up"][0]
+    pick = lambda kind: [(e["turn"], e["who"], e["grp_id"], e.get("target_grp"),
+                          e.get("target_who"), e.get("amount")) for e in ev(r, kind=kind)]
+    assert pick("attack") == [(5, "them", TOKEN, None, "you", None),
+                              (5, "them", TOKEN, None, "you", None),
+                              (7, "them", TOKEN, WALKER, "you", None)]
+    assert pick("block") == [(5, "you", BEAR, TOKEN, "them", None)]
+    assert Counter(pick("combat_damage")) == Counter([
+        (5, "them", TOKEN, None, "you", 1), (5, "you", BEAR, TOKEN, "them", 2),
+        (5, "them", TOKEN, BEAR, "you", 1), (7, "them", TOKEN, WALKER, "you", 1)])
+    assert pick("target") == [(4, "you", KILL, THEIR_BEAR, "them", None)]     # read once
+    assert pick("activate") == [(6, "you", WALKER, None, None, 1)]   # not the entering +3
+    # Their 2 from the enchantment is life beyond damage; your 1 from the token is not.
+    assert pick("life") == [(4, "them", DRAIN, None, None, -2)]
+    [destroy] = ev(r, kind="destroy")
+    assert (destroy["grp_id"], destroy["cause_grp"]) == (THEIR_BEAR, KILL)
+    [died] = ev(r, kind="died")
+    # The token ceased with no new object: named through its old id, killed by the bear.
+    assert (died["who"], died["grp_id"], died["cause_grp"]) == ("them", TOKEN, BEAR)
+    assert r["tokens"] == {TOKEN: "Elf Warrior"}
+    assert not [e for e in r["events"] if e["kind"] in ("land", "cast") and e.get("cause_grp")]
+
+
+def test_life_that_does_not_add_up_marks_the_record_incomplete():
+    text = combat_game().text().replace('"valueInt32": [-2]', '"valueInt32": [-5]', 1)
+    p = A.parse([("Player.log", text)])
+    r = p["matches"][0]["records"][0]["record"]
+    assert not r["complete"] and not r["checks"]["life adds up"][0]
+
+
+def test_a_token_reads_by_its_name_on_the_page(member):
+    p = A.parse([("Player.log", combat_game().text())])
+    A.ingest(member, p, resolve=lambda ids: {})
+    g = G.game(member, MID, 1, resolve=lambda ids: {})
+    evs = [e for t in g["turn_rows"] for e in t["events"]]
+    [died] = [e for e in evs if e["kind"] == "died"]
+    assert died["card"] == {"name": "Elf Warrior token", "oracle_id": None}
+    [block] = [e for e in evs if e["kind"] == "block"]
+    assert block["target"]["name"] == "Elf Warrior token" and block["target_who"] == "them"
+    assert {"target", "target_who", "amount", "cause"} <= set(block)
+
+
+# ===================================================================== store
+
+def test_a_newer_reading_replaces_an_older_record_but_never_the_current(member):
+    """D28: the games whose logs are on disk get combat. A format-1 record of a
+    match is replaced by a format-2 reading; a format-2 record never is; a kept
+    review stays (it was paid for)."""
+    p = A.parse([("Player.log", combat_game().text())])
+    old = copy.deepcopy(p)
+    for m in old["matches"]:
+        for g in m["records"]:
+            g["record"]["record"] = 1
+            for e in g["record"]["events"]:
+                for k in ("target_grp", "target_who", "amount", "cause_grp"):
+                    e.pop(k, None)
+    A.ingest(member, old, resolve=lambda ids: {})
+    assert member.execute("SELECT record FROM arena_game").fetchone()[0] == 1
+    member.execute("INSERT INTO arena_review VALUES (?, 1, 'at', 'm', 'kept')", (MID,))
+    assert MID not in G.stored(member)                     # an upload re-reads it
+    again = A.ingest(member, p, resolve=lambda ids: {})
+    assert again["recorded"] == 1
+    assert member.execute("SELECT record FROM arena_game").fetchone()[0] == 2
+    assert member.execute("SELECT COUNT(*) FROM arena_event WHERE cause_grp IS NOT NULL"
+                          ).fetchone()[0] >= 2
+    assert member.execute("SELECT text FROM arena_review").fetchone()[0] == "kept"
+    assert MID in G.stored(member)
+    assert A.ingest(member, p, resolve=lambda ids: {})["recorded"] == 0     # never replaced
+    # A reading missing a game the record has does not replace it.
+    assert G.store(member, MID, []) == 0
+
+
+def test_an_older_member_file_gains_the_combat_columns(tmp_path):
+    import re
+    import sqlite3
+    from decksmith import db
+    old = db.USER_SCHEMA_PATH.read_text()
+    old = re.sub(r"\n    (target_grp|target_who|amount|cause_grp|tokens) +[A-Z]+,", "", old)
+    assert "cause_grp" not in old and "\n    tokens " not in old
+    conn = sqlite3.connect(tmp_path / "old.sqlite")
+    conn.executescript(old)
+    db._migrate_user(conn)
+    ev_cols = {r[1] for r in conn.execute("PRAGMA table_info(arena_event)")}
+    assert {"target_grp", "target_who", "amount", "cause_grp"} <= ev_cols
+    assert "tokens" in {r[1] for r in conn.execute("PRAGMA table_info(arena_game)")}
+    db._migrate_user(conn)                                  # and again: idempotent
 
 
 # ===================================================================== store
@@ -425,3 +637,92 @@ def test_a_game_is_the_members_own(players):
     assert other.get("/api/arena/games").json()["games"] == []
     assert me.get("/api/arena/game/NO-SUCH-MATCH/1").status_code == 404
     assert me.get("/api/arena/games?deck=999999").json()["games"] == []
+
+
+# ===================================================================== stats
+# "How you're playing" (plans/game-memory.md B2b, D16-D21). Matches are
+# written straight into a member file: what's under test is the counting.
+
+def _stats_member(member):
+    names = ("Swamp", "Fatal Push", "Path to Exile", "Pit of Offerings", "Hallowed Fountain")
+    oid = {n: member.execute("SELECT oracle_id FROM corpus.card WHERE name=? AND retired_at IS NULL",
+                             (n,)).fetchone()[0] for n in names}
+    grp = {101: oid["Swamp"], 102: oid["Fatal Push"], 103: oid["Path to Exile"],
+           104: oid["Pit of Offerings"], 105: oid["Hallowed Fountain"]}
+    member.execute("INSERT INTO deck (id, name, format) VALUES (7, 'Affinity Here', 'historic')")
+    return (lambda ids: {int(g): grp[int(g)] for g in ids if int(g) in grp})
+
+
+def _match(conn, mid, at, won, *, deck_id=None, name="Affinity", main=None, on_play=False,
+           turns=10, mulligans=0):
+    games = [{"n": 1, "won": won, "on_play": on_play, "mulligans": mulligans, "turns": turns,
+              "opp_cards": []}]
+    conn.execute(
+        """INSERT INTO arena_match (match_id, played_at, event, format, bo, won, games, deck_name,
+               deck_cards, deck_id, opp_cards) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (mid, at, "Historic_Play", "historic", 1, None if won is None else int(won),
+         json.dumps(games), name, json.dumps({"main": main or {"101": 20, "102": 4}, "side": {}}),
+         deck_id, "[]"))
+
+
+def test_stats_group_a_deck_by_what_it_is_not_its_name(member):
+    """11/04: a match MTGA called "Historic Azorius Affinity", like deck 217's,
+    was a different 60 with no deck link. By name it would have joined
+    Affinity's record; it is its own deck."""
+    resolve = _stats_member(member)
+    for i, won in enumerate((True, True, False)):
+        _match(member, f"A{i}", f"2026-11-0{i + 1}T10:00:00Z", won, deck_id=7)
+    _match(member, "X", "2026-11-04T10:00:00Z", False, main={"103": 4, "101": 20})
+    s = G.stats(member, resolve=resolve)
+    by = {d["key"]: d for d in s["decks"]}
+    assert set(by) == {"deck:7", "name:Affinity"}
+    assert by["deck:7"]["label"] == "Affinity Here" and by["deck:7"]["matches"] == 3
+    assert by["deck:7"]["record"] == {"won": 2, "lost": 1, "pct": 67}
+    # The one-match list gets no button; the deck played last WITH one is picked.
+    assert by["name:Affinity"]["matches"] < s["min_deck_matches"]
+    assert s["pick"] == "deck:7" and s["all"]["matches"] == 4
+    heads = G.games(member)["games"]
+    assert {h["match_id"]: h["group"] for h in heads}["X"] == "name:Affinity"
+
+
+def test_the_trend_runs_since_the_first_match_and_marks_a_new_list(member):
+    """D21: win % after each match, and the cards that changed where the 60 did.
+    A change on a match with no result marks the next point, not nothing."""
+    resolve = _stats_member(member)
+    base = {"101": 20, "102": 4, "104": 2}
+    _match(member, "M1", "2026-11-01T10:00:00Z", True, deck_id=7, main=base)
+    _match(member, "M2", "2026-11-02T10:00:00Z", False, deck_id=7, main=base)
+    _match(member, "M3", "2026-11-03T10:00:00Z", None, deck_id=7,
+           main={"101": 20, "102": 4, "104": 1, "105": 1})
+    _match(member, "M4", "2026-11-04T10:00:00Z", True, deck_id=7,
+           main={"101": 20, "102": 4, "104": 1, "105": 1})
+    d = next(x for x in G.stats(member, resolve=resolve)["decks"] if x["key"] == "deck:7")
+    assert [(t["won_so_far"], t["lost_so_far"], t["pct"]) for t in d["trend"]] == [
+        (1, 0, 100), (1, 1, 50), (2, 1, 67)]
+    assert [t["change"] for t in d["trend"]] == [
+        None, None, ["+1 Hallowed Fountain", "−1 Pit of Offerings"]]
+    assert d["record"] == {"won": 2, "lost": 1, "pct": 67} and d["matches"] == 4
+    assert [g["won"] for g in d["last10"]] == [True, False, None, True]
+
+
+def test_stats_answer_their_contract_and_count_the_record(players):
+    from test_mtga import declared
+    me = players.me
+    assert me.get("/api/arena/stats").json()["all"] is None
+    me.post("/api/mtga/log", json={"files": [{"name": "Player.log", "text": played_game().text()}]})
+    s = me.get("/api/arena/stats").json()
+    assert set(s) == declared("ArenaStats")
+    [d] = s["decks"]
+    assert set(d) == declared("ArenaDeckStats") and s["pick"] == "*"   # one match: no button
+    assert set(d["record"]) == declared("ArenaWL")
+    assert set(d["trend"][0]) == declared("ArenaTrendPoint")
+    assert (d["record"]["won"], d["record"]["lost"], d["draw"]["games"], d["play"]["games"]) == (0, 1, 1, 0)
+    # The synthetic game's split (see the contract test above): Duress stuck,
+    # Lightning Bolt held, Llanowar Elves taken from their hand.
+    c = d["counts"]
+    game = f"{MID}:1"
+    assert (c["stuck"]["count"], c["stuck"]["games"]) == (1, [game])
+    assert (c["held"]["count"], c["held"]["games"]) == (1, [game])
+    assert [p["card"]["name"] for p in c["took"]["picks"]] == ["Llanowar Elves"]
+    assert d["ends"][0]["game"] == game and d["ends"][0]["conceded"] == "you"
+    assert players.other.get("/api/arena/stats").json()["all"] is None

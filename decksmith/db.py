@@ -251,6 +251,16 @@ _USER_COLUMNS = (
     # Build's "prefer cards I own": owned cards first in the fill shortlists,
     # 8 of every 15 (`shortlist.by_role`'s rule, moved there from Build).
     ("brew", "prefer_owned", "INTEGER NOT NULL DEFAULT 0"),
+    # Combat in the game record (plans/game-memory.md B1b, record format 2):
+    # what an event hit, blocked or targeted (a card, or a player alone in
+    # `target_who`), how much (damage, life, loyalty), and what removed a card.
+    # NULL on every format-1 row. `arena_game.tokens` names the record's tokens
+    # ({grp: "Elf Warrior"}): the corpus has no token ids, and must not.
+    ("arena_event", "target_grp", "INTEGER"),
+    ("arena_event", "target_who", "TEXT"),
+    ("arena_event", "amount", "INTEGER"),
+    ("arena_event", "cause_grp", "INTEGER"),
+    ("arena_game", "tokens", "TEXT"),
 )
 
 # Kept honest by TRIGGERS, not by remembering to call a helper. Nine separate
@@ -478,6 +488,7 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     keeps       TEXT,
     complete    INTEGER NOT NULL,
     checks      TEXT NOT NULL,
+    tokens      TEXT,
     PRIMARY KEY (match_id, game)
 )""",
 """CREATE TABLE IF NOT EXISTS arena_turn (
@@ -505,7 +516,25 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     mana        INTEGER,
     phase       TEXT,
     zone        TEXT,
+    target_grp  INTEGER,
+    target_who  TEXT,
+    amount      INTEGER,
+    cause_grp   INTEGER,
     PRIMARY KEY (match_id, game, seq)
+)""",
+# --- A game's review (plans/game-memory.md B3, D13): the model's words about
+# ONE recorded game, kept with it, so reading it again costs nothing and
+# "review again" (a new paid call) REPLACES it rather than piling up. One row
+# per game: B4's notes are proposed from kept reviews, and two reviews of one
+# game would be counted twice. `model` is what wrote it, for when the reviewer
+# is picked by test (D7). Keyed like `arena_game`, no foreign key, same reason.
+"""CREATE TABLE IF NOT EXISTS arena_review (
+    match_id    TEXT NOT NULL,
+    game        INTEGER NOT NULL,
+    at          TEXT NOT NULL,
+    model       TEXT,
+    text        TEXT NOT NULL,
+    PRIMARY KEY (match_id, game)
 )""")
 
 
