@@ -1053,6 +1053,12 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
             out.append("- opponents in its recent matches: "
                        + ", ".join(f"{k} {v}" for k, v in sorted(met.items(), key=lambda kv: -kv[1])))
 
+    # This deck's checked notes from the member's game reviews, with the
+    # engine's count (plans/game-memory.md B5: K1 c, K2 a). Outside the block
+    # above on purpose: a note is filed by its game, not by `for_deck`.
+    from . import gamenotes as GN
+    out += GN.recall_lines(conn, [f"deck:{deck_id}"])
+
     out.append("\nCARDS:")
     for g in groups(cards):
         out.append(f"{g['label']} ({g['n']}):")

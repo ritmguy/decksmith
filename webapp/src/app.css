@@ -3749,6 +3749,10 @@ table.mltable tr.flash td{background:var(--accent-bg)}
 .mlnotest{font-weight:500;letter-spacing:.06em;text-transform:uppercase}
 .mlnotecount .num{font-size:var(--t-xs)}
 .mlnotewhy{margin:.1rem 0 0;max-width:46rem;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+/* Whether Brew and Ask use the note (B5, K3 a): ink-2 and a weight when they
+   do, the why's ink-3 when it waits on something. Words, not a badge. */
+.mlnoteuse{margin:.1rem 0 0;max-width:46rem;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-3)}
+.mlnoteuse.on{color:var(--ink-2);font-weight:500}
 .mlnoteacts{margin:.15rem 0 0;display:flex;flex-wrap:wrap;gap:.1rem .9rem}
 .mlnoteaside{margin:var(--s3) 0 0;max-width:52rem}
 .mlnoteaside summary{cursor:pointer;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2)}

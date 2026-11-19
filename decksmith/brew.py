@@ -3284,6 +3284,12 @@ def _mtga_lines(conn, deck_id: int, fmt: str) -> list[str]:
             out.append(f"- cards opponents showed, in N of {r['of']} matches (a floor: a "
                        "card never drawn is never seen): " + ", ".join(
                            f"{c['name']} {c['matches']}" for c in r["cards_seen"][:12]))
+        # The checked notes on this build and its original (game-memory B5,
+        # K2 a): the same two decks the record above is told about.
+        from . import gamenotes as GN
+        out += GN.recall_lines(
+            conn, [f"deck:{deck_id}"] + ([f"deck:{orig['id']}"] if orig else []),
+            {f"deck:{orig['id']}": f"{orig['name']}, this build's original"} if orig else None)
         un = AL._unplaced(conn, limit=5, fmt=fmt)
         if un:
             out.append("- UNPLACED opponents (no known list matched what they showed). If it "

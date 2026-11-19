@@ -84,6 +84,8 @@ A note is something a review noticed that might be a habit, like **When a game g
 - A note that needs combat or the battlefield only counts games whose record has them, and says how many older games it left out.
 - **Show these games** narrows **Your games** to the ones the note applies in. **The game it came from** opens the reviewed game.
 - **Set aside** holds the notes waiting for the check, the ones that didn't pass it, retired ones, and the ones you dismissed. **Dismiss** sets a note aside; it's kept, not deleted. **Check again** asks the checker about a note whose check didn't finish.
+- **Brew and Ask use your notes.** When you [Ask](#ask) about a deck or [Brew](#brew) from it, the AI sees that deck's notes that passed the check, with their counts: hunches, findings and notes that held up, plus retired ones as notes that *didn't* hold, so it doesn't suggest them again. It calls a hunch a hunch. Each note says whether Brew and Ask use it, or what it's waiting for.
+- A note about a deck that isn't in your decks yet can't be used: Ask and Brew both work on a deck in your decks. Bring the deck in from your MTGA log and its games and notes move onto it.
 
 ## Naming the decks you faced
 

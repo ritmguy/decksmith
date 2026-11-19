@@ -29,6 +29,7 @@ Before you ask, it has read:
 - Every card in the deck and the roles each one plays.
 - What decks like yours play, and strong cards in your colours for each role.
 - Any card you name in your question: its rules text, price, roles, and where it's legal, banned or restricted — read from the card list, not recalled.
+- If you've played the deck on MTGA: its record there, and its [notes](#match-log-notes) that passed the check, with Whetstone's count for each.
 
 While it answers, it can look up more:
 

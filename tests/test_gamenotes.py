@@ -277,7 +277,7 @@ def test_recount_follows_new_games_and_keeps_a_broken_count_visible(member):
                      query=PAST_12, cards=[], writer="w", counted=GN.count(q(), PAST_12, DECK, None))
     GN.judge(w, nid, True, "ok", "c")
     _game(w, "g3", won=False, turns=14)
-    assert GN.recount(w, q()) == {"notes": 1, "failed": 0}
+    assert GN.recount(w, q()) == {"notes": 1, "failed": 0, "refiled": 0}
     assert GN.notes(w)["notes"][0]["count"]["games"] == 4
     w.execute("UPDATE arena_note SET query = 'SELECT nope FROM games' WHERE id = ?", (nid,))
     w.commit()
@@ -285,6 +285,99 @@ def test_recount_follows_new_games_and_keeps_a_broken_count_visible(member):
     assert GN.notes(w)["notes"][0]["standing"] == "broken"
     GN.dismiss(w, nid)
     assert GN.recount(w, q())["notes"] == 0
+
+
+# ============================================================== recall (B5)
+
+def _counted(games, units, held, *, unit="game", new=(0, 0, 0)):
+    return {"unit": unit, "needs": 1, "deck_games": games, "counted_games": games, "older": 0,
+            "games": games, "units": units, "held": held, "held_games": held,
+            "new": {"games": new[0], "units": new[1], "held": new[2], "held_games": new[2]},
+            "applies_in": [], "held_in": []}
+
+
+def _note(w, deck, claim, count, *, status="checked", at="2026-11-18T10:00:00Z"):
+    w.execute("""INSERT INTO arena_note (deck, at, claim, query, status, count)
+                 VALUES (?,?,?,?,?,?)""", (deck, at, claim, PAST_12, status,
+                                           json.dumps(count) if count else None))
+    w.commit()
+
+
+def test_a_note_follows_its_game_when_the_deck_is_brought_in(players, member):
+    """Chris's one checked note, 2026-11-19: filed under the MTGA name
+    "Mono Black Discard", because that deck wasn't in Decks. Ask works on a
+    deck page, so bringing the deck in is the only way the note reaches Ask,
+    and before B5 bringing it in re-linked the games and stranded the note at
+    0 games. Now the import links the games at once and the note follows."""
+    w, q = member
+    for i in range(3):
+        _game(w, f"g{i}", won=False, turns=14)
+    nid = GN.propose(w, deck=DECK, match_id="g0", game=1, claim="Long games are lost.",
+                     query=PAST_12, cards=[], writer="w", counted=GN.count(q(), PAST_12, DECK, None))
+    GN.judge(w, nid, True, "ok", "c")
+    before = GN.notes(w)["notes"][0]
+    assert before["standing"] == "hunch" and not before["recalled"]
+    assert "once Mono Black Discard is in your decks" in before["recall"]
+    assert GN.recall(w, [DECK]) == {"use": [], "against": []}
+
+    got = players.me.post("/api/import", json={"name": "Mono Black Discard", "format": "historic",
+                                               "decklist": "20 Swamp\n4 Thoughtseize"}).json()
+    after = GN.notes(w)["notes"][0]
+    assert after["deck"] == f"deck:{got['deck_id']}"
+    assert after["count"]["games"] == 3 and after["standing"] == "hunch"
+    assert after["recalled"] and after["recall"] == "Brew and Ask use this note."
+    assert [n["id"] for n in GN.recall(w, [after["deck"]])["use"]] == [nid]
+    assert GN.recount(w, q())["refiled"] == 0          # filed once; a recount leaves it
+
+
+def test_recall_takes_counted_notes_and_keeps_retired_ones_apart(member):
+    """K1 (c): held up, finding and hunch, strongest first; retired ones in a
+    block of their own that says they did not hold. Nothing unchecked,
+    uncounted, broken or dismissed, and no other deck's notes (K2 a)."""
+    w, _ = member
+    _note(w, "deck:7", "A hunch, older.", _counted(4, 4, 3), at="2026-11-01T10:00:00Z")
+    _note(w, "deck:7", "A hunch, newer.", _counted(3, 9, 7, unit="turn"))
+    _note(w, "deck:7", "A finding.", _counted(25, 25, 20))
+    _note(w, "deck:7", "It held up.", _counted(5, 5, 4, new=(3, 3, 3)))
+    _note(w, "deck:7", "It did not hold.", _counted(6, 6, 1))
+    _note(w, "deck:7", "Too few games.", _counted(2, 2, 2))
+    _note(w, "deck:7", "Not checked yet.", _counted(9, 9, 9), status="proposed")
+    _note(w, "deck:7", "Failed the check.", _counted(9, 9, 9), status="rejected")
+    _note(w, "deck:7", "Set aside.", _counted(9, 9, 9), status="dismissed")
+    _note(w, "deck:7", "Count broke.", {"error": "no such column: x"})
+    _note(w, "deck:8", "Another deck's.", _counted(9, 9, 9))
+    r = GN.recall(w, ["deck:7"])
+    assert [n["claim"] for n in r["use"]] == ["It held up.", "A finding.", "A hunch, newer.",
+                                              "A hunch, older."]
+    assert [n["claim"] for n in r["against"]] == ["It did not hold."]
+
+    text = "\n".join(GN.recall_lines(w, ["deck:7", "deck:8"], {"deck:8": "Affinity, this build's original"}))
+    assert '- hunch: "A hunch, newer." -- held on 7 of 9 turns, in 3 games.' in text
+    assert '- finding: "A finding." -- held in 20 of 25 games.' in text
+    assert "held in 4 of 5 games. It held in 3 of 3 games played after it was written." in text
+    assert '(from Affinity, this build\'s original): "Another deck\'s."' in text
+    did_not = text.split("NOTES THAT DID NOT HOLD")[1]
+    assert '- retired: "It did not hold." -- held in 1 of 6 games.' in did_not
+    assert "never give it as advice" in did_not and "A finding." not in did_not
+    for out in ("Too few games.", "Not checked yet.", "Failed the check.", "Set aside.",
+                "Count broke."):
+        assert out not in text
+    assert GN.recall_lines(w, ["deck:99"]) == [] and GN.recall_lines(w, []) == []
+
+
+def test_every_note_says_whether_brew_and_ask_use_it():
+    """K3 (a): the Match log's sentence, from the same rule the prompt uses."""
+    on = "deck:7"
+    assert GN.recalled("hunch", on) == (True, "Brew and Ask use this note.")
+    assert GN.recalled("held up", on)[0] and GN.recalled("finding", on)[0]
+    assert GN.recalled("retired", on) == (True, "Brew and Ask see it as a note that didn't hold.")
+    for word, says in (("waiting", "applies in 3 games"), ("proposed", "passes the check"),
+                       ("rejected", "didn't pass the check"), ("broken", "count isn't working"),
+                       ("dismissed", "dismissed")):
+        used, why = GN.recalled(word, on)
+        assert not used and says in why
+    used, why = GN.recalled("finding", "name:Izzet Wizards")
+    assert not used and "once Izzet Wizards is in your decks" in why
 
 
 # ==================================================================== the web

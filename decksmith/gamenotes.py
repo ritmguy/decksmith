@@ -390,11 +390,37 @@ def dismiss(conn: sqlite3.Connection, note_id: int) -> bool:
     return cur.rowcount > 0
 
 
+def refile(conn: sqlite3.Connection) -> int:
+    """File each note under the deck its source game counts for NOW (B5).
+
+    A note's `deck` is `arenagame.group_key` as it stood when the note was
+    written. A deck that isn't in Decks is keyed by its MTGA name, and bringing
+    it in re-links its matches to `deck:<id>` (`arenalog.rematch`). The note
+    kept `name:...`, so its query counted 0 games and it went quiet. On
+    chris, 2026-11-19, the one checked note (the land-drop hunch, 15 games)
+    was filed under `name:Mono Black Discard`. Ask works on a deck page, so
+    that note could reach Ask only once the deck was brought in, and bringing
+    it in was what silenced it. Returns how many notes moved."""
+    moved = 0
+    for nid, deck, did, dname in conn.execute(
+            """SELECT n.id, n.deck, m.deck_id, m.deck_name FROM arena_note n
+                 JOIN arena_match m ON m.match_id = n.match_id""").fetchall():
+        now = AG.group_key(did, dname)
+        if now != deck:
+            conn.execute("UPDATE arena_note SET deck=? WHERE id=?", (now, nid))
+            moved += 1
+    if moved:
+        conn.commit()
+    return moved
+
+
 def recount(conn: sqlite3.Connection, qconn: sqlite3.Connection) -> dict:
     """Re-run every live note's query and keep what it counts (D35: at each
     upload and nightly; queries only, no model). A query that now fails is kept
     with its error, so the page says its count stopped working rather than
-    showing the last good number as current."""
+    showing the last good number as current. Notes are refiled first
+    (`refile`), so a note counts the games of the deck its game belongs to."""
+    refiled = refile(conn)
     done = failed = 0
     for nid, deck, q, at in conn.execute(
             "SELECT id, deck, query, at FROM arena_note WHERE status != 'dismissed'").fetchall():
@@ -406,7 +432,7 @@ def recount(conn: sqlite3.Connection, qconn: sqlite3.Connection) -> dict:
                      (json.dumps(c), _now(), nid))
         done += 1
     conn.commit()
-    return {"notes": done, "failed": failed}
+    return {"notes": done, "failed": failed, "refiled": refiled}
 
 
 def made_from(conn: sqlite3.Connection, match_id: str, game: int, since: str) -> list[int]:
@@ -427,12 +453,114 @@ def notes(conn: sqlite3.Connection, deck: str | None = None) -> dict:
                 ORDER BY at DESC, id DESC""", args):
         c = json.loads(r[12]) if r[12] else None
         word, why = standing(r[9], c)
+        used, use = recalled(word, r[1])
         out.append({"id": r[0], "deck": r[1], "at": r[2],
                     "from": {"match_id": r[3], "n": r[4]} if r[3] else None,
                     "claim": r[5], "query": r[6], "cards": json.loads(r[7] or "[]"),
                     "writer": r[8], "status": r[9], "verdict": r[10], "reviewer": r[11],
-                    "count": c, "counted_at": r[13], "standing": word, "why": why})
+                    "count": c, "counted_at": r[13], "standing": word, "why": why,
+                    "recalled": used, "recall": use})
     return {"notes": out}
+
+
+# ==================================================================== recall
+#
+# B5: checked notes go to Brew and Ask, with the engine's count, every turn --
+# the MTGA record's reasoning (brew._mtga_lines): in front of the model, not
+# behind a tool it might not call. Decided with Chris 2026-11-19:
+# - K1 (c): notes with a count behind them (held up, finding, hunch) AND the
+#   retired ones, in a block of their own that says they did NOT hold. A
+#   retired note is still checked -- its count measures what its sentence
+#   says -- so "cast Portable Hole when you can" holding on 1 of 6 turns is a
+#   fact about how he plays, as long as it never reads as advice.
+# - K2 (a): this deck's notes only (in Brew, also its original's). Counts are
+#   per deck: a Discard count in an Affinity conversation mixes populations.
+# - K3 (a): each note on the Match log says whether Brew and Ask use it.
+
+USED = ("held up", "finding", "hunch")      # strongest first
+AGAINST = ("retired",)
+RECALL_MAX = 8                              # per block; notes are 0-2 a review
+
+
+def recalled(word: str, deck: str) -> tuple[bool, str]:
+    """(Brew and Ask see it, the sentence that says so) for one note's
+    standing word and deck key. Brew and Ask both work on a deck in Decks, so
+    a note filed under an MTGA name reaches neither until that deck is
+    brought in (`refile` then moves it)."""
+    if word in USED or word in AGAINST:
+        if not deck.startswith("deck:"):
+            name = deck.split(":", 1)[1] or "that deck"
+            return False, (f"Brew and Ask can use it once {name} is in your decks: bring it "
+                           "in from your MTGA log.")
+        if word in AGAINST:
+            return True, "Brew and Ask see it as a note that didn't hold."
+        return True, "Brew and Ask use this note."
+    return False, {
+        "waiting": f"Brew and Ask use it once it applies in {MIN_HUNCH} games.",
+        "proposed": "Brew and Ask use it once it passes the check.",
+        "rejected": "Brew and Ask don't use it: it didn't pass the check.",
+        "broken": "Brew and Ask don't use it while its count isn't working.",
+        "dismissed": "Brew and Ask don't use notes you dismissed.",
+    }.get(word, "Brew and Ask don't use it.")
+
+
+def tally(c: dict) -> str:
+    """The count in words, as the Match log says it (MatchNotes' `tally`)."""
+    if c["unit"] == "turn":
+        return (f"held on {c['held']} of {c['units']} turn{'s' if c['units'] != 1 else ''}, "
+                f"in {c['games']} game{'s' if c['games'] != 1 else ''}")
+    return f"held in {c['held']} of {c['units']} game{'s' if c['units'] != 1 else ''}"
+
+
+def recall(conn: sqlite3.Connection, decks: list[str]) -> dict:
+    """{use: [...], against: [...]}: the checked notes on these decks (group
+    keys) that Brew and Ask see, strongest then newest first, at most
+    RECALL_MAX each. Each is a `notes()` row. Reads the stored count: a
+    re-count runs at every upload and nightly, never at turn time."""
+    if not decks:
+        return {"use": [], "against": []}
+    try:
+        rows = [n for d in dict.fromkeys(decks) for n in notes(conn, d)["notes"]]
+    except sqlite3.OperationalError:            # a member file older than B4
+        return {"use": [], "against": []}
+    rows.sort(key=lambda n: n["at"], reverse=True)          # newest first...
+    rank = {w: i for i, w in enumerate(USED)}
+    use = sorted((n for n in rows if n["standing"] in USED and n["recalled"]),
+                 key=lambda n: rank[n["standing"]])          # ...inside each strength
+    against = [n for n in rows if n["standing"] in AGAINST and n["recalled"]]
+    return {"use": use[:RECALL_MAX], "against": against[:RECALL_MAX]}
+
+
+def recall_lines(conn: sqlite3.Connection, decks: list[str],
+                 labels: dict[str, str] | None = None) -> list[str]:
+    """The block Brew and Ask read: `recall`, in words. `labels` names a deck
+    key that isn't the deck being talked about ("this build's original")."""
+    r = recall(conn, decks)
+    if not (r["use"] or r["against"]):
+        return []
+    labels = labels or {}
+
+    def line(n):
+        tag = f" (from {labels[n['deck']]})" if n["deck"] in labels else ""
+        why = f" {n['why']}" if n["standing"] in ("held up", "retired") else ""
+        return f"- {n['standing']}{tag}: \"{n['claim']}\" -- {tally(n['count'])}.{why}"
+
+    out = ["\nNOTES FROM THE PLAYER'S OWN GAMES (checked notes about this deck on MTGA). "
+           "Each sentence was proposed by an AI from one of the player's game reviews, and a "
+           "second AI checked that its count measures what the sentence says. Every number is "
+           "Whetstone's count over the player's recorded games, re-run at each upload: cite it "
+           "as given, never stronger. A hunch (3 to 24 games) is a hunch: say so. A finding has "
+           "25 games or more; \"held up\" means games played after the note was written agree. "
+           "Bring a note up only where the question touches how they play this deck."]
+    if r["use"]:
+        out += [line(n) for n in r["use"]]
+    if r["against"]:
+        out.append("NOTES THAT DID NOT HOLD (checked, then the count went against them). The "
+                   "sentence is NOT true of their games, so never give it as advice. You may say "
+                   "what the count shows either way round (\"held on 1 of 6 turns\" is \"on 5 of "
+                   "6 turns they didn't\"), at the same strength:")
+        out += [line(n) for n in r["against"]]
+    return out
 
 
 # ==================================================================== models
@@ -623,7 +751,7 @@ def recount_member(user: str) -> dict:
     w = db.connect(user)
     try:
         if not w.execute("SELECT 1 FROM arena_note WHERE status != 'dismissed' LIMIT 1").fetchone():
-            return {"notes": 0, "failed": 0}
+            return {"notes": 0, "failed": 0, "refiled": 0}
         q = open_query(db.connect(user, corpus_readonly=True))
         try:
             return recount(w, q)

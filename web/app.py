@@ -1246,6 +1246,13 @@ def _import_deck(user, name: str, fmt: str, text: str):
                  result["deck_id"]))
             conn.commit()
     A.persist(conn, result["deck_id"], A.audit(conn, result["deck_id"]))
+    # A deck brought in from the MTGA log (or pasted, or scanned) may be one
+    # its past matches were played with. Link them now rather than at the next
+    # upload, so its record, games and notes are on it the moment it lands:
+    # the notes are what Brew and Ask read (game-memory B5), and both need the
+    # deck in Decks. 0.11 s for chris's 38 matches; nothing without a log.
+    if AL.rematch(conn)["decks"]:
+        GN.recount_member(user)
     dname = conn.execute("SELECT name FROM deck WHERE id=?",
                          (result["deck_id"],)).fetchone()[0]
     # What the audit that just ran actually found. Without it the one moment
@@ -1878,9 +1885,10 @@ def api_mtga_log(body: dict = Body(...), user: str = Depends(_me)):
                                  "and Player-prev.log on their own, or older logs a few "
                                  "at a time.")
     out = AL.upload(_conn(user), pairs)
-    if out.get("recorded"):
-        # New games move every note's count (D35): re-run them now, queries only.
-        GN.recount_member(user)
+    # New games move every note's count (D35), and so does a match the upload
+    # re-linked to a deck brought in since (B5: `refile`). Re-run them now,
+    # queries only: 0.09 s for chris's 4 notes, and nothing when there are none.
+    GN.recount_member(user)
     return _j(out)
 
 

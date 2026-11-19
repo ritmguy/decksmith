@@ -14,6 +14,10 @@
 
   Plain words for the pod (pod-is-not-technical): no SQL on screen, no
   "standing", no model names.
+
+  B5 (K3 a, Chris 2026-11-19): each note says whether Brew and Ask use it,
+  or what it waits on -- the engine's sentence (`gamenotes.recalled`), so the
+  page and the prompt can't disagree about which notes the AI sees.
 -->
 <script lang="ts">
   import type { ArenaNote, ArenaNoteStanding } from '../lib/types'
@@ -75,6 +79,7 @@
       {#if set && n.verdict && n.status !== 'proposed'}
         <br /><span class="mlquiet">The check said: {n.verdict}</span>
       {/if}</p>
+    <p class="mlnoteuse" class:on={n.recalled}>{n.recall}</p>
     <p class="mlnoteacts">
       {#if n.from}
         <button class="archbtn" type="button" onclick={() => onopen(`${n.from!.match_id}:${n.from!.n}`)}>the game it came from</button>

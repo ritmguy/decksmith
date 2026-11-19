@@ -407,3 +407,43 @@ def test_ask_hears_the_decks_results_on_mtga(member, oids, monkeypatch):
     ctx = advisor.deck_context(member, did)
     assert "ON MTGA (the player's own uploaded logs): 1 match, won 0, lost 1" in ctx
     assert "too few games for a win rate" in ctx
+
+
+def test_ask_and_brew_read_the_decks_checked_notes(member, oids, monkeypatch):
+    """game-memory B5: a deck's checked notes go to Ask with its record, and to
+    Brew for the brew AND its original (K2 a), each with the engine's count.
+    Retired ones go in a block that says they did not hold (K1 c)."""
+    from decksmith import advisor
+    m = grp_map(oids)
+    monkeypatch.setattr(arenacards, "lookup", lambda conn, ids: resolver(m)(ids))
+    o, _ = oids
+    played = {o[i]: 4 for i in range(15)}
+    orig, _ = add_deck(member, "Affinity", played)
+    bid, _ = add_deck(member, "Affinity (brew)", played)
+    member.execute("INSERT INTO brew (deck_id, seed, created_at, updated_at) VALUES (?,?,?,?)",
+                   (bid, json.dumps({"kind": "list", "deck_id": orig}), "2026-10-01",
+                    "2026-10-01"))
+    member.commit()
+    AL.ingest(member, parsed(match("M-1", MAIN_A, won=False, opp=OPP)), resolve=resolver(m))
+    assert "NOTES FROM THE PLAYER'S OWN GAMES" not in advisor.deck_context(member, orig)
+
+    def note(claim, held, status="checked"):
+        c = {"unit": "game", "games": 4, "units": 4, "held": held,
+             "new": {"games": 0, "units": 0, "held": 0}}
+        member.execute("""INSERT INTO arena_note (deck, at, match_id, game, claim, query, status,
+                              count) VALUES (?,?,?,?,?,?,?,?)""",
+                       (f"deck:{orig}", "2026-11-18T10:00:00Z", "M-1", 1, claim, "SELECT 1",
+                        status, json.dumps(c)))
+        member.commit()
+    note("You lose the long games.", 3)
+    note("You cast Portable Hole when you can.", 1)
+    note("A note the checker turned down.", 4, status="rejected")
+
+    ctx = advisor.deck_context(member, orig)
+    assert '- hunch: "You lose the long games." -- held in 3 of 4 games.' in ctx
+    assert ctx.index("NOTES THAT DID NOT HOLD") < ctx.index("Portable Hole")
+    assert "checker turned down" not in ctx
+    text = "\n".join(brew._mtga_lines(member, bid, "historic"))
+    assert ('- hunch (from Affinity, this build\'s original): "You lose the long games."'
+            in text)
+    assert "checker turned down" not in text

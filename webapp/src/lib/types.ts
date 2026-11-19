@@ -1460,6 +1460,11 @@ export type ArenaNote = {
   standing: ArenaNoteStanding
   /** Why it stands there, in a sentence. */
   why: string
+  /** Brew and Ask see this note (game-memory B5): a checked note with a count
+   *  behind it, or a retired one (as "didn't hold"), on a deck in Decks. */
+  recalled: boolean
+  /** Whether Brew and Ask use it, or what it waits on, in a sentence (K3 a). */
+  recall: string
 }
 
 /** `GET /api/arena/notes`, and what the note actions answer with. `llm`: an
