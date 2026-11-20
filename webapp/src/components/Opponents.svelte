@@ -237,8 +237,8 @@
                             <span class="oppbrec">{#if b.faced}faced <span class="num">{b.faced}</span> · <span class="mlwon">{br.w}</span>{br.w && br.l ? ', ' : ''}{br.l}{:else}not met on MTGA{/if}</span></p>
                           {#if b.cards.length}<p class="oppcards"><span class="brewlabel">{b.source === 'paste' ? 'Its list' : 'They showed'}</span> {cardsText(b.cards)}</p>{/if}
                           <p class="oppacts">
-                            <button class="archbtn" type="button" onclick={() => begin('label', b.id, b.label ?? '')}>{b.label ? 'rename this build' : 'name this build'}</button>
-                            <button class="archbtn" type="button" onclick={() => begin('own', b.id, b.label ?? '')}>make it its own deck</button>
+                            <button class="btn sm" type="button" onclick={() => begin('label', b.id, b.label ?? '')}>{b.label ? 'rename this build' : 'name this build'}</button>
+                            <button class="btn sm" type="button" onclick={() => begin('own', b.id, b.label ?? '')}>make it its own deck</button>
                           </p>
                           {#if doing && doing.id === b.id && (doing.kind === 'label' || doing.kind === 'own')}{@render form(f, d)}{/if}
                         </li>
@@ -259,10 +259,10 @@
                     <p class="mtgaquiet">{d.faced > 1 ? 'You named it; later matches with its cards were placed under it.'
                       : d.faced ? 'You named it from your log.' : 'You named or pasted it; it hasn’t come up on MTGA yet.'}</p>
                     <p class="oppacts">
-                      <button class="archbtn" type="button" onclick={() => begin('rename', d.ids[0], d.name)}>rename</button>
-                      {#if mergeable(f, d).length && d.builds.length === 1}<button class="archbtn" type="button" onclick={() => begin('merge', d.ids[0], d.name)}>merge</button>{/if}
-                      {#if homes(f, d).length}<button class="archbtn" type="button" onclick={() => begin('buildof', d.ids[0])}>make it a build of…</button>{/if}
-                      <button class="archbtn" type="button" onclick={() => begin('forget', d.ids[0], d.name)}>forget</button>
+                      <button class="btn sm" type="button" onclick={() => begin('rename', d.ids[0], d.name)}>rename</button>
+                      {#if mergeable(f, d).length && d.builds.length === 1}<button class="btn sm" type="button" onclick={() => begin('merge', d.ids[0], d.name)}>merge</button>{/if}
+                      {#if homes(f, d).length}<button class="btn sm" type="button" onclick={() => begin('buildof', d.ids[0])}>make it a build of…</button>{/if}
+                      <button class="btn sm" type="button" onclick={() => begin('forget', d.ids[0], d.name)}>forget</button>
                     </p>
                     {#if doing && doing.id === d.ids[0] && ['rename', 'merge', 'buildof', 'forget'].includes(doing.kind)}{@render form(f, d)}{/if}
                   {:else}
@@ -275,7 +275,7 @@
           {/each}
         </ul>
         {#if cap(f.decks.length) < f.decks.length}
-          <p class="oppmore"><button class="archbtn" type="button" onclick={() => (all = true)}>show all
+          <p class="oppmore"><button class="btn sm" type="button" onclick={() => (all = true)}>show all
             {f.decks.length} decks</button></p>
         {/if}
       </div>
@@ -295,7 +295,7 @@
     <p class="yfwhat">No opponents yet. Add your MTGA log, and the decks you faced show here.</p>
   {/each}
 {:else if failed}
-  <p class="formmsg err mtgamsg">Couldn't read your opponents. <button class="archbtn" type="button" onclick={load}>Try again</button></p>
+  <p class="formmsg err mtgamsg">Couldn't read your opponents. <button class="btn sm" type="button" onclick={load}>Try again</button></p>
 {:else}
   <p class="mtgaquiet">Reading your opponents…</p>
 {/if}

@@ -48,7 +48,7 @@
     <span class="brewwcnote">· {bill.owned_copies} of {bill.draft_copies} owned</span>
     {#if bill.to_craft.unknown}<span class="brewwcnote">· {bill.to_craft.unknown} with no Arena rarity on file</span>{/if}
     {#if bill.cards.length}
-      <button class="archbtn" type="button" aria-expanded={showCraft}
+      <button class="btn sm" type="button" aria-expanded={showCraft}
               onclick={() => (showCraft = !showCraft)}>which cards</button>
     {/if}
   </p>

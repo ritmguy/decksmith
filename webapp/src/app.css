@@ -471,6 +471,10 @@ button.navlink:disabled{opacity:.45;cursor:default}
 .arch .said{font:500 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;letter-spacing:.06em;
   text-transform:uppercase;color:var(--ink-2);border:1px solid var(--rule);
   border-radius:var(--radius);padding:.05rem .3rem}
+/* Since 2026-11-20, a small link that GOES somewhere ("open the brew",
+   "compare with now", "turn by turn"); it's only on <a>. What DOES something
+   is `.btn.sm` (see there). The base `a` rule inherits colour, so this rule is
+   what makes these read as links: keep it while they use it. */
 .archbtn{font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;background:none;border:0;
   padding:0;color:var(--link);cursor:pointer;text-decoration:underline;
   text-underline-offset:2px}
@@ -914,6 +918,28 @@ table.trend td.delta{color:var(--ink-2)}
    page --accent is the deck's own colour, and white on W's #D9CB8F is 1.6:1. */
 .btn.primary{background:var(--link);border-color:var(--link);color:var(--on-accent)}
 .btn.primary:hover{opacity:.88}
+/* The small button: an action that sits in a row, a head or a sentence's end
+   ("Close", "show all", "rename"). Chris, 2026-11-20: "I'm really not a big
+   fan of the word links we have everywhere ... they tend to hide the use and
+   become hard to see. Buttons give that visual cue." The rule since then: what
+   DOES something on the page is a button; a link only GOES somewhere (another
+   page, the guide), or is a card's name in running text. 49 `.archbtn` word
+   links became buttons. */
+.btn.sm{padding:.32rem .6rem;line-height:1.15;white-space:nowrap;vertical-align:baseline}
+/* A button starts with a capital, as every other button does ("Continue
+   brew"): as word links they were lower case mid-line, and "versions" sat
+   beside "Continue brew". One rule, so labels built from data ("all 25
+   games") follow too. */
+.btn.sm::first-letter{text-transform:uppercase}
+@media(max-width:44rem){.btn.sm{min-height:40px;padding:.45rem .7rem}}
+/* A fold that is a button: the marker says which way it is, as a disclosure
+   should, since a button's look alone doesn't. */
+summary.btn{list-style:none;white-space:normal}
+summary.btn::-webkit-details-marker{display:none}
+summary.btn::before{content:"▸ ";color:var(--ink-3)}
+details[open]>summary.btn::before{content:"▾ "}
+details[open]>summary.btn{margin-bottom:var(--s2)}
+.mlasidewhy{margin:0 0 var(--s2);font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif}
 /* Disabled is a state, not a hint: "Build me a deck" sat at full primary
    weight while doing nothing (5a finding 23). Half weight, and the cursor
    says so; the hover rules must not undo it. */
@@ -1978,7 +2004,6 @@ table.usage tfoot td{border-top:1px solid var(--rule-2);border-bottom:0;
 .gcount{margin:0;font:400 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-3)}
 .gcount:empty{display:none}
 .gcount .dot{color:var(--rule-2);margin:0 .45rem}
-.gcount .archbtn{font-size:var(--t-xs)}
 .gsec{border-top:1px solid var(--rule);scroll-margin-top:var(--s2)}
 .gsec.gglossary{border-bottom:1px solid var(--rule)}
 .gsum{padding:var(--s2) 0}
@@ -2095,8 +2120,10 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 .brewbox .btn{flex:none;min-height:2.6rem}
 /* Under the box: the reads-as line, the decklist hint, an error. The height
    is held for one line so the page doesn't jump when the first reading
-   arrives. */
-.brewunder{max-width:40rem;margin:.45rem auto 0;min-height:1.6rem;display:grid;gap:.35rem}
+   arrives -- a line as tall as its `change` button since that became one
+   (2026-11-20): 1.8rem is the small button's height, 40px on a phone. */
+.brewunder{max-width:40rem;margin:.45rem auto 0;min-height:1.8rem;display:grid;gap:.35rem}
+@media(max-width:44rem){.brewunder{min-height:40px}}
 .brewunder .brewlisthint,.brewunder .formmsg{margin:0}
 .brewreadsas{position:relative}
 .brewreadsline{display:flex;flex-wrap:wrap;gap:.2rem .45rem;align-items:baseline;margin:0;
@@ -2105,13 +2132,6 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 .brewreadsline .n{font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums}
 .brewreadsline .dot{color:var(--rule-2)}
 .brewreadsline .pips{vertical-align:-2px;margin-left:.15rem}
-/* "change" opens a popover and goes nowhere, so it is a button dressed as
-   the app's link. */
-.brewlinkbtn{font:500 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--link);
-  background:none;border:0;padding:0;cursor:pointer;
-  text-decoration:underline;text-underline-offset:2px}
-.brewlinkbtn:hover{color:var(--ink)}
-.brewlinkbtn:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:var(--radius)}
 .brewreadspop{position:absolute;z-index:6;top:calc(100% + .4rem);left:0;width:min(24rem,100%);
   display:grid;gap:var(--s2);padding:var(--s2);background:var(--panel);
   border:1px solid var(--rule-2);border-radius:var(--radius);box-shadow:0 4px 14px rgb(0 0 0 / .12)}
@@ -2144,8 +2164,6 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 .formmsg.brewlanderr{margin:0 0 var(--s3)}
 @media(max-width:44rem){
   .brewdoor .btn,.brewbox .btn,.brewpopgo .btn,.brewstarters .btn{min-height:44px}
-  /* A 44px target for "change" without moving the line it sits in. */
-  .brewlinkbtn{padding:.7rem .3rem;margin:-.7rem -.3rem}
 }
 
 /* "Your brews": the row opens the deck; `continue →` reopens the build. */
@@ -2166,12 +2184,21 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 .brewchip:focus-visible{outline:2px solid var(--info);outline-offset:1px}
 .brewchip.pencil{color:var(--info);border-color:var(--info);background:var(--info-bg)}
 .brewchip.warn{color:var(--warn);border-color:var(--warn);background:var(--warn-bg)}
+/* On the meta line the chips sit among small buttons since `versions` and
+   `1 brew` became ones (2026-11-20), so they take the small button's height:
+   at their own, a 26px "Brew this deck" stood beside a 40px `versions` on a
+   phone (screenshot, deck 194 at 390px). */
+.deckmeta .brewchip{padding:.32rem .6rem;line-height:1.15}
+@media(max-width:44rem){.deckmeta .brewchip{min-height:40px;display:inline-flex;align-items:center}}
 
 /* Bo3 -> Bo1 asks before it clears the sideboard (4d). */
 .brewask{display:grid;gap:.35rem;padding:.55rem .7rem;border:1px solid var(--warn);
   border-radius:var(--radius);background:var(--warn-bg)}
 .brewask p{margin:0;font:500 var(--t-xs)/1.4 "Alegreya Sans",sans-serif;color:var(--ink)}
 .brewaskrow{display:flex;flex-wrap:wrap;gap:var(--s1);align-items:center}
+/* One height for the three answers on a phone: the small `Cancel` (40px
+   there) stood taller than the plain Clear and Keep beside it (32px). */
+@media(max-width:720px){.brewaskrow .btn{min-height:44px}}
 .brewask .note{margin:0}
 
 /* -------------------------------------------------------- the workspace */
@@ -2383,7 +2410,7 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 .bwaskdl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.15rem .75rem;margin:0}
 .bwaskdl dt{font-weight:500;color:var(--ink)}
 .bwaskdl dd{margin:0;min-width:0;overflow-wrap:anywhere}
-.archbtn.bwasktoggle{justify-self:start}
+.btn.bwasktoggle{justify-self:start}
 .bwasklog{display:grid;gap:var(--s2);margin-top:.35rem;padding-top:.55rem;
   border-top:1px dotted var(--rule)}
 .bwasklog .brewsaid,.bwasklog .brewprose{font-size:var(--t-s)}
@@ -2681,9 +2708,9 @@ p.brewunset{margin:0;font-size:var(--t-xs)}
 .vercards{font:400 var(--t-xs)/1.4 "IBM Plex Mono",monospace;color:var(--ink-3);white-space:nowrap}
 /* On a phone `versions` usually wraps to a line of its own, and a dot left at
    the end of the line above is a stray mark (screenshot-caught, deck 196 at
-   390px). Space separates it there; its underline already says it is a link. */
+   390px). Space separates it there, and its border already marks it out. */
 @media(max-width:40rem){.meta .verdot{display:none}}
-.verhead .archbtn{margin-left:auto;flex:none}
+.verhead .btn{margin-left:auto;flex:none}
 
 /* ---------------------------------------------------------- compare */
 .diffform{display:grid;gap:var(--s2);max-width:46rem}
@@ -2739,8 +2766,6 @@ table.difftable th.diffgroup{padding-top:var(--s3)}
   .brewcname{align-self:stretch;display:flex;align-items:center}
   .brewval{min-height:44px;align-items:center}
   .brewbatch summary{min-height:44px;align-items:center}
-  .diffother .archbtn,.verhead .archbtn{min-height:44px;
-    display:inline-flex;align-items:center}
   .brewrow{min-height:44px}
   /* The workspace (M8): the strip's buttons, a batch row's strike, the
      drawer's package lines and folds, the Commander budget box. */
@@ -2748,7 +2773,7 @@ table.difftable th.diffgroup{padding-top:var(--s3)}
   .bwrow{grid-template-columns:1.5rem minmax(0,1fr) auto 44px}
   .bwx{width:44px;height:44px}
   .bdpkg summary,.bdmore>details>summary{min-height:44px;display:flex;align-items:center}
-  .bwfoldrow .archbtn,.archbtn.bwasktoggle,.bwbh .archbtn,.btn.bwkeep{min-height:44px;
+  .btn.bwkeep{min-height:44px;
     display:inline-flex;align-items:center}
   .bsmoney input{min-height:44px}
 }
@@ -2803,7 +2828,8 @@ table.difftable th.diffgroup{padding-top:var(--s3)}
    Brew as "Continue brew" and a brew's own status chip beside `versions`. */
 button.brewchip{background:none;cursor:pointer}
 button.brewchip:disabled{opacity:.45;cursor:progress}
-.meta .archbtn:disabled{opacity:.45;cursor:progress}
+/* "start a separate one" is working, not refused, while it starts a brew. */
+.deckmeta .btn:disabled{cursor:progress}
 
 /* ------------------------------------------- pasted lists (brew-import D45)
    A decklist in a Brew box reads as an instrument line, like the batch line
@@ -3113,7 +3139,6 @@ li.crow.out .cname{text-decoration:line-through;text-decoration-color:var(--warn
 .deckverdict.ok{border-left-color:var(--good)}
 .vline{margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:.2rem var(--s2)}
 .vline b{font:600 var(--t-l)/1.3 "Alegreya Sans",sans-serif;color:var(--ink)}
-.vline .archbtn{font-size:var(--t-s)}
 .vlist{margin:0;padding:0;list-style:none;display:grid;gap:.4rem}
 .vlist li{display:flex;gap:var(--s2);align-items:baseline;min-width:0;
   font:400 var(--t-s)/1.4 "Alegreya Sans",sans-serif;color:var(--ink-2)}
@@ -3745,7 +3770,6 @@ table.heat tbody tr:last-child td.ch.fa{border-bottom-color:color-mix(in srgb,va
 .mlline.mlcombat .mlactor{color:var(--ink-2)}
 .mlline.mlboard{color:var(--ink-2)}
 .mlline.mlboard .mlactor{color:var(--ink-2)}
-.mlend{margin:var(--s2) 0 0;font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif}
 .mtgaline.yfline{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s3);align-items:center;margin:0}
 /* The games table went 2026-11-20: a game is a row that opens (`.mlglist`,
    below), which is two lines on any width. */
@@ -3952,7 +3976,8 @@ button.mlgrow:focus-visible{outline:2px solid var(--info);outline-offset:-2px}
 .mlcard{border:1px solid var(--rule);border-radius:var(--radius);padding:0 var(--s3) var(--s3);
   background:var(--ground);min-width:0}
 .mlcard .layerhead{margin:0 calc(var(--s3) * -1) var(--s3);border-radius:var(--radius) var(--radius) 0 0}
-.mlcard .layerhead .archbtn{white-space:nowrap}
+.mlcard .layerhead .btn{flex:none}
+.layerhead .mlclose{flex:none}
 .mlcard .stats.mlstrip{margin:0}
 .oppface{list-style:none;margin:.4rem 0 0;padding:0}
 .oppface li{display:grid;grid-template-columns:minmax(0,1fr) auto 6.5rem;gap:.6rem;align-items:baseline;
@@ -3990,6 +4015,5 @@ button.mlgrow:focus-visible{outline:2px solid var(--info);outline-offset:-2px}
 .mlmain{min-width:0}
 .mlmain .mlchart,.mlmain .stats.mlstrip{max-width:none}
 .mlmore{margin:var(--s3) 0 0}
-.mlmore summary{cursor:pointer;color:var(--link);font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;
-  text-decoration:underline;text-underline-offset:2px}
+
 /* ============================== end Match log layout (match-log-layout, L1) */

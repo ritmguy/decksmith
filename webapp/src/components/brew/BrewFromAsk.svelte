@@ -51,7 +51,7 @@
     </dl>
   {/if}
   {#if turns.length}
-    <button class="archbtn bwasktoggle" type="button" aria-expanded={reading}
+    <button class="btn sm bwasktoggle" type="button" aria-expanded={reading}
             onclick={() => (reading = !reading)}
       >{reading ? 'hide the Ask conversation' : 'read the Ask conversation'}</button>
     {#if reading}

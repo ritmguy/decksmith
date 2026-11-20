@@ -280,8 +280,8 @@
   const runShown = $derived(bundle?.runs.find((r: Run) => r.run_id === bundle?.current))
   const olderLabels = $derived(whens((bundle?.runs ?? []).slice(1, 6).map((r: Run) => r.created_at)))
 
-  // Deck history (plans/brew.md D25). A word on the meta line opens it, the
-  // same weight as the archetype's `change`: the deck page is the pod's
+  // Deck history (plans/brew.md D25). A small button on the meta line opens
+  // it, the same weight as the archetype's `change`: the deck page is the pod's
   // primary face, and history is something a few will look for, not
   // something everyone should have to scroll past.
   let showVersions = $state(false)
@@ -404,13 +404,14 @@
               <span class:unmatched={arch.kind !== 'archetype' && arch.kind !== 'declared'}
                 >{archLabel}</span>
               {#if arch.kind === 'declared'}<span class="said">you said</span>{/if}
-              <span class="dot">·</span>
-              <button class="archbtn" onclick={openArch}
+              <!-- No `·` before it: a button marks its own edge, and it
+                   belongs to the archetype it changes (2026-11-20). -->
+              <button class="btn sm" type="button" onclick={openArch}
                 >{arch.kind === 'archetype' || arch.kind === 'declared' ? 'change' : 'set it'}</button>
             </span>
           {/if}
           <span class="dot verdot">·</span>
-          <button class="archbtn" aria-expanded={showVersions}
+          <button class="btn sm" type="button" aria-expanded={showVersions}
                   onclick={() => (showVersions = !showVersions)}>versions</button>
           <!-- Back into the build (brew-polish item 2): "Your brews" opens the
                deck now, so the build is one tap from here, and the chip says
@@ -420,21 +421,22 @@
             <a class="brewchip {c.tone}" href="/brew/{id}" use:link
                title="Open the build this deck came from">{c.text}</a>
             {#if bundle.brew.original}
-              <button class="archbtn" aria-expanded={applying}
+              <button class="btn sm" type="button" aria-expanded={applying}
                       onclick={() => (applying = !applying)}
                 >apply to {titleCase(bundle.brew.original.name)}</button>
             {/if}
           {/if}
           {#if bundle.brews.length}
-            <span class="dot brewsdot">·</span>
-            <button class="archbtn" aria-expanded={showBrews}
+            <!-- No `·` between two buttons: each marks its own edge, and a
+                 dot between `versions` and `1 brew` read as a stray mark. -->
+            <button class="btn sm" type="button" aria-expanded={showBrews}
                     onclick={() => (showBrews = !showBrews)}>{plural(bundle.brews.length, 'brew')}</button>
           {/if}
           {#if canBrew}
             {#if openBrew}
               <a class="brewchip" href="/brew/{openBrew.deck_id}" use:link
                  title="Open {titleCase(openBrew.name)}">Continue brew</a>
-              <button class="archbtn" onclick={startBrew} disabled={starting}
+              <button class="btn sm" type="button" onclick={startBrew} disabled={starting}
                 >{starting ? 'starting…' : 'start a separate one'}</button>
             {:else}
               <button class="brewchip" onclick={startBrew} disabled={starting}
@@ -450,7 +452,7 @@
       <section class="deckverdict" class:err={!!nErr} class:wrn={!nErr && !!nWarn}
                class:ok={!nErr && !nWarn && !!bundle.runs.length} aria-label="What the check found">
         <p class="vline"><b>{bundle.runs.length ? sevline : 'Not checked yet.'}</b>
-          <button class="archbtn" type="button" onclick={openFindings}
+          <button class="btn sm" type="button" onclick={openFindings}
             >{flagged.length > VSHOW ? `all ${flagged.length} in Findings` : 'Open Findings'}</button></p>
         {#if flagged.length}
           <ul class="vlist">
@@ -476,7 +478,7 @@
         <div class="verhead">
           <p class="archwhy">Brews started from this deck. They are kept here and on
             the Brew page rather than in your deck list.</p>
-          <button class="archbtn" type="button" onclick={() => (showBrews = false)}>close</button>
+          <button class="btn sm" type="button" onclick={() => (showBrews = false)}>close</button>
         </div>
         <ul class="verlist">
           {#each bundle.brews as b (b.deck_id)}

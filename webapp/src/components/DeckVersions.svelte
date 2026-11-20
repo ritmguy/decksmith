@@ -1,6 +1,7 @@
 <!--
-  DeckVersions -- a deck's saved versions, opened from a quiet `versions`
-  link on the deck page's meta line (plans/brew.md D25).
+  DeckVersions -- a deck's saved versions, opened from the small `versions`
+  button on the deck page's meta line (plans/brew.md D25; a word link until
+  2026-11-20).
 
   Decks had no history: an edit overwrote the list. Now a version is saved
   when a list is replaced (a re-import), at each Brew checkpoint, and by hand
@@ -71,7 +72,7 @@
     <p class="archwhy">Saved versions of this deck. One is kept whenever the list
       is replaced (a brew applied to it included), at each Brew checkpoint, and
       whenever you save one here.</p>
-    <button class="archbtn" type="button" onclick={onClose}>close</button>
+    <button class="btn sm" type="button" onclick={onClose}>close</button>
   </div>
   <form class="archrow" onsubmit={save}>
     <input class="verlabel" bind:value={label} disabled={saving} maxlength="80"

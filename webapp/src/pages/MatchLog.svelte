@@ -559,8 +559,13 @@
     is usually a choice. Mana from something other than a land isn't counted, so a card
     can be missing from these lines, but never wrongly in them.</p>
 {/snippet}
+<!-- Leaving a game. A button, not the "all games" word link it was (Chris,
+     2026-11-20: "That should be a button that says 'Back' or 'Close' since
+     that makes the most sense in the operation"): on a laptop the game is a
+     pane beside the list, so it closes; on a phone it took the page, so you go
+     back (to the sheet you opened it from, if any). -->
 {#snippet backLink()}
-  <a class="archbtn" href="#top" onclick={e => { e.preventDefault(); back() }}>all games</a>
+  <button class="btn sm mlclose" type="button" onclick={back}>{layout === 'b' ? 'Close' : 'Back'}</button>
 {/snippet}
 
 <!-- The deck buttons, above everything they scope: inside "How you're playing"
@@ -605,7 +610,7 @@
   {@const n = cap && !gamesAll && !shown ? Math.min(cap, listed.length) : listed.length}
   {#if shown}
     <p class="mlfilter">Showing the {listed.length === 1 ? 'game' : `${listed.length} games`}
-      {shown.text}. <button class="archbtn" type="button" onclick={() => (shown = null)}>show all</button></p>
+      {shown.text}. <button class="btn sm" type="button" onclick={() => (shown = null)}>show all</button></p>
   {/if}
   {#if data}
     {#if listed.length}
@@ -623,7 +628,7 @@
         {/each}
       </ol>
       {#if more && n < listed.length}
-        <p class="mlmoreg"><button class="archbtn" type="button" onclick={() => (gamesAll = true)}>show all
+        <p class="mlmoreg"><button class="btn sm" type="button" onclick={() => (gamesAll = true)}>show all
           {listed.length} games</button></p>
       {/if}
     {:else}
@@ -656,6 +661,13 @@
     <p class="mlwho"><span class="mldeck">{yours(rec)}</span> against
       {#if rec.opponent}<span class="mldeck">{rec.opponent}</span>{:else}a deck not named yet{/if}
       <span class="mlquiet">· {day(rec.played_at)}{rec.bo === 3 ? ` · game ${rec.n} of a best-of-three` : ''}</span></p>
+    <!-- How it ended, beside the result: it was the last line, under every
+         turn (Chris, 2026-11-20: "No reason for it to be last"). -->
+    {#if rec.life_you !== null}
+      <p class="mlwho mllife">Life at the end: you <span class="num">{rec.life_you}</span>, them
+        <span class="num">{rec.life_them}</span>. <span class="mlquiet">Each turn below shows life as
+        that turn ended.</span></p>
+    {/if}
     {#if rec.gaps.length}
       <p class="formmsg mlgap">Whetstone couldn't follow every turn of this game, so some of
         what's below may be missing.</p>
@@ -671,7 +683,7 @@
               each one before Whetstone counts it…</p>
           {:else if made.length}
             <p class="mlrevnoteshead"><span class="k">Notes from this review</span>
-              <button class="archbtn" type="button" onclick={back}>all notes</button></p>
+              <button class="btn sm" type="button" onclick={back}>all notes</button></p>
             <ul class="mlrevnotelist">
               {#each made as n (n.id)}
                 <li>{n.claim} <span class="mlquiet">· {n.standing === 'rejected' ? "didn't pass the check"
@@ -682,7 +694,7 @@
             <p class="mlquiet">No notes from this review: nothing in its “What to try” could be
               counted across games.</p>
           {:else if notesLlm}
-            <p class="mlrevnotebar"><button class="archbtn" type="button" onclick={() => makeNotes(key)}>make notes from this review</button>
+            <p class="mlrevnotebar"><button class="btn sm" type="button" onclick={() => makeNotes(key)}>make notes from this review</button>
               <span class="mlquiet">The AI turns its “What to try” into notes Whetstone counts across
                 your games.</span></p>
           {/if}
@@ -741,9 +753,6 @@
         </li>
       {/each}
     </ol>
-    <p class="mlquiet mlend">Life is at the end of each turn.
-      {#if rec.life_you !== null}The game ended with you on <span class="num">{rec.life_you}</span>
-        and them on <span class="num">{rec.life_them}</span>{quit(rec) ? `, when ${quit(rec)}` : ''}.{/if}</p>
   {:else if recFailed}
     <State kind="failed" text={recFailed} action={{ label: 'All games', onclick: back }} />
   {:else}
@@ -792,23 +801,23 @@
     <div class="mlcards">
       <section class="mlcard mllayer mlstats" aria-labelledby="ml-how">
         <div class="layerhead"><h2 id="ml-how">How you're playing</h2><span class="line"></span>
-          <button class="archbtn" type="button" onclick={() => (sheet = 'how')}>trend and counts</button></div>
+          <button class="btn sm" type="button" onclick={() => (sheet = 'how')}>trend and counts</button></div>
         {@render howBody('face')}
       </section>
       <section class="mlcard mllayer" aria-labelledby="ml-games">
         <div class="layerhead"><h2 id="ml-games">Your games</h2><span class="line"></span>
-          <button class="archbtn" type="button" onclick={() => (sheet = 'games')}>all {listed.length} games</button></div>
+          <button class="btn sm" type="button" onclick={() => (sheet = 'games')}>all {listed.length} games</button></div>
         {@render gamesBody(5, false)}
       </section>
       <section class="mlcard mllayer" aria-labelledby="ml-opp">
         <div class="layerhead kind-field"><h2 id="ml-opp">Opponents</h2><span class="line"></span>
-          <button class="archbtn" type="button" onclick={() => mtga?.show('field')}>all decks</button></div>
+          <button class="btn sm" type="button" onclick={() => mtga?.show('field')}>all decks</button></div>
         <Opponents face limit={5} refresh={oppTick} />
       </section>
       {#if notes.length || notesLlm}
         <section class="mlcard mllayer" aria-labelledby="ml-notes">
           <div class="layerhead"><h2 id="ml-notes">Notes</h2><span class="line"></span>
-            <button class="archbtn" type="button" onclick={() => (sheet = 'notes')}>all notes</button></div>
+            <button class="btn sm" type="button" onclick={() => (sheet = 'notes')}>all notes</button></div>
           {#if liveNotes.length}
             <ul class="mlnoteface">
               {#each liveNotes.slice(0, 2) as n (n.id)}<li>{n.claim} <span class="mlquiet">· {n.standing}</span></li>{/each}

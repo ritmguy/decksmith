@@ -24,8 +24,8 @@ The **Match log** is for players who play MTG Arena. MTGA writes a log of what h
 
 The deck buttons at the top pick the deck for everything on the page: the record, the notes and your games. It opens on the deck you played last, and **All decks** counts everything together. A deck gets a button once you've played it three times.
 
-- **On a laptop**, your games run down the left, and everything else sits on the right. A game you open shows on the right, beside the list, so you can go from one game to the next.
-- **On a phone**, each part is a card with its first few lines. Press the link on a card, like **trend and counts** or **all 25 games**, to open the whole of it, and **×** to close it. After a game you opened from **Your games**, **all games** takes you back to the list.
+- **On a laptop**, your games run down the left, and everything else sits on the right. A game you open shows on the right, beside the list, so you can go from one game to the next. **Close** puts the rest back.
+- **On a phone**, each part is a card with its first few lines. Press the button on a card, like **trend and counts** or **all 25 games**, to open the whole of it, and **×** to close it. In a game, **Back** takes you to where you opened it from.
 
 ## How you're playing
 
@@ -50,7 +50,7 @@ Every game in the logs you've added for the deck picked at the top, newest first
 
 One game, a turn at a time, as your log recorded it. It says what happened, not whether it was right.
 
-- The top line says whether you won, on the play or the draw, how many turns, and who conceded. Lots of games end in a concession, so life at the end doesn't say who was ahead.
+- The top line says whether you won, on the play or the draw, how many turns, and who conceded. Under it is both players' life at the end. Lots of games end in a concession, so life at the end doesn't say who was ahead.
 - **You kept** is your opening hand.
 - Each turn says whose it was and both life totals at its end. Your turns also say how many lands you had by the end of the turn, how much mana you spent, and your **hand** after your draw.
 - **You** and **They** say what each of you drew, played and cast, in order. Their draws are hidden from you, so they're counted, not named.

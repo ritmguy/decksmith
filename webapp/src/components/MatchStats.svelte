@@ -211,17 +211,17 @@
         <span class="mlmn">{d.counts.stuck.count} <small>in {plural(d.counts.stuck.games.length, 'game')}</small></span>
         <span class="mlmw">A sorcery-speed card you could still pay for when you passed. Some are right
           to hold: a spare copy, a card with no target.</span>
-        <span class="mlmgo">{#if d.counts.stuck.games.length}<button class="archbtn" type="button"
+        <span class="mlmgo">{#if d.counts.stuck.games.length}<button class="btn sm" type="button"
           onclick={() => onshow(d.counts.stuck.games, "where you could have cast a card and didn't")}>show these games</button>{/if}</span></li>
       <li><span class="mlmk">Held</span>
         <span class="mlmn">{d.counts.held.count} <small>in {plural(d.counts.held.games.length, 'game')}</small></span>
         <span class="mlmw">An instant or flash card kept with the mana up for it. Usually a choice.</span>
-        <span class="mlmgo">{#if d.counts.held.games.length}<button class="archbtn" type="button"
+        <span class="mlmgo">{#if d.counts.held.games.length}<button class="btn sm" type="button"
           onclick={() => onshow(d.counts.held.games, 'where you held an instant with the mana up')}>show these games</button>{/if}</span></li>
       <li><span class="mlmk">Discard picks</span>
         <span class="mlmn">{d.counts.took.count} <small>in {plural(d.counts.took.games.length, 'game')}</small></span>
         <span class="mlmw">What you took after seeing their hand{d.counts.took.picks.length ? ', newest first:' : '.'}</span>
-        <span class="mlmgo">{#if d.counts.took.games.length}<button class="archbtn" type="button"
+        <span class="mlmgo">{#if d.counts.took.games.length}<button class="btn sm" type="button"
           onclick={() => onshow(d.counts.took.games, 'where you took a card from their hand')}>show these games</button>{/if}</span>
         {#if d.counts.took.picks.length}
           <ul class="mltook">
@@ -241,7 +241,7 @@
   {/if}
   {/snippet}
   {#if mode === 'brief'}
-    <details class="mlmore"><summary>When games end, and the counts from the turn-by-turn
+    <details class="mlmore"><summary class="btn sm">When games end, and the counts from the turn-by-turn
       records</summary>{@render more(d)}</details>
   {:else}
     {@render more(d)}

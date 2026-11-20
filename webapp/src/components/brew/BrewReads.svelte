@@ -249,7 +249,7 @@
       <!-- After the "which one?" buttons, no `·`: on a phone they wrap, and a
            dot left at the start of the "change" line reads as a stray mark. -->
       {#if !options.length}<span class="dot">·</span>{/if}
-      <button type="button" class="brewlinkbtn" bind:this={opener} aria-expanded={open}
+      <button type="button" class="btn sm" bind:this={opener} aria-expanded={open}
               aria-controls="br-pop" onclick={() => (open ? shut() : show())}>change</button>
     {:else}
       <span title={said} id="br-ask">Format: not sure yet —</span>
@@ -317,7 +317,7 @@
       <div class="brewpopgo">
         <button type="button" class="btn" onclick={() => shut()}>Done</button>
         {#if anyChoice}
-          <button type="button" class="brewlinkbtn" onclick={reset}>Go back to what it reads</button>
+          <button type="button" class="btn sm" onclick={reset}>Go back to what it reads</button>
         {/if}
       </div>
     </div>

@@ -150,7 +150,7 @@
                aria-label="Search the guide" autocomplete="off" />
         <p class="gcount" aria-live="polite">{#if words.length}Showing {hits.length}
           of {sections.length} sections{#if termHits}<span class="dot">·</span><button
-            class="archbtn" type="button" onclick={toGlossary}>{termHits} in the
+            class="btn sm" type="button" onclick={toGlossary}>{termHits} in the
             glossary</button>{/if}{/if}</p>
       </div>
 

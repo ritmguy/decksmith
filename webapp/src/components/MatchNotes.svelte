@@ -82,17 +82,17 @@
     <p class="mlnoteuse" class:on={n.recalled}>{n.recall}</p>
     <p class="mlnoteacts">
       {#if n.from}
-        <button class="archbtn" type="button" onclick={() => onopen(`${n.from!.match_id}:${n.from!.n}`)}>the game it came from</button>
+        <button class="btn sm" type="button" onclick={() => onopen(`${n.from!.match_id}:${n.from!.n}`)}>the game it came from</button>
       {/if}
       {#if !set && keys(n).length}
-        <button class="archbtn" type="button" onclick={() => onshow(keys(n), `this note applies in`)}>show these games</button>
+        <button class="btn sm" type="button" onclick={() => onshow(keys(n), `this note applies in`)}>show these games</button>
       {/if}
       {#if n.status === 'proposed' && llm}
-        <button class="archbtn" type="button" disabled={busy === n.id} onclick={() => oncheck(n.id)}>
+        <button class="btn sm" type="button" disabled={busy === n.id} onclick={() => oncheck(n.id)}>
           {busy === n.id ? 'checking…' : 'check again'}</button>
       {/if}
       {#if n.status !== 'dismissed'}
-        <button class="archbtn" type="button" disabled={busy === n.id} onclick={() => ondismiss(n.id)}
+        <button class="btn sm" type="button" disabled={busy === n.id} onclick={() => ondismiss(n.id)}
                 title="Set it aside. It's kept, not deleted.">dismiss</button>
       {/if}
     </p>
@@ -110,8 +110,9 @@
 {/if}
 {#if aside.length}
   <details class="mlnoteaside">
-    <summary>Set aside: <span class="num">{aside.length}</span>
-      {aside.length === 1 ? 'note' : 'notes'} waiting for the check, rejected, retired or dismissed</summary>
+    <summary class="btn sm">Set aside <span class="num">{aside.length}</span></summary>
+    <p class="mlquiet mlasidewhy">{aside.length === 1 ? 'A note' : 'Notes'} waiting for the check, or
+      rejected, retired or dismissed. Kept, never deleted.</p>
     <ol class="mlnotes">
       {#each aside as n (n.id)}{@render row(n, true)}{/each}
     </ol>

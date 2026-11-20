@@ -54,7 +54,7 @@
       <span class="seg" title={`MTGA played “${m.behind.label}”`}><span class="dot">·</span>
         MTGA has an older list</span>
     {/if}
-    <span class="seg"><span class="dot">·</span> <button class="archbtn" type="button"
+    <span class="seg"><span class="dot">·</span> <button class="btn sm" type="button"
       aria-expanded={open} onclick={() => (open = !open)}>matches</button></span>
     <span class="seg"><span class="dot">·</span> <a class="archbtn" href={`/match-log?deck=${deckId}`}
       use:link>turn by turn</a></span>
@@ -73,13 +73,17 @@
             A win rate shows from {m.min_games} games; this deck has {m.games}.
           {/if}
         </p>
-        <button class="archbtn" type="button" onclick={() => (open = false)}>close</button>
+        <button class="btn sm" type="button" onclick={() => (open = false)}>close</button>
       </div>
 
       {#if several}
         <p class="brewlabel mtgasubhead">by the list MTGA played</p>
+        <!-- Keyed with `exact` too: one version comes back as two rows when
+             MTGA played it both as saved and close to it (deck 217's v5:
+             1 match exact, 24 close). Keyed by the id alone, Svelte threw
+             each_key_duplicate and "matches" opened nothing (2026-11-20). -->
         <ul class="verlist">
-          {#each m.versions as v (v.version_id ?? 'current')}
+          {#each m.versions as v (`${v.version_id ?? 'current'}:${v.exact}`)}
             <li>
               <span class="verwhy">{verName(v)}{v.exact ? '' : ' (close to it)'}</span>
               <span class="verreason">{matches(v.matches)}, won {v.wins}{v.losses ? `, lost ${v.losses}` : ''}</span>

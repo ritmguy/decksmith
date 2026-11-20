@@ -88,7 +88,7 @@
     <div class="mlrev">
       <p class="mlrevhead"><span class="k">Review</span>
         <span class="mlquiet">{when(game.review.at)}</span>
-        <button class="archbtn" type="button" onclick={review}
+        <button class="btn sm" type="button" onclick={review}
                 title="Writes a new review and replaces this one">review again</button></p>
       {#if failed}
         <p class="formmsg err">{failed} The review below is the one you had.</p>

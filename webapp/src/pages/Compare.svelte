@@ -187,7 +187,7 @@
     {/each}
   </div>
   {#if !showPicker}
-    <p class="diffother"><button class="archbtn" type="button" onclick={() => (picking = true)}
+    <p class="diffother"><button class="btn sm" type="button" onclick={() => (picking = true)}
       >compare something else</button></p>
   {/if}
 

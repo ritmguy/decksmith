@@ -286,7 +286,7 @@
                   {:else if !b.format}
                     <span class="mtgaquiet">its MTGA format isn't one Whetstone reads</span>
                   {:else}
-                    <button class="archbtn" type="button" disabled={s === 'busy'}
+                    <button class="btn sm" type="button" disabled={s === 'busy'}
                             onclick={() => bringIn(b)}>{s === 'busy' ? 'bringing it in…' : 'bring it in'}</button>
                   {/if}
                   {#if isErr(s)}<span class="formmsg err mtgamsg">{s.error}</span>{/if}
@@ -388,11 +388,11 @@
                       <p class="mtgaquiet">Left blank, it's shown by the cards it showed{cur.shown.length ? `: ${cur.shown.slice(0, 3).map(c => short(c.name)).join(', ')}` : ''}.</p>
                     </div>
                   {/if}
-                  <p><button class="archbtn" type="button" onclick={() => { picked = null }}>pick another name</button></p>
+                  <p><button class="btn sm" type="button" onclick={() => { picked = null }}>pick another name</button></p>
                 </fieldset>
               {:else}
                 <p class="mtgaquiet">A new deck in your Opponents, kept exactly as you typed it.
-                  <button class="archbtn" type="button" onclick={() => { picked = null }}>pick another name</button></p>
+                  <button class="btn sm" type="button" onclick={() => { picked = null }}>pick another name</button></p>
               {/if}
               <div class="mmbar">
                 <div class="mmacts">

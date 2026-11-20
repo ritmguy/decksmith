@@ -128,7 +128,7 @@
               >Clear {side === 1 ? 'it' : `the ${side}`}</button>
             <button class="btn" type="button" {disabled} onclick={() => answer(false)}
               >Keep {side === 1 ? 'it' : 'them'}</button>
-            <button class="archbtn" type="button" onclick={() => (asking = false)}>cancel</button>
+            <button class="btn sm" type="button" onclick={() => (asking = false)}>Cancel</button>
           </div>
           <span class="note">Cleared cards are saved in the deck's history first. Kept
             ones stay in the list; past {WISHBOARD}, the bar marks it.</span>

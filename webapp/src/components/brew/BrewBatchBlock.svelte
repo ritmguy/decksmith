@@ -139,7 +139,7 @@
       <span class="bwnote">struck cards stay out; your next message keeps the rest</span>
     {:else}
       <span class="bwnote">kept</span>
-      <button class="archbtn" type="button" {disabled} aria-busy={pending === `reopen:${batch.id}`}
+      <button class="btn sm" type="button" {disabled} aria-busy={pending === `reopen:${batch.id}`}
               onclick={() => onreopen(batch.id)}
         >{pending === `reopen:${batch.id}` ? 'reopening…' : 'reopen'}</button>
     {/if}
@@ -153,7 +153,7 @@
         <li class="bwfoldrow" class:out={g.kind === 'out'}>
           <span class="bwsum"><span class="bwsumk">{g.name}</span> <span class="n">{g.copies}</span>: {sample(g)}</span>
           <span class="bwpr">{gc ?? ''}</span>
-          <button class="archbtn" type="button" aria-expanded={!!opened[g.name]}
+          <button class="btn sm" type="button" aria-expanded={!!opened[g.name]}
                   onclick={() => (opened[g.name] = !opened[g.name])}
             >{opened[g.name] ? 'close' : 'open'}</button>
         </li>
