@@ -4,7 +4,7 @@
 
 **Paste a decklist. Get told the truth about it.**
 
-Whetstone audits Commander, Modern and Standard decks against measured reality — every card annotated by role, baselines drawn from WotC precons, player-built Commander decks and a real tournament field, Karsten mana math — and says what it found in plain words, under the commander's own art. It doesn't guess, and it doesn't flatter.
+Whetstone audits Commander, Modern, Standard and Historic decks against measured reality — every card annotated by role, baselines drawn from WotC precons, player-built Commander decks and a real tournament field, Karsten mana math — and says what it found in plain words, under the commander's own art. It doesn't guess, and it doesn't flatter.
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab.svg?logo=python&logoColor=white)](https://python.org)
 [![Svelte 5](https://img.shields.io/badge/svelte-5-ff3e00.svg?logo=svelte&logoColor=white)](https://svelte.dev)
@@ -27,13 +27,14 @@ Whetstone audits Commander, Modern and Standard decks against measured reality �
 - 🖼️ **The commander leads** — portrait tiles on the deck list, an art-band banner on every deck page, names set in engraved lapidary capitals. Your pod says "my Aurelia deck"; the app agrees.
 - ✏️ **Edit in place** — a `− n +` stepper on every row that knows its zone, so the commander can change and the sideboard can grow; a first-class swap (`⇄`: one request, one audit); add by name; rename; delete. **Update from list** diffs a pasted list against the deck and shows every change before applying it, because there is no undo. **Export** shows the list in the dialect every deck site reads.
 - 🩺 **A three-layer audit** — *what we noticed*, *how it measures up*, *suggested fixes*. Every finding renders as one of exactly four shapes, and the deck re-audits the moment a card changes — the findings badge moves while you edit — and every check is kept, so the page says what appeared and what was fixed since the one before.
-- ⚖️ **Every format judged by its own population** — a Commander deck's mana against WotC's precons, and its curve, salt, tutors and role bands against player-built decks, because precons are built to a price and deliberately light on tutors and salt; Modern and Standard against the ingested tournament field, per archetype. Every number on the strip carries a verdict and names its population. A Modern deck's 22 lands are measured against Modern, not called "24 short" of a Commander baseline; a format with no population says so rather than borrowing one; and brackets, salt and commander findings do not fire where they mean nothing.
+- ⚖️ **Every format judged by its own population** — a Commander deck's mana against WotC's precons, and its curve, salt, tutors and role bands against player-built decks, because precons are built to a price and deliberately light on tutors and salt; Modern, Standard and Historic against the ingested tournament field, per archetype where the archetype is deep enough. Every number on the strip carries a verdict and names its population. A Modern deck's 22 lands are measured against Modern, not called "24 short" of a Commander baseline; a format with no population says so rather than borrowing one; and brackets, salt and commander findings do not fire where they mean nothing.
 - 📏 **Band meters, not vibes** — each role's count drawn against the band its population sets — the middle 60% of player-built Commander decks, or p10–p90 of a constructed deck's archetype — so "too few" reads as *distance*. Where it can be measured the row also says how much (`ramp` · `9 mana from 6 · 7 another way, 2 unknown`), and an unmeasured card is unknown, not zero. Castability is Karsten colored-source math over sources that count *copies* and *fetchlands*.
 - 💰 **Upgrades that know your collection** — an exact knapsack over budget *and* deck slots, bracket-ceilinged, where cards you already own cost nothing. A collection arrives as a ManaBox export, loaded from the CLI; there is no upload in the web yet.
-- 🧭 **The field** — a real tournament metagame, months deep in Modern and Standard (`decksmith corpus status` prints what is ingested right now): who you'll sit across from, what sideboards want, and what you could run in your colours. The **Command Zone** lays the Commander yardstick itself out, precon against player, statistic by statistic.
-- 💬 **Ask the deck anything** — a chat tab grounded in *this* deck's own audit. It answers with the engine's numbers and says so when the data cannot answer; a card named in the question is looked up in the corpus — legality, price, roles, rules text — rather than recalled. Every finding carries an **Explain this** button that hands the question straight to it.
-- 🏗️ **Build a deck by talking** — one line is usually enough ("jeskai control - spicy"). The model settles a brief while the engine answers from the real field; the brief lands as values you can edit in place, and the list the model then drafts is **verified by the engine**: every card resolved against the corpus, **format legality**, copy limits, colour identity, format size and price all checked *before anything is written*. Hallucinated cards fail exactly like typos. One revision, then it lands audited and named — the findings are the quality report.
-- 🔐 **Accounts for a pod** — a name and a password; your decks are yours alone, and sign-up is open on `/login`. Every `/api/` route sits behind a signed session, enforced by a middleware rather than remembered per route. Model usage is logged per member, in tokens, and admins get a usage page.
+- 🧭 **The field** — a real tournament metagame, months deep in Modern and Standard, plus Historic from magic.gg's official event lists, which is one event so far (2026-11-20; `decksmith corpus status` prints what is ingested right now): who you'll sit across from, what sideboards want, and what you could run in your colours. Tap an archetype for one real list of it, ready to import. **Your field** is the decks *you* face, named by you or read from your Arena log. The **Command Zone** lays the Commander yardstick itself out, precon against player, statistic by statistic.
+- 💬 **Ask the deck anything** — a chat tab grounded in *this* deck's own audit. It answers with the engine's numbers and says so when the data cannot answer; it can look things up in the corpus as it goes — legality, price, roles, rules text — rather than recall them, but it never writes: a change it settles is handed to Brew. Every finding carries an **Explain this** button that hands the question straight to it.
+- 🏗️ **Brew a deck with the model** — Commander or 60-card, from an idea, a card, a pasted list or one of your decks. The model pencils cards in batches and the engine **checks every one before it is pencilled** — the name resolved against the corpus, **format legality**, copy limits, colour identity and deck size — then measures the draft every turn; you keep or strike. Hallucinated cards fail exactly like typos. **Build the rest** fills the empty slots with budget and bracket as hard limits, and **Apply** writes the result back to the deck it came from, after showing what comes in and goes out. (Build, the one-shot builder, retired into Brew on 2026-11-05.)
+- 🎮 **A match log from MTG Arena** — upload MTGA's own `Player.log` and Whetstone keeps your matches: the list you played, the deck you faced, and each game turn by turn. The model can review a game on a press and turn what it noticed into notes, which the engine then counts against your games rather than taking on the model's word. It is the only Bo1 data there is.
+- 🔐 **Accounts for a pod** — a name and a password; your decks are yours alone. Sign-up on `/login` is closed unless `DECKSMITH_SIGNUP=open` (2026-11-18); otherwise the operator makes each account from the shell. Every `/api/` route sits behind a signed session, enforced by a middleware rather than remembered per route. Model usage is logged per member, in tokens, and admins get a usage page.
 - ❓ **Help where you are** — a `?` in the nav explains the page you are on in plain words, with live examples, and opens the full guide.
 - 🔬 **Corpus QA in the open** — the annotation run in use scores itself against a 5,843-card hand baseline (micro-F1 **0.908**), with disputed and missed cards browsable per role, and the Corpus page says when each source last refreshed.
 - 📱 **Phone-ready at the game shop** — fonts, the UI bundle and the scanner's OCR are served from this host. The one outside request is card imagery from Scryfall's CDN: commander art on tiles and banners, and a card's scan when you open it.
@@ -46,7 +47,8 @@ Whetstone audits Commander, Modern and Standard decks against measured reality �
 | [`docs/accounts.md`](docs/accounts.md) | operator | accounts, sessions, the admin usage page, resetting a password |
 | [`docs/measurement.md`](docs/measurement.md) | operator, developer | formats, populations, the stat strip, role bands, archetypes, caches |
 | [`docs/deck-editing.md`](docs/deck-editing.md) | developer | import dialects, the editor's vocabulary, update-from-list, export, runs |
-| [`docs/ask-and-builder.md`](docs/ask-and-builder.md) | operator, developer | Ask, Explain, the deck builder, providers, usage logging, guardrails |
+| [`docs/ask-and-builder.md`](docs/ask-and-builder.md) | operator, developer | Ask, Explain, providers, usage logging, guardrails; the deck builder, retired into Brew 2026-11-05 |
+| [`docs/brew.md`](docs/brew.md) | developer | Brew: building a deck with the model over many turns, its tools and checks, Build the rest, Apply |
 | [`docs/card-scanner.md`](docs/card-scanner.md) | operator, developer | the camera pipeline, its thresholds and why, running it |
 | [`docs/magnitude.md`](docs/magnitude.md) | developer | "how much" quantities from `magic.db`, and the disagreement queue |
 | [`docs/mechanics.md`](docs/mechanics.md) | developer | what a card wants, gives and is hostile to; a deck's themes and a card's fit |
@@ -72,37 +74,47 @@ cp .env.example .env                    # bind address, and a key if you want th
                                         # browser assets, onto the data mount
 docker compose up -d --build web cron   # BOTH: they share one image -- see below
 docker compose logs web --tail 20
-docker compose run --rm ingest          # ONCE, by hand: cards, printings, precons,
-                                        # combos, magnitudes. Not everything -- see
+docker compose run --rm ingest          # ONCE, by hand: cards, printings, Arena card
+                                        # ids, precons, combos, magnitudes, mechanics.
+                                        # Not everything -- see
                                         # "Not everything in the corpus is rebuildable"
 ```
 
 **`web` alone refreshes nothing.** The data ages out unless the `cron` service
 is up: it runs **supercronic** (`entrypoint.sh cron`) on `America/New_York`,
-which is what re-pulls Scryfall, re-ingests the metagame and re-resolves card
-names. A deploy that brings up `web` and stops there serves a corpus frozen on
+which is what re-pulls Scryfall, re-ingests the metagame, re-resolves card
+names, and re-audits every deck whose findings the new data has made stale
+(hourly; the web app does it once more at startup). A deploy that brings up `web` and stops there serves a corpus frozen on
 the day it was built — and nothing on the page says so. `web` and `cron` run the
 same image, so rebuilding for `web` alone leaves `cron` on yesterday's code until
 it is recreated: name both. `DOPPLER_TOKEN` is how the services get their
 secrets when Doppler is used; see [`docs/doppler.md`](docs/doppler.md).
 
-`.env.example` documents every variable the code reads, in three parts: what
+`.env.example` documents the variables the code reads, in three parts: what
 Compose itself uses, what is passed **into** the containers, and what is host
 CLI only. That last part matters — a path set in `.env` does not reach a
-container unless `compose.yaml` names it. With no API key set, `advisor.
+container unless `compose.yaml` names it. It has fallen behind: checked
+2026-11-20, seven variables the code reads are in neither file
+(`DECKSMITH_SIGNUP`, `DECKSMITH_REVIEW_EFFORT`, `DECKSMITH_NOTE_WRITER_MODEL`,
+`DECKSMITH_NOTE_CHECKER_MODEL`, `DECKSMITH_CHAT_CUTOFF`,
+`DECKSMITH_MECHANICS_EFFORT`, `DECKSMITH_SCAN_ASSETS`), so they reach a
+container through Doppler only. With no API key set, `advisor.
 available()` is false, the API reports `llm: false`, and the UI renders no LLM
 affordances at all; nothing breaks, the features simply are not there.
 
-**Accounts.** Every page is behind a sign-in. On first run, create an account on
-`/login`, then make it an admin from the shell — there is deliberately no web
-path to that:
+**Accounts.** Every page is behind a sign-in. Sign-up on `/login` is closed
+unless `DECKSMITH_SIGNUP` is `open` (2026-11-18; a missing or mistyped value
+reads as closed), so on first run make the account from the shell, then make it
+an admin — there is deliberately no web path to that:
 
 ```sh
+docker compose run --rm decksmith user add <name>     # asks for a password
 docker compose run --rm decksmith user admin <name>
 ```
 
-Sign-up is open to anyone who can reach the page, so `DECKSMITH_BIND` is the
-gate on who that is. The app speaks plain HTTP, so a password crosses a LAN in
+Opened, sign-up takes anyone who can reach the page, so `DECKSMITH_BIND` is the
+gate on who that is; bound to `0.0.0.0`, that is the LAN as well as the
+tailnet. The app speaks plain HTTP, so a password crosses a LAN in
 the clear where the tailnet path is WireGuard. A forgotten password is reset with
 `user passwd <name>`, which signs that member out everywhere else. Sessions are
 signed with `data/db/session.key`, made once; delete it and everyone is signed
@@ -133,10 +145,12 @@ The image holds only code; the corpus lives on a **bind mount** of `./data`, sha
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 
 decksmith corpus status                     # live counts -- the numbers this file won't carry
-decksmith ingest all                        # Scryfall + Arena card ids + precons + combos + magnitudes
+decksmith ingest all                        # Scryfall + Arena card ids + precons + combos + magnitudes + mechanics
 decksmith ingest arena-db <Raw_CardDatabase_*.mtga>  # by hand: Arena's own ids, for the few the daily sources lack
 decksmith meta ingest 2026 8 standard       # one month of a field; no date = this month
-decksmith meta classify standard            # archetype definitions + labels
+decksmith meta ingest historic              # magic.gg's Historic events, the last 12 months
+decksmith meta classify standard            # archetype definitions + labels (never Historic:
+                                            # its decks keep WotC's own names)
 decksmith sideboard field                   # what the metagame is
 decksmith sideboard profile Eldrazi         # what one archetype sideboards
 
@@ -150,17 +164,20 @@ decksmith --user <name> decks                       # ids
 decksmith --user <name> audit [deck_id]             # all layers, in the terminal
 decksmith --user <name> upgrade <deck_id> 25 --bracket 3
 decksmith --user <name> commander <deck_id> "<card name>"
+decksmith --user <name> mechanics <deck_id>               # what the deck wants and supplies; its themes
+decksmith --user <name> mechanics fit <deck_id> "<card>"  # how well a card suits THIS deck
+decksmith --user <name> arena add <folder or Player.log>  # MTGA logs, exactly as the web upload
+decksmith arena recount                     # every member's notes re-counted; queries only
 
 decksmith annotate estimate                 # LLM cost before you spend
-decksmith annotate decks                    # needs ANTHROPIC_API_KEY
+decksmith --user <name> annotate decks      # needs ANTHROPIC_API_KEY
 decksmith annotations export [file]         # back up what ingest cannot rebuild
                                             # default: data/db/backup/annotations-latest.json.gz
 decksmith magnitude                         # where magic.db and the annotations disagree
-decksmith mechanics <deck_id>               # what the deck wants and supplies; its themes
-decksmith mechanics fit <deck_id> "<card>"  # how well a card suits THIS deck
 ```
 
-`--user` can be left off while one member exists; after that the CLI refuses to guess whose decks you mean.
+`--user` can be left off while one member exists; after that the CLI refuses to
+guess whose decks you mean. A second member has existed since 2026-11-17.
 
 ## 🗺️ Shape
 
@@ -175,8 +192,12 @@ decksmith/            pure engine. MUST NOT import a web framework.
   scryfall.py         bulk ingest (gzipped JSONL); upserts so annotations survive
   mtgjson.py          WotC precons -- the labelled bracket-2 Commander population
   spellbook.py        Commander Spellbook combos, streamed from a local dump
-  metagame.py         tournament ingest + the name index every decklist resolves through
+  metagame.py         tournament ingest; reresolve() heals stored names as the index improves
+  magicgg.py          the Historic field, from magic.gg's official event lists
+  names.py            card name -> oracle_id: the ONE resolver every decklist goes through
   archetypes.py       archetype classification from MTGOFormatData's rule DSL
+                      (colours from the main deck only, since 2026-11-05)
+  arenacards.py       Arena card ids -> cards (`arena_card`), for reading a Player.log
   predicates.py       rule-based annotation (v1): the deterministic baseline
   roles.py            the role taxonomy the LLM pass is asked for
   annotate.py         LLM role annotation, sync + Batches; Anthropic-native by design
@@ -185,7 +206,11 @@ decksmith/            pure engine. MUST NOT import a web framework.
   corpus.py           the annotations browsed for judging, plus source freshness
   magnitude.py        how MUCH a card does, from magic.db; unmeasured is unknown, not zero
   mechanics.py        what a card WANTS and GIVES, from magic.db's JSON; themes need a population
+  mechanics_read.py   our own paid reading pass for cards magic.db never read
+  role_names.py       what a PLAYER calls each role (role_names.json, which the SPA reads too)
+  cardtext.py         a card's rules text and cost as a person reads them, faces included
   audit.py            diagnosis + measurement -> typed findings; per-format baselines
+  legality.py         format legality and copy limits: the one check, for audit and Brew
   findings.py         finding evidence normalised into four renderable shapes
   coherence.py        commander plan support; shroud anti-synergy
   mana.py             Karsten colour-source math
@@ -195,18 +220,35 @@ decksmith/            pure engine. MUST NOT import a web framework.
   manafix.py          mana-base repair: a priced land list
   upgrade.py          the collection-aware knapsack over budget and slots
   sideboard.py        field weights, profiles, lift, role demand, colour plan
+  fieldlist.py        one real list behind a field archetype, to read or import
+  field.py            the member's own field: the decks they face, tidied by hand
   manabox.py          ManaBox CSV import, joined on Scryfall ID
   edit.py             deck mutation, swap, paste-diff, decklist parse + export
+  versions.py         deck history as snapshots; compare.py diffs two decks or versions
   sheet.py            type groups + curve, shared by the web and the advisor
   scanner.py          an OCR'd title -> a card name, refusing rather than guessing
-  advisor.py          Ask, Explain, the chat builder; the Provider seam
+  advisor.py          Ask and Explain; the Provider seam; whole_turn retries down the chain
+  turn.py             the ONE tool loop: Brew (every frame) and Ask (read-only tools)
+  brew.py             Brew: a deck built WITH the model; Build the rest; Apply
+  tools.py            what the model can look up, and propose, during a turn
+  measure.py          a deck measured as one dict, for the Brew model and Compare
+  reach.py            where a card can live, and finding cards by what they do
+  shortlist.py        real cards per role for a model to build from
+  manabase.py         the land base a 60-card draft's own spells ask for
+  wildcards.py        what a deck costs on Arena, in wildcards
+  arenalog.py         MTGA's Player.log -> matches, the decks played, your field
+  arenagame.py        one Arena game, turn by turn, from the same log
+  gamereview.py       one recorded game reviewed by the model, on a press
+  gamenotes.py        notes about your games that the ENGINE counts, never the model
 web/app.py            FastAPI JSON API + session gate; serves the built SPA
 web/static/           self-hosted fonts
 webapp/               Svelte 5 SPA (Vite + TS); builds into web/dist
-  src/pages/          Decks, Deck, Build, Sideboard, CommandZone, Corpus, CorpusRole,
-                      Login, Account, Admin, Guide
+  src/pages/          Decks, Deck, Brew, Compare, Sideboard, MatchLog, CommandZone,
+                      Corpus, CorpusRole, Login, Account, Admin, Guide
   src/components/     the four finding shapes; deck cards, swap, paste, export and
-                      import dialogs; Scanner, AskDeck, BuildDeck, Upgrade, help
+                      import dialogs; Scanner, AskDeck, DeckPanel, Upgrade, help;
+                      brew/ (the Brew workspace and the MTGA upload); the Match
+                      log's stats, notes and game review
   src/lib/            api, router, SSE stream, scan imaging, types.ts (tested
                       against the live API)
 scripts/              adapters and one-offs over the engine
@@ -216,7 +258,9 @@ scripts/              adapters and one-offs over the engine
   research/                     the Archidekt fetch that cache came from
   seed-scan-assets.sh           the scanner's browser assets, ONCE
   session_cookie.py             a session for screenshot rigs, no password needed
+  preview.sh                    a frozen copy of the app on :8812, over data copies
   shots.js scan-shot.js scan-bench.js   puppeteer rigs: UI sweep, camera, OCR bench
+  arena*_probe.py               the probes the Arena log reader was built on
 sql/                  schema.sql + numbered corpus migrations, gated on PRAGMA
                       user_version; user_schema.sql, the per-member side
 tests/                pytest over a throwaway copy of data/db -- see Testing
@@ -226,12 +270,18 @@ data/eval_set*.json        pinned eval sets; tracked, because changing one break
                            every past score
 data/db/  corpus.sqlite    shared: cards, printings, combos, precons, player decks,
                            metagame, annotations, magnitudes -- NOT all rebuildable
-          users/<name>.sqlite   one member: decks, collection, findings, account, usage
+          users/<name>.sqlite   one member: decks, versions, brews, collection,
+                           findings, account, usage, Arena matches and game
+                           records, notes, their own field
           magic.db         a co-worker's parsed-card database; an input with no upstream
           session.key      signs web sessions; delete it and everyone is signed out
-          backup/          hand-made snapshots before risky changes; nothing writes here
+          backup/          hand-made snapshots before risky changes, plus the
+                           weekly annotations-latest.json.gz from `cron`
 data/raw/             Scryfall bulk dumps, the Spellbook dump, Scryfall catalogs,
-                      the Archidekt cache
+                      the Archidekt cache, magic.gg event pages, 17lands' card
+                      list, the paid batch files; arena/ holds log copies put
+                      there by hand for tests and backfills (a web upload is
+                      read and dropped, never stored)
 data/scan/            tesseract.js + WASM cores + eng.traineddata.gz -- the card
                       scanner's browser assets, served at /scan. NOT in the image
                       and NOT rebuilt by `ingest`: 9 files that change never, so
@@ -250,8 +300,9 @@ nothing. `tests/test_tenancy.py` fails loudly if one is left unqualified.
 ### Not everything in the corpus is rebuildable
 
 `decksmith ingest` rebuilds cards, printings, prices, Arena card ids, precons
-and combos (the ~200 Arena ids that came from an uploaded card database need
-that file again: `ingest arena-db`). It cannot rebuild the following, and
+and combos (any Arena ids that came from an uploaded card database need that
+file again, `ingest arena-db`; the corpus held none on 2026-11-20). It cannot
+rebuild the following, and
 deleting `corpus.sqlite` on the strength of "it is rebuildable" loses them:
 
 - **`card_predicate`, the role annotations.** The hand pass (version 2) was done
@@ -276,11 +327,17 @@ deleting `corpus.sqlite` on the strength of "it is rebuildable" loses them:
   once. No ingester for them is in the repo.
 - **`card_magnitude` and `card_mechanic`**, which `ingest` rebuilds only from
   `data/db/magic.db` — a file with no upstream. Lose it and both go with it.
+  Not all of `card_mechanic` comes from it: the rows of our own paid reading
+  pass (`source LIKE 'whetstone:%'`, 531 cards on 2026-11-20) live only in its
+  results files under `data/raw/` (`scripts/mechanics_read.py import` writes
+  them back), and `annotations export` does not carry them.
 - **The Archidekt player decks** Commander's curve, salt, tutor and role bands are
   drawn from, read by `scripts/ingest_archidekt.py` from a frozen cache, never the
   network: a re-fetch samples a different week and moves every band.
 - **Metagame months before this one.** `cron` ingests the current month; history
   is `decksmith meta ingest YYYY MM <format>`, a month at a time, by hand.
+  Historic is magic.gg's last 12 months; `meta ingest historic <YYYY-MM-DD>`
+  walks the older event pages.
 
 [`docs/SOURCES.md`](docs/SOURCES.md) records every source and how it last arrived.
 
@@ -334,16 +391,20 @@ nothing.
    bug: precon medians told a Modern deck its 22 lands were "24 short of 46",
    at error severity.
 9. **The model proposes, the engine verifies.** The extension of #7 to
-   generation. A drafted deck is checked against the corpus *in memory* —
-   names resolved, colour identity, copy limits, format size, price — and
-   nothing is written until it passes. A card the model invented fails
-   resolution the same way a typo in a pasted list does, so the feature reuses
-   the import parser rather than trusting the output.
+   generation. Every card Brew's model proposes is checked against the corpus
+   *before it is pencilled* (`brew._check_propose`) — name resolved, format
+   legality, copy limits across main and side, and for Commander colour
+   identity and the 100 — against the draft as it will stand. A card the model
+   invented fails resolution the same way a typo in a pasted list does, because
+   it goes through the same resolver rather than being trusted. (Build's
+   `verify_draft` checked a whole drafted list the same way until Build retired,
+   2026-11-05.)
 10. **The provider is a seam, one method wide.** `Provider.stream(system,
     messages, max_tokens)` is the whole required contract. `stream_events`
-    (typed text and thinking, so reasoning never rides on the text a builder
-    concatenates into a decklist) and a `usage` list are optional;
-    `advisor.events()` wraps any provider without the first. Usage is an
+    (typed text and thinking, so reasoning never rides on the text the page
+    renders as the answer), `tool_events` (tool use, which `decksmith/turn.py`,
+    the one tool loop under Brew and Ask, drives) and a `usage` list are
+    optional; `advisor.events()` wraps any provider without the first. Usage is an
     attribute, never an event, for the same reason: every consumer treats an
     unknown event as answer text. Anthropic is native; the OpenAI-dialect
     providers in `advisor.OPENAI_COMPAT` share one class behind the same seam,
@@ -372,9 +433,12 @@ nothing.
 `test_deploy_wiring.py` skips rather than checking compose and crontab. Do not
 write the test count down; `pytest --collect-only -q | tail -1` says it.
 
-`tests/conftest.py` copies the corpus **and every user file** into a throwaway
-directory and points `DECKSMITH_DB_DIR` at it before any test imports the
-engine. This is not hygiene theatre: the annotation test deletes
+`tests/conftest.py` copies the corpus **and the operator's user file** into a
+throwaway directory and points `DECKSMITH_DB_DIR` at it before any test imports
+the engine. The operator is `DECKSMITH_USER`, else the one admin: copying every
+member stopped the whole suite from collecting the day a second member was
+made (2026-11-17, 0 tests ran), and it put another member's private decks in
+`/tmp` on every run. This is not hygiene theatre: the annotation test deletes
 `card_predicate` rows as cleanup, and pointed at the real database it silently
 destroyed a live annotation run. `test_annotate_pipeline.py` asserts the
 redirect took before it writes anything. The copy is removed at exit — before
@@ -408,9 +472,11 @@ naming `seed-scan-assets.sh`).
 
 - **Corpus** — Scryfall cards, printings, legality, Game Changers and daily
   prices; MTGJSON precons; Commander Spellbook combos and their bracket tags;
-  AtomicCards salt and commander eligibility (loaded once); magic.db magnitudes;
+  AtomicCards salt and commander eligibility (loaded once); magic.db magnitudes
+  and mechanics, plus our own reading pass for newer cards; Arena card ids;
   a name index that reads every decklist dialect and refuses tokens, emblems,
-  art cards and Jumpstart dividers.
+  art cards and Jumpstart dividers, and retires a card Scryfall drops
+  (`card.retired_at`, so a reverted Arena `A-` card resolves to its original).
 - **Annotation** — rule predicates (tutors, extra turns, mass land denial) as the
   deterministic baseline; the LLM role pass over the whole corpus (`roles.ROLES`
   is the taxonomy; batch and sync, cost-estimated, resumable, versioned); an eval
@@ -420,7 +486,9 @@ naming `seed-scan-assets.sh`).
   assembled and one card away, colour-identity filtered, anchor zone kept; mana
   against the precons, curve, salt, tutors and role bands against player decks.
 - **Constructed** — Modern and Standard fields with sideboards and standings,
-  archetype-classified; role bands per archetype; sideboard field weights,
+  archetype-classified (colours from the main deck only), and Historic from
+  magic.gg with WotC's own archetype names; role bands per archetype; one real
+  list per archetype to import; Arena wildcard costs; sideboard field weights,
   profiles, within-archetype lift, role demand and a colour-filtered plan; the
   copies optimiser.
 - **Prescription** — Karsten colour sources over copies and fetchlands; priced
@@ -428,26 +496,34 @@ naming `seed-scan-assets.sh`).
   slots, collection-aware and bracket-ceilinged; recommenders that do not
   contradict each other.
 - **Web** — a Svelte SPA where every mutation returns the whole re-audited
-  bundle; edit, swap, paste-to-update with a diff, export, delete; the phone
-  scanner; run history with what changed; contextual help and a player guide.
-- **LLM** — Ask-this-deck and Explain-a-finding, grounded in the audit and the
-  corpus; the chat builder, verified in memory before it lands; Anthropic plus
-  the OpenAI-dialect providers behind one seam, with a fallback chain.
-- **Accounts** — name and password, private decks, open sign-up, a session gate
-  on every API route, per-member token usage, an admin page.
+  bundle; edit, swap, paste-to-update with a diff, export, delete; deck
+  versions and Compare; the phone scanner; run history with what changed;
+  contextual help and a player guide.
+- **LLM** — Ask-this-deck (read-only lookups, and a hand-off to Brew) and
+  Explain-a-finding, grounded in the audit and the corpus; Brew for Commander
+  and 60-card decks, every proposed card checked before it is pencilled, with
+  Build the rest and Apply; Anthropic plus the OpenAI-dialect providers behind
+  one seam, with a fallback chain.
+- **Arena** — MTGA log upload into matches, your field and a turn-by-turn record
+  of each game; the Match log; a model review of a game on a press; notes the
+  engine counts, recalled into Brew and Ask.
+- **Accounts** — name and password, private decks, sign-up closed unless
+  `DECKSMITH_SIGNUP` opens it, a session gate on every API route, per-member
+  token usage, an admin page.
 - **Ops** — Compose with `cron` (supercronic), optional Doppler secrets, baselines
-  warmed before the port opens, `decksmith corpus status`.
+  warmed in the background at startup, stale findings re-audited at startup and
+  hourly, `decksmith corpus status`.
 
 **Known gaps** — no numbers, so they only go stale by being fixed:
 
 - A collection loads only from the CLI, so "owned first" is empty for everyone
   the operator has not imported.
-- A deck's stored findings are recomputed when the deck changes, not when the
-  engine or the corpus does.
 - The scanner needs HTTPS.
 - Nothing downloads a fresh Commander Spellbook dump; the weekly refresh re-reads
   the one on disk.
-- Arena formats have no metagame source, and there is no Bo1 data anywhere.
+- Arena formats have no metagame source beyond magic.gg's event lists, which
+  are too few for Historic to clear `MIN_DECKS`, and there is no Bo1 data
+  anywhere but a member's own Arena log.
 
 ---
 
@@ -637,16 +713,18 @@ that.
 
 ## Legality and copy limits are checked, on every deck
 
-They were checked nowhere, while three separate places said otherwise: the
-builder's `BUILD_PREAMBLE`, the constructed shape block, and the SPA's help
-text. The only related code was a copy count inside `advisor.verify_draft` that
-never read the `legality` table and flagged `Relentless Rats x30` as over the
-limit.
+They were checked nowhere (until 2026-09-15), while three separate places said
+otherwise: the builder's `BUILD_PREAMBLE`, the constructed shape block, and the
+SPA's help text. The only related code was a copy count inside
+`advisor.verify_draft` that never read the `legality` table and flagged
+`Relentless Rats x30` as over the limit.
 
 `decksmith/legality.py` is the one implementation, used by `audit` (as
-`ILLEGAL_CARD` / `COPY_LIMIT`, both `error`, both `card_list`) and by
-`verify_draft`, so a pasted list and a drafted one are refused for the same
-reasons. `banned`/`not_legal` are illegal; `restricted` is legal at one copy.
+`ILLEGAL_CARD` / `COPY_LIMIT`, both `error`, both `card_list`), by Brew's
+`propose` check and by Ask's hand-off check (and by Build's `verify_draft` until
+Build retired, 2026-11-05), so a pasted list and a proposed card are refused for
+the same reasons. A previewed card is neither: `UNRELEASED_CARD` is a `warn`
+with the release date. `banned`/`not_legal` are illegal; `restricted` is legal at one copy.
 Copies sum across `SIZE_ZONES` **plus `side`** where the format has one -- a
 playset spans main and sideboard. Both exemptions are read off the CARD, not a
 name list: basic lands (`Basic` AND `Land` on the front of the type line -- the

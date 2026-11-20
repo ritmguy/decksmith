@@ -39,9 +39,18 @@
   MacBook had Detailed Logs off, the server said so, and the sentence sat in
   "See what came in", unread, while the page said only "No new matches."
 
+  plans/opponents.md D3, D10 (2026-11-19): "rename or merge" and "N to name"
+  became ONE filled teal button, "Opponents" ("· N to name" while there are
+  any): Chris couldn't find what he had named behind a link that sounded like
+  an edit. Teal is the field heads' colour, so the button and the Opponents
+  section read as one thing. With nothing to name it opens the list -- the
+  page's own section when the page has one (`onopponents`), else the
+  dialog's Opponents tab.
+
   Props
-    lead       placed first in the button's row
-    onchanged  an upload landed, or the dialog named or tidied something
+    lead         placed first in the button's row
+    onchanged    an upload landed, or the dialog named or tidied something
+    onopponents  the page shows Opponents itself: go there instead
 -->
 <script lang="ts">
   import { get, post } from '../../lib/api'
@@ -49,9 +58,10 @@
   import type { Snippet } from 'svelte'
   import type { MtgaStatus, MtgaUpload } from '../../lib/types'
 
-  let { lead, onchanged }: {
+  let { lead, onchanged, onopponents }: {
     lead?: Snippet
     onchanged?: () => void
+    onopponents?: () => void
   } = $props()
 
   // Where a Mac keeps them. A Mac file window's ⌘⇧G ("Go to Folder") takes
@@ -129,6 +139,9 @@
 
   // The dialog (U6): opened by a press, never by itself.
   let modal = $state<null | 'in' | 'name' | 'field'>(null)
+  /** Open the dialog from the page: the Match log's Opponents card opens its
+   *  Opponents tab (2026-11-20, layout A). */
+  export function show(tab: 'in' | 'name' | 'field') { modal = tab }
   const toName = $derived(status?.to_name ?? status?.unplaced.length ?? 0)
   // `plural` adds an s, and "matchs" is not a word.
   const matches = (n: number) => `${n} ${n === 1 ? 'match' : 'matches'}`
@@ -146,13 +159,10 @@
            aria-describedby="mtga-where" />
     <button class="btn" class:primary={!status?.last} type="button" disabled={busy}
             onclick={choose}>{busy ? 'Reading your log…' : 'Add your MTGA log'}</button>
-    {#if toName}
-      <button class="archbtn" type="button" onclick={() => (modal = 'name')}
-        >{toName} to name</button>
-    {/if}
-    {#if status?.last}
-      <button class="archbtn" type="button" onclick={() => (modal = 'field')}
-        >rename or merge</button>
+    {#if status?.last || toName}
+      <button class="btn oppbtn" type="button"
+              onclick={() => (toName ? (modal = 'name') : onopponents ? onopponents() : (modal = 'field'))}
+        >Opponents{#if toName}<span class="oppto">{` · ${toName} to name`}</span>{/if}</button>
     {/if}
   </div>
   <p class="mtgawhere mtgawhereline" id="mtga-where" aria-live="polite">

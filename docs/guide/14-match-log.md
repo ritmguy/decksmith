@@ -6,7 +6,7 @@ pages: /match-log
 
 The **Match log** is for players who play MTG Arena. MTGA writes a log of what happens in your games. Add it to Whetstone after you play, and it keeps your games: the deck you played, the deck you faced, whether you won, and each game turn by turn. The top of the page counts how you're playing with each deck, the AI can review any game you open and turn what it notices into notes Whetstone counts, and your [field](#sideboard-your-field), Brew, Ask and your deck pages learn from it too. It's yours alone: nobody else in the pod sees it. Adding a log doesn't use the AI and costs nothing; only a review does.
 
-**Match log** shows in the menu once you've added your first log. Before that, get to it from **Your field** on the [Sideboard](#sideboard-your-field) page's historic tab.
+**Match log** shows in the menu once you've added your first log. Before that, get to it from **Your field** on the [Sideboard](#sideboard-your-field) page's Historic tab.
 
 ## Adding your MTGA log
 
@@ -20,20 +20,28 @@ The **Match log** is for players who play MTG Arena. MTGA writes a log of what h
 
 **Add them after every session or two.** MTGA keeps only your last two sessions: **Player.log** is this one and **Player-prev.log** the one before. Each time MTGA starts, the oldest is gone, and the games in it go with it. Adding the same log twice is fine: matches already in are counted once.
 
+## How the page is laid out
+
+The deck buttons at the top pick the deck for everything on the page: the record, the notes and your games. It opens on the deck you played last, and **All decks** counts everything together. A deck gets a button once you've played it three times.
+
+- **On a laptop**, your games run down the left, and everything else sits on the right. A game you open shows on the right, beside the list, so you can go from one game to the next.
+- **On a phone**, each part is a card with its first few lines. Press the link on a card, like **trend and counts** or **all 25 games**, to open the whole of it, and **×** to close it. After a game you opened from **Your games**, **all games** takes you back to the list.
+
 ## How you're playing
 
-The top of the page counts your games, one deck at a time. It opens on the deck you played last; the buttons above it switch decks, and **All decks** counts everything together. A deck gets a button once you've played it three times.
+The record for the deck picked at the top, counted from your games.
 
 - **Record** is your wins and losses in matches, with the win %. **On the play** and **On the draw** split your games by who went first. **Mulligans** counts the games you sent a hand back. **Last 10** is your last ten matches, oldest on the left: a filled square is a win.
 - These are counts, and small ones say little. Whetstone only calls a difference a pattern, like doing better on the draw than on the play, once there are 25 games on each side. Until then, read 3–2 as "five games", not as "60%".
 - **How this deck is trending** is your win % after each match, oldest on the left, so the line ends on the record's own %. A dashed **new list** line marks where the deck's 60 changed in MTGA: point at it, or tap it, to see the cards that came in and went out.
 - **When games end** puts each game on the turn it ended, wins on one row and losses on the other. Turns count both players', so turn 10 is your fifth turn or theirs.
 - Press a point in either chart to open that game turn by turn. A game with no record is found in the list instead.
-- **From the turn-by-turn records** counts three things across the deck's games: cards you **could have cast**, cards you **held** (both explained under [Turn by turn](#match-log-turn-by-turn)), and your **discard picks**, the cards you took after seeing their hand. **Show these games** narrows the list below to the games behind a count; **show all** brings the rest back.
+- **From the turn-by-turn records** counts three things across the deck's games: cards you **could have cast**, cards you **held** (both explained under [Turn by turn](#match-log-turn-by-turn)), and your **discard picks**, the cards you took after seeing their hand. **Show these games** narrows your games to the ones behind a count; **show all** brings the rest back.
+- On a laptop, **When games end** and the three counts are folded under one line: press it to open them.
 
 ## Your games
 
-Every game in the logs you've added for the deck picked above, newest first: the day, the deck you played, the deck you faced, and whether you won, with on the play or the draw, how many turns, and who conceded. Press **turn by turn** to open one.
+Every game in the logs you've added for the deck picked at the top, newest first: the day, the deck you faced, and whether you won, with on the play or the draw, how many turns, and who conceded. Under **All decks** it says the deck you played too. Press a game to open it turn by turn.
 
 - A game added before Whetstone kept games turn by turn, or played with Detailed Logs off, says **no record**. Its result still counts, but it can't be opened.
 - On a deck's page, **turn by turn** in the [on MTGA](#reading-a-deck-on-mtga) line opens the Match log with just that deck's games.
@@ -87,13 +95,29 @@ A note is something a review noticed that might be a habit, like **When a game g
 - **Brew and Ask use your notes.** When you [Ask](#ask) about a deck or [Brew](#brew) from it, the AI sees that deck's notes that passed the check, with their counts: hunches, findings and notes that held up, plus retired ones as notes that *didn't* hold, so it doesn't suggest them again. It calls a hunch a hunch. Each note says whether Brew and Ask use it, or what it's waiting for.
 - A note about a deck that isn't in your decks yet can't be used: Ask and Brew both work on a deck in your decks. Bring the deck in from your MTGA log and its games and notes move onto it.
 
+## Opponents
+
+**Opponents** lists every deck you've faced on MTGA: how many times, how you did, and who named it. **you** means you named it; **Whetstone** means it matched a deck from the tournament lists. Press a deck to see the cards it showed and what you can do with it. These are counts, not win rates: a few matches against a deck can't say how the matchup goes. On a laptop it's under Notes, with the decks you've faced most first and **show all** for the rest. On a phone, its card shows the top five, and **all decks** opens the full list in the MTGA window below.
+
+Some decks come in more than one list: a Weenie White built around Heliod, and a faster one with Archangel of Thune. Those are **builds**: the same plan with different cards, counted under one name and kept apart. A deck with builds says **2 builds** beside its name, and opening it shows each build with its own cards and record. A build you haven't named is shown by the cards only it has shown.
+
+- **rename** renames the deck and every build of it.
+- **merge** is for one deck you've spelled two ways, like "Azorious Control" and "Azorius Control": pick the name to keep, and their cards and matches join. It asks once more, because it can't be undone.
+- **make it a build of…** puts this deck under another name as a build. It keeps its old name as the build's name, so nothing is lost.
+- **make it its own deck** takes a build back out, under its build name. That undoes **make it a build of…**.
+- **name this build** gives a build a name of its own, like "the aggressive one".
+- **forget** removes the deck and its builds, and its matches go back to **to name**. It asks once more, because it can't be undone.
+
 ## Naming the decks you faced
 
-The MTGA window has three tabs:
+The teal **Opponents** button beside **Add your MTGA log** says **· 2 to name** when there are decks to name, and opens the window where you name them. With nothing to name, it takes you to the Opponents list. The window has three tabs:
 
 - **What came in** lists each match, the deck you played and whether you won, and the wildcards you had. **On MTGA, not in your decks** lists decks you played, queued or saved in MTGA that aren't in your Whetstone decks. Press **bring it in** to add one. Nothing is added unless you press it. At the end, **Next: name N opponents** takes you on.
-- **To name** shows one opponent at a time whose cards don't match any deck Whetstone knows: the day, your deck, whether you won, and what they showed. Type what deck it was, like "Goblins". The box suggests names you've used before and the archetypes Whetstone knows, but what you type is kept exactly as you typed it. Press **Name it**: you only name a deck once, because later matches with the same cards get the name too. **Skip** leaves it for next time. **Don't know** means it's never asked about again: the match still counts in your record, but it isn't listed in the table. The **2 to name** link beside **Add your MTGA log** opens straight on this tab, and the AI may also ask you what one was.
-- **Your field** lists the decks you've named or pasted, with **rename**, **merge** and **forget**. Use **merge** when two names mean one deck, like "Azorious Control" and "Azorius Control": pick the name to keep, and their sightings and key cards add up. **Forget** removes one, and its MTGA matches go back to **To name**. Merge and forget ask once more, because they can't be undone. **rename or merge** beside **Add your MTGA log** opens this tab.
+- **To name** shows one opponent at a time whose cards don't match any deck Whetstone knows: the day, your deck, whether you won, and the cards they showed, as cards. Tap one to read it. Under **what deck was it?** are the names you've used, most faced first, with the cards each has shown, and a name that shares a card with this opponent says so. Pick one, or type: typing narrows the list, offers the archetypes Whetstone knows, and keeps a new name exactly as you typed it.
+  - When you pick a name you've used, it asks **which build** it was. It picks the build that shares the most cards with this opponent, or **a new build** when none shares any. Change it if you know better, and give a new build a name if you like.
+  - Press **Name it**. You only name a deck once: later matches with the same cards get the name too. **Skip** leaves it for next time. **Don't know** means it's never asked about again: the match still counts in your record, but it isn't listed.
+  - On a phone the window fills the screen, and **Name it**, **Skip** and **Don't know** stay at the bottom.
+- **Opponents** is the same list as the Opponents section, with the same buttons.
 - A match that was still going when the log ended comes in with your next log.
 
 ## What's kept, and what isn't

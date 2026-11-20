@@ -40,7 +40,6 @@
     load()
   })
 
-  const ROUTES = ['ask', 'brief', 'build', 'brew'] as const
   const TOKENS = ['input_tokens', 'output_tokens', 'cache_read', 'cache_write'] as const
 
   // Heaviest user first, so the row a cap decision would be about is on top;
@@ -48,15 +47,40 @@
   const rows = $derived(
     [...(data?.members ?? [])].sort((a, b) => b.calls - a.calls || a.user.localeCompare(b.user)),
   )
+  // One column per route that has a call, read from the rows rather than
+  // listed here. The list was ['ask', 'brief', 'build', 'brew'], so a route
+  // added later never got a column: on 2026-11-20 chris's 15 review,
+  // note-write and note-check calls showed only in "All" (102 of 117 calls
+  // had a column). Retired routes (brief, build) keep theirs while old calls
+  // exist. Alphabetical, so a column stays put while the counts move, and the
+  // two note routes sit side by side.
+  const ROUTES = $derived(
+    [...new Set(rows.flatMap(m => Object.keys(m.routes ?? {})))].sort(),
+  )
   const total = $derived.by(() => {
     const t = { calls: 0, input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0,
-                ask: 0, brief: 0, build: 0, brew: 0 }
+                routes: {} as Record<string, number> }
     for (const m of rows) {
       t.calls += m.calls
       for (const k of TOKENS) t[k] += m[k]
-      for (const r of ROUTES) t[r] += m.routes?.[r] ?? 0
+      for (const [r, c] of Object.entries(m.routes ?? {})) t.routes[r] = (t.routes[r] ?? 0) + c
     }
     return t
+  })
+
+  // Whether the table is wider than its wrapper, which is when the page says
+  // to scroll sideways. Measured, because the route columns come from the data.
+  let wrap = $state<HTMLDivElement | null>(null)
+  let overflows = $state(false)
+  $effect(() => {
+    const el = wrap
+    if (!el) return
+    const check = () => (overflows = el.scrollWidth > el.clientWidth + 1)
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    if (el.firstElementChild) ro.observe(el.firstElementChild)
+    check()
+    return () => ro.disconnect()
   })
 
   const n = (v: number | undefined) => (v ?? 0).toLocaleString()
@@ -73,14 +97,14 @@
   </header>
 
   {#if rows.length}
-    <p class="note usagescroll">Tokens and last used are further right — scroll
+    <p class="note usagescroll" class:on={overflows}>Tokens and last used are further right — scroll
       the table sideways.</p>
-    <div class="tblwrap usagewrap">
+    <div class="tblwrap usagewrap" bind:this={wrap}>
       <table class="usage">
         <thead>
           <tr class="grouphead">
             <th></th>
-            <th colspan="5" class="grp"><span>calls</span></th>
+            <th colspan={ROUTES.length + 1} class="grp"><span>calls</span></th>
             <th colspan="4" class="grp"><span>tokens</span></th>
             <th></th>
           </tr>
@@ -115,7 +139,7 @@
             <tr>
               <td class="member">All members</td>
               <td class="num strong">{n(total.calls)}</td>
-              {#each ROUTES as r (r)}<td class="num">{n(total[r])}</td>{/each}
+              {#each ROUTES as r (r)}<td class="num">{n(total.routes[r])}</td>{/each}
               {#each TOKENS as k (k)}<td class="num">{n(total[k])}</td>{/each}
               <td></td>
             </tr>
@@ -123,10 +147,12 @@
         {/if}
       </table>
     </div>
-    <p class="note usagenote">Ask is the deck page's questions; brief and build are
-      the Commander builder's conversation and the build itself; brew is every
-      model call in a Brew turn, several per turn when it looks things up. No
-      cap is applied.</p>
+    <p class="note usagenote">Ask is the deck page's questions; brew is every
+      model call in a Brew turn, several per turn when it looks things up;
+      review is a Match log game review, and note-write and note-check write
+      that review's notes and check each one. Brief and build were the
+      Commander builder, retired 2026-11-05, and show only where old calls were
+      counted. No cap is applied.</p>
   {:else}
     <State kind="empty" text="No members yet." />
   {/if}

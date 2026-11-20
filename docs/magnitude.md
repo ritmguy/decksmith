@@ -8,7 +8,7 @@ co-worker's parse of oracle text and prints them under the role-budget row:
 `ramp 13` over `9 mana from 6 · 7 another way`. The rule: **an unmeasured card
 is unknown, not zero.** A total without its remainder is a floor posing as one.
 
-Last verified against the code: 2026-09-18
+Last verified against the code: 2026-11-20
 
 ## The input: `data/db/magic.db`
 
@@ -182,11 +182,14 @@ mapping for `mass_land_denial` produced 131 false misses, so pairs stay manual.
   `zone_from` values (Foreshadow; Jace, Memory Adept; ...). The left join does
   not merge the two rows, so `copies=True` counts each twice in
   `cards`/`unknown`. Reproduced 2026-09-15: 4 Foreshadow read `cards: 8`.
-- **The advisor never sees it:** `advisor._payload_text` drops `magnitude`.
-  `lifegain` and `token_maker` show nowhere, because neither has a
-  role-budget row.
-- `magnitude import` is unlogged (`ingest_log`'s newest magnitude row is
-  2026-09-11, yet the 2026-09-12 `BUFF` rows are present). The plan's "fail if
+- ~~The advisor never sees it~~ **fixed by 2026-09-16** (`792691b`):
+  `advisor._payload_text` renders a band row's magnitude through
+  `_magnitude_text`, remainder included. `lifegain` and `token_maker` still
+  show nowhere, because neither has a role-budget row.
+- `magnitude import` is unlogged (on 2026-09-15 `ingest_log`'s newest
+  magnitude row was 2026-09-11, yet the 2026-09-12 `BUFF` rows were present);
+  `ingest magnitude` logs. `mechanics import` logs since 2026-10-13, and this
+  one still does not. The plan's "fail if
   the 34,325-card join moves" check was never built. `unindexed()` has no caller.
 
 ## Code and tests
@@ -198,6 +201,6 @@ mapping for `mass_land_denial` produced 131 false misses, so pairs stay manual.
 | `sql/009_magnitude.sql`, `sql/010_magnitude_zone.sql` | the table; 010 adds `zone_from` to the key |
 | `decksmith/role_budget.py`, `findings.py`, `audit.py`, `web/app.py` | consumers |
 | `webapp/src/components/BandsShape.svelte`, `webapp/src/lib/types.ts` | the sub-line |
-| `tests/test_magnitude.py` (19), `tests/test_predicates.py` | synthetic magic.db; the `extra_turn` fix |
+| `tests/test_magnitude.py` (21), `tests/test_predicates.py` | synthetic magic.db; the `extra_turn` fix |
 
 Build record: `plans/magic-db-import.md` (local, untracked).

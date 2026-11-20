@@ -25,12 +25,46 @@ PRECON_WHERE = """oracle_id IN (
     JOIN card cd USING(oracle_id)
     WHERE d.source='mtgjson_precon' AND cd.type_line NOT LIKE '%Land%')"""
 
+def _member():
+    """The member a command names, or None when there is none to name."""
+    try:
+        return db.resolve_user()
+    except SystemExit:
+        return None
+
+
+def connect(cmd, argv):
+    """A member's file when one is named or is the only one; else the corpus.
+
+    A member's decks are the ONLY member data anything here reads: the
+    `decks` scope (`annotate.SCOPES`, `DECK_WHERE`) is their `deck_card`
+    beside the corpus's. Every other command reads and writes the corpus
+    alone, and must not hang on how many member files exist: with a second
+    one (pattrick, 2026-11-17) `db.connect()` refused every command here,
+    `estimate` and a paid batch's `collect` included. A command that does
+    read a member's decks still goes through `db.connect()`, whose refusal
+    says how to name one -- an empty member would price nobody's decks.
+    """
+    scope = argv[3] if len(argv) > 3 else "precons"
+    if _member() or cmd == "decks" or (cmd == "next" and scope == "decks"):
+        return db.connect()
+    return db.connect_shared(writable=True)
+
+
+MEMBERLESS = ("\n{label}: a member's own decks -- name one to include them:"
+              "\n   decksmith --user <name> annotate {cmd}")
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else "estimate"
-    conn = db.connect()
+    conn = connect(cmd, argv)
+    member = _member()
 
     if cmd == "estimate":
         for label, where in [(k, v) for k, v in annotate.SCOPES.items()]:
+            if label == "decks" and not member:
+                print(MEMBERLESS.format(label=label, cmd=cmd))
+                continue
             rows = annotate.fetch_cards(conn, where)
             print(f"\n{label}: {len(rows):,} cards")
             for m in ("claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5"):
@@ -200,6 +234,9 @@ def main(argv):
 
     if cmd == "progress":
         for scope in ("decks", "precons", "corpus"):
+            if scope == "decks" and not member:
+                print(MEMBERLESS.format(label=scope, cmd=cmd).strip())
+                continue
             p = annotate.progress(conn, scope)
             print(f"   {p['scope']:<9} {p['done']:>6,}/{p['total']:<7,} "
                   f"({p['pct']:5.1%})  {p['remaining']:,} remaining")

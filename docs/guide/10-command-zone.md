@@ -8,7 +8,7 @@ The **Command Zone** page shows what your Commander decks are compared with, the
 
 ## The middle deck
 
-The strip at the top, headed **The middle Commander deck runs**, shows lands, ramp, mana sources, avg cost, tutors and salt. Press the **ⓘ** beside the heading to see where each comes from, like "190 Commander precons for mana, and 814 player decks for avg cost, salt and tutors", and why avg cost, salt and tutors are the players' numbers rather than the precons'.
+The strip at the top, headed **The middle Commander deck runs**, shows lands, ramp, mana sources, avg cost, tutors and salt. Press the **ⓘ** beside the heading to see where each comes from, like "198 Commander precons for mana, and 814 player decks for avg cost, salt and tutors", and why avg cost, salt and tutors are the players' numbers rather than the precons'.
 
 ## Your decks against it
 

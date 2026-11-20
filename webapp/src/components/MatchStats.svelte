@@ -26,20 +26,19 @@
   import { day } from '../lib/util'
   import type { ArenaDeckStats, ArenaStats, ArenaWL } from '../lib/types'
 
-  let { stats, selected, onpick, onshow, onopen }: {
+  let { stats, selected, onshow, onopen, mode = 'full' }: {
     stats: ArenaStats
-    /** The deck shown: a key of `stats.decks`, or '*'. */
+    /** The deck shown: a key of `stats.decks`, or '*'. The page draws the deck
+     *  buttons, above everything they pick (match-log-layout, 2026-11-20). */
     selected: string
-    onpick: (key: string) => void
+    /** full: everything. brief: the strip and the trend, the rest folded.
+     *  face: the strip alone (a phone's card, layout A). */
+    mode?: 'full' | 'brief' | 'face'
     /** "Show these games": the games behind a count, and what they have in common. */
     onshow: (games: string[], text: string) => void
     onopen: (game: string) => void
   } = $props()
 
-  const buttons = $derived([
-    ...stats.decks.filter(d => d.matches >= stats.min_deck_matches || d.key === selected),
-    ...(stats.all ? [stats.all] : []),
-  ])
   const d = $derived<ArenaDeckStats | null>(
     (selected === '*' ? stats.all : stats.decks.find(x => x.key === selected)) ?? stats.all)
 
@@ -107,13 +106,6 @@
   const against = (o: string | null) => `against ${o ?? 'a deck not named yet'}`
 </script>
 
-<div class="mldecks" role="group" aria-label="Which deck">
-  {#each buttons as b (b.key)}
-    <button type="button" aria-pressed={b.key === (d?.key ?? '')} onclick={() => onpick(b.key)}>
-      <span class:dn={b.key !== '*'}>{b.label}</span><span class="num">{b.matches}</span></button>
-  {/each}
-</div>
-
 {#if d}
   <dl class="stats mlstrip">
     <div class="stat"><dt>Record</dt><dd><span class="wlp">{wl(d.record)}{#if d.record.pct !== null}<span
@@ -130,6 +122,7 @@
         title="{day(g.at)}: {g.won ? 'won' : 'lost'} {against(g.opponent)}"></i>{/each}</span>
       <span class="base">{wl({ won: d.last10.filter(g => g.won).length, lost: d.last10.filter(g => g.won === false).length, pct: null })}, oldest on the left</span></dd></div>
   </dl>
+  {#if mode !== 'face'}
   <p class="mlcount">These are counts. Whetstone calls a difference a pattern, like play against
     draw, only at <span class="num">{stats.min_games}</span> games on each side{#if small < stats.min_games}{' '}(the
     smaller side here has <span class="num">{small}</span>){/if}.</p>
@@ -182,6 +175,7 @@
     {/if}
   </div>
 
+  {#snippet more(d: ArenaDeckStats)}
   <p class="mlsub">When games end <span class="mlquiet">{plural(d.ends.length, 'game')} · turns
     count both players'</span></p>
   <div class="mlchart mlends" bind:clientWidth={ew}>
@@ -244,5 +238,13 @@
   {:else}
     <p class="mlnone">No games with this deck have a turn-by-turn record yet. Games played with
       MTGA's Detailed Logs on get one.</p>
+  {/if}
+  {/snippet}
+  {#if mode === 'brief'}
+    <details class="mlmore"><summary>When games end, and the counts from the turn-by-turn
+      records</summary>{@render more(d)}</details>
+  {:else}
+    {@render more(d)}
+  {/if}
   {/if}
 {/if}

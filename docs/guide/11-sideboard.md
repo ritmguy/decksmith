@@ -4,9 +4,9 @@ summary: The tournament field for Modern, Standard and Historic — who you'll f
 pages: /sideboard
 ---
 
-The **Sideboard** page is for 60-card players. It reads recent tournament decks and shows you the field: what's popular, what's winning, what's rising, and what people bring in after game one. On the **historic** tab it also shows [your field](#sideboard-your-field): the decks you've faced on MTGA, from your own log.
+The **Sideboard** page is for 60-card players. It reads recent tournament decks and shows you the field: what's popular, what's winning, what's rising, and what people bring in after game one. On the **Historic** tab it also shows [your field](#sideboard-your-field): the decks you've faced on MTGA, from your own log.
 
-Switch formats with **modern**, **standard** and **historic** under the title. The tournament field is the same for every member; your field is yours alone. Each section's **ⓘ**, beside its heading, says how its numbers were counted.
+Switch formats with **Modern**, **Standard** and **Historic** under the title. Each has its own colour, and the one you're on is filled in. The tournament field is the same for every member; your field is yours alone. Each section's **ⓘ**, beside its heading, says how its numbers were counted.
 
 ## Where the decks come from
 
@@ -23,18 +23,18 @@ Switch formats with **modern**, **standard** and **historic** under the title. T
 
 ## Your field
 
-On the **historic** tab, above the tournament field, **Your field** shows the decks you've faced on MTGA and how you did against each. It comes from your own MTGA log, so it's best of one, and it's yours alone: nobody else in the pod sees it. You add your log on the [Match log](#match-log-adding-your-mtga-log) page.
+On the **Historic** tab, above the tournament field, **Your field** shows the decks you've faced on MTGA and how you did against each. It comes from your own MTGA log, so it's best of one, and it's yours alone: nobody else in the pod sees it. You add your log on the [Match log](#match-log-adding-your-mtga-log) page.
 
 - The line at the top counts your matches and your wins, like **7 matches on Nov 4 · you won 3**, beside a **Match log** button. Before your first log, the button says **Add your MTGA log** and takes you there.
 - The table lists each deck you faced, how many times, and your result: **won** or **lost**, or counts like **won 2, lost 1** when you've met it more than once. **Not named yet** holds the opponents you haven't named, and any who showed no cards before the match ended.
-- To name the decks Whetstone couldn't recognise, or put right a deck you've spelled two ways, use the Match log. See [Naming the decks you faced](#match-log-naming-the-decks-you-faced).
+- To name the decks Whetstone couldn't recognise, put right a deck you've spelled two ways, or keep two lists of one deck apart as builds, use the Match log. See [Opponents](#match-log-opponents) and [Naming the decks you faced](#match-log-naming-the-decks-you-faced). A deck with builds is one row here.
 - Brew reads your field when it builds a 60-card deck, and so does Ask on a 60-card deck.
 
 Other tabs don't show it.
 
 ## The field
 
-"Who you'll sit across from." A sentence first names the biggest archetypes. Then each archetype with its **share** of all decks, how many decks that is, like **1,737 decks**, and **winning records**: the share of that archetype's decks that finished with more wins than losses. That counts decks, not games.
+"Who you'll sit across from." A sentence first names the biggest archetypes. Then each archetype with its **share** of all decks, how many decks that is, like **1,737 decks**, and **winning records**: the share of that archetype's decks that finished with more wins than losses. That counts decks, not games. Many big events, like Challenges, publish only each player's placing, not their record, and those decks count as not winning, so read this column loosely.
 
 - The last column, like **since May**, says which way the archetype is moving: **▲** amber for growing, **▼** blue for shrinking, in percentage points, the same change as the table below. A stronger colour is a bigger move. **·** means it held level.
 - Historic has no match results yet, so the **winning records** and **since May** columns don't show there. Its field is one event's decklists, so it shows who you'll face but not who is winning.
@@ -70,7 +70,7 @@ The most-played non-land maindeck cards:
 
 - **copies** — the average number of copies in decks that run it.
 - **share** — how many decks run it.
-- **in winning decks** — the same share, among decks with a strictly winning record. Compare it with the share beside it. A 3-3 finish doesn't count. On Historic it reads **—**, because there are no results.
+- **in winning decks** — the same share, among decks with a strictly winning record. Compare it with the share beside it. A 3-3 finish doesn't count, and neither does a deck from an event that published only placings. On Historic it reads **—**, because there are no results.
 
 Tap a card's name to see the card.
 

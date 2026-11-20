@@ -1,10 +1,17 @@
 # Brew
 
-Brew builds a 60-card deck **with** the person, over many turns. The model
-looks things up as it goes and pencils cards into a real deck, the engine
-checks and measures every card, and the person strikes what they don't want.
-It sits beside the one-shot Commander builder (`docs/ask-and-builder.md`)
-rather than replacing it.
+Brew builds a deck **with** the person, over many turns. The model looks
+things up as it goes and pencils cards into a real deck, the engine checks and
+measures every card, and the person strikes what they don't want.
+
+**Since 2026-11-05 it builds Commander decks too** (`plans/brew-merge.md`,
+M1–M13). One engine follows the deck's format: a 60-card deck is built for a
+duel, with a sideboard or wishboard and a tournament field; a Commander deck
+for a pod, with a command zone, a colour identity, a budget and a bracket.
+The one-shot Commander builder retired into it ([`docs/ask-and-builder.md`](ask-and-builder.md)),
+and **Build the rest** (M2) is its fast path: one press fills every empty
+slot as a single pencilled batch. Most of this file was written for the
+60-card build of 2026-10-08; where the Commander frame differs, it says so.
 
 It exists because of one card. On 2026-10-08 Chris opened **The Theorist, Jace
 Beleren** from Reality Fracture and asked for a deck around it. The old builder
@@ -23,7 +30,8 @@ measures, the person decides** (D3). No card lands without being resolved and
 checked for legality, and no number the model quotes comes from anywhere but a
 lookup.
 
-Last verified against the code: 2026-10-13 (round 2)
+Last verified against the code: 2026-11-20 (the merge's changes, routes and
+tables); the engine sections below were last read whole on 2026-10-13 (round 2)
 
 The full record of decisions and of what each build package changed is
 `plans/brew.md`, which is local and untracked like the rest of `plans/`.
@@ -32,21 +40,22 @@ The full record of decisions and of what each build package changed is
 
 All 29 were agreed with Chris on 2026-10-08. Where the build came out
 differently, the right-hand column says how; the code is what is described.
+brew-merge reversed D1 and D22 on 2026-11-05.
 
 | | Decision | As built |
 |---|---|---|
-| D1 | A separate surface from the Commander builder | `/brew`; Commander stays on Build |
+| D1 | A separate surface from the Commander builder | **Reversed 2026-11-05** (brew-merge): one engine, `/brew`, for Commander and 60-card; Build retired |
 | D2 | Historic and Modern are the focus | Historic is the start form's default format |
 | D3 | Co-building, not delegation | — |
 | D4 | No approval per card | A batch per turn, struck by exception |
 | D5 | Phases guide; they do not gate. Nothing committed is locked | Guide strip; any kept batch can be reopened |
-| D6 | Four starting points: card, idea, list, archetype | The engine takes a pasted list too; the page offers only "one of my decks" |
-| D7 | Every 60-card format | Any format without `has_commander` |
+| D6 | Four starting points: card, idea, list, archetype | One start box since brew-polish item 1 (2026-10-08): the model reads which start is meant; a pasted list is read by the server (D45); a fifth seed, `commander`, since brew-merge E1 |
+| D7 | Every 60-card format | Every format since brew-merge M1; `brew.frame(fmt)` picks the rules |
 | D8 | Bo1 or Bo3 per build | A sideboard proposal in Bo1 is refused |
 | D9 | Every member can use it; tuned for Chris | — |
 | D10 | Tool use on every provider; reads only, writes at end of turn, whole-turn retry | `tool_events` on both providers, `advisor.whole_turn` |
-| D11 | Batches are pencilled in; the next message keeps them | `turn_setup` marks them kept |
-| D12 | Effort per build, default high | `DECKSMITH_BREW_EFFORT` overrides the default |
+| D11 | Batches are pencilled in; the next message keeps them | `turn_setup` marks them kept; **Keep all** (M11) keeps them without a message |
+| D12 | Effort per build, default high | `DECKSMITH_BREW_EFFORT` overrides the 60-card default; a Commander brew starts at medium, which no variable moves (M10) |
 | D13 | Pushback re-raised only on evidence | A risk also stores `worse_if` (lower or higher) |
 | D14 | A card's job has three readings; the person's leads | `thesis.job = {card, engine, model, mine}` |
 | D15 | Historic's field is magic.gg, last 12 months, dated | One event (AC12, 109 decks); `archetype_kind='archetype'`, not `'wotc'` |
@@ -54,11 +63,11 @@ differently, the right-hand column says how; the code is what is described.
 | D17 | Draw-matters mechanic and our own reading pass | Draw is live. Calibration ran 2026-10-08 ($0.60; agreement ~80% with magic.db, disagreements split both ways); the real pass (531 cards, $1.71) was imported the same day |
 | D18 | The reading pass writes `card_mechanic` as `whetstone:<model>` | See `docs/mechanics.md` |
 | D19 | Called Brew | — |
-| D20 | Two panes; tabs on a phone | — |
+| D20 | Two panes; tabs on a phone | Replaced 2026-11-05 (M8): one centred conversation, batches in the chat, a one-line strip, and a drawer that starts closed and remembers being pinned |
 | D21 | Conversation saved server-side, per deck | `brew_turn`; older turns dropped, not summarised |
-| D22 | Build becomes Commander-only | 400 with a `brew` handoff body |
+| D22 | Build becomes Commander-only | **Reversed 2026-11-05**: Build retired, Brew builds Commander |
 | D23 | Chris's decks are a library the app can use | `my_decks`, `deck` lookups; list seeds |
-| D24 | Brew first, Ask gets lookups next build | Ask is unchanged |
+| D24 | Brew first, Ask gets lookups next build | Done 2026-11-05 (brew-merge M4): Ask has the read tools and a `handoff` to Brew |
 | D25 | Deck history as snapshots | `deck_version`, for any deck |
 | D26 | Compare: one engine diff, used by the model and a page | `compare.compare`, `/compare` |
 | D27 | Pasting one deck at a time is enough | Import gained Historic |
@@ -74,13 +83,16 @@ about a brew, and the workspace links to the deck page for the full audit.
 **Guide phases, not gates (D5).** Seed, direction, core, the full 60, and a
 sideboard for Bo3. The preamble names them as "guides, not gates" and tells the
 model to call `checkpoint` at a natural decision point, never on a schedule.
-Nothing on the page enforces a phase. The **guide strip** reads the deck's own
-state (`brew._guide`): `thesis ✓ · 2 win cons (4 cards) · core 14 in 3 packages · main
-16/60 · no lands · side 0/15`. The thesis tick needs both an intent and a win
-condition, the two things D5 says must get settled. "2 win cons (4 cards)" is
-`brew._wincons`, the one count (below), in distinct cards and main-deck
-copies. Bo1 drops the side count, since a zero there is nothing to work
-towards.
+Nothing on the page enforces a phase. The counts come from the deck's own
+state (`brew._guide`): the thesis tick (an intent and a win condition, the two
+things D5 says must get settled), win cons by `brew._wincons` (the one count,
+below), cards in packages, main against size, lands, side. Since brew-merge
+M8 the workspace shows them as a one-line **strip** of four or five numbers
+picked per frame on the server (`brew._strip`, `BrewState.strip`): 60-card
+reads count, lands, win cons, the sideboard (or Bo1's wishboard) and the
+wildcards to craft or the bill; Commander reads count of 100, lands, waiting,
+the bill against the budget and the bracket. `BrewState.guide` is still sent,
+but no page reads it since M8.
 
 **The thesis** is `{intent, win_cons, colours, field, job, notes}`, editable by
 the person at any time (`PATCH /api/brew/{id}`, partial: an absent key keeps
@@ -134,8 +146,10 @@ package and why win. The batch lands in the deck at the end of the turn, marked
 
 The person's next message keeps the rest: `turn_setup` marks every
 `pencilled` and `reopened` batch `kept` before the model is called, and first
-tells it what was struck (`_since`). A strike is the clearest thing the person
-says about taste, and it says it without words. A kept batch refuses a strike
+tells it what was struck (`_since`). **Keep all** (M11, `POST .../keep`) does
+the same without a message, because a pod member who presses Build the rest
+and leaves would otherwise never keep it. A strike is the clearest thing the
+person says about taste, and it says it without words. A kept batch refuses a strike
 (400, "reopen it to change it"), so a stray click on history can't edit a
 settled deck. **Reopen** puts it back under the pencil. No card moves, so
 there's no re-audit, and the next turn is told which batch is open. A strike
@@ -185,10 +199,18 @@ preamble's "Reading the start" tells the model which of D6's four ways the
 words mean and which tool each needs: a card is looked up, proposed and named
 (`seed_card`); one of the person's decks is found with `my_decks` and copied
 in with `start_from` (asking when two decks fit); an archetype is read with
-`archetype`. The other seed kinds below remain the engine's contract, and
-Build's "Open in Brew" still sends an idea seed. A reload never resends it: the words are
-parked in a module-level `firstTurn` map, not in the address, and a reload
-only pre-fills the box.
+`archetype`. The other seed kinds below remain the engine's contract. A
+reload never resends it: the words are parked in a module-level `firstTurn`
+map, not in the address, and a reload only pre-fills the box.
+
+**Read as you type (M6, 2026-11-05).** Before Start, `POST /api/brew/read`
+reads the box with no model call (`brew.read_intent`, and the decklist reader
+of `plans/brew-import.md` D45): format words ("Historic", "EDH", "for the
+pod"), a commander's name, a $ figure, and any pasted list ("Reads as a
+decklist · 60 main"). When the format is not sure, the line offers quick
+buttons and Start waits for a tap, because a brew cannot change format once it
+starts. The start page's three suggestions come from `GET /api/brew/openers`
+(Build's openers, moved).
 
 | Seed | What `create` does |
 |---|---|
@@ -196,9 +218,16 @@ only pre-fills the box.
 | `idea` | Words only; the deck is named after the first five |
 | `list` | `deck_id`: copies that deck's main and side in **kept**, since the person's own list is not a proposal. Pasted `text`: parsed like any paste, with unreadable names kept on the seed as `unresolved` so the first turn hears about them |
 | `archetype` | Resolved through `advisor.resolve_archetype`, so "izzet prowess, made mine" lands on the field's `Izzet Prowess` and the model's first `archetype` lookup hits |
+| `commander` | brew-merge E1: a legal commander, put in the command zone at create; the start page reads "Meren for the pod" as one |
 
-A Commander-type format is refused (D1), and so are `bo` other than 1 or 3 and
-`effort` other than `low | medium | high`.
+Refused before anything is written: an unknown format, `bo` other than 1 or 3,
+and `effort` other than `low | medium | high`. **A Commander format was refused
+until 2026-11-05 (D1)**; now `bo` is dropped there (stored as 1: one game, no
+sideboard), effort starts at medium (M10), and `budget`, `bracket`
+(`deck.target_bracket`) and `prefer_owned` are kept for M9. **`from_ask`** is
+Ask's hand-off (M4): stored as an `'ask'` row of the transcript, and when the
+deck already has an open brew, or is one, that brew is continued and its id
+returned rather than a second copy made.
 
 ## One turn
 
@@ -209,10 +238,15 @@ closed before the stream starts):
 2. Mark the open batches kept.
 3. `measure` the draft (a fresh in-memory audit), then re-raise any risk the
    numbers have brought back.
-4. Build two system blocks: `BREW_PREAMBLE` plus the format's deck rules
-   (`advisor._shape_rules(fmt, decklist=False, bo=bo)`), **cached**; then
-   **THE BUILD SO FAR**, uncached because it changes every turn. That is the
-   position Ask gives the cards a question names.
+4. Build two system blocks: the frame's preamble (`brew.preamble(fmt)`, a
+   frame-neutral core plus a 60-card or a Commander section, so
+   `BREW_PREAMBLE` is the 60-card one) plus the format's deck rules
+   (`advisor._shape_rules(fmt, decklist=False, bo=bo)`) and, for Commander,
+   the bracket table, **cached** per frame; then **THE BUILD SO FAR**,
+   uncached because it changes every turn. That is the position Ask gives the
+   cards a question names. A Build the rest turn (`{"fill": true}`, no words)
+   adds the fill's facts and ends the context on BUILD THE REST, with M9's
+   budget and bracket limits hard.
 
 **On the streaming thread** (`turn_events`, its own connection through
 `_opener`, corpus attached read-only, the whole generator pinned to one thread
@@ -221,8 +255,11 @@ by `_pinned`):
 1. Stream any re-raised risks as `risk` events.
 2. `advisor.whole_turn(provider, attempt)` runs `_attempt` on one provider at
    a time.
-3. `_attempt` loops up to `MAX_STEPS = 20` model calls of `MAX_STEP_TOKENS =
-   16384` (thinking plus output; see `MAX_DRAFT_TOKENS`). Text streams as
+3. `_attempt` runs `turn.run`, the one tool loop Brew shares with Ask and the
+   game review (`decksmith/turn.py`, 2026-11-05), for up to `MAX_STEPS = 20`
+   model calls of `MAX_STEP_TOKENS = 16384` (thinking plus output; see
+   `MAX_DRAFT_TOKENS`). A Build the rest turn first streams `{"stage":
+   "filling", "slots": N}`. Text streams as
    `delta`, reasoning as `thinking`, each tool call as `tool` with a one-line
    summary ("looking up reach for The Theorist, Jace Beleren", never the JSON).
    Read tools run when asked. Write tools are **checked when asked and
@@ -237,9 +274,9 @@ by `_pinned`):
 nothing is written until the model has finished. So a provider that fails at
 any point (on its fourth lookup, or mid-sentence) has changed nothing, and
 `whole_turn` can run the whole turn again on the next provider. The retry
-repeats questions, never edits. That is simpler than Ask's rule of falling
-through only before the first text token, and it's why Stop on the page is
-safe.
+repeats questions, never edits. That is simpler than the plain stream's rule
+of falling through only before the first text token (Ask kept that rule until
+it joined the loop on 2026-11-05), and it's why Stop on the page is safe.
 
 **A turn that says it changed the draft has changed it (D30, round 2).**
 Brew 218's turns 3 and 4 said "I took the Ornithopters" and "Field of Ruin is
@@ -291,6 +328,14 @@ a tool raises is a bug and propagates.
 | `risk(note, metric, value, worse_if)` | write | Recorded with the engine's number |
 | `checkpoint(label)` | write | Saves a `checkpoint` version at end of turn |
 | `start_from(deck_id)` | write | Copies one of the member's decks into the EMPTY draft, kept, at end of turn (main only for Bo1); the seed becomes `list` with the deck's name. Proposals in the same turn see its cards |
+| `pasted_list(label)` | read | A list pasted into this build (D45): its cards, unread names, where it stands, and the member's closest deck |
+| `add_to_field(name, list?, cards?, note?)` | write | Files a deck the player faces in their own field (D47, D54): a pasted list, or a named deck with its key cards |
+| `propose_field_edit(action, ids, name?)` | write | Proposes a rename, merge or forget of the member's own field; streamed as `field_edit` and applied only when the player presses it |
+
+A Commander turn is offered every tool but the four that assume a tournament
+field (`brew.FIELD_TOOLS`: `field`, `archetype`, `add_to_field`,
+`propose_field_edit`): 814 player decks cover 617 commanders, mostly one deck
+each (measured 2026-11-05), so there is no field to read.
 
 **Every proposal is checked before it lands (round 2).** Brew 218 took deck
 217's engine apart one locally reasonable cut at a time: by its third batch
@@ -584,7 +629,10 @@ keys (D13).
 ### The MTGA log (`arenalog.py`, `arenacards.py`)
 
 A member adds MTGA's `Player.log` (and `Player-prev.log`, and any dated log) on
-the Brew page (D59). The page reads each file's text and posts it as JSON;
+the **Match log** page (`/match-log`, since game memory B2, 2026-11-16; it
+began on the Brew page, D59, and sat on Sideboard's Historic tab from
+brew-merge M7, where "Your field" keeps its table). The page reads each file's
+text and posts it as JSON;
 `arenalog.parse` reads it in memory and it is dropped (D50). What is kept, in
 the member's own file: one `arena_match` per match (keyed on MTGA's match id,
 so the same file twice adds nothing), one `arena_upload` per upload (counts,
@@ -608,6 +656,14 @@ the last match was played with a saved version, opponents met, unplaced
 opponents to ask about, and the bill. The `field` tool groups log opponents by
 name (`brew.log_groups`), so 30 matches a week do not crowd pasted and named
 decks out of its 30. Ask's `deck_context` carries the deck's own results.
+
+Since game memory (B1–B5, 2026-11-16..19) an upload also keeps each game's
+turn-by-turn record (`arena_game`, `arena_turn`, `arena_event`,
+`arena_board`), which the Match log shows and the AI reviews
+(`arena_review`); a review's "What to try" becomes notes (`arena_note`) that
+the engine counts, never taken on the model's word, and a checked note is
+recalled into Brew and Ask for its deck. The record is `plans/game-memory.md`;
+the player's account is the guide's *Match log* chapter.
 
 ### The Historic field (`magicgg.py`)
 
@@ -639,12 +695,17 @@ re-import with no model involved, and the compare page works without the AI
 | Route | Does |
 |---|---|
 | `GET /api/brew` | `{brews: BrewSummary[]}`, newest first |
-| `POST /api/brew` | `{seed, format, bo?, effort?, name?}` → `{deck_id}`. Absent `bo`/`effort` are left to `brew.create`, so the route can't override `DECKSMITH_BREW_EFFORT` |
+| `GET /api/brew/openers` | `{openers}`: the start page's three suggestions, a Commander starter first (M5; was Build's) |
+| `POST /api/brew/read` | `{text, format?}` → `BrewListRead` plus `reads`: what the box would read as, before Start. Writes nothing, no model call (M6, D45) |
+| `POST /api/brew` | `{seed, format, bo?, effort?, name?, commander?, budget?, bracket?, prefer_owned?, from_ask?}` → `{deck_id}`. Absent `bo`/`effort` are left to `brew.create`, so the route can't override the frame's default. A valid `bo` on a Commander format is dropped, not refused. With `from_ask` and a deck that already has an open brew, that brew's id |
 | `GET /api/brew/{id}` | `BrewState` (`_base()` plus `brew.state`) |
-| `PATCH /api/brew/{id}` | `{bo?, effort?, status?, thesis?, clear_side?}` → `BrewState`; a status change re-audits, and so does `clear_side` when it cleared anything (it saves a `replace` version first). `thesis.win_cons` arrives as lines of text |
-| `POST /api/brew/{id}/turn` | `{message}` → SSE; usage logged under route `brew` |
+| `PATCH /api/brew/{id}` | `{bo?, effort?, status?, thesis?, clear_side?, budget?, bracket?, prefer_owned?}` → `BrewState`; a status change re-audits, and so does `clear_side` when it cleared anything (it saves a `replace` version first). `thesis.win_cons` arrives as lines of text |
+| `POST /api/brew/{id}/turn` | `{message}`, or `{fill: true}` for Build the rest (never both) → SSE; usage logged under route `brew` |
 | `POST /api/brew/{id}/strike` | `{batch_id, oracle_id, zone}` → `BrewState`; re-audits |
 | `POST /api/brew/{id}/reopen` | `{batch_id}` → `BrewState`; no re-audit |
+| `POST /api/brew/{id}/keep` | `{batch_id?}` → `BrewState`: Keep all (M11), every open batch or one, without a message; no re-audit |
+| `GET /api/brew/{id}/apply` | `BrewApply`: what Apply would do to the deck the brew came from, changing nothing (`plans/brew-apply.md`); 400 with no original |
+| `POST /api/brew/{id}/apply` | `{force?}` → `BrewState` plus `apply`; a conflict without `force` writes nothing and answers `applied: false` |
 | `GET /api/deck/{id}/versions` | `{versions: DeckVersion[]}`, newest first |
 | `POST /api/deck/{id}/versions` | `{label?}` (body optional) → the `DeckVersion` as listed |
 | `GET /api/compare?a=&b=` | `Comparison`; a ref is `deck:<id>` or `version:<id>`. One that doesn't parse is 400, one this member doesn't hold is 404 |
@@ -657,8 +718,16 @@ Shapes are the MTGA section of `webapp/src/lib/types.ts`.
 |---|---|
 | `POST /api/mtga/log` | `{files: [{name, text}]}` → `MtgaUpload`: added, already, unfinished, the record, each match's deck and opponent, D51's `bring_in` (a full list in Historic or Standard that is not a deck here, as decklist text `/api/import` reads), unplaced opponents, wildcards on hand, plain-language `warnings`. 400 for no files or a non-text one; 413 past 40 files or 60 MB of text |
 | `GET /api/mtga` | `MtgaStatus`: the last upload, the match count and record, unplaced opponents, wildcards on hand |
-| `POST /api/mtga/opponent/{field_id}` | `{name}` → `MtgaNamed`; the name is also filed as a deck the member named (D54), and every unplaced opponent it fits is placed. 404 for a row that is not this member's log row |
+| `POST /api/mtga/opponent/{field_id}` | `{name, build?, label?}` → `MtgaNamed`; the name is also filed as a deck the member named (D54), and every unplaced opponent it fits is placed. 404 for a row that is not this member's log row |
+| `POST /api/mtga/opponent/{field_id}/drop` | "Don't know" for an opponent (U6) |
+| `GET /api/mtga/opponents?format=` | the Match log's Opponents (`plans/opponents.md`, 2026-11-19) |
 | `GET /api/deck/{id}` | the bundle's `mtga` (`DeckMtga`): the deck's results by version, `behind`, the last 20 matches; null when no match is this deck |
+
+The member's own field has its own routes (`/api/field`,
+`/api/field/{fmt}/record`, and `rename`, `merge`, `forget`, `build-of`,
+`own-deck` and `label` on `/api/field/{field_id}`), and the game record's are
+`/api/arena/*` (stats, games, one game, its review, notes); both are typed in
+the same `types.ts`.
 
 A batch id is checked to belong to **this** brew (404 otherwise), and another
 member's brew is a 404 like any deck. `state` runs `measure` only when a risk
@@ -675,15 +744,17 @@ kept byte-identical by a test):
 
 | Table | Holds |
 |---|---|
-| `brew` | `deck_id` PK, `bo`, `effort`, `seed` JSON, `thesis` JSON, `status` draft or done, timestamps. No `format` column: `deck.format` is the truth |
-| `brew_turn` | One row per transcript message (user, assistant, tool), `content` JSON, `raw` stripped |
+| `brew` | `deck_id` PK, `bo`, `effort`, `seed` JSON, `thesis` JSON, `status` draft or done, timestamps, and since brew-merge `budget` and `prefer_owned` (the target bracket is `deck.target_bracket`). No `format` column: `deck.format` is the truth |
+| `brew_turn` | One row per transcript message (user, assistant, tool; `engine` for D30's re-ask; `ask` for Ask's hand-off), `content` JSON, `raw` stripped |
+| `brew_list` | A decklist pasted into a build (D45): `label`, `text`, `cards`, `unresolved`, and where it went (`deck_ref`, `field_ref`) |
 | `brew_batch` | `cards` `{add, remove, refused}` (each add and remove also keeps `was`, the note it replaced), `struck` `[{oracle_id, zone}]`, `status` pencilled, kept or reopened |
 | `deck_card_note` | PK `(deck_id, oracle_id, zone)`: `package`, `kind`, `why`, `batch_id`. Removed with the card |
 | `brew_risk` | `note`, `metric`, `value`, `worse_if`, `raised_at`, `overruled_at`, `reraised_at` |
-| `deck_version` | `reason` replace, checkpoint or manual, `label` (120 characters), `cards` JSON. For any deck |
-| `field_deck` | The member's own field (D47): `source` paste, said or log; a log row is one opponent's cards seen (`complete` 0, `quantity` 0, basics left out) |
+| `deck_version` | `reason` replace, checkpoint, manual, start or applied (`versions.REASONS`), `label` (120 characters), `cards` JSON. For any deck |
+| `field_deck` | The member's own field (D47): `source` paste, said or log; a log row is one opponent's cards seen (`complete` 0, `quantity` 0, basics left out); `mentions`, `dropped_at`, and since Opponents (2026-11-19) `build` and `build_of` |
 | `arena_match` | One per MTGA match: `match_id` PK, `played_at`, `event`, `format`, `bo`, `won`, `games` JSON, `deck_cards` JSON (raw Arena ids, main and side), `deck_id`/`version_id` (D48), `opp_cards` JSON (raw ids), `field_ref`, `upload_id` |
 | `arena_upload` | One per upload: `files` JSON (name, size, marker, counts), `matches_new`/`matches_dup`, `account` (12-hex hash), `inventory` JSON |
+| `arena_game`, `arena_turn`, `arena_event`, `arena_board`, `arena_review`, `arena_note` | Game memory's record, reviews and notes (above; `plans/game-memory.md`) |
 
 In the corpus: `printing.games` (`sql/014_printing_games.sql`), magic.gg's
 events under `meta_event.source = 'magic.gg'`, with wins and losses NULL, and
@@ -694,7 +765,7 @@ by `decksmith ingest arena-ids`.
 
 | Variable | Effect |
 |---|---|
-| `DECKSMITH_BREW_EFFORT` | The default effort for a new brew: `low`, `medium` or `high`, default `high`. An unknown value is ignored rather than sent to fail every turn |
+| `DECKSMITH_BREW_EFFORT` | The default effort for a new 60-card brew: `low`, `medium` or `high`, default `high`. An unknown value is ignored rather than sent to fail every turn. A Commander brew starts at `medium` whatever it or `DECKSMITH_CHAT_EFFORT` says (M10, amended 2026-11-05: following the chat knob, which Doppler sets high for Ask, made the first Build the rest take ~2 minutes) |
 
 Effort is per build after that, and changed on the page. Only Anthropic reads
 it (`output_config.effort`). The OpenAI dialect's `reasoning_effort` is a 400
@@ -752,9 +823,10 @@ Still open (most are queued in `plans/brew-polish.md`):
   after a reload. The batches it found pencilled stay **kept**, because
   `turn_setup` marked them before the model ran -- consistent with D11
   (sending a message keeps them).
-- **A pasted-list seed has no UI.** The engine takes `seed.text` for a list;
-  the one start box sends an idea, and the model has no tool to paste a list
-  in. Pasting into a new deck and starting from it works.
+- ~~A pasted-list seed has no UI~~ **closed 2026-10-16** (`plans/brew-import.md`
+  D45): a list pasted into the start box or any message is read by the server
+  before the turn (`brew.take_lists`), shown as LIST A, and read by the model
+  through `pasted_list`.
 - **Cards printed after the last reading pass have no mechanic facts** until
   `scripts/mechanics_read.py run --submit`, `collect` and `import` run again;
   `card` says so (`mechanics.read: false`). The 2026-10-08 pass covered 531
@@ -765,26 +837,30 @@ Still open (most are queued in `plans/brew-polish.md`):
 
 ## Code and tests
 
-Test counts are test functions; parametrised tests run more cases.
+Per-file test counts were dropped on 2026-11-20: they rot with every build
+(`test_brew.py` alone went 26 → 82), and the files are the record.
 
 | Where | What |
 |---|---|
-| `decksmith/brew.py` | create, state, update, strike, reopen, the turn (setup, attempt, finish), context assembly, `BREW_PREAMBLE` |
+| `decksmith/brew.py` | create, state, update, strike, reopen, keep, apply, the turn (setup, attempt, finish), Build the rest (`fill_facts`), context assembly, `preamble(fmt)` per frame, `frame_tools` |
+| `decksmith/turn.py` | the one tool loop, shared with Ask and the game review |
 | `decksmith/tools.py` | the registry, `call`, both providers' schema renderings, the transcript contract |
-| `decksmith/advisor.py` | `tool_events` on both providers, `FallbackProvider.whole`, `whole_turn`, `default_provider(effort=)`, `tool_schemas`; D22's `BRIEF_PREAMBLE`, `brief_context` |
+| `decksmith/advisor.py` | `tool_events` on both providers, `FallbackProvider.whole`, `whole_turn`, `default_provider(effort=)`, `tool_schemas`, `_shape_rules`, `resolve_archetype` |
 | `decksmith/reach.py`, `measure.py`, `manabase.py` | reach, search, card, field, archetype; measure, metric, measure_cards, my_decks, deck; the mana base |
 | `decksmith/compare.py`, `versions.py`, `wildcards.py`, `magicgg.py` | D26, D25, D16, D15 |
 | `decksmith/audit.py`, `findings.py`, `edit.py` | `DRAFT_HELD`, `draft_under_size`, `BREW_DRAFT`; the replace snapshot |
 | `web/app.py` | the routes above, `_brew_gate`, `_pinned`, `_opener`, background startup warming (`_Busy`), the deck bundle's `brew` chip |
-| `webapp/src/pages/Brew.svelte`, `Compare.svelte`, `components/brew/*`, `components/DeckVersions.svelte`, `lib/brew.ts` | the two panes, the start form, packages with ✎ and strike, batches with reopen, the job readings, risks, settings; compare; versions |
-| `tests/test_brew.py` (26), `test_advisor_tools.py` (21), `test_brew_contracts.py` (7) | the loop, retry, context, batch apply and strike; both tool dialects over recorded streams; the contracts |
-| `tests/test_reach.py` (21), `test_measure.py` (16), `test_manabase.py` (8), `test_draft_audit.py` (8) | reach on Theorist, the 1v1 reading; measure and metric; the mana base; the six held codes |
-| `tests/test_compare.py` (8), `test_versions.py` (9), `test_wildcards.py` (12), `test_magicgg.py` (23) | diffs and paths; snapshots; wildcards; the magic.gg parser and ingest |
-| `tests/test_web_brew.py` (24), `test_web.py` | routes, 503s, tenancy, pinning under 4 concurrent turns; Build's D22 400 |
-| `tests/test_brew_integration.py` (4) | seams found at integration: the Historic field, `winning_decks: None`, colour sources from the face you cast |
-| `decksmith/arenalog.py`, `arenacards.py` | the MTGA log: parse, ingest, D48 matching, placement, results, the routes' shapes; Arena ids |
-| `tests/test_arenalog.py` (27), `test_arenacards.py` (13), `test_mtga.py` (14) | parse on synthetic and real logs, privacy, ingest; the id table; routes, the deck line, D58's bill, the field grouping, the model's MTGA block |
+| `webapp/src/pages/Brew.svelte`, `Compare.svelte`, `components/brew/*`, `components/DeckVersions.svelte`, `lib/brew.ts` | the start page (`BrewHome`), the one-column workspace with its strip and drawer (M8), batches with keep, strike and reopen, the job readings, risks, settings; compare; versions |
+| `tests/test_brew.py`, `test_advisor_tools.py`, `test_brew_contracts.py`, `test_brew_keep.py` | the loop, retry, context, batch apply, strike and keep; both tool dialects over recorded streams; the contracts |
+| `tests/test_brew_merge_e1.py`, `_e1_web`, `_e2`, `_e2_web`, `_f`, `_k` | the merge's lanes: the Commander frame, Build the rest, your field, Ask's hand-off |
+| `tests/test_reach.py`, `test_measure.py`, `test_manabase.py`, `test_draft_audit.py` | reach on Theorist, the 1v1 reading; measure and metric; the mana base; the six held codes |
+| `tests/test_compare.py`, `test_versions.py`, `test_wildcards.py`, `test_magicgg.py` | diffs and paths; snapshots; wildcards; the magic.gg parser and ingest |
+| `tests/test_web_brew.py`, `test_web.py` | routes, 503s, tenancy, pinning under 4 concurrent turns |
+| `tests/test_brew_integration.py` | seams found at integration: the Historic field, `winning_decks: None`, colour sources from the face you cast |
+| `decksmith/arenalog.py`, `arenacards.py`, `field.py` | the MTGA log: parse, ingest, D48 matching, placement, results, the routes' shapes; Arena ids; the member's field |
+| `tests/test_arenalog.py`, `test_arenacards.py`, `test_mtga.py`, `test_field.py` | parse on synthetic and real logs, privacy, ingest; the id table; routes, the deck line, D58's bill, the field grouping, the model's MTGA block |
 
-Design record: `plans/brew.md` (local, untracked). Related:
+Design record: `plans/brew.md`, and for the merge `plans/brew-merge.md` and
+`brew-merge-build.md` (local, untracked). Related:
 `docs/ask-and-builder.md` (the seam, the SSE contract, the guardrails),
 `docs/mechanics.md` (draw and the reading pass), `docs/SOURCES.md` (magic.gg).

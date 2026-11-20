@@ -70,15 +70,52 @@ def test_decks_lists_every_deck_with_triage():
         assert {"identity", "errors", "warns", "audited", "commander", "art"} <= d.keys()
 
 
+def test_a_tile_reads_the_run_its_deck_page_opens_on():
+    """The tile and the page must agree on which run is newest. The tile asked
+    `finding` for the newest run, which skips a run that found nothing: deck
+    194's tile read a run of 2026-09-02 while its page opened on 2026-10-13's,
+    and only that old run being info-only made the numbers match. Here the old
+    run has an error, so the old query shows "1 to fix" on a deck whose page
+    says nothing is flagged."""
+    conn = db.connect()
+    did = conn.execute("INSERT INTO deck (name, format, created_at) VALUES "
+                       "('Tile Run Probe', 'commander', '2026-09-01T00:00:00+00:00')").lastrowid
+    clean = conn.execute("INSERT INTO deck (name, format, created_at) VALUES "
+                         "('Tile Clean Probe', 'commander', '2026-09-01T00:00:00+00:00')").lastrowid
+    conn.executemany("INSERT INTO deck_run (run_id, deck_id, created_at) VALUES (?,?,?)", [
+        ("tileprobe-old", did, "2026-09-02T01:37:46+00:00"),
+        ("tileprobe-new", did, "2026-10-13T20:41:35+00:00"),
+        ("tileprobe-clean", clean, "2026-10-13T20:41:35+00:00")])
+    conn.execute("""INSERT INTO finding (deck_id, layer, code, claim, severity, run_id, created_at)
+                    VALUES (?, 'diagnosis', 'DECK_SIZE', 'old problem', 'error',
+                            'tileprobe-old', '2026-09-02T01:37:46+00:00')""", (did,))
+    conn.commit()
+    try:
+        tiles = {d["id"]: d for d in client.get("/api/decks").json()["decks"]}
+        page = client.get(f"/api/deck/{did}").json()
+        assert page["current"] == "tileprobe-new" and page["findings"] == []
+        assert (tiles[did]["errors"], tiles[did]["warns"]) == (0, 0)
+        # Checked and clean is not "not checked yet": a deck whose only run
+        # found nothing used to read as never audited.
+        assert tiles[did]["audited"] and tiles[clean]["audited"]
+    finally:
+        conn.execute("DELETE FROM deck WHERE id IN (?, ?)", (did, clean))
+        conn.execute("DELETE FROM finding WHERE run_id LIKE 'tileprobe-%'")
+        conn.execute("DELETE FROM deck_run WHERE run_id LIKE 'tileprobe-%'")
+        conn.commit()
+
+
 def test_deck_bundle_carries_every_finding():
     conn = db.connect()
     did = _a_deck()
     r = client.get(f"/api/deck/{did}")
     assert r.status_code == 200
     b = r.json()
+    # The newest run from deck_run, as the page reads it: asking `finding`
+    # skips a run that found nothing (test_a_tile_reads_the_run_...).
     n = conn.execute(
         """SELECT COUNT(*) FROM finding WHERE deck_id=? AND run_id=(
-               SELECT run_id FROM finding WHERE deck_id=?
+               SELECT run_id FROM deck_run WHERE deck_id=?
                ORDER BY created_at DESC LIMIT 1)""", (did, did)).fetchone()[0]
     assert len(b["findings"]) == n
     assert sum(g["n"] for g in b["groups"]) == b["stats"]["size"]
@@ -163,7 +200,7 @@ def test_a_created_deck_reports_what_the_audit_found():
     conn = db.connect()
     assert b["findings"]["total"] == conn.execute(
         """SELECT COUNT(*) FROM finding WHERE deck_id=? AND run_id=(
-               SELECT run_id FROM finding WHERE deck_id=?
+               SELECT run_id FROM deck_run WHERE deck_id=?
                 ORDER BY created_at DESC LIMIT 1)""",
         (b["deck_id"], b["deck_id"])).fetchone()[0]
     conn.execute("DELETE FROM deck WHERE id=?", (b["deck_id"],)); conn.commit()

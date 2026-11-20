@@ -52,6 +52,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sqlite3
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePath
@@ -705,10 +706,12 @@ def which_deck(conn, main: dict, oid: dict[int, str], lib=None) -> dict | None:
 
 # ---------------------------------------------------------------- their deck
 
-def _candidates(conn, fmt: str) -> list[tuple[str, str, frozenset]]:
-    """(name, kind, cards) for everything an opponent could be placed as:
-    the tournament field's lists for `fmt` (for Historic, magic.gg's 109 AC12
-    decks), the member's pasted lists and the decks they named (D54)."""
+def _candidates(conn, fmt: str) -> list[tuple[str, str, frozenset, int | None]]:
+    """(name, kind, cards, build) for everything an opponent could be placed
+    as: the tournament field's lists for `fmt` (for Historic, magic.gg's 109
+    AC12 decks), the member's pasted lists and the decks they named (D54).
+    `build` is the member's row (plans/opponents.md O3: each named or pasted
+    row is one build of its name); None for the tournament field."""
     out = []
     lists: dict[int, tuple[str, set]] = {}
     for did, arch, o in conn.execute(
@@ -719,29 +722,42 @@ def _candidates(conn, fmt: str) -> list[tuple[str, str, frozenset]]:
                  AND d.archetype IS NOT NULL AND d.archetype_kind IN ('archetype', 'fallback')""",
             (fmt,)):
         lists.setdefault(did, (arch, set()))[1].add(o)
-    out += [(a, "field", frozenset(c)) for a, c in lists.values()]
+    out += [(a, "field", frozenset(c), None) for a, c in lists.values()]
     for r in conn.execute(
-            "SELECT name, source, cards FROM field_deck WHERE format=? AND source IN ('paste','said')",
-            (fmt,)):
+            """SELECT id, name, source, cards FROM field_deck WHERE format=?
+                AND source IN ('paste','said')""", (fmt,)):
         cards = json.loads(r["cards"] or "[]")
         if r["source"] == "paste":
             out.append((r["name"], "pasted", frozenset(c["oracle_id"] for c in cards
-                                                       if c.get("zone") == "main")))
+                                                       if c.get("zone") == "main"), r["id"]))
         elif cards:
-            out.append((r["name"], "named", frozenset(c["oracle_id"] for c in cards)))
+            out.append((r["name"], "named", frozenset(c["oracle_id"] for c in cards), r["id"]))
     return out
 
 
 def place(seen: set[str], candidates) -> dict:
-    """{name, by, hits, of} for the opponent who showed `seen` (non-basic
-    oracle ids), or name UNPLACED. Refuses noise: see PLACE_* above."""
+    """{name, by, hits, of, build} for the opponent who showed `seen`
+    (non-basic oracle ids), or name UNPLACED. Refuses noise: see PLACE_* above.
+
+    The margin is held per NAME, so two builds of one name never split each
+    other's vote (O3). `build` is the member's row the opponent was, when the
+    name has one build, or when one of its builds clearly beats the others by
+    the same rule as a placement and holds at least ANCHOR_MIN_HITS of what
+    showed; otherwise None, and the match counts under the name with no build
+    (D5: nobody is asked)."""
+    none = {"name": UNPLACED, "by": None, "hits": 0, "of": len(seen), "build": None}
     if len(seen) < PLACE_MIN_SEEN:
-        return {"name": UNPLACED, "by": None, "hits": 0, "of": len(seen)}
+        return none
     best: dict[str, tuple[int, str]] = {}
     ok: dict[str, tuple[int, str]] = {}
-    for name, kind, cards in candidates:
+    builds: dict[str, dict[int, int]] = {}
+    for cand in candidates:
+        name, kind, cards = cand[:3]
+        build = cand[3] if len(cand) > 3 else None
         key = name.strip().lower()
         h = len(seen & cards)
+        if build is not None:
+            builds.setdefault(key, {})[build] = max(h, builds.get(key, {}).get(build, 0))
         if h > best.get(key, (-1,))[0]:
             best[key] = (h, name)
         if kind == "named":
@@ -751,12 +767,26 @@ def place(seen: set[str], candidates) -> dict:
         if good and h > ok.get(key, (0,))[0]:
             ok[key] = (h, name, kind)
     if not ok:
-        return {"name": UNPLACED, "by": None, "hits": 0, "of": len(seen)}
+        return none
     key, (h, name, kind) = max(ok.items(), key=lambda kv: (kv[1][0], kv[1][2] != "field"))
     runner = max((b[0] for k, b in best.items() if k != key), default=0)
     if not (h - runner >= PLACE_MARGIN or h >= 2 * runner):
-        return {"name": UNPLACED, "by": None, "hits": 0, "of": len(seen)}
-    return {"name": name, "by": kind, "hits": h, "of": len(seen)}
+        return none
+    return {"name": name, "by": kind, "hits": h, "of": len(seen),
+            "build": _which_build(builds.get(key) or {})}
+
+
+def _which_build(hits: dict[int, int]) -> int | None:
+    """The build a placed opponent was, from each build's hits (see `place`)."""
+    if len(hits) == 1:
+        return next(iter(hits))
+    ranked = sorted(hits.items(), key=lambda kv: (-kv[1], kv[0]))
+    if not ranked:
+        return None
+    (top, h), second = ranked[0], ranked[1][1]
+    if h >= ANCHOR_MIN_HITS and (h - second >= PLACE_MARGIN or h >= 2 * second):
+        return top
+    return None
 
 
 def _their_cards(opp: list[int], oid: dict[int, str], cards: _Cards) -> list[dict]:
@@ -833,10 +863,10 @@ def ingest(conn, parsed: dict, *, resolve=None, at: str | None = None) -> dict:
                 pools[m["format"]] = _candidates(conn, m["format"])
             placed = place({c["oracle_id"] for c in theirs}, pools[m["format"]])
             opp = conn.execute(
-                """INSERT INTO field_deck (format, name, seen_at, source, complete, cards, note)
-                   VALUES (?,?,?,?,?,?,?)""",
+                """INSERT INTO field_deck (format, name, seen_at, source, complete, cards, note,
+                                          build_of) VALUES (?,?,?,?,?,?,?,?)""",
                 (m["format"], placed["name"], m["played_at"] or at, "log", 0,
-                 json.dumps(theirs), _note(len(theirs)))).lastrowid
+                 json.dumps(theirs), _note(len(theirs)), placed["build"])).lastrowid
         conn.execute(
             """INSERT INTO arena_match (match_id, played_at, event, format, bo, won, games,
                    deck_name, deck_cards, deck_id, version_id, opp_cards, field_ref, upload_id)
@@ -931,10 +961,10 @@ def rematch(conn, *, resolve=None) -> dict:
                 pools[r["format"]] = _candidates(conn, r["format"])
             p = place({c["oracle_id"] for c in theirs}, pools[r["format"]])
             fid = conn.execute(
-                """INSERT INTO field_deck (format, name, seen_at, source, complete, cards, note)
-                   VALUES (?,?,?,?,?,?,?)""",
+                """INSERT INTO field_deck (format, name, seen_at, source, complete, cards, note,
+                                          build_of) VALUES (?,?,?,?,?,?,?,?)""",
                 (r["format"], p["name"], r["played_at"] or _now(), "log", 0,
-                 json.dumps(theirs), _note(len(theirs)))).lastrowid
+                 json.dumps(theirs), _note(len(theirs)), p["build"])).lastrowid
             conn.execute("UPDATE arena_match SET field_ref=? WHERE match_id=?",
                          (fid, r["match_id"]))
             placed += p["name"] != UNPLACED
@@ -954,52 +984,88 @@ def rematch(conn, *, resolve=None) -> dict:
         if r["format"] not in pools:
             pools[r["format"]] = _candidates(conn, r["format"])
         p = place({c["oracle_id"] for c in theirs}, pools[r["format"]])
-        conn.execute("UPDATE field_deck SET name=?, cards=?, note=? WHERE id=?",
-                     (p["name"], json.dumps(theirs), _note(len(theirs)), r["field_ref"]))
+        conn.execute("UPDATE field_deck SET name=?, cards=?, note=?, build_of=? WHERE id=?",
+                     (p["name"], json.dumps(theirs), _note(len(theirs)), p["build"],
+                      r["field_ref"]))
         placed += p["name"] != UNPLACED
     conn.commit()
     return {"decks": decks, "placed": placed}
 
 
-def name_opponent(conn, field_id: int, name: str, *, resolve=None, at: str | None = None) -> dict:
+def name_opponent(conn, field_id: int, name: str, *, build=None, label: str | None = None,
+                  resolve=None, at: str | None = None) -> dict:
     """The member names a deck from their log, once (D56): "that was Goblins".
 
     The log's row takes the name, and the name goes into their field as a deck
     they NAMED (D54, `source='said'`), anchored by the cards that opponent
-    showed: the same name again is the same deck seen again (`mentions`), its
-    key cards added to. That anchor is what places later matches, and every
-    other unplaced opponent is tried against it at once (`rematch`).
+    showed. That anchor is what places later matches, and every other
+    unplaced opponent is tried against it at once (`rematch`).
 
-    Returns {field_id, name, said_id, placed}."""
+    A name can hold several BUILDS (plans/opponents.md O3): on 2026-11-19
+    Chris had met a Heliod Weenie White and a Thune one that showed no card
+    in common, and the only way to keep them apart was a second name. `build`
+    says which this opponent was:
+    - "new": a new build of the name (`label`, if given, names it, D4);
+    - a row id: that build of the name, its key cards added to;
+    - None: the build that shares the most of what they showed (the first on
+      a tie), so a caller that doesn't ask never splits a name. The naming
+      step always asks, pre-picking the same build if it shares a card and
+      "a new build" if none does (D11).
+    A name nobody used before is its first build, whatever `build` says.
+
+    Returns {field_id, name, said_id, build, new_build, placed}."""
     name = " ".join(str(name or "").split())[:80]
     if not name:
         raise ValueError("a deck needs a name")
+    label = " ".join(str(label or "").split())[:60] or None
     row = conn.execute("SELECT * FROM field_deck WHERE id=? AND source='log'",
                        (int(field_id),)).fetchone()
     if row is None:
         raise KeyError(f"no deck from your Arena log with id {field_id}")
     at = at or _now()
     keys = [c for c in json.loads(row["cards"] or "[]")]
-    conn.execute("UPDATE field_deck SET name=? WHERE id=?", (name, row["id"]))
-    said = conn.execute(
-        """SELECT id, cards FROM field_deck WHERE format=? AND source='said'
-            AND lower(name)=lower(?)""", (row["format"], name)).fetchone()
-    if said:
-        have = {c["oracle_id"]: c for c in json.loads(said["cards"] or "[]")}
-        for c in keys:
-            have.setdefault(c["oracle_id"], c)
-        conn.execute("UPDATE field_deck SET seen_at=?, mentions=mentions+1, cards=? WHERE id=?",
-                     (at, json.dumps(list(have.values())), said["id"]))
-        said_id = said["id"]
-    else:
+    shown = {c.get("oracle_id") for c in keys}
+    builds = conn.execute(
+        """SELECT id, name, source, cards FROM field_deck WHERE format=?
+            AND source IN ('said','paste') AND lower(name)=lower(?) ORDER BY id""",
+        (row["format"], name)).fetchall()
+
+    def shared(b) -> int:
+        return len(shown & {c.get("oracle_id") for c in json.loads(b["cards"] or "[]")})
+
+    chosen = None
+    if builds and build != "new":
+        if build is None:
+            chosen = max(builds, key=lambda b: (shared(b), -b["id"]))
+        else:
+            chosen = next((b for b in builds if b["id"] == int(build)), None)
+            if chosen is None:
+                raise ValueError(f"that build isn't one of {name}'s")
+    if chosen is None:
         said_id = conn.execute(
-            """INSERT INTO field_deck (format, name, seen_at, source, complete, cards, note)
-               VALUES (?,?,?,?,?,?,?)""",
-            (row["format"], name, at, "said", 0, json.dumps(keys),
-             "Named from a deck in your Arena log.")).lastrowid
+            """INSERT INTO field_deck (format, name, seen_at, source, complete, cards, note, build)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            # A new build takes the name as the field already spells it, so
+            # "weenie white" typed for a second build files beside "Weenie
+            # White"; the log row keeps what was typed (U6).
+            (row["format"], builds[0]["name"] if builds else name, at, "said", 0,
+             json.dumps(keys), "Named from a deck in your Arena log.", label)).lastrowid
+    else:
+        said_id = chosen["id"]
+        if chosen["source"] == "said":
+            have = {c["oracle_id"]: c for c in json.loads(chosen["cards"] or "[]")}
+            for c in keys:
+                have.setdefault(c["oracle_id"], c)
+            conn.execute("UPDATE field_deck SET seen_at=?, mentions=mentions+1, cards=? WHERE id=?",
+                         (at, json.dumps(list(have.values())), said_id))
+        else:                       # a pasted list is the whole list: seen again, not added to
+            conn.execute("UPDATE field_deck SET seen_at=?, mentions=mentions+1 WHERE id=?",
+                         (at, said_id))
+    conn.execute("UPDATE field_deck SET name=?, build_of=? WHERE id=?", (name, said_id, row["id"]))
     conn.commit()
     healed = rematch(conn, resolve=resolve)
-    return {"field_id": row["id"], "name": name, "said_id": said_id, "placed": healed["placed"]}
+    return {"field_id": row["id"], "name": name, "said_id": said_id, "build": said_id,
+            "new_build": chosen is None and bool(builds), "placed": healed["placed"]}
 
 
 # ================================================================== results
@@ -1201,6 +1267,125 @@ def field_record(conn, fmt: str) -> dict:
             "unnamed": unnamed}
 
 
+def opponents(conn, fmt: str | None = None) -> dict:
+    """MtgaOpponents: the decks a member faced on MTGA, per format, each name
+    with its BUILDS -- the Match log's Opponents section and the naming step's
+    list of names (plans/opponents.md D1, D2, O3). A read; it writes nothing.
+
+    Counted from the MATCHES, as `field_record` is: a match counts once, under
+    the name its log row carries, and a build counts the matches whose row says
+    it was that build (`build_of`). A name with several builds also says how
+    many of its matches no build was settled for (D5: placement that couldn't
+    tell, nobody asked). Named and pasted decks never met on MTGA are listed
+    too, last, so they can be tidied from the same place.
+
+    Counts only, never a rate: Chris's 38 matches spread over 20 names, one
+    or two each, and that is not a matchup number (MIN_GAMES is 25 games).
+
+    {formats: [{format, matches, won, first_at, last_at, unnamed: {faced, won,
+    lost}, dropped, decks: [{name, faced, won, lost, by, ids, unsettled,
+    seen: [ShownCard], builds: [{id, label, own, source, faced, won, lost,
+    cards: [ShownCard]}]}]}]}"""
+    args = (fmt,) if fmt else ()
+    rows = conn.execute(
+        """SELECT m.format, m.played_at, m.won, m.field_ref, f.name, f.dropped_at, f.build_of,
+                  f.cards FROM arena_match m LEFT JOIN field_deck f ON f.id = m.field_ref
+            WHERE m.format IS NOT NULL""" + (" AND m.format=?" if fmt else "")
+        + " ORDER BY m.played_at, m.match_id", args).fetchall()
+    entries = conn.execute(
+        "SELECT * FROM field_deck WHERE source IN ('said','paste')"
+        + (" AND format=?" if fmt else "") + " ORDER BY id", args).fetchall()
+
+    def tally():
+        return {"faced": 0, "won": 0, "lost": 0}
+
+    def add(t, won):
+        t["faced"] += 1
+        t["won"] += won == 1
+        t["lost"] += won == 0
+
+    def cards_of(r) -> list[dict]:
+        cs = json.loads(r["cards"] or "[]")
+        if r["source"] == "paste":
+            cs = [c for c in cs if c.get("zone", "main") == "main"]
+        return list({c["oracle_id"]: c for c in cs if c.get("oracle_id")}.values())
+
+    out: dict[str, dict] = {}
+    for r in rows:
+        f = out.setdefault(r["format"], {
+            "format": r["format"], "matches": 0, "won": 0, "first_at": None, "last_at": None,
+            "unnamed": tally(), "dropped": 0, "_decks": {}, "_order": {}})
+        f["matches"] += 1
+        f["won"] += r["won"] == 1
+        if r["played_at"]:
+            f["first_at"] = min(f["first_at"] or r["played_at"], r["played_at"])
+            f["last_at"] = max(f["last_at"] or "", r["played_at"])
+        name = (r["name"] or "").strip()
+        if r["field_ref"] is not None and r["dropped_at"]:
+            f["dropped"] += 1                        # "Don't know": listed nowhere
+            continue
+        if not name or name == UNPLACED:
+            add(f["unnamed"], r["won"])
+            continue
+        key = name.lower()
+        f["_order"].setdefault(key, len(f["_order"]))
+        d = f["_decks"].setdefault(key, {"name": name, "t": tally(), "builds": {},
+                                         "loose": tally(), "seen": Counter()})
+        add(d["t"], r["won"])
+        if r["build_of"] is not None:
+            add(d["builds"].setdefault(r["build_of"], tally()), r["won"])
+        else:
+            add(d["loose"], r["won"])
+        for c in json.loads(r["cards"] or "[]"):
+            if c.get("oracle_id"):
+                d["seen"][(c["oracle_id"], c.get("name") or c["oracle_id"])] += 1
+
+    by_name: dict[tuple[str, str], list] = {}
+    for e in entries:
+        by_name.setdefault((e["format"], e["name"].lower()), []).append(e)
+        out.setdefault(e["format"], {
+            "format": e["format"], "matches": 0, "won": 0, "first_at": None, "last_at": None,
+            "unnamed": tally(), "dropped": 0, "_decks": {}, "_order": {}})
+    oids = [c["oracle_id"] for e in entries for c in cards_of(e)]
+    oids += [o for f in out.values() for d in f["_decks"].values() for o, _ in d["seen"]]
+    pics = _images(conn, oids)
+
+    formats = []
+    for f in out.values():
+        decks = f.pop("_decks")
+        order = f.pop("_order")
+        for (efmt, key), es in by_name.items():
+            if efmt == f["format"] and key not in decks:
+                decks[key] = {"name": es[0]["name"], "t": tally(), "builds": {}, "loose": tally(),
+                              "seen": Counter()}
+        listed = []
+        for key, d in decks.items():
+            es = by_name.get((f["format"], key), [])
+            builds = []
+            for e in es:
+                mine = cards_of(e)
+                others = {c["oracle_id"] for x in es if x["id"] != e["id"] for c in cards_of(x)}
+                builds.append({
+                    "id": e["id"], "label": e["build"], "source": e["source"],
+                    "own": [c.get("name") or c["oracle_id"] for c in mine
+                            if c["oracle_id"] not in others][:3],
+                    "cards": _shown(mine, pics),
+                    **d["builds"].get(e["id"], tally())})
+            listed.append({
+                "name": es[0]["name"] if es else d["name"], **d["t"],
+                "by": "you" if es else "whetstone",
+                "ids": [e["id"] for e in es],
+                "builds": builds,
+                "unsettled": d["loose"] if len(es) > 1 and d["loose"]["faced"] else None,
+                "seen": [] if es else _shown(
+                    [{"oracle_id": o, "name": n} for (o, n), _ in d["seen"].most_common(15)], pics),
+                "_k": (-d["t"]["faced"], order.get(key, len(order)), d["name"].lower())})
+        listed.sort(key=lambda x: x.pop("_k"))
+        formats.append({**f, "decks": listed})
+    formats.sort(key=lambda f: (-f["matches"], f["format"]))
+    return {"formats": formats}
+
+
 # ========================================================= the page's shapes
 #
 # What the three routes and the deck page answer (plans/brew-import.md D59):
@@ -1257,12 +1442,36 @@ def _unplaced(conn, ids=None, limit: int = 10, fmt: str | None = None) -> list[d
         q += f" AND f.id IN ({','.join('?' * len(ids))})"
         args += ids
     q += " ORDER BY f.seen_at DESC, f.id DESC LIMIT ?"
+    rows = conn.execute(q, (*args, limit)).fetchall()
+    pics = _images(conn, [c["oracle_id"] for r in rows for c in json.loads(r[2] or "[]")])
     return [{"field_id": r[0], "played_at": r[1],
              "cards": [c["name"] for c in json.loads(r[2] or "[]")],
+             "shown": _shown(json.loads(r[2] or "[]"), pics),
              "format": r[3], "won": None if r[4] is None else bool(r[4]), "bo": r[5],
              "deck": {"deck_id": r[6], "name": r[8]} if r[6] and r[8] else None,
              "deck_name": r[7]}
-            for r in conn.execute(q, (*args, limit))]
+            for r in rows]
+
+
+def _images(conn, oids) -> dict[str, str]:
+    """{oracle_id: card scan url}, the printing the card viewer shows
+    (`edit.printings`): the naming step shows what they played as cards,
+    because Chris recognises a card "by art or text before just a card name"
+    (plans/opponents.md D2). ~80 KB a scan; one opponent at a time."""
+    oids = list(dict.fromkeys(o for o in oids if o))
+    if not oids:
+        return {}
+    from .edit import printings
+    try:
+        return {o: p["image_normal"] for o, p in printings(conn, oids).items()
+                if p.get("image_normal")}
+    except sqlite3.OperationalError:           # no printings in a bare test corpus
+        return {}
+
+
+def _shown(cards: list[dict], pics: dict[str, str]) -> list[dict]:
+    return [{"oracle_id": c["oracle_id"], "name": c.get("name") or c["oracle_id"],
+             "image": pics.get(c["oracle_id"])} for c in cards if c.get("oracle_id")]
 
 
 def status(conn) -> dict:
@@ -1425,11 +1634,13 @@ def upload(conn, files: list[tuple[str, str]], *, resolve=None, at: str | None =
             "account_changed": res["account"]["changed"], "warnings": warnings}
 
 
-def named(conn, field_id: int, name: str, *, resolve=None) -> dict:
+def named(conn, field_id: int, name: str, *, build=None, label: str | None = None,
+          resolve=None) -> dict:
     """MtgaNamed. KeyError for a row that is not from the log, ValueError for
-    an empty name: the route's 404 and 400."""
-    r = name_opponent(conn, field_id, name, resolve=resolve)
-    return {"field_id": r["field_id"], "name": r["name"], "placed": r["placed"]}
+    an empty name or a build that isn't the name's: the route's 404 and 400."""
+    r = name_opponent(conn, field_id, name, build=build, label=label, resolve=resolve)
+    return {"field_id": r["field_id"], "name": r["name"], "placed": r["placed"],
+            "build": r["build"], "new_build": r["new_build"]}
 
 
 def _placed(conn, rows, resolve) -> list[tuple]:

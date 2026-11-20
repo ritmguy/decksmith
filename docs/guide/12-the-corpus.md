@@ -27,8 +27,8 @@ The sentence under the numbers puts the same thing in plain percentages.
 
 When each kind of data was last refreshed, with how fresh it ought to be, like **no older than 2 days**.
 
-- Each row says what it is and what its number counts: **Card text** in cards, **Prices and printings** in printings, **Commander precons**, and **Combos**. For Modern and Standard, **archetypes** counts the decks sorted into an archetype, and **tournament decks** counts the decks **added last update**, not every deck Whetstone holds.
-- These update on their own every night, New York time. An age in amber is older than that source should be, which means prices or the field may be out of date. Tell whoever runs Whetstone.
+- Each row says what it is and what its number counts: **Card text** in cards, **Prices and printings** in printings, **MTGA card ids** (how Whetstone reads the cards in your MTGA log), **Commander precons**, and **Combos**. For Modern and Standard, **archetypes** counts the decks sorted into an archetype, and **tournament decks** counts the decks **added last update**, not every deck Whetstone holds.
+- These update on their own, New York time: most every night, Historic's tournament lists and the combos weekly, and the precons monthly. An age in amber is older than that source should be, which means prices or the field may be out of date. Tell whoever runs Whetstone.
 - "never recorded" means it hasn't updated since tracking began — the data is still there.
 - "The last update didn't finish" under a row means the most recent attempt failed, so what you're looking at is the last good copy, from the date it names.
 - If the nightly updates stop altogether, a line at the top says so and asks you to let whoever runs Whetstone know. Nothing on the page is wrong when that happens — it's just standing still.

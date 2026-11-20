@@ -217,7 +217,10 @@ def field(ctx: Ctx) -> dict:
         out["yours"] = yours
         out["yours_note"] = ("Decks the player has met and added, dated: their field, "
                              "which for best-of-one is the only field there is. Named "
-                             "lists, not shares. Compare one as \"field:<id>\".")
+                             "lists, not shares. Compare one as \"field:<id>\". Entries "
+                             "sharing a name are BUILDS of that deck: the same plan with "
+                             "different cards (`build` says which). Treat them as one deck "
+                             "that comes in versions, not as one deck seen twice.")
         # U6: two entries that may be one deck under two names. A question to
         # put to the player, never a merge: propose_field_edit, and they press.
         from . import field as _f

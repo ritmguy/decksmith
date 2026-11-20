@@ -1,9 +1,11 @@
 # Hand-annotation rulings (v2 baseline)
 
-*Last verified against the code: 2026-09-15* — `roles.ROLES` (19 roles) and the
+*Last verified against the code: 2026-11-20* — `roles.ROLES` (19 roles) and the
 `roles.SYSTEM` prompt built from it. Version numbers below are fixed data: v2 is
-the hand baseline, v15 and v18 are the two 30,658-card corpus runs, and every
-other version is an eval or verification subset. For the version consumers read
+the hand baseline, v15 and v18 are the two full corpus runs (30,658 cards each
+when run; v18, still the active version on 2026-11-20, has since been topped up
+by new-set batches to 31,462), and every other version is an eval or
+verification subset. For the version consumers read
 today, run `decksmith corpus status`.
 
 Boundaries the definitions in `roles.py` left open, settled once so the pass is
@@ -266,8 +268,8 @@ its 560 tutor cards -- and that does not justify a $34 re-run. The six are
 Calix, Icon of Ancestry, Heroes' Podium, Narset Parter of Veils, Nick Fury Agent
 of S.H.I.E.L.D. and Orb of Dragonkind: each carries `tutor` at v18 and not at v19.
 (This paragraph once said 583, which is v15's count.) The corrected definition
-ships with the next corpus run. v18 was still the active version on 2026-09-15;
-`decksmith corpus status` says whether that has changed.
+ships with the next corpus run. v18 was still the active version on 2026-09-15
+and on 2026-11-20; `decksmith corpus status` says whether that has changed.
 
 
 ## protection — AUDITED, and deliberately NOT changed

@@ -1384,12 +1384,22 @@ def field_lists(conn, fmt: str) -> list[dict]:
     met, when last, the record against it, and the cards seen "in N of M" of
     those matches -- a floor, since a card never drawn is never seen."""
     out = []
-    for r in conn.execute(
-            """SELECT * FROM field_deck WHERE format=? AND source <> 'log'
-                ORDER BY seen_at DESC, id DESC LIMIT 30""", (fmt,)):
+    rows = conn.execute(
+        """SELECT * FROM field_deck WHERE format=? AND source <> 'log'
+            ORDER BY seen_at DESC, id DESC LIMIT 30""", (fmt,)).fetchall()
+    # Builds (plans/opponents.md O3): one name, several rows, each a different
+    # list of the same deck. Said as such, or the model reads two "Weenie
+    # White"s as one deck seen twice.
+    per_name: dict[str, int] = {}
+    for r in rows:
+        per_name[r["name"].lower()] = per_name.get(r["name"].lower(), 0) + 1
+    for r in rows:
         cards = _loads(r["cards"], [])
         e = {"id": r["id"], "name": r["name"], "seen": (r["seen_at"] or "")[:10],
              "source": r["source"], "complete": bool(r["complete"]), "note": r["note"]}
+        if per_name[r["name"].lower()] > 1:
+            e["build"] = r["build"] or ("unnamed build, shown by its cards: "
+                                        + ", ".join(c["name"] for c in cards[:3]))
         if r["complete"]:
             e["cards"] = _held_by_zone(cards, "main")
         else:

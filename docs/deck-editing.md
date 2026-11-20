@@ -6,7 +6,8 @@ off (an audit, a run, a new `deck.updated_at`). The vocabulary is the point: on
 clicks and 4 re-audits to cut, the commander could not change, a swap audited
 a 99-card deck, and a re-pasted list made a second deck (two "Aurelia"s).
 
-Last verified against the code: 2026-09-15
+Last verified against the code: 2026-11-20 (where it changed since
+2026-09-15: how decks get in, stale findings, versions, ManaBox)
 
 Every route here needs a session. A member's decks live in their own SQLite
 file (`data/db/users/<name>.sqlite`), and deck ids are per file: another
@@ -14,9 +15,14 @@ member's id answers 404, never with their deck.
 
 ## Getting a deck in
 
-Paste (the Build page dialog, `POST /api/import {name, format, decklist}`),
-scan (`/api/scan/land`, commander marked `*CMDR*`) and the LLM builder all
-create a deck through `edit.import_text`. A ManaBox CSV is CLI only.
+Paste (the Import dialog, `POST /api/import {name, format, decklist}`, opened
+from Decks' *Import a deck* or `/brew?import`), scan (`/api/scan/land`,
+commander marked `*CMDR*`) and a Sideboard field list's Import
+(`POST /api/field/list/{id}/import`, the list's own format) all create a deck
+through `edit.import_text`. Brew makes its own deck at the first turn
+(`brew.create`, `source='brew'`). The one-shot builder landed through
+`import_text` too, as `source='llm'`, until it retired on 2026-11-05. A
+ManaBox CSV is CLI only.
 
 | Pasted | Read as |
 |---|---|
@@ -42,7 +48,7 @@ counts toward nothing. Sections, stripping and `About` are tested in
 English `printed_name`, then folded spellings. A key claimed by more than one
 card resolves to NOTHING rather than to a coin flip: `Fire` is the front of both
 `Fire // Ice` and `Start // Fire`, so `1 Fire` is now an unresolved line (9 keys
-are ambiguous like that). Anything unresolved is left out and named, "because
+were ambiguous like that on 2026-09-15). Anything unresolved is left out and named, "because
 a 99-card deck with one typo should arrive as 99 cards and one named
 complaint". No card lines at all is a 400. The response (`deck_id`, `name`,
 `cards`, `unresolved`, `commander`, finding counts) comes after the audit ran.
@@ -116,9 +122,12 @@ steps, from a dialog that opens holding the deck's own export.
 2. **Apply N changes**, `POST paste`, returns `{deck: <bundle>, applied: <diff>}`.
 
 Apply resolves the text again rather than trusting the preview, and the
-dialog drops a shown diff on any keystroke. One commit deletes every
-`deck_card` row and inserts the list, then one audit runs. Id, name, format,
-archetype, `created_at` and run history are kept; zones come from the headers.
+dialog drops a shown diff on any keystroke. One commit saves the old list as a
+`replace` version (`versions.snapshot`, since 2026-10-08; not when nothing
+changes or the deck was empty), deletes every `deck_card` row and inserts the
+list, then one audit runs. Id, name, format, archetype, `created_at` and run
+history are kept; zones come from the headers. A version can be compared
+against (`/compare`) but not restored: there is still no undo.
 A list where nothing resolves is refused whole, or 100 misspelled lines would
 empty the deck. The preview names unresolved lines "would be dropped",
 because on a replace a silent typo is a cut nobody asked for.
@@ -160,14 +169,19 @@ listing or diffing runs reads `deck_run`. Each stepper press is a run.
 in six modules touch `deck_card` (a test covers raw SQL). `create_deck`,
 `rename_deck` and `archetypes.declare` set it inline. Not bumped: the derived
 `detected_bracket` write in `audit.persist` (tested), the import auto-name,
-the builder's `source='llm'`. The Decks page sorts by it. Stamps are to the
+the retired builder's `source='llm'`. The Decks page sorts by it. Stamps are to the
 millisecond, so tests age the row first.
 
-**Known gap: stored findings go stale.** An engine change or the `cron`
-service's daily price and metagame refresh changes what an audit would say,
-but an untouched deck keeps its old run until a write or "Check deck again".
-Deck 211 showed 4 findings against a fresh audit's 3 (run of 2026-09-07). The
-strip is computed live, so it can disagree with Findings. Queued, not built.
+**Stale findings refresh themselves** (`plans/stale-findings.md`, since
+2026-10-13). An engine change or the `cron` service's daily price and
+metagame refresh changes what an audit would say, and an untouched deck used
+to keep its old run until a write or "Check deck again": deck 211 showed 4
+findings against a fresh audit's 3 (run of 2026-09-07). A run now records the
+engine that made it (`audit.engine_version`) and when it was last confirmed;
+`audit.refresh_stale` re-audits a deck whose findings predate the last ingest
+or came from another engine, at web startup (the `[warm] findings` log line)
+and hourly from cron (`audit --stale`, every member). A deck whose findings
+did not change is stamped, not re-run. Still never from a GET.
 
 ## CLI equivalents
 
@@ -180,6 +194,7 @@ The CLI has no paste import, card edit, swap, export, rename or delete. Pass
 | `decksmith --user <name> commander <id> "<card>"` | moves a `can_command` card already in the deck to `commander`; the old commander goes to `main`; no audit |
 | `DECKSMITH_USER=<name> .venv/bin/python scripts/set_commander.py <id> "<card>"` | the same, as a script |
 | `decksmith --user <name> decks` · `audit [id]` | list decks · audit and persist |
+| `decksmith audit --stale` | re-audit every member's stale decks (cron, hourly); needs no `--user` |
 
 **Collection import is CLI only; web collection import is queued, not built**,
 so "owned first" lists stay empty until the host runs it. Rows match `Scryfall
@@ -192,8 +207,9 @@ ID`, then name; `deck` binders also build an unaudited `commander` deck, all in 
   one audit; bulk edits still belong in Update from list.
 - ~~No legality or copy-limit finding~~ **fixed 2026-09-15.** `audit` emits
   `ILLEGAL_CARD` and `COPY_LIMIT` (both `error`, both `card_list`) from
-  `decksmith/legality.py`, on every deck however it arrived, and
-  `advisor.verify_draft` refuses the same problems from the same module.
+  `decksmith/legality.py`, on every deck however it arrived, and Brew's
+  `propose` check and Ask's `check_handoff` refuse the same problems from the
+  same module (Build's `verify_draft` did, until 2026-11-05).
   `COLOR_IDENTITY` no longer reads `maybe`. Format still cannot change after
   import.
 - ~~Narrow resolver~~ **fixed 2026-09-15.** Paste, ManaBox, the scanner and the
@@ -208,12 +224,13 @@ ID`, then name; `deck` binders also build an unaudited `commander` deck, all in 
   collector number.
 - **Naming.** A typed name is not de-duplicated or capped at 120 (rename
   caps it). A taken `About` name on a commander deck becomes the commander's
-  full name. The builder numbers the short name instead.
+  full name. (The retired builder numbered the short name instead.)
 - **Deck tiles lag a clean run.** `_decks` reads `finding`, not `deck_run`, so
   a deck whose newest run is clean keeps the previous run's counts on its tile.
-- **ManaBox and repair.** `manabox.import_csv` skips `_NOT_PLAYABLE` in its
-  name fallback and bypasses `_next_deck_id`, so a deleted deck's id can return.
-  `reresolve_deck_cards()` has no command or route.
+- ~~ManaBox skips `_NOT_PLAYABLE` and `_next_deck_id`~~ **fixed by the
+  2026-09-15 sweep**: `manabox.py` applies `_NOT_PLAYABLE` to its printings
+  and draws ids from `edit._next_deck_id`. Still open: `reresolve_deck_cards()`
+  has no command or route.
 - **Mixed timestamps.** Triggers write `…:56.789Z`, Python `…:56.789012+00:00`;
   sorting is exact only to the second.
 
@@ -227,7 +244,8 @@ ID`, then name; `deck` binders also build an unaudited `commander` deck, all in 
 | runs, diffs, counts | `decksmith/findings.py`, `audit.persist` | `tests/test_findings.py` |
 | `_NOT_PLAYABLE`, the name index, `resolve_in`, `fold` | `decksmith/names.py` (re-exported from `metagame`) | `test_names.py`, `test_metagame.py`, `test_edit.py` |
 | `ILLEGAL_CARD`, `COPY_LIMIT`, `copy_limit` | `decksmith/legality.py` | `test_legality.py` |
-| ManaBox, CLI `commander` | `manabox.py`, `cli.py`, `scripts/set_commander.py` | none |
-| UI | `pages/Deck.svelte`; `components/` `DeckCards`, `CardRow`, `SwapModal`, `PasteModal`, `ExportModal`, `ImportModal` | screenshots |
+| ManaBox; CLI `commander` | `manabox.py`; `cli.py`, `scripts/set_commander.py` | `test_manabox.py`; none |
+| versions, staleness | `versions.py`; `audit.refresh_stale` | `test_versions.py`, `test_stale_findings.py` |
+| UI | `pages/Deck.svelte`; `components/` `DeckCards`, `CardRow`, `SwapModal`, `PasteModal`, `ExportModal`, `ImportModal` (opened from `brew/BrewHome.svelte`) | screenshots |
 
 Rationale and history: `plans/deck-editing.md` (local, untracked).

@@ -1,6 +1,6 @@
 # Doppler
 
-**Last verified against the code: 2026-09-15.**
+**Last verified against the code: 2026-11-20.**
 
 Whetstone can pull its secrets from [Doppler](https://www.doppler.com/) at
 container start instead of reading them from `.env`. It trades the list of
@@ -14,7 +14,7 @@ did before it existed. Nothing about the `.env` path changed.
 **This host is not in the default state.** `DOPPLER_TOKEN` is set in `.env`,
 `data/.doppler.cache` exists, and `docker compose top web cron` shows
 `doppler run --fallback=/data/.doppler.cache` as the parent of both the server
-and supercronic (checked 2026-09-15).
+and supercronic (checked 2026-09-15, and again 2026-11-20).
 
 ## How it works
 
@@ -172,6 +172,10 @@ apply to different paths:
 So a variable that works for a Doppler-backed deploy can be quietly missing
 for an `.env`-backed one. When adding a new setting, add it to `compose.yaml`
 too, except for `DECKSMITH_SESSION_KEY`, which is left out on purpose (below).
+Five later settings were not added (checked 2026-11-20): `DECKSMITH_SIGNUP`,
+`DECKSMITH_REVIEW_EFFORT`, `DECKSMITH_NOTE_WRITER_MODEL`,
+`DECKSMITH_NOTE_CHECKER_MODEL` and `DECKSMITH_CHAT_CUTOFF` reach `web` only
+through Doppler, and none is in `.env.example`.
 
 ## What can live in Doppler
 
@@ -184,7 +188,11 @@ Everything in Part 2 of `.env.example`. By reader:
 | `OPENAI_BASE_URL` | `web` | Alone makes `openai` configured; a local server needs no key. |
 | `DECKSMITH_PROVIDER`, `DECKSMITH_PROVIDERS` | `web` | One provider, or an ordered fallback chain. Neither set means `anthropic`. |
 | `DECKSMITH_MODEL_<PROVIDER>` | `web` | Needed by every non-Anthropic provider, which otherwise falls back to `DECKSMITH_CHAT_MODEL` and raises if that is unset too. |
-| `DECKSMITH_MODEL`, `DECKSMITH_CHAT_MODEL`, `DECKSMITH_CHAT_EFFORT` | `web`; `DECKSMITH_MODEL` also annotation | Settings, not secrets. The chat model falls back to `DECKSMITH_MODEL`, then `claude-opus-5`; effort defaults to `medium`. |
+| `DECKSMITH_MODEL`, `DECKSMITH_CHAT_MODEL`, `DECKSMITH_CHAT_EFFORT` | `web`; `DECKSMITH_MODEL` also annotation | Settings, not secrets. The chat model falls back to `DECKSMITH_MODEL`, then `claude-opus-5`; effort defaults to `medium` and is Ask's alone (a brew never reads it, brew-merge M10). |
+| `DECKSMITH_BREW_EFFORT` | `web` | A new 60-card brew's effort, default `high`. Commander brews start at `medium` regardless. |
+| `DECKSMITH_REVIEW_EFFORT`, `DECKSMITH_NOTE_WRITER_MODEL`, `DECKSMITH_NOTE_CHECKER_MODEL` | `web` | The Match log's game review (default `high`) and its notes' writer and checker (`claude-sonnet-5`, `claude-opus-5`). Doppler is the only route in. |
+| `DECKSMITH_CHAT_CUTOFF` | `web` | The model's knowledge cutoff, default `2026-06-30`, for "newer than you". Doppler only. |
+| `DECKSMITH_SIGNUP` | `web` (`auth.signup_open`) | `open`/`on`/`true`/`yes`/`1` opens sign-up; anything else, unset included, keeps it closed. Read per request; a Doppler change needs `restart web`. Doppler only. |
 | `DECKSMITH_EFFORT`, `DECKSMITH_ANNOTATION_VERSION` | `decksmith` (annotation) | The version must be a number or absent (above). |
 | `DECKSMITH_SESSION_KEY` | `web` (`auth._key`) | Optional. Doppler is the only route into a container. |
 

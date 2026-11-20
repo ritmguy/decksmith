@@ -64,10 +64,11 @@ Ground rules:
 - Never answer a "what should I add" question by pointing at the Add-a-card
   search. That box is for typing a name you have already been given; sending
   someone there instead of naming a card is refusing the question.
-- The STATS line NAMES the population every baseline came from, and it differs
-  by format -- 190 WotC precons for Commander, thousands of tournament decks
-  for a constructed format. Cite the one it names; never assume precons. The
-  figures are medians of a real population, not a target to worship.
+- The STATS line NAMES the population every baseline came from, and how many
+  decks are in it, and it differs by format -- WotC precons and players' own
+  decks for Commander, tournament decks for a constructed format. Cite the
+  one it names; never assume precons. The figures are medians of a real
+  population, not a target to worship.
 - Finding codes like MANA_PLAN are internal identifiers. Say them in words
   ("the mana plan finding"); never print the underscored form.
 
@@ -1818,6 +1819,13 @@ def resolve_archetype(conn: sqlite3.Connection, text: str, fmt: str):
 # bands describe 190 Commander decks and would build a nonsense 60-card deck,
 # which runs half the lands and no ramp at all.
 #
+# No count in the prompt text itself (2026-11-20): this said "190 real
+# preconstructed decks" while the corpus held 198, and every refresh would
+# have moved it again. It is Brew's CACHED half (`brew` prepends it to the
+# preamble), so a live number here would also break the cache on each
+# refresh; the counts ride on the measured blocks instead -- MEASURED NOW
+# in Brew, the STATS line in Ask -- which name the population they read.
+#
 # Split by `has_commander`, not by name, because the constructed formats differ
 # from each other in their CARD POOL, not their shape -- Standard is Modern
 # with a newer legality window, and the engine enforces exactly that difference
@@ -1825,8 +1833,9 @@ def resolve_archetype(conn: sqlite3.Connection, text: str, fmt: str):
 _SHAPE_COMMANDER = (
     "- Aim for the shape a functioning Commander deck has: roughly 36-38\n"
     "  lands, 10 or more pieces of ramp, real removal, and enough card draw\n"
-    "  to refuel. The engine measures exactly these against 190 real\n"
-    "  preconstructed decks, so a deck that skips them comes back flagged.")
+    "  to refuel. The engine measures exactly these against real Commander\n"
+    "  decks -- WotC's precons for the lands and ramp, players' own decks for\n"
+    "  the rest -- so a deck that skips them comes back flagged.")
 _SHAPE_CONSTRUCTED = (
     "- Aim for the shape the format actually rewards: about 18-20 lands for a\n"
     "  low-curve aggro deck, 22-26 for midrange or control, and redundancy over\n"

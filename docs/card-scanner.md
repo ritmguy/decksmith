@@ -9,7 +9,7 @@ decklist line is `1 Lightning Bolt`, and speed of import is the point. When it
 is unsure it says nothing. **Zero wrong answers is the contract; how many cards
 it accepts comes second.**
 
-Last verified against the code: 2026-09-15
+Last verified against the code: 2026-11-20
 
 ## How it works
 
@@ -57,7 +57,8 @@ server, so the server needs no image library and no LLM is involved.
 8. **Vocabulary.** Every corpus name plus a front-face key per split card (the
    title bar never shows `A // B`), minus every `_NOT_PLAYABLE` layout (token,
    emblem, front_card, art_series and others), which reuse real names with the
-   wrong `oracle_id`. Today: **34,659 names, 35,556 keys**, 4,030 rows excluded.
+   wrong `oracle_id`. Measured 2026-09-15: **34,659 names, 35,556 keys**, 4,030 rows
+   excluded; 2026-11-20 (`scanner.vocabulary`): 35,294 names, 36,202 keys.
 9. **Accept, pick, or stay quiet.** The same accepted name on 2 reads in a row
    (`AGREE`) adds the card with a 40ms vibration; a repeat within 2.5s is
    ignored, so a card seen at 6Hz counts once but a second copy still works.
@@ -104,8 +105,9 @@ page cannot know this machine's https name. The pod needs an HTTPS front: the
 2026-09-05 build used `tailscale serve` on `:8443`, which nothing in the repo
 sets up or checks. The host-only session cookie means a separate sign-in there.
 
-**Player.** New deck: Build -> "Paste or scan it" (or `/import`), set name and
-format, "Scan instead". Existing deck: Cards tab -> "Scan a card". Hold one card
+**Player.** New deck: Brew -> "Import a decklist" (or Decks -> "Import a deck";
+`/import` and `/build` both redirect to Brew with the dialog open since Build
+retired, 2026-11-05), set name and format, "Scan instead". Existing deck: Cards tab -> "Scan a card". Hold one card
 flat in the dashed box: amber outline = found, green = accepted, buzz = added.
 The strip over the video is exactly what OCR reads; the line below shows raw
 text, score, line position and sharpness. Then "Add N cards"; failures are listed by name.
@@ -195,7 +197,7 @@ text (cut *Fracture* to 31%); and an unmeasured top-slice fallback.
 - `web/app.py`: `scan` in `_base()`, the `/scan` mount, `/api/scan/resolve`, `/api/scan/land`
 - `webapp/src/lib/scan.ts`: edges, quad checks, band warp, line finding, contrast, OCR worker
 - `webapp/src/components/Scanner.svelte`: camera loop, accept and pick rules, secure-context check
-- Entry points: `webapp/src/pages/Build.svelte`, `ImportModal.svelte`, `DeckCards.svelte`
+- Entry points: `webapp/src/components/brew/BrewHome.svelte` (`Build.svelte` until 2026-11-05), `ImportModal.svelte`, `DeckCards.svelte`
 - `scripts/seed-scan-assets.sh`, `scan-bench.js` (browser bench), `scan-shot.js` (fake camera)
 
 `tests/test_scanner.py` (13) runs the resolver over `tests/fixtures/scanner_bench.json`

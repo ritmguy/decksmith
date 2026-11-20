@@ -144,14 +144,26 @@ def test_a_theorist_core_reads_the_plans_own_numbers(conn, made):
     assert th["need"] == 20
 
 
-def test_historic_says_it_has_no_population_rather_than_borrowing_one(conn, made):
-    """Until magic.gg's field is ingested (P1) there is nothing to band a
-    Historic deck against; the honest answer is 0 and unreliable."""
-    if conn.execute("SELECT COUNT(*) FROM meta_event WHERE format='historic'").fetchone()[0]:
-        pytest.skip("a Historic field is loaded now")
-    m = M.measure(conn, made("historic", "4 Counterspell\n20 Island"))
+def test_a_format_with_no_field_says_so_rather_than_borrowing_one(conn, made, monkeypatch):
+    """A FIELD format with nothing ingested has nothing to band a deck against;
+    the honest answer is 0 and unreliable, never Modern's 18,000 decks.
+
+    This was Historic's test until magic.gg's field landed (2026-10-08): AC12's
+    109 decks clear `audit.MIN_POPULATION` (30), so Historic has a population
+    now and the test skipped on every run since. Pioneer, Legacy, Vintage and
+    Pauper have no field today, but any of them could get one. A probe format,
+    registered for this test alone, has no rows anywhere, so every path here
+    (the field's baselines, the archetype matcher, the role bands) runs for
+    real against an empty field, whatever the corpus holds."""
+    import dataclasses
+    from decksmith import formats
+    monkeypatch.setitem(formats.FORMATS, "probe",
+                        dataclasses.replace(formats.FORMATS["pioneer"], name="Probe"))
+    assert formats.get("probe").population == formats.FIELD
+    m = M.measure(conn, made("probe", "4 Counterspell\n20 Island"))
     assert m["population"] == 0 and m["reliable"] is False
-    assert "Historic" in m["population_label"]
+    assert m["population_label"] == "no Probe tournament field is loaded"
+    assert m["lands"]["band"] is None and m["curve"]["band"] is None
     assert all(r["band"] is None for r in m["roles"].values())
 
 

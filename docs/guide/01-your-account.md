@@ -17,7 +17,9 @@ Whoever runs Whetstone makes your account for you. They'll give you a **name** a
 - Capitals don't matter in your name: "Mike" and "mike" are the same account.
 - Pick a password you don't use anywhere else.
 
-If your Whetstone has sign-up turned on, the page is called **Sign in or join**, and it has a **Create account** panel instead. Pick a name (letters, numbers, - and _, up to 32 characters) and a password of at least 8 characters, type the password again, and press **Create account**.
+The **New here?** panel beside **Sign in** says the same: ask whoever runs Whetstone for an account.
+
+If your Whetstone has sign-up turned on, the page is called **Sign in or join**, and the **New here?** panel holds a form instead. Pick a name (letters, numbers, - and _, up to 32 characters) and a password of at least 8 characters, type the password again, and press **Create account**.
 
 ## Signing in
 

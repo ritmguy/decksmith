@@ -242,6 +242,14 @@ _USER_COLUMNS = (
     # match stays in the record. A mark, not a delete, so the match keeps the
     # cards that opponent showed.
     ("field_deck", "dropped_at", "TEXT"),
+    # Builds (plans/opponents.md O3, D4-D6, 2026-11-19): one deck name, two
+    # different lists -- Chris met a Heliod Weenie White and a Thune one that
+    # showed no card in common. A build is a named or pasted row of its own
+    # under the shared name; `build` is its label (NULL: its cards stand in).
+    # `build_of` is, on a log row, the build that opponent was (NULL: not
+    # settled, D5). Backfilled once, below, when the column arrives.
+    ("field_deck", "build", "TEXT"),
+    ("field_deck", "build_of", "INTEGER"),
     # One engine for Commander and 60-card (plans/brew-merge.md, 2026-11-05).
     # A Commander brew carries the pod's $ budget, which Build's spec never
     # saved anywhere -- M9 makes it a hard limit on "build the rest", so it has
@@ -422,7 +430,9 @@ _USER_TABLES = ("""CREATE TABLE IF NOT EXISTS deck_run (
     brew_id     INTEGER,
     note        TEXT,
     mentions    INTEGER NOT NULL DEFAULT 1,
-    dropped_at  TEXT
+    dropped_at  TEXT,
+    build       TEXT,
+    build_of    INTEGER
 )""",
 # --- The Arena log (plans/brew-import.md D50, D56, D57). One row per match
 # Arena played, from an uploaded Player.log, in the member's own file. The log
@@ -647,11 +657,24 @@ def apply_migrations(conn: sqlite3.Connection, sql_dir: Path | None = None) -> d
 
 
 def _migrate_user(conn: sqlite3.Connection) -> None:
+    added = set()
     for table, column, decl in _USER_COLUMNS:
         cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         if cols and column not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
             conn.commit()
+            added.add((table, column))
+    if ("field_deck", "build_of") in added:
+        # Before builds a name had one named or pasted row, so every log row
+        # filed under a name was that row's: file it there. Once, when the
+        # column arrives; from then on naming and placing set it.
+        conn.execute(
+            """UPDATE field_deck SET build_of = (
+                   SELECT s.id FROM field_deck s WHERE s.source IN ('said', 'paste')
+                      AND s.format = field_deck.format
+                      AND lower(s.name) = lower(field_deck.name) ORDER BY s.id LIMIT 1)
+                WHERE source = 'log' AND build_of IS NULL""")
+        conn.commit()
     for ddl in _USER_TABLES:
         conn.execute(ddl)
     for ddl in _USER_TRIGGERS:
@@ -674,7 +697,7 @@ def connect_corpus() -> sqlite3.Connection:
     return _tune(sqlite3.connect(CORPUS_PATH))
 
 
-def connect_shared() -> sqlite3.Connection:
+def connect_shared(writable: bool = False) -> sqlite3.Connection:
     """The corpus READ-ONLY, attached as `corpus`, over an EMPTY in-memory user.
 
     For work that is identical for everyone -- warming the baselines, the
@@ -690,10 +713,18 @@ def connect_shared() -> sqlite3.Connection:
     engine SQL names the precon population `corpus.deck`. This is the shape
     `test_tenancy` proves the baselines against -- an empty user, the corpus
     attached -- so every query reads exactly what it reads on a real request.
+
+    `writable=True` is for `scripts/annotate.py`, whose corpus-wide commands
+    write `card_predicate` and need no member. It reads `corpus.deck_card`
+    (the precon scope), so it needs this shape and not `connect_corpus()`;
+    with `connect()` it refused every command once a second member file
+    existed (2026-11-17). Nothing it writes is user-side, so the in-memory
+    user loses nothing.
     """
     conn = _tune(sqlite3.connect(":memory:"))
     conn.executescript(USER_SCHEMA_PATH.read_text())
-    conn.execute("ATTACH DATABASE ? AS corpus", (f"file:{CORPUS_PATH}?mode=ro",))
+    conn.execute("ATTACH DATABASE ? AS corpus",
+                 (str(CORPUS_PATH) if writable else f"file:{CORPUS_PATH}?mode=ro",))
     return conn
 
 

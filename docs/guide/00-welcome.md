@@ -41,13 +41,14 @@ The colour of a section's heading says what the section is about. **Violet** is 
 - [Brew](/brew) builds a deck together with the AI, Commander or 60-card: a few cards at a time, or the rest of the deck in one go. It's also where you import a decklist or scan your paper cards. Building needs the AI to be switched on; importing doesn't.
 - [Command Zone](/command-zone) shows what Commander decks are measured against.
 - [Sideboard](/sideboard) shows the tournament field for Modern, Standard and Historic, and on Historic, your own field from your MTGA log.
+- [Match log](#match-log) keeps your MTG Arena games from your MTGA log, turn by turn, with the decks you faced. It shows in the menu once you've added your first log.
 - [Card data](/corpus) shows how every card's roles were decided, for the curious.
 
 ## Who can see your decks
 
 - Your decks belong to your account. Other members can't open them, even with a link.
 - To share a deck, press **Export** on its page and send your friend the list. They paste it into their own account.
-- Ask and Brew cost real money, so whoever runs Whetstone can see how often each member uses them. That view shows usage, not decks.
+- Ask, Brew and game reviews cost real money, so whoever runs Whetstone can see how often each member uses them. That view shows usage, not decks.
 
 ## Getting help
 

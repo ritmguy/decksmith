@@ -6,6 +6,8 @@ pages: /
 
 There are three ways to get a deck in: paste a list, scan your paper cards, or build one with the AI. This section covers pasting. See [Scanning cards](#scanning-cards) and [Brew](#brew) for the other two.
 
+Two more shortcuts: a deck you've played on MTG Arena can be brought in from the [Match log](#match-log-naming-the-decks-you-faced) with **bring it in**, and a tournament list can be imported from [Sideboard](#sideboard-one-real-list-of-an-archetype) with **Import this deck**.
+
 ## Open the paste box
 
 - On **Decks**, press the **Import a deck** tile (or **Import your first deck** if you have none yet).

@@ -388,21 +388,16 @@ def _decks(conn):
     copies = brew.originals(conn)
     for d in decks:
         d["brew_of"] = copies.get(d["id"])
-    sev = {}
-    for did, s, n in conn.execute(
-            """SELECT f.deck_id, f.severity, COUNT(*) FROM finding f
-               WHERE f.run_id = (SELECT run_id FROM finding
-                                 WHERE deck_id = f.deck_id
-                                 ORDER BY created_at DESC LIMIT 1)
-               GROUP BY f.deck_id, f.severity"""):
-        sev.setdefault(did, {})[s] = n
+    # The run the deck page opens on, not the newest run that found something
+    # (deck 194's tile read a run five weeks older than its page; F.latest_counts).
+    sev = F.latest_counts(conn)
     for d in decks:
         # Identity for Commander, cast colours for a 60-card deck (item 3).
         d["identity"] = A.deck_colours(conn, d["id"], d["format"])
-        counts = sev.get(d["id"], {})
-        d["errors"] = counts.get("error", 0)
-        d["warns"] = counts.get("warn", 0)
-        d["audited"] = bool(counts)
+        counts = sev.get(d["id"])
+        d["errors"] = counts["errors"] if counts else 0
+        d["warns"] = counts["warns"] if counts else 0
+        d["audited"] = counts is not None
         # A tile with no commander art leads with what the deck IS (UI revamp
         # Stage 5): its lands and avg cost, and -- in a format with a field --
         # the archetype the engine reads it as. Four of Chris's ten decks were
@@ -2090,16 +2085,31 @@ def api_arena_dismiss_note(note_id: int, user: str = Depends(_me)):
 
 @app.post("/api/mtga/opponent/{field_id}")
 def api_mtga_name(field_id: int, body: dict = Body(...), user: str = Depends(_me)):
-    """MtgaNameBody -> MtgaNamed: an unplaced opponent named once (D56)."""
+    """MtgaNameBody -> MtgaNamed: an unplaced opponent named once (D56), and
+    which build of that name it was (plans/opponents.md O3): `build` is "new"
+    or a build's id, `label` names a new build."""
     name = body.get("name")
     if not isinstance(name, str) or not name.strip():
         raise HTTPException(400, "Say what deck it was.")
+    build, label = body.get("build"), body.get("label")
+    if build is not None and build != "new" and not isinstance(build, int):
+        raise HTTPException(400, "A build is \"new\" or one of the name's builds.")
+    if label is not None and not isinstance(label, str):
+        raise HTTPException(400, "A build's name has to be text.")
     try:
-        return _j(AL.named(_conn(user), field_id, name))
+        return _j(AL.named(_conn(user), field_id, name, build=build, label=label))
     except KeyError:
         raise HTTPException(404, f"no opponent {field_id} from your MTGA log")
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+@app.get("/api/mtga/opponents")
+def api_mtga_opponents(format: str | None = Query(None), user: str = Depends(_me)):
+    """MtgaOpponents (plans/opponents.md D1, D2): every deck faced on MTGA with
+    its builds and record -- the Match log's Opponents section, the dialog's
+    Opponents tab and the naming step's list of names. A read; no AI."""
+    return _j(AL.opponents(_conn(user), format.strip().lower() if format else None))
 
 
 @app.post("/api/mtga/opponent/{field_id}/drop")
@@ -2172,6 +2182,32 @@ def api_field_merge(field_id: int, body: dict = Body(...), user: str = Depends(_
 @app.post("/api/field/{field_id}/forget")
 def api_field_forget(field_id: int, user: str = Depends(_me)):
     return _field_call(FD.forget, _conn(user), field_id)
+
+
+# Builds (plans/opponents.md O3, D6): each moves whole builds, so each undoes
+# another -- "make it a build of" is undone by "make it its own deck".
+@app.post("/api/field/{field_id}/build-of")
+def api_field_build_of(field_id: int, body: dict = Body(...), user: str = Depends(_me)):
+    name = body.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise HTTPException(400, "Say which deck it's a build of.")
+    return _field_call(FD.make_build_of, _conn(user), field_id, name)
+
+
+@app.post("/api/field/{field_id}/own-deck")
+def api_field_own_deck(field_id: int, body: dict = Body(...), user: str = Depends(_me)):
+    name = body.get("name")
+    if name is not None and not isinstance(name, str):
+        raise HTTPException(400, "The name has to be text.")
+    return _field_call(FD.own_deck, _conn(user), field_id, name)
+
+
+@app.post("/api/field/{field_id}/label")
+def api_field_label(field_id: int, body: dict = Body(...), user: str = Depends(_me)):
+    label = body.get("label")
+    if label is not None and not isinstance(label, str):
+        raise HTTPException(400, "A build's name has to be text.")
+    return _field_call(FD.label_build, _conn(user), field_id, label)
 
 
 # ---------------------------------------------------- versions and compare

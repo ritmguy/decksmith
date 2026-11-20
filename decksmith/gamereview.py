@@ -251,6 +251,36 @@ def _told(events: list, e: dict) -> bool:
          and x.get("target") and _name(x["target"]) == tgt)) for x in events)
 
 
+def _restated(events: list, e: dict) -> bool:
+    """An event that says again what the turn already said.
+
+    11/20's Red Deck Wins game, turn 7: Monstrous Rage and Bulk Up each
+    "went to the stack" twice beside their one cast, and each "targeted their
+    Slickshot Show-Off" three times, one TargetSpec per trip to the stack. The
+    page printed nine sentences where three were news. The RECORD keeps every
+    event (an unknown zone-transfer category is `moved`, never dropped); only
+    the telling skips:
+    - a `moved` into the stack when the same player cast that card this turn
+      (with no cast, "went to the stack" is the honest unknown and stays);
+    - a `target` already said: same player, same card, same target.
+    The Match log page (`MatchLog.svelte` `lines()`) skips the same two."""
+    kind = e.get("kind")
+    card = _name(e.get("card")) if e.get("card") else None
+    if kind == "moved" and e.get("zone") == "stack":
+        return any(x.get("kind") == "cast" and x.get("who") == e.get("who")
+                   and x.get("card") and _name(x["card"]) == card for x in events)
+    if kind == "target" and e.get("target"):
+        key = (e.get("who"), card, e.get("target_who"), _name(e["target"]))
+        for x in events:
+            if x is e:
+                return False
+            if (x.get("kind") == "target" and x.get("target") and
+                    (x.get("who"), _name(x.get("card")) if x.get("card") else None,
+                     x.get("target_who"), _name(x["target"])) == key):
+                return True
+    return False
+
+
 def _cause(e: dict):
     """A cause worth saying: not a card doing it to itself (a fetch land)."""
     c = e.get("cause")
@@ -294,6 +324,8 @@ def _turn_lines(t: dict) -> list[str]:
             continue
         if kind in ("attack", "block", "combat_damage"):
             {"attack": attacks, "block": blocks, "combat_damage": hits}[kind].append(e)
+            continue
+        if _restated(events, e):
             continue
         who = "them" if e.get("who") == "them" else "you"
         line = by.setdefault(who, {"parts": [], "after": []})

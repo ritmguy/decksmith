@@ -172,7 +172,9 @@ CREATE TABLE IF NOT EXISTS field_deck (
     brew_id     INTEGER,
     note        TEXT,
     mentions    INTEGER NOT NULL DEFAULT 1,
-    dropped_at  TEXT
+    dropped_at  TEXT,
+    build       TEXT,
+    build_of    INTEGER
 );
 CREATE TABLE IF NOT EXISTS arena_match (
     match_id    TEXT PRIMARY KEY,

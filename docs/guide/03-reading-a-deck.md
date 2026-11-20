@@ -39,8 +39,8 @@ What each box counts:
 
 Press the **ⓘ** under the strip and a sentence names it every time, with **how to read this** to open this section.
 
-- **Commander:** "Measured against 190 Commander precons for mana, and 814 player decks for avg cost, salt and tutors." Lands, ramp and mana sources are compared with WotC's precons, which are a steady yardstick for mana. Avg cost, tutors and salt are compared with player-built decks, because precons are built to a price, while real pods run cheaper curves, more tutors and more salt.
-- **Modern and Standard:** every box is compared with tournament decks of **your own archetype**, once at least 30 of them have been matched — "Measured against 426 Modern Boros Energy tournament decks". A control deck and a burn deck want different amounts of mana, so the whole format's range is too wide to say anything. Without enough decks of your archetype, the comparison falls back to the whole format and the caption says so.
+- **Commander:** "Measured against 198 Commander precons for mana, and 814 player decks for avg cost, salt and tutors." (The counts grow as Whetstone adds decks; these are November 2026's.) Lands, ramp and mana sources are compared with WotC's precons, which are a steady yardstick for mana. Avg cost, tutors and salt are compared with player-built decks, because precons are built to a price, while real pods run cheaper curves, more tutors and more salt.
+- **Modern and Standard:** every box is compared with tournament decks of **your own archetype**, once at least 30 of them have been matched — "Measured against 1,454 Modern Boros Energy tournament decks" in November 2026. A control deck and a burn deck want different amounts of mana, so the whole format's range is too wide to say anything. Without enough decks of your archetype, the comparison falls back to the whole format and the caption says so.
 - **Other formats:** there's nothing to compare with yet, so the boxes show your numbers and no words.
 
 > **above** and **below** aren't grades. Sixteen ramp against a precon's thirteen might be exactly the ramp deck you meant to build. The word tells you where you stand, so you can decide.
@@ -54,14 +54,14 @@ Under the strip is a short list of what the deck is built around. Nobody picks i
 - The second number is what feeds them. For a mechanic it's **enablers**: a sacrifice outlet feeds creatures dying, and a card that mills you feeds the graveyard. For a card type it's how many of that type you run or make.
 - **blinking your permanents** counts the other way round, because that's how players say it: the first number is your **blink effects** (Ephemerate, Conjurer's Closet) and the second is the cards with enter effects they can reuse.
 - **drawing cards** counts **payoffs**, cards that reward you for drawing, like one that triggers "whenever you draw your second card each turn". Its second number is **ways to draw extra cards**: cards that draw two or more at once, or keep drawing turn after turn, like Divination, Mulldrifter or The Theorist, Jace Beleren, who draws on each opponent's turn. A single draw that happens once, like Opt or Ponder, doesn't count, or every deck with a cantrip would look like a draw deck. **light on ways to draw extra cards** means decks with as many draw payoffs usually run more.
-- **more than 90% of decks** says how unusual your payoff count is. Commander decks are compared with 1,004 Commander decks. Modern and Standard decks are compared with every tournament deck in their format, not only their archetype, because a theme is what makes a deck different, and counts are in copies: four Considers are four. A theme only shows when you run at least three payoffs and at least as many as nine decks in ten.
+- **more than 90% of decks** says how unusual your payoff count is. Commander decks are compared with every Commander deck Whetstone holds, precons and player-built (1,012 in November 2026). Modern and Standard decks are compared with every tournament deck in their format, not only their archetype, because a theme is what makes a deck different, and counts are in copies: four Considers are four. A theme only shows when you run at least three payoffs and at least as many as nine decks in ten.
 - **light on enablers** means decks built around the same thing usually run more of them than you do. It's a prompt to look, not a grade: Whetstone counts what it can read off the cards, and some enablers it can't see.
 - **1 card here sweeps it** means a card in your deck destroys or exiles that kind of thing for everyone, you included: Austere Command in an artifact deck, Rest in Peace in a graveyard deck. It's there so you know before you cast it. It only shows when two separate readings of the card agree.
 - Press a line to see which cards were counted.
 
 > A deck with no themes isn't a weak deck. It means nothing stands out among the things Whetstone reads so far, and the line says what those are. Energy, for one, isn't read yet, so a Boros Energy deck shows nothing.
 
-Cards printed after mid-September 2026 aren't read, and the list says how many of yours that is.
+The newest cards may not be read yet, and the list says how many of yours that is.
 
 ## Modern and Standard decks
 

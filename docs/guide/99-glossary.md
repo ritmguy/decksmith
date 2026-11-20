@@ -18,6 +18,7 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **bracket** — WotC's 1 to 5 scale of Commander power. Whetstone reads it from the hard rules a list can show, and says 1-2 when nothing rules out bracket 1. Commander and Brawl only.
 - **bracket ceiling** — the highest bracket you want upgrade picks to reach. Picks above it are hidden.
 - **brew** — building a deck together with the AI on the **Brew** page, Commander or 60-card, a few cards at a time or the rest in one go; also a deck built that way.
+- **build (of an opponent's deck)** — one list of a deck that comes in several, like a Heliod Weenie White and a faster one with Archangel of Thune. Builds share a name and are kept apart, each with its own cards and record. See [Opponents](#match-log-opponents).
 - **Build the rest** — the Brew button that fills every empty slot in one turn, as one pencilled batch. In a Commander brew it keeps inside your budget and bracket.
 - **budget** — in a Commander brew, the most you want the whole deck to cost, in dollars. Build the rest keeps inside it; a card you ask for can go over.
 - **card advantage** — a role: cards that draw or otherwise get you extra cards.
@@ -38,22 +39,24 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **flexible removal** — a role: removal that can hit more than one kind of permanent, like an artifact or an enchantment, or any nonland permanent.
 - **Game Changer** — a card on WotC's list of cards that raise a Commander deck's power. Brackets 1 and 2 allow none, bracket 3 allows up to three.
 - **impact** — how much an upgrade pick helps, scored up to 10. A combo that wins the game scores 10.
-- **in winning decks** — on Sideboard, the share of decks with a strictly winning record that run a card. Compare it with the card's plain share.
+- **in winning decks** — on Sideboard, the share of decks with a strictly winning record that run a card. Compare it with the card's plain share. Like **winning records**, it only sees events that publish a record.
 - **lockdown** — a role: cards that shut an opposing permanent off without removing it, like Pacifism effects or Song of the Dryads.
 - **made with Brew** — the tag on a deck tile when you built the deck in Brew.
 - **made with Build** — the tag on a deck tile when the deck came from Build, the page that built Commander decks before Brew replaced it. Those decks keep the tag.
 - **maindeck** — the cards you start the game with. In Modern and Standard, everything on the strip is measured on the maindeck.
 - **mana sources** — lands plus ramp.
+- **Match log** — the page that keeps your MTG Arena games, read from your MTGA log: what you played, who you faced, and each game turn by turn. Only you see it. See [Match log](#match-log).
 - **maybeboard** — cards you're considering. They're kept with the deck but never counted: not toward its size, its colours, its roles or any band.
 - **MDFC land counting** — a modal double-faced card with a land on one side, like Agadeem's Awakening, counts as a land and also appears on your curve. A card that only transforms into a land, like Journey to Eternity, doesn't count as a land.
 - **middle deck** — the deck right in the middle of a group, with as many decks above it as below. The small line under each stat, like **middle precon 38**, **middle player 3.09** or **middle deck 23**, is the middle deck's number.
 - **note** — the label on a finding that's just information, like your commander or bracket.
+- **note (from a game review)** — something a review of one of your MTGA games noticed that might be a habit, like "When a game goes past turn 12, you lose". Whetstone counts it across your games, and Brew and Ask use the ones that pass the check. See [Notes](#match-log-notes).
 - **owned** — a card in your collection. It shows instead of a price, and costs nothing in an upgrade budget.
 - **package** — in Brew, a group of cards that do one job for the deck, like a card-draw engine or counter backup. Each card in it says why it's in.
 - **pencilled in** — marked ✎ in Brew: a card the AI has just added. Strike it to take it out; your next message keeps whatever you didn't strike.
 - **picked** — a scanned card you chose from the scanner's "Not sure" list.
 - **player decks** — hundreds of Commander decks built by real players and shared online. Commander curve, tutors, salt and role bands are compared with them.
-- **precon** — a preconstructed Commander deck from WotC. Whetstone compares Commander mana with 190 of them.
+- **precon** — a preconstructed Commander deck from WotC. Whetstone compares Commander mana with them: 198 in November 2026.
 - **protection** — a role: cards that keep your creatures or commander safe, like Lightning Greaves or Heroic Intervention.
 - **ramp** — cards tagged with the ramp role: anything that gets you extra mana, including Treasure makers and cost reducers. The strip, the role band and mana sources all use this one count.
 - **recursion** — a role: cards that get things back from your graveyard.
@@ -75,6 +78,6 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **upgrade** — a card the Upgrades tab suggests adding: a land that fixes your colours, or a card that completes a combo.
 - **version** — a saved copy of a deck's list from earlier. One is kept before **Update from list** replaces it, at each Brew checkpoint, and when you press **Save this version**.
 - **wildcards** — what a deck costs to craft on Arena, by rarity, like **8M 16R 6U**. Shown for Historic brews in place of a paper price.
-- **winning records** — the share of an archetype's tournament decks that finished with more wins than losses. It counts decks, not games.
+- **winning records** — the share of an archetype's tournament decks that finished with more wins than losses. It counts decks, not games. Big events that publish only a placing, not a record, count as not winning, so read it loosely.
 - **worth a look** — the label on a finding that's unusual but not broken.
-- **your field** — the decks you face: opponents from your MTGA log, and decks you've pasted or named in Brew. Only you see it. Sideboard's historic tab shows it, with how you did against each.
+- **your field** — the decks you face: opponents from your MTGA log, and decks you've pasted or named in Brew. Only you see it. Sideboard's Historic tab shows it, with how you did against each.

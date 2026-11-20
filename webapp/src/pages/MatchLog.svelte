@@ -35,8 +35,20 @@
   (D31); an older review gets a button. A second AI checks each before it
   counts (D33). The section shows only when there are notes or an AI to make
   them: with the AI off, nothing that makes one is drawn.
+
+  plans/match-log-layout.md L1 (Chris, 2026-11-20: "A on phone, B on
+  laptop"): the sections were stacked, 4,499px on a desk and 7,389px on a
+  phone. Now the layout follows the width (56rem). On a laptop (B) the games
+  are a sticky column beside the rest, and a game opens beside the list, so
+  the next is one press away. On a phone (A) each section is a card that opens
+  whole in a sheet (Sheet), and the Opponents card opens the MTGA dialog's
+  Opponents tab, the one list (plans/opponents.md D12). Back from a game
+  opened in a sheet lands in that sheet. The deck buttons sit above it all,
+  since they pick the notes and the games as well as the record.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte'
+  import type { Snippet } from 'svelte'
   import { get, post } from '../lib/api'
   import { link, route, setParams } from '../lib/router.svelte'
   import { day } from '../lib/util'
@@ -47,12 +59,38 @@
   import Info from '../components/Info.svelte'
   import MatchNotes from '../components/MatchNotes.svelte'
   import MatchStats from '../components/MatchStats.svelte'
+  import Opponents from '../components/Opponents.svelte'
+  import Sheet from '../components/Sheet.svelte'
   import State from '../components/State.svelte'
   import type { ArenaCard, ArenaEvent, ArenaGame, ArenaGameHead, ArenaGames, ArenaNote, ArenaNotes,
                 ArenaNotesMade, ArenaStats, ArenaTurn, BrewCardRef } from '../lib/types'
 
   const deckParam = $derived(route.params.get('deck'))
   const opened = $derived(route.params.get('game'))
+
+  // The layout follows the width (plans/match-log-layout.md L1, Chris
+  // 2026-11-20: "A on phone, B on laptop"). The page had grown to 4,499px on
+  // a desk and 7,389px on a phone, the right third of a desk empty beside
+  // every chart. On a laptop the games are a column beside everything else,
+  // and a game opens beside the list (B: 1,881px). On a phone each section is
+  // a card that opens whole in a sheet (A: 1,738px).
+  const NARROW = '(max-width: 56rem)'
+  let narrow = $state(typeof matchMedia !== 'undefined' && matchMedia(NARROW).matches)
+  const layout = $derived<'a' | 'b'>(narrow ? 'a' : 'b')
+  type SheetKey = 'how' | 'notes' | 'games'
+  let sheet = $state<SheetKey | null>(null)
+  /** The sheet a game was opened from (A): it opens again on the way back. */
+  let returnTo = $state<SheetKey | null>(null)
+  let gamesAll = $state(false)
+  let mtga = $state<ReturnType<typeof BrewMtga> | undefined>()
+  // A laptop has no sheets: one left open when the window widens closes.
+  $effect(() => { if (!narrow) { sheet = null; returnTo = null } })
+  $effect(() => {
+    const m = matchMedia(NARROW)
+    const f = () => (narrow = m.matches)
+    m.addEventListener('change', f)
+    return () => m.removeEventListener('change', f)
+  })
 
   // Every game and the stats, read together: the page filters the list by
   // deck itself, so switching decks costs no request.
@@ -74,10 +112,18 @@
       : /^\d+$/.test(deckParam) ? `deck:${deckParam}` : deckParam)
   const pick = (key: string) => {
     shown = null
+    gamesAll = false
     setParams({ deck: key === '*' ? 'all' : key.startsWith('deck:') ? key.slice(5) : key })
   }
   const label = $derived(selected === '*' ? null
     : stats?.decks.find(d => d.key === selected)?.label ?? null)
+  // The deck buttons, as MatchStats draws them: a deck from `min_deck_matches`.
+  const deckButtons = $derived(!stats ? [] : [
+    ...stats.decks.filter(d => d.matches >= stats!.min_deck_matches || d.key === selected),
+    ...(stats.all ? [stats.all] : []),
+  ])
+  const shownKey = $derived(((selected === '*' ? stats?.all : stats?.decks.find(x => x.key === selected))
+    ?? stats?.all)?.key ?? '')
 
   // "Show these games" (D19): the games behind a count, until another deck is
   // picked or "show all" is pressed.
@@ -99,7 +145,10 @@
   }
   loadNotes()
   const deckNotes = $derived(selected === '*' ? notes : notes.filter(n => n.deck === selected))
-  let whyNotes = $state(false)
+  const LIVE = ['held up', 'finding', 'hunch', 'waiting', 'broken']
+  const liveNotes = $derived(deckNotes.filter(n => LIVE.includes(n.standing)))
+  // Bumped when the upload row names or tidies something, so Opponents reads again.
+  let oppTick = $state(0)
   let noteBusy = $state<number | null>(null)
   let noteErr = $state('')
   async function noteAct(id: number, act: 'dismiss' | 'check') {
@@ -149,11 +198,28 @@
     rec = null
     recFailed = ''
     if (key) readGame(key)
+    // Back from a game opened in a sheet (A) lands in that sheet again.
+    else if (untrack(() => returnTo)) { sheet = untrack(() => returnTo); returnTo = null }
   })
 
-  const openKey = (key: string) => { setParams({ game: key }, true); window.scrollTo(0, 0) }
+  const openKey = (key: string) => {
+    if (sheet) { returnTo = sheet; sheet = null }
+    setParams({ game: key }, true)
+    window.scrollTo(0, 0)
+  }
   const open = (g: ArenaGameHead) => openKey(`${g.match_id}:${g.n}`)
   const back = () => setParams({ game: null }, true)
+
+  /** "Show these games" (D19): the games list, narrowed, wherever the layout keeps it. */
+  function showGames(games: string[], text: string) {
+    shown = { games, text }
+    if (layout === 'a') { sheet = 'games'; return }
+    requestAnimationFrame(() => document.getElementById('ml-games')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }
+  /** The teal button, when there's nothing to name: the Opponents list. */
+  function goOpp() {
+    document.getElementById('ml-opp')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   /** A point in a chart: its game, if it has a record; otherwise its row. */
   let flash = $state('')
@@ -161,9 +227,11 @@
     const g = data?.games.find(x => `${x.match_id}:${x.n}` === key)
     if (g?.recorded) return openKey(key)
     shown = null
+    gamesAll = true
     flash = key
-    requestAnimationFrame(() => document.getElementById(`ml-row-${key}`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+    if (layout === 'a') sheet = 'games'
+    setTimeout(() => document.getElementById(`ml-row-${key}`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60)
     setTimeout(() => { if (flash === key) flash = '' }, 1600)
   }
 
@@ -194,9 +262,8 @@
     viewing = { cards: [{ oracle_id: c.oracle_id, name: c.name, mana_cost: null }], i: 0 }
   }
 
-  let whyGames = $state(false)
-  let whyStats = $state(false)
-  let whyTurns = $state(false)
+  // The ⓘ under each head, by the head's id.
+  let whys = $state<Record<string, boolean>>({ how: false, notes: false, opp: false, game: false, games: false })
 
   // ---- words
   const result = (g: ArenaGameHead) => g.won === null ? 'unknown' : g.won ? 'won' : 'lost'
@@ -270,6 +337,25 @@
     (x.card?.name === e.target?.name && x.cause?.name === e.card?.name) ||
     ((x.kind === 'damage' || x.kind === 'combat_damage') && x.card?.name === e.card?.name &&
       x.target?.name === e.target?.name)))
+  /** An event that says again what the turn already said, by the two rules of
+   *  gamereview `_restated` (the model reads the same sentences): a trip to the
+   *  stack beside the same player's cast of that card, and a target already
+   *  said. 11/20's Red Deck Wins game, turn 7: Monstrous Rage and Bulk Up each
+   *  "went to the stack" twice and "targeted" Slickshot Show-Off three times,
+   *  nine sentences where three were news. With no cast, the trip stays. */
+  function restated(t: ArenaTurn, e: ArenaEvent): boolean {
+    const nm = (c: ArenaCard | null) => c?.name ?? null
+    if (e.kind === 'moved' && e.zone === 'stack')
+      return t.events.some(x => x.kind === 'cast' && x.who === e.who && !!x.card && x.card.name === nm(e.card))
+    if (e.kind === 'target' && e.target) {
+      for (const x of t.events) {
+        if (x === e) return false
+        if (x.kind === 'target' && x.target && x.who === e.who && nm(x.card) === nm(e.card) &&
+            x.target_who === e.target_who && x.target.name === e.target.name) return true
+      }
+    }
+    return false
+  }
   /** A cause worth saying: not the card doing it to itself (a fetch land, a
    *  Hopeless Nightmare sacrificing itself). */
   const causeOf = (e: ArenaEvent) => (e.cause && e.cause.name !== e.card?.name ? e.cause : null)
@@ -319,6 +405,7 @@
       if (e.kind === 'block') { blocks.push(e); continue }
       if (e.kind === 'combat_damage') { hits.push(e); continue }
       if (fell(e)) { fallen.push(e); continue }
+      if (restated(t, e)) continue
       const who: Side = e.who === 'them' ? 'them' : 'you'
       const l = (by[who] ??= { who, parts: [], after: [] })
       if (e.kind === 'draw' && !e.card) {
@@ -421,8 +508,257 @@
 {#snippet frags(s: Frag[])}{#each s as f}{#if 'c' in f}{@render name(f.c)}{:else}{f.t}{/if}{/each}{/snippet}
 
 {#snippet list(cards: ArenaCard[])}
-  {#each grouped(cards) as g, i (g.card.name)}{#if i}{', '}{/if}{@render name(g.card)}{#if g.n > 1}<span class="num mlx"> ×{g.n}</span>{/if}{/each}
+  {#each grouped(cards) as g, i (g.card.name)}{#if i}{', '}{/if}{@render name(g.card)}{#if g.n > 1}{' '}<span class="num mlx">×{g.n}</span>{/if}{/each}
 {/snippet}
+
+<!-- ============================================================ the parts
+     Each section's head and body once, so every layout draws the same thing. -->
+
+{#snippet head(id: string, title: string, why: Snippet, kind = '', n = '', extra?: Snippet)}
+  <div class="layerhead {kind}"><h2 id="ml-{id}">{title}</h2><Info bind:open={whys[id]}
+    controls="ml-{id}-why" /><span class="line"></span>{#if n}<span class="n">{n}</span>{/if}{@render extra?.()}</div>
+  <div class="infonote" id="ml-{id}-why" hidden={!whys[id]}>{@render why()}</div>
+{/snippet}
+
+{#snippet howWhy()}
+  <p>Counted from your games, one deck at a time. <b>The trend</b> is your win % after each
+    match, oldest on the left, and a dashed line marks where the deck's 60 changed: point at
+    it to see the cards. <b>When games end</b> puts each game at the turn it ended, both
+    players' turns counted. Press a point to open its game. The last three counts come from
+    games with a turn-by-turn record.</p>
+{/snippet}
+{#snippet notesWhy()}
+  <p>A note is something a review noticed that might be a habit, like “When a game goes
+    past turn 12, you lose.” Whetstone counts it across every game of this deck, so the
+    number is never the AI's word. A second AI checks each note first, and tries to show
+    the count doesn't match the sentence. A note is a <b>hunch</b> from 3 games and a
+    <b>finding</b> from 25. It has <b>held up</b> when games you play after it agree, and
+    it's <b>retired</b> when they don't. Games added before combat or the board were kept
+    can't count a note that needs them.</p>
+{/snippet}
+{#snippet oppWhy()}
+  <p>Every deck you've faced in the logs you added, and how you did against each. You name
+    a deck once, from <b>Opponents</b> above; later matches with its cards get the name too.
+    A deck that comes in different lists has <b>builds</b>: the same plan with different
+    cards, counted under one name and kept apart. “Make it a build of…” puts a deck under
+    another name, and “make it its own deck” takes it back out. These are counts, not win
+    rates: a few matches against a deck can't say how the matchup goes.</p>
+{/snippet}
+{#snippet gamesWhy()}
+  <p>Every game in the logs you've added, newest first, for the deck picked above. A game
+    added before Whetstone kept games turn by turn, or played with MTGA's Detailed Logs off,
+    has its result but can't be opened.</p>
+{/snippet}
+{#snippet turnWhy()}
+  <p>What happened, read from your log: your hand at the start of each of your turns,
+    what each of you drew, played and cast, combat, and life at the end of the turn. Their
+    draws are hidden from you, so they're counted, not named. Games added before combat was
+    kept have no combat lines. <b>Could have cast</b> means a
+    card you could still pay for, with the lands you had untapped, when you passed the
+    turn. <b>Held</b> is an instant or flash card you kept with the mana up for it, which
+    is usually a choice. Mana from something other than a land isn't counted, so a card
+    can be missing from these lines, but never wrongly in them.</p>
+{/snippet}
+{#snippet backLink()}
+  <a class="archbtn" href="#top" onclick={e => { e.preventDefault(); back() }}>all games</a>
+{/snippet}
+
+<!-- The deck buttons, above everything they scope: inside "How you're playing"
+     (B2b) they already picked the notes and the games too. -->
+{#snippet picker()}
+  {#if stats?.all}
+    <div class="mldecks mlpicker" role="group" aria-label="Which deck">
+      {#each deckButtons as b (b.key)}
+        <button type="button" aria-pressed={b.key === shownKey} onclick={() => pick(b.key)}>
+          <span class:dn={b.key !== '*'}>{b.label}</span><span class="num">{b.matches}</span></button>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet howBody(mode: 'full' | 'brief' | 'face')}
+  {#if stats?.all}
+    <MatchStats {stats} {selected} onopen={openPoint} onshow={showGames} {mode} />
+  {:else if stats}
+    <p class="yfwhat">Your record shows here once you've added a log with a game in it.</p>
+  {:else if failed}
+    <State kind="failed" text="Couldn't read your record." action={{ label: 'Try again', onclick: load }} />
+  {:else}
+    <State kind="loading" text="Counting your games…" />
+  {/if}
+{/snippet}
+
+{#snippet notesBody()}
+  {#if noteErr}<p class="formmsg err">{noteErr}</p>{/if}
+  {#if notesFailed}
+    <State kind="failed" text="Couldn't read your notes." action={{ label: 'Try again', onclick: loadNotes }} />
+  {:else}
+    <MatchNotes notes={deckNotes} llm={notesLlm} busy={noteBusy} onopen={openKey}
+      ondismiss={id => noteAct(id, 'dismiss')} oncheck={id => noteAct(id, 'check')}
+      onshow={showGames} />
+  {/if}
+{/snippet}
+
+<!-- The games, newest first, as rows that open: `cap` rows, then "show all"
+     (`more`); a filter ("show these games") shows every game it keeps. -->
+{#snippet gamesBody(cap: number, more = true)}
+  {@const n = cap && !gamesAll && !shown ? Math.min(cap, listed.length) : listed.length}
+  {#if shown}
+    <p class="mlfilter">Showing the {listed.length === 1 ? 'game' : `${listed.length} games`}
+      {shown.text}. <button class="archbtn" type="button" onclick={() => (shown = null)}>show all</button></p>
+  {/if}
+  {#if data}
+    {#if listed.length}
+      <ol class="mlglist">
+        {#each listed.slice(0, n) as g (g.match_id + ':' + g.n)}
+          {@const k = `${g.match_id}:${g.n}`}
+          <li id="ml-row-{k}" class:flash={flash === k} class:on={opened === k}>
+            {#if g.recorded}
+              <button type="button" class="mlgrow" aria-current={opened === k ? 'true' : undefined}
+                      onclick={() => open(g)}>{@render grow(g)}</button>
+            {:else}
+              <div class="mlgrow">{@render grow(g)}</div>
+            {/if}
+          </li>
+        {/each}
+      </ol>
+      {#if more && n < listed.length}
+        <p class="mlmoreg"><button class="archbtn" type="button" onclick={() => (gamesAll = true)}>show all
+          {listed.length} games</button></p>
+      {/if}
+    {:else}
+      <p class="yfwhat">No games yet. Add your MTGA log after you play, and each game shows
+        here, turn by turn.</p>
+    {/if}
+  {:else if failed}
+    <State kind="failed" text="Couldn't read your games." action={{ label: 'Try again', onclick: load }} />
+  {:else}
+    <State kind="loading" text="Reading your games…" />
+  {/if}
+{/snippet}
+
+<!-- One game as a row of the list: who, then how it went, with everything the
+     table it replaced said (who conceded, "no record"). The deck is said only
+     under "All decks": with one deck picked, every row would repeat it. -->
+{#snippet grow(g: ArenaGameHead)}
+  <span class="mlgday">{day(g.played_at)}{#if g.bo === 3}<small>{` · g${g.n}`}</small>{/if}</span>
+  <span class="mlgvs" class:mlquiet={!g.opponent}>{facing(g)}{#if selected === '*'}<small class="mldeck">{yours(g)}</small>{/if}</span>
+  <span class="mlgres"><span class={g.won === null ? 'mlquiet' : g.won ? 'mlwon' : 'mllost'}>{result(g)}</span><span
+    class="mlquiet">{[seat(g), turnsOf(g.turns), quit(g), g.recorded ? '' : 'no record'].filter(Boolean)
+      .map(x => ` · ${x}`).join('')}</span></span>
+  <span class="mlggo" aria-hidden="true">{g.recorded ? '›' : ''}</span>
+{/snippet}
+
+{#snippet turnBody()}
+  {#if rec}
+    <p class="headline sm mlhead"><span class={rec.won ? 'mlwon' : 'mllost'}>{result(rec)}</span>
+      {seat(rec)}{rec.turns ? `, ${turnsOf(rec.turns)}` : ''}{quit(rec) ? `, ${quit(rec)}` : ''}</p>
+    <p class="mlwho"><span class="mldeck">{yours(rec)}</span> against
+      {#if rec.opponent}<span class="mldeck">{rec.opponent}</span>{:else}a deck not named yet{/if}
+      <span class="mlquiet">· {day(rec.played_at)}{rec.bo === 3 ? ` · game ${rec.n} of a best-of-three` : ''}</span></p>
+    {#if rec.gaps.length}
+      <p class="formmsg mlgap">Whetstone couldn't follow every turn of this game, so some of
+        what's below may be missing.</p>
+    {/if}
+    <GameReview game={rec} cards={recCards} onturn={goTurn} oncard={viewId}
+                onkept={() => { if (opened) { readGame(opened, true); makeNotes(opened) } }}>
+      {#snippet after()}
+        {@const key = `${rec!.match_id}:${rec!.n}`}
+        {@const made = fromReview(rec!)}
+        <div class="mlrevnotes">
+          {#if making === key}
+            <p class="mlquiet" aria-live="polite">Making notes from this review. A second AI checks
+              each one before Whetstone counts it…</p>
+          {:else if made.length}
+            <p class="mlrevnoteshead"><span class="k">Notes from this review</span>
+              <button class="archbtn" type="button" onclick={back}>all notes</button></p>
+            <ul class="mlrevnotelist">
+              {#each made as n (n.id)}
+                <li>{n.claim} <span class="mlquiet">· {n.standing === 'rejected' ? "didn't pass the check"
+                  : n.standing === 'proposed' ? 'waiting for the check' : n.why}</span></li>
+              {/each}
+            </ul>
+          {:else if tried.includes(key)}
+            <p class="mlquiet">No notes from this review: nothing in its “What to try” could be
+              counted across games.</p>
+          {:else if notesLlm}
+            <p class="mlrevnotebar"><button class="archbtn" type="button" onclick={() => makeNotes(key)}>make notes from this review</button>
+              <span class="mlquiet">The AI turns its “What to try” into notes Whetstone counts across
+                your games.</span></p>
+          {/if}
+          {#if makeErr?.key === key}<p class="formmsg err">{makeErr.text}</p>{/if}
+        </div>
+      {/snippet}
+    </GameReview>
+    {#if rec.opening}
+      <p class="mlopen"><span class="sblabel">you kept</span> {@render list(rec.opening)}</p>
+    {/if}
+    <ol class="mlturns">
+      {#each rec.turn_rows as t (t.turn)}
+        {@const r = lines(t)}
+        <li class="mlturn" class:mine={t.whose === 'you'} class:lit={litTurn === t.turn} id="ml-t-{t.turn}">
+          <p class="mlthead"><span class="mltn">Turn <span class="num">{t.turn}</span></span>
+            <span class="mltwho">{t.whose === 'you' ? 'yours' : 'theirs'}</span>
+            <span class="mltlife">life: you <span class="num">{t.life_you ?? '?'}</span>,
+              them <span class="num">{t.life_them ?? '?'}</span></span>
+            {#if t.whose === 'you' && t.lands !== null}
+              <span class="mltmana"><span class="num">{landsBy(t)}</span> {landsBy(t) === 1 ? 'land' : 'lands'},
+                spent <span class="num">{t.spent_you}</span></span>
+            {/if}</p>
+          {#if t.hand}
+            <p class="mlhand"><span class="sblabel">hand</span> {#if t.hand.length}{@render list(t.hand)}{:else}empty{/if}</p>
+          {/if}
+          {#if t.board}
+            <!-- Record 3 (D30): both sides as the main phase began. The model
+                 reads the same line, with power, toughness and loyalty. -->
+            {@const mine = t.board.filter(p => p.who === 'you' && p.card).map(p => p.card!)}
+            {@const theirs = t.board.filter(p => p.who === 'them' && p.card).map(p => p.card!)}
+            <p class="mlline mlboard"><span class="mlactor">Battlefield</span>
+              yours: {#if mine.length}{@render list(mine)}{:else}nothing{/if};
+              theirs: {#if theirs.length}{@render list(theirs)}{:else}nothing{/if}</p>
+          {/if}
+          {#each r.lines as l (l.who)}
+            <p class="mlline">{#if l.parts.length}<span class="mlactor">{l.who === 'you' ? 'You' : 'They'}</span>
+              {#each l.parts as p, i}{#if i}{', '}{/if}{p.pre}{#if p.card}{@render name(p.card)}{/if}{p.post}{#if p.cause}{' to '}{@render name(p.cause)}{/if}{/each}.{/if}
+              {#each l.after as s}{' '}{@render frags(s)}{/each}</p>
+          {/each}
+          {#if r.combat.length}
+            <p class="mlline mlcombat"><span class="mlactor">Combat</span>
+              {#each r.combat as s, i}{#if i}{' '}{/if}{@render frags(s)}{/each}</p>
+          {/if}
+          {#if r.seen.length}
+            <p class="mlline mlshown"><span class="mlactor">Their hand</span> showed {@render list(r.seen)}.</p>
+          {/if}
+          {#if r.stuck.length}
+            <p class="mlline mlstuck"><span class="mlactor">Could have cast</span> {@render list(r.stuck)}</p>
+          {/if}
+          {#if r.held.length}
+            <p class="mlline mlheld"><span class="mlactor">Held</span> {@render list(r.held)}</p>
+          {/if}
+          {#if r.unused.length}
+            <p class="mlline mlheld"><span class="mlactor">Could still cast</span> {@render list(r.unused)}</p>
+          {/if}
+        </li>
+      {/each}
+    </ol>
+    <p class="mlquiet mlend">Life is at the end of each turn.
+      {#if rec.life_you !== null}The game ended with you on <span class="num">{rec.life_you}</span>
+        and them on <span class="num">{rec.life_them}</span>{quit(rec) ? `, when ${quit(rec)}` : ''}.{/if}</p>
+  {:else if recFailed}
+    <State kind="failed" text={recFailed} action={{ label: 'All games', onclick: back }} />
+  {:else}
+    <State kind="loading" text="Reading the game…" />
+  {/if}
+{/snippet}
+
+{#snippet turnSection()}
+  <section class="layer mllayer" aria-labelledby="ml-game">
+    {@render head('game', 'Turn by turn', turnWhy, '', '', backLink)}
+    {@render turnBody()}
+  </section>
+{/snippet}
+
+<!-- ============================================================ the page -->
 
 <header class="pagehead">
   <p class="eyebrow"><span>MTGA</span></p>
@@ -434,7 +770,8 @@
 <!-- The upload, as one row (D16): no section head of its own. The D9 reminder
      ("after every session or two") rides in the row's own words. -->
 <div class="mllayer mlupslim">
-  <BrewMtga onchanged={load}>
+  <BrewMtga bind:this={mtga} onchanged={() => { load(); oppTick++ }}
+            onopponents={layout === 'a' ? undefined : goOpp}>
     {#snippet lead()}
       {#if data?.games.length}
         <span class="yfrec"><span class="num">{data.games.length}</span>
@@ -446,216 +783,95 @@
   </BrewMtga>
 </div>
 
-<section class="layer mllayer mlstats" aria-labelledby="ml-how" hidden={!!opened}>
-  <div class="layerhead"><h2 id="ml-how">How you're playing</h2><Info bind:open={whyStats}
-    controls="ml-how-why" /><span class="line"></span></div>
-  <div class="infonote" id="ml-how-why" hidden={!whyStats}>
-    <p>Counted from your games, one deck at a time. <b>The trend</b> is your win % after each
-      match, oldest on the left, and a dashed line marks where the deck's 60 changed: point at
-      it to see the cards. <b>When games end</b> puts each game at the turn it ended, both
-      players' turns counted. Press a point to open its game. The last three counts come from
-      games with a turn-by-turn record.</p></div>
-  {#if stats?.all}
-    <MatchStats {stats} {selected} onpick={pick} onopen={openPoint}
-      onshow={(games, text) => {
-        shown = { games, text }
-        requestAnimationFrame(() => document.getElementById('ml-games')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
-      }} />
-  {:else if stats}
-    <p class="yfwhat">Your record shows here once you've added a log with a game in it.</p>
-  {:else if failed}
-    <State kind="failed" text="Couldn't read your record." action={{ label: 'Try again', onclick: load }} />
+{#if layout === 'a'}
+  <!-- ---------------------- A, a phone: cards that open whole in a sheet -->
+  {#if opened}
+    {@render turnSection()}
   {:else}
-    <State kind="loading" text="Counting your games…" />
-  {/if}
-</section>
-
-{#if notes.length || notesLlm}
-<section class="layer mllayer" aria-labelledby="ml-notes" hidden={!!opened}>
-  <div class="layerhead"><h2 id="ml-notes">Notes</h2><Info bind:open={whyNotes}
-    controls="ml-notes-why" /><span class="line"></span>
-    {#if label}<span class="n">for {label}</span>{/if}</div>
-  <div class="infonote" id="ml-notes-why" hidden={!whyNotes}>
-    <p>A note is something a review noticed that might be a habit, like “When a game goes
-      past turn 12, you lose.” Whetstone counts it across every game of this deck, so the
-      number is never the AI's word. A second AI checks each note first, and tries to show
-      the count doesn't match the sentence. A note is a <b>hunch</b> from 3 games and a
-      <b>finding</b> from 25. It has <b>held up</b> when games you play after it agree, and
-      it's <b>retired</b> when they don't. Games added before combat or the board were kept
-      can't count a note that needs them.</p></div>
-  {#if noteErr}<p class="formmsg err">{noteErr}</p>{/if}
-  {#if notesFailed}
-    <State kind="failed" text="Couldn't read your notes." action={{ label: 'Try again', onclick: loadNotes }} />
-  {:else}
-    <MatchNotes notes={deckNotes} llm={notesLlm} busy={noteBusy} onopen={openKey}
-      ondismiss={id => noteAct(id, 'dismiss')} oncheck={id => noteAct(id, 'check')}
-      onshow={(games, text) => {
-        shown = { games, text }
-        requestAnimationFrame(() => document.getElementById('ml-games')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
-      }} />
-  {/if}
-</section>
-{/if}
-
-{#if opened}
-  <section class="layer mllayer" aria-labelledby="ml-game">
-    <div class="layerhead"><h2 id="ml-game">Turn by turn</h2><Info bind:open={whyTurns}
-      controls="ml-game-why" /><span class="line"></span>
-      <a class="archbtn" href="#top" onclick={e => { e.preventDefault(); back() }}>all games</a></div>
-    <div class="infonote" id="ml-game-why" hidden={!whyTurns}>
-      <p>What happened, read from your log: your hand at the start of each of your turns,
-        what each of you drew, played and cast, combat, and life at the end of the turn. Their
-        draws are hidden from you, so they're counted, not named. Games added before combat was
-        kept have no combat lines. <b>Could have cast</b> means a
-        card you could still pay for, with the lands you had untapped, when you passed the
-        turn. <b>Held</b> is an instant or flash card you kept with the mana up for it, which
-        is usually a choice. Mana from something other than a land isn't counted, so a card
-        can be missing from these lines, but never wrongly in them.</p></div>
-    {#if rec}
-      <p class="headline sm mlhead"><span class={rec.won ? 'mlwon' : 'mllost'}>{result(rec)}</span>
-        {seat(rec)}{rec.turns ? `, ${turnsOf(rec.turns)}` : ''}{quit(rec) ? `, ${quit(rec)}` : ''}</p>
-      <p class="mlwho"><span class="mldeck">{yours(rec)}</span> against
-        {#if rec.opponent}<span class="mldeck">{rec.opponent}</span>{:else}a deck not named yet{/if}
-        <span class="mlquiet">· {day(rec.played_at)}{rec.bo === 3 ? ` · game ${rec.n} of a best-of-three` : ''}</span></p>
-      {#if rec.gaps.length}
-        <p class="formmsg mlgap">Whetstone couldn't follow every turn of this game, so some of
-          what's below may be missing.</p>
+    {@render picker()}
+    <div class="mlcards">
+      <section class="mlcard mllayer mlstats" aria-labelledby="ml-how">
+        <div class="layerhead"><h2 id="ml-how">How you're playing</h2><span class="line"></span>
+          <button class="archbtn" type="button" onclick={() => (sheet = 'how')}>trend and counts</button></div>
+        {@render howBody('face')}
+      </section>
+      <section class="mlcard mllayer" aria-labelledby="ml-games">
+        <div class="layerhead"><h2 id="ml-games">Your games</h2><span class="line"></span>
+          <button class="archbtn" type="button" onclick={() => (sheet = 'games')}>all {listed.length} games</button></div>
+        {@render gamesBody(5, false)}
+      </section>
+      <section class="mlcard mllayer" aria-labelledby="ml-opp">
+        <div class="layerhead kind-field"><h2 id="ml-opp">Opponents</h2><span class="line"></span>
+          <button class="archbtn" type="button" onclick={() => mtga?.show('field')}>all decks</button></div>
+        <Opponents face limit={5} refresh={oppTick} />
+      </section>
+      {#if notes.length || notesLlm}
+        <section class="mlcard mllayer" aria-labelledby="ml-notes">
+          <div class="layerhead"><h2 id="ml-notes">Notes</h2><span class="line"></span>
+            <button class="archbtn" type="button" onclick={() => (sheet = 'notes')}>all notes</button></div>
+          {#if liveNotes.length}
+            <ul class="mlnoteface">
+              {#each liveNotes.slice(0, 2) as n (n.id)}<li>{n.claim} <span class="mlquiet">· {n.standing}</span></li>{/each}
+            </ul>
+          {:else}
+            <p class="yfwhat">No notes for {label ?? 'these decks'} yet. A review of a game can make one.</p>
+          {/if}
+          {#if deckNotes.length > liveNotes.length}
+            <p class="mlquiet mlfacefoot"><span class="num">{deckNotes.length - liveNotes.length}</span> set aside</p>
+          {/if}
+        </section>
       {/if}
-      <GameReview game={rec} cards={recCards} onturn={goTurn} oncard={viewId}
-                  onkept={() => { if (opened) { readGame(opened, true); makeNotes(opened) } }}>
-        {#snippet after()}
-          {@const key = `${rec!.match_id}:${rec!.n}`}
-          {@const made = fromReview(rec!)}
-          <div class="mlrevnotes">
-            {#if making === key}
-              <p class="mlquiet" aria-live="polite">Making notes from this review. A second AI checks
-                each one before Whetstone counts it…</p>
-            {:else if made.length}
-              <p class="mlrevnoteshead"><span class="k">Notes from this review</span>
-                <button class="archbtn" type="button" onclick={back}>all notes</button></p>
-              <ul class="mlrevnotelist">
-                {#each made as n (n.id)}
-                  <li>{n.claim} <span class="mlquiet">· {n.standing === 'rejected' ? "didn't pass the check"
-                    : n.standing === 'proposed' ? 'waiting for the check' : n.why}</span></li>
-                {/each}
-              </ul>
-            {:else if tried.includes(key)}
-              <p class="mlquiet">No notes from this review: nothing in its “What to try” could be
-                counted across games.</p>
-            {:else if notesLlm}
-              <p class="mlrevnotebar"><button class="archbtn" type="button" onclick={() => makeNotes(key)}>make notes from this review</button>
-                <span class="mlquiet">The AI turns its “What to try” into notes Whetstone counts across
-                  your games.</span></p>
-            {/if}
-            {#if makeErr?.key === key}<p class="formmsg err">{makeErr.text}</p>{/if}
-          </div>
-        {/snippet}
-      </GameReview>
-      {#if rec.opening}
-        <p class="mlopen"><span class="sblabel">you kept</span> {@render list(rec.opening)}</p>
-      {/if}
-      <ol class="mlturns">
-        {#each rec.turn_rows as t (t.turn)}
-          {@const r = lines(t)}
-          <li class="mlturn" class:mine={t.whose === 'you'} class:lit={litTurn === t.turn} id="ml-t-{t.turn}">
-            <p class="mlthead"><span class="mltn">Turn <span class="num">{t.turn}</span></span>
-              <span class="mltwho">{t.whose === 'you' ? 'yours' : 'theirs'}</span>
-              <span class="mltlife">life: you <span class="num">{t.life_you ?? '?'}</span>,
-                them <span class="num">{t.life_them ?? '?'}</span></span>
-              {#if t.whose === 'you' && t.lands !== null}
-                <span class="mltmana"><span class="num">{landsBy(t)}</span> {landsBy(t) === 1 ? 'land' : 'lands'},
-                  spent <span class="num">{t.spent_you}</span></span>
-              {/if}</p>
-            {#if t.hand}
-              <p class="mlhand"><span class="sblabel">hand</span> {#if t.hand.length}{@render list(t.hand)}{:else}empty{/if}</p>
-            {/if}
-            {#if t.board}
-              <!-- Record 3 (D30): both sides as the main phase began. The model
-                   reads the same line, with power, toughness and loyalty. -->
-              {@const mine = t.board.filter(p => p.who === 'you' && p.card).map(p => p.card!)}
-              {@const theirs = t.board.filter(p => p.who === 'them' && p.card).map(p => p.card!)}
-              <p class="mlline mlboard"><span class="mlactor">Battlefield</span>
-                yours: {#if mine.length}{@render list(mine)}{:else}nothing{/if};
-                theirs: {#if theirs.length}{@render list(theirs)}{:else}nothing{/if}</p>
-            {/if}
-            {#each r.lines as l (l.who)}
-              <p class="mlline">{#if l.parts.length}<span class="mlactor">{l.who === 'you' ? 'You' : 'They'}</span>
-                {#each l.parts as p, i}{#if i}{', '}{/if}{p.pre}{#if p.card}{@render name(p.card)}{/if}{p.post}{#if p.cause}{' to '}{@render name(p.cause)}{/if}{/each}.{/if}
-                {#each l.after as s}{' '}{@render frags(s)}{/each}</p>
-            {/each}
-            {#if r.combat.length}
-              <p class="mlline mlcombat"><span class="mlactor">Combat</span>
-                {#each r.combat as s, i}{#if i}{' '}{/if}{@render frags(s)}{/each}</p>
-            {/if}
-            {#if r.seen.length}
-              <p class="mlline mlshown"><span class="mlactor">Their hand</span> showed {@render list(r.seen)}.</p>
-            {/if}
-            {#if r.stuck.length}
-              <p class="mlline mlstuck"><span class="mlactor">Could have cast</span> {@render list(r.stuck)}</p>
-            {/if}
-            {#if r.held.length}
-              <p class="mlline mlheld"><span class="mlactor">Held</span> {@render list(r.held)}</p>
-            {/if}
-            {#if r.unused.length}
-              <p class="mlline mlheld"><span class="mlactor">Could still cast</span> {@render list(r.unused)}</p>
-            {/if}
-          </li>
-        {/each}
-      </ol>
-      <p class="mlquiet mlend">Life is at the end of each turn.
-        {#if rec.life_you !== null}The game ended with you on <span class="num">{rec.life_you}</span>
-          and them on <span class="num">{rec.life_them}</span>{quit(rec) ? `, when ${quit(rec)}` : ''}.{/if}</p>
-    {:else if recFailed}
-      <State kind="failed" text={recFailed} action={{ label: 'All games', onclick: back }} />
-    {:else}
-      <State kind="loading" text="Reading the game…" />
-    {/if}
-  </section>
-{/if}
+    </div>
+  {/if}
+  {#if sheet === 'how'}
+    <Sheet title="How you're playing" sub={label ?? 'All decks'} onClose={() => (sheet = null)}>
+      {#snippet info()}<Info bind:open={whys.how} controls="ml-how-why" />{/snippet}
+      <div class="infonote" id="ml-how-why" hidden={!whys.how}>{@render howWhy()}</div>
+      <div class="mlstats">{@render howBody('full')}</div></Sheet>
+  {:else if sheet === 'games'}
+    <Sheet title="Your games" sub={label ?? 'All decks'} onClose={() => (sheet = null)}>
+      {#snippet info()}<Info bind:open={whys.games} controls="ml-games-why" />{/snippet}
+      <div class="infonote" id="ml-games-why" hidden={!whys.games}>{@render gamesWhy()}</div>
+      {@render gamesBody(0)}</Sheet>
+  {:else if sheet === 'notes'}
+    <Sheet title="Notes" sub={label ?? 'All decks'} onClose={() => (sheet = null)}>
+      {#snippet info()}<Info bind:open={whys.notes} controls="ml-notes-why" />{/snippet}
+      <div class="infonote" id="ml-notes-why" hidden={!whys.notes}>{@render notesWhy()}</div>
+      {@render notesBody()}</Sheet>
+  {/if}
 
-<section class="layer mllayer" aria-labelledby="ml-games" hidden={!!opened}>
-  <div class="layerhead"><h2 id="ml-games">Your games</h2><Info bind:open={whyGames}
-    controls="ml-games-why" /><span class="line"></span>
-    {#if label}<span class="n">with {label}</span>{/if}</div>
-  <div class="infonote" id="ml-games-why" hidden={!whyGames}>
-    <p>Every game in the logs you've added, newest first, for the deck picked above. A game
-      added before Whetstone kept games turn by turn, or played with MTGA's Detailed Logs off,
-      has its result but can't be opened.</p></div>
-  {#if shown}
-    <p class="mlfilter">Showing the {listed.length === 1 ? 'game' : `${listed.length} games`}
-      {shown.text}. <button class="archbtn" type="button" onclick={() => (shown = null)}>show all</button></p>
-  {/if}
-  {#if data}
-    {#if listed.length}
-      <div class="tblwrap">
-        <table class="mltable">
-          <caption class="vh">Your MTGA games, newest first</caption>
-          <thead><tr><th scope="col">Day</th><th scope="col">Your deck</th>
-            <th scope="col">Against</th><th scope="col">Result</th><th scope="col"><span class="vh">Open</span></th></tr></thead>
-          <tbody>
-            {#each listed as g (g.match_id + ':' + g.n)}
-              <tr id="ml-row-{g.match_id}:{g.n}" class:flash={flash === `${g.match_id}:${g.n}`}>
-                <td class="mlday">{day(g.played_at)}{#if g.bo === 3}<small> · game {g.n}</small>{/if}</td>
-                <td class="mldeck">{yours(g)}</td>
-                <td class="mlvs" class:mlquiet={!g.opponent}><span class="mlphone">{'against '}</span>{facing(g)}</td>
-                <td class="mlres"><span class={g.won === null ? 'mlquiet' : g.won ? 'mlwon' : 'mllost'}>{result(g)}</span>
-                  <small class="mlquiet">{[seat(g), turnsOf(g.turns), quit(g)].filter(Boolean).join(' · ')}</small></td>
-                <td class="mlgo">{#if g.recorded}<button class="archbtn" type="button" onclick={() => open(g)}>turn by turn</button>{:else}<span class="mlquiet">no record</span>{/if}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {:else}
-      <p class="yfwhat">No games yet. Add your MTGA log after you play, and each game shows
-        here, turn by turn.</p>
-    {/if}
-  {:else if failed}
-    <State kind="failed" text="Couldn't read your games." action={{ label: 'Try again', onclick: load }} />
-  {:else}
-    <State kind="loading" text="Reading your games…" />
-  {/if}
-</section>
+{:else}
+  <!-- ------- B, a laptop: the games beside everything else; a game opens
+       beside the list, so the next one is one press away -->
+  {@render picker()}
+  <div class="mlsplit" class:reading={!!opened}>
+    <section class="mlside mllayer" aria-labelledby="ml-games">
+      {@render head('games', 'Your games', gamesWhy, '', String(listed.length))}
+      {@render gamesBody(0)}
+    </section>
+    <div class="mlmain">
+      {#if opened}
+        {@render turnSection()}
+      {:else}
+        <section class="layer mllayer mlstats" aria-labelledby="ml-how">
+          {@render head('how', "How you're playing", howWhy)}
+          {@render howBody('brief')}
+        </section>
+        {#if notes.length || notesLlm}
+          <section class="layer mllayer" aria-labelledby="ml-notes">
+            {@render head('notes', 'Notes', notesWhy)}
+            {@render notesBody()}
+          </section>
+        {/if}
+        <section class="layer mllayer" aria-labelledby="ml-opp">
+          {@render head('opp', 'Opponents', oppWhy, 'kind-field')}
+          <Opponents refresh={oppTick} onchanged={load} limit={8} />
+        </section>
+      {/if}
+    </div>
+  </div>
+
+{/if}
 
 {#if viewing}
   <CardModal cards={viewing.cards} index={viewing.i} group="card" rolesLabel="What it does"

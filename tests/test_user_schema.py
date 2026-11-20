@@ -101,3 +101,24 @@ def test_old_runs_survive_the_move_to_a_run_table():
         db._migrate_user(conn)
         assert conn.execute("SELECT run_id, deck_id, created_at FROM deck_run"
                             ).fetchall() == [("abc123", 1, "2026-01-01")]
+
+
+def test_builds_arrive_with_every_named_match_filed_under_its_deck():
+    """plans/opponents.md O3: before builds a name had one named row, so the
+    column's arrival files every log row of that name under it. Once."""
+    with tempfile.TemporaryDirectory() as d:
+        conn = _fresh(Path(d) / "old.sqlite")
+        conn.execute("ALTER TABLE field_deck DROP COLUMN build_of")
+        conn.execute("ALTER TABLE field_deck DROP COLUMN build")
+        said = conn.execute("""INSERT INTO field_deck (format, name, seen_at, source, complete, cards)
+                               VALUES ('historic', 'Goblins', 'x', 'said', 0, '[]')""").lastrowid
+        logs = [conn.execute(f"""INSERT INTO field_deck (format, name, seen_at, source, complete,
+                                     cards) VALUES ('historic', '{n}', 'x', 'log', 0, '[]')""").lastrowid
+                for n in ("goblins", "Unplaced")]
+        conn.commit()
+        db._migrate_user(conn)
+        got = [conn.execute("SELECT build_of FROM field_deck WHERE id=?", (i,)).fetchone()[0]
+               for i in logs]
+        assert got == [said, None]
+        db._migrate_user(conn)                       # idempotent: nothing moves twice
+        conn.close()

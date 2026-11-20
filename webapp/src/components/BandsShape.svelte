@@ -138,8 +138,8 @@
            amber above since UI revamp Stage 3; both were amber), so a
            red-green or greyscale reader still gets it. -->
       <span class="val">{bare ? `${b.low}–${b.high}` : b.value}{#if !bare && b.status === 'high'}<span
-        class="g" aria-hidden="true">▲</span><span class="vh"> above the band</span>{:else if !bare && b.status === 'low'}<span
-        class="g" aria-hidden="true">▼</span><span class="vh"> below the band</span>{/if}</span>
+        class="g" aria-hidden="true">▲</span><span class="vh">{' '}above the band</span>{:else if !bare && b.status === 'low'}<span
+        class="g" aria-hidden="true">▼</span><span class="vh">{' '}below the band</span>{/if}</span>
       <!-- The engine measured how much, not just how many -- but only for the
            roles with a mechanical counterpart, and only for the cards whose
            quantity was not assumed. `unknown` is printed BESIDE the total on

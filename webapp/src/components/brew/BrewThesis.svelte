@@ -82,9 +82,15 @@
         {/snippet}
       </EditField>
       {#if wincons.filed.length}
-        <p class="brewwinsum">also filed as a win condition:
-          {#each wincons.filed as c, i (c.oracle_id)}{#if i}, {/if}<span
-            class="brewwincard"><span class="qty">{c.copies}</span> {c.name}</span>{/each}</p>
+        <!-- One span, so the line is ONE item of `.brewwinsum`'s grid. Bare,
+             each card and each comma was a grid row of its own: "4 Ornithopter",
+             then ",", then "2 Esper Sentinel" (screenshot, 2026-11-20). The comma
+             is `{', '}` because Svelte trims the space at a block's edge, and
+             the count is held to its card by a no-break space: inline, the line
+             wrapped between "4" and "Ornithopter". -->
+        <p class="brewwinsum"><span>also filed as a win condition:
+          {#each wincons.filed as c, i (c.oracle_id)}{#if i}{', '}{/if}<span
+            class="brewwincard"><span class="qty">{c.copies}</span>&nbsp;{c.name}</span>{/each}</span></p>
       {/if}
       {#if wincons.cards}
         <!-- Two lines on purpose: run together they wrapped with a stray

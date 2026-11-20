@@ -288,6 +288,34 @@ def runs(conn: sqlite3.Connection, deck_id: int) -> list[dict]:
            ORDER BY r.created_at DESC""", (deck_id,))]
 
 
+def latest_counts(conn: sqlite3.Connection) -> dict[int, dict]:
+    """{deck_id: {errors, warns, n}} for each deck's newest run, every deck at
+    once: the Decks page's tiles, which must read the run the deck page opens on.
+
+    The newest run comes from deck_run, as in `for_run`. The tiles used to ask
+    `finding` which run was newest, which answers with the last run that found
+    something. Deck 194's newest run (2026-10-13, 6ae63dc3) found nothing, so its
+    tile read 2026-09-02's run instead (ad5c1e2a). That run was info-only, so the
+    tile showed 0/0 by coincidence: it would have shown that old run's errors
+    just the same. A deck with a run is audited even when the run found nothing;
+    `n` is 0 then, and the tile says "nothing flagged", not "not checked yet".
+    """
+    out: dict[int, dict] = {}
+    for did, sev, n in conn.execute(
+            """SELECT r.deck_id, f.severity, COUNT(f.id) FROM deck_run r
+               LEFT JOIN finding f ON f.run_id = r.run_id
+               WHERE r.run_id = (SELECT run_id FROM deck_run WHERE deck_id = r.deck_id
+                                 ORDER BY created_at DESC LIMIT 1)
+               GROUP BY r.deck_id, f.severity"""):
+        c = out.setdefault(did, {"errors": 0, "warns": 0, "n": 0})
+        c["n"] += n
+        if sev == "error":
+            c["errors"] = n
+        elif sev == "warn":
+            c["warns"] = n
+    return out
+
+
 def for_run(conn: sqlite3.Connection, deck_id: int,
             run_id: str | None = None) -> list[dict]:
     """Normalised findings for one run; the latest run when none is named.

@@ -447,3 +447,44 @@ def test_ask_and_brew_read_the_decks_checked_notes(member, oids, monkeypatch):
     assert ('- hunch (from Affinity, this build\'s original): "You lose the long games."'
             in text)
     assert "checker turned down" not in text
+
+
+def test_opponents_answer_their_contract_with_builds(players):
+    """plans/opponents.md D1, D2, O3: the Match log's Opponents section and the
+    naming step read one route. The second opponent showed the same cards, so
+    naming the first placed it too; naming it again as a NEW build splits the
+    name's record in two."""
+    me, other = players.me, players.other
+    me.post("/api/mtga/log", json=body(one_match("M-1", won=True)))
+    st = me.get("/api/mtga").json()
+    shown = st["unplaced"][0]["shown"]
+    assert len(shown) == 5 and set(shown[0]) == declared("ShownCard")
+    first = st["unplaced"][0]["field_id"]
+    me.post(f"/api/mtga/opponent/{first}", json={"name": "Weenie White"})
+    me.post("/api/mtga/log", json=body(one_match("M-2", won=False)))
+    o = me.get("/api/mtga/opponents").json()
+    assert set(o) == declared("MtgaOpponents")
+    f = o["formats"][0]
+    assert set(f) == declared("OpponentsFormat") and set(f["unnamed"]) == declared("OpponentTally")
+    deck = f["decks"][0]
+    assert set(deck) == declared("OpponentDeck") and set(deck["builds"][0]) == declared("OpponentBuild")
+    assert (deck["name"], deck["faced"], deck["by"], len(deck["builds"])) == ("Weenie White", 2, "you", 1)
+    log2 = [r for r in db.connect("player").execute(
+        "SELECT id FROM field_deck WHERE source='log' ORDER BY id").fetchall()][1][0]
+    bad = me.post(f"/api/mtga/opponent/{log2}", json={"name": "Weenie White", "build": "x"})
+    assert bad.status_code == 400
+    r = me.post(f"/api/mtga/opponent/{log2}",
+                json={"name": "Weenie White", "build": "new", "label": "the Thune one"})
+    assert r.status_code == 200 and set(r.json()) == declared("MtgaNamed") and r.json()["new_build"]
+    deck = me.get("/api/mtga/opponents").json()["formats"][0]["decks"][0]
+    assert [(b["label"], b["faced"], b["won"]) for b in deck["builds"]] == [
+        (None, 1, 1), ("the Thune one", 1, 0)]
+    assert other.get("/api/mtga/opponents").json() == {"formats": []}     # a member's own
+    b = deck["builds"][1]["id"]
+    assert me.post(f"/api/field/{b}/label", json={"label": 5}).status_code == 400
+    assert me.post(f"/api/field/{b}/label", json={"label": "Thune"}).json()["build"] == "Thune"
+    assert other.post(f"/api/field/{b}/label", json={"label": "x"}).status_code == 404
+    assert me.post(f"/api/field/{b}/build-of", json={}).status_code == 400
+    assert me.post(f"/api/field/{b}/own-deck", json={"name": "Mono White Aggro"}).json()["name"] \
+        == "Mono White Aggro"
+    assert me.post(f"/api/field/{b}/build-of", json={"name": "Weenie White"}).json()["builds"] == 2

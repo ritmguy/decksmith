@@ -21,6 +21,19 @@
   - Your field: rename, merge, forget -- the same three Brew may propose.
     Merge and forget confirm once; neither can be taken back.
 
+  plans/opponents.md (2026-11-19, Chris: "I don't have any way to know what I
+  have named"; "Display of the cards helps since I can recognize by art or
+  text before just a card name"):
+  - To name shows the cards they showed as CARDS (D2), each opening the card
+    viewer, and your names as a visible list, most faced first -- not a
+    <datalist> that shows only once you type. Pick one of yours and it asks
+    which BUILD of it this was (O3): it pre-picks the build that shares the
+    most of what they showed, or "a new build" when none shares a card (D11).
+  - The third tab is "Opponents" (D12): the Match log's own list (Opponents),
+    with its rename, merge, forget and the build moves.
+  - On a phone it's a full-screen sheet with Name it / Skip / Don't know
+    pinned to the bottom (D8).
+
   The `<dialog>`/`showModal()` of CardModal and ExportModal: Tab is trapped,
   Esc closes, the page behind is inert and does not scroll. It never opens by
   itself; the page's "See what came in" and "N to name" open it.
@@ -38,8 +51,10 @@
   import { link } from '../../lib/router.svelte'
   import { arch, day, nice, plural, titleCase } from '../../lib/util'
   import { wildcardParts } from '../../lib/brew'
-  import type { FieldEntry, MtgaInventory, MtgaNamed, MtgaStatus, MtgaUnplaced,
-                MtgaUpload } from '../../lib/types'
+  import CardModal from '../CardModal.svelte'
+  import Opponents from '../Opponents.svelte'
+  import type { MtgaInventory, MtgaNameBody, MtgaNamed, MtgaOpponents, MtgaStatus,
+                MtgaUnplaced, MtgaUpload, OpponentBuild, OpponentDeck } from '../../lib/types'
 
   type Tab = 'in' | 'name' | 'field'
   let { result, status, start = 'in', onClose, onchanged }: {
@@ -97,41 +112,83 @@
   let said = $state<string>('')          // what the last press did, in words
   let err = $state('')
 
-  // What the box offers: the member's own names for this format first, then
-  // the archetypes the format's field knows. A suggestion, never a correction.
-  let field = $state<FieldEntry[]>([])
+  // Your names (D2): the decks you named in this format, most faced first,
+  // each with its builds so the step can ask which (O3). The tournament
+  // field's archetype names come up as you type, as the box offered them (U6).
+  let opp = $state<MtgaOpponents | null>(null)
   let known = $state<string[]>([])
   const fmt = $derived(cur?.format ?? 'historic')
-  async function loadField(f?: string) {
-    try {
-      const r = await get(`/api/field${f ? `?format=${encodeURIComponent(f)}` : ''}`)
-      field = r.entries
-      if (f) known = r.archetypes
-    } catch { /* the box still takes what is typed */ }
+  async function loadNames(f: string) {
+    try { opp = await get(`/api/mtga/opponents?format=${encodeURIComponent(f)}`) } catch { opp = null }
+    try { known = (await get(`/api/field?format=${encodeURIComponent(f)}`)).archetypes } catch { known = [] }
   }
-  $effect(() => { if (tab === 'name') loadField(fmt) })
-  $effect(() => { if (tab === 'field') loadField() })
-  const offers = $derived([...new Set([
-    ...field.filter(e => e.format === fmt).map(e => e.name),
-    ...known.map(k => nice(arch(k))),
-  ])])
+  $effect(() => { if (tab === 'name') loadNames(fmt) })
+  const mine = $derived((opp?.formats.find(x => x.format === fmt)?.decks ?? []).filter(d => d.by === 'you'))
+  const TOP = 6
+  let showAll = $state(false)
+  const q = $derived(draft.trim().toLowerCase())
+  const matching = $derived(mine.filter(d => !q || d.name.toLowerCase().includes(q)))
+  const listed = $derived(q || showAll ? matching : matching.slice(0, TOP))
+  const exact = $derived(mine.find(d => d.name.toLowerCase() === q) ?? null)
+  const fromField = $derived(q ? [...new Set(known.map(k => nice(arch(k))))]
+    .filter(n => n.toLowerCase().includes(q) && !mine.some(d => d.name.toLowerCase() === n.toLowerCase()))
+    .slice(0, 4) : [])
 
-  async function nameIt(e: SubmitEvent) {
-    e.preventDefault()
-    if (!cur || !draft.trim() || busy) return
+  // The pick: one of your names, whose build is then asked about, or a new one.
+  let picked = $state<{ name: string; deck: OpponentDeck | null } | null>(null)
+  let build = $state<'new' | number>('new')
+  let label = $state('')
+  const theirs = $derived(new Set((cur?.shown ?? []).map(c => c.oracle_id)))
+  const shares = (b: OpponentBuild) => b.cards.filter(c => theirs.has(c.oracle_id)).length
+  const short = (n: string) => n.split(' // ')[0]
+  const buildName = (b: OpponentBuild) =>
+    b.label ?? (b.own.length ? `${b.own.map(short).join(', ')}…` : 'its first build')
+  function pick(name: string, deck: OpponentDeck | null) {
+    picked = { name, deck }
+    draft = name
+    label = ''
+    if (deck) {
+      // D11: the build sharing the most of what they showed, if it shares a card.
+      const best = [...deck.builds].sort((a, b) => shares(b) - shares(a))[0]
+      build = best && shares(best) > 0 ? best.id : 'new'
+    } else build = 'new'
+  }
+  // A name you already use, typed in full, asks about its builds at once.
+  $effect(() => { if (!picked && exact) pick(exact.name, exact) })
+  const preview = (d: OpponentDeck) =>
+    (d.builds[0]?.cards ?? []).slice(0, 3).map(c => short(c.name)).join(', ')
+  const nameText = $derived(!picked ? (draft.trim() ? `Name it “${draft.trim()}”` : 'Name it')
+    : picked.deck ? (build === 'new' ? `Name it: ${picked.name}, a new build` : `Name it: ${picked.name}`)
+    : `Name it “${picked.name}”`)
+
+  // The card viewer, over the dialog, for the cards they showed.
+  let viewing = $state<number | null>(null)
+  const viewCards = $derived((cur?.shown ?? []).map(c => ({ oracle_id: c.oracle_id, name: c.name, mana_cost: null })))
+
+  function reset() { draft = ''; picked = null; build = 'new'; label = ''; showAll = false }
+  async function nameIt(e?: SubmitEvent) {
+    e?.preventDefault()
+    if (!cur || busy || !draft.trim()) return
+    const deck = picked?.deck ?? null
     busy = true; err = ''
     try {
-      const r: MtgaNamed = await post(`/api/mtga/opponent/${cur.field_id}`, { name: draft })
-      said = `Named ${r.name}${r.placed ? `, and ${r.placed} more ${r.placed === 1 ? 'match' : 'matches'} with it` : ''}.`
-      draft = ''
+      const body: MtgaNameBody = { name: picked?.name ?? draft }
+      if (deck) {
+        body.build = build
+        if (build === 'new' && label.trim()) body.label = label.trim()
+      }
+      const r: MtgaNamed = await post(`/api/mtga/opponent/${cur.field_id}`, body)
+      said = `Named ${r.name}${r.new_build ? ', a new build' : ''}${r.placed ? `, and ${r.placed} more ${r.placed === 1 ? 'match' : 'matches'} with it` : ''}.`
+      reset()
       await onchanged()
+      await loadNames(fmt)
     } catch (x: any) { err = String(x?.message ?? x) } finally { busy = false }
   }
   function skip() {
     if (!cur) return
     skipped = [...skipped, cur.field_id]
     said = 'Skipped: it comes back next time.'
-    draft = ''
+    reset()
   }
   async function dontKnow() {
     if (!cur || busy) return
@@ -139,48 +196,9 @@
     try {
       await post(`/api/mtga/opponent/${cur.field_id}/drop`)
       said = "Left out: it won't be asked about again. The match still counts."
-      draft = ''
+      reset()
       await onchanged()
     } catch (x: any) { err = String(x?.message ?? x) } finally { busy = false }
-  }
-
-  // --------------------------------------------------------------- your field
-  const formats = $derived([...new Set(field.map(e => e.format))])
-  type Doing = { id: number; kind: 'rename' | 'merge' | 'forget'; name: string; other: number | null;
-                 armed: boolean; busy: boolean; err: string }
-  let doing = $state<Doing | null>(null)
-  let fieldSaid = $state('')
-  function begin(e: FieldEntry, kind: Doing['kind']) {
-    fieldSaid = ''
-    doing = { id: e.id, kind, name: e.name, other: null, armed: false, busy: false, err: '' }
-  }
-  const others = (e: FieldEntry) => field.filter(x => x.format === e.format && x.id !== e.id)
-  async function act(e: FieldEntry, ev?: SubmitEvent) {
-    ev?.preventDefault()
-    const d = doing
-    if (!d || d.busy) return
-    // Merge and forget cannot be taken back: the first press arms, the
-    // second does it, as deleting a deck does.
-    if (d.kind !== 'rename' && !d.armed) { d.armed = true; return }
-    d.busy = true; d.err = ''
-    try {
-      if (d.kind === 'rename') {
-        const r = await post(`/api/field/${e.id}/rename`, { name: d.name })
-        fieldSaid = `Renamed to ${r.name}.`
-      } else if (d.kind === 'merge') {
-        if (d.other === null) { d.err = 'Pick the deck to merge it with.'; d.busy = false; d.armed = false; return }
-        const r = await post(`/api/field/${e.id}/merge`, { other: d.other, name: d.name })
-        fieldSaid = `Merged as ${r.name}: seen ${r.mentions} times.`
-      } else {
-        const r = await post(`/api/field/${e.id}/forget`)
-        fieldSaid = `Forgot ${r.name}.${r.unplaced ? ` ${matches(r.unplaced)} went back to To name.` : ''}`
-      }
-      doing = null
-      await loadField()
-      await onchanged()
-    } catch (x: any) {
-      d.err = String(x?.message ?? x); d.busy = false; d.armed = false
-    }
   }
 </script>
 
@@ -199,7 +217,7 @@
       <button class="tab" role="tab" class:active={tab === 'name'} aria-selected={tab === 'name'}
               onclick={() => (tab = 'name')}>To name <span class="tn">{toName}</span></button>
       <button class="tab" role="tab" class:active={tab === 'field'} aria-selected={tab === 'field'}
-              onclick={() => (tab = 'field')}>Your field</button>
+              onclick={() => (tab = 'field')}>Opponents</button>
     </div>
 
     <div class="exbody mmbody">
@@ -291,22 +309,101 @@
               <span>{#if cur.deck}your <a href="/deck/{cur.deck.deck_id}" use:link onclick={shut}
                 >{titleCase(cur.deck.name)}</a>{:else}your {cur.deck_name ?? 'deck'}{/if}</span>
               <span class="mtgares">{cur.won === null ? 'result unknown' : cur.won ? 'you won' : 'you lost'}</span></p>
-            <p class="mmshowed"><span class="brewlabel">they showed</span>
-              {cur.cards.length ? cur.cards.join(', ') : 'nothing Whetstone can read yet'}</p>
+            {#if cur.shown.length}
+              <p class="brewlabel mmshowhead">they showed <span class="num">{cur.shown.length}</span>
+                {cur.shown.length === 1 ? 'card' : 'cards'} <span class="mmtap">· tap one to read it</span></p>
+              <div class="mmshots">
+                {#each cur.shown as c, i (c.oracle_id)}
+                  <button type="button" class="mmshot" onclick={() => (viewing = i)} aria-label="{c.name}: open the card">
+                    {#if c.image}<img src={c.image} alt="" loading="lazy" decoding="async" />{:else}<span class="mmnoimg">{c.name}</span>{/if}
+                  </button>
+                {/each}
+              </div>
+            {:else}
+              <p class="mmshowed"><span class="brewlabel">they showed</span>
+                {cur.cards.length ? cur.cards.join(', ') : 'nothing Whetstone can read yet'}</p>
+            {/if}
             <form class="mmform" onsubmit={nameIt}>
               <label class="brewlabel" for="mm-name">what deck was it?</label>
-              <input id="mm-name" type="text" maxlength="80" list="mm-offers" autocomplete="off"
-                     placeholder="e.g. Azorius Control" bind:value={draft} disabled={busy} />
-              <datalist id="mm-offers">{#each offers as o (o)}<option value={o}></option>{/each}</datalist>
-              <div class="mmacts">
-                <button class="btn primary" type="submit" disabled={busy || !draft.trim()}
-                  >{busy ? 'Saving…' : 'Name it'}</button>
-                <button class="btn" type="button" disabled={busy} onclick={skip}>Skip</button>
-                <button class="btn" type="button" disabled={busy} onclick={dontKnow}>Don't know</button>
+              <input id="mm-name" type="text" maxlength="80" autocomplete="off"
+                     placeholder="Type a name, or pick one of yours below" bind:value={draft}
+                     oninput={() => (picked = null)} disabled={busy} />
+              {#if !picked}
+                <div class="mmnames">
+                  <p class="brewlabel">{q ? 'your names that match' : 'your names · most faced first'}</p>
+                  {#if listed.length || fromField.length || draft.trim()}
+                    <ul class="mmnamelist">
+                      {#if draft.trim() && !exact}
+                        <li><button type="button" class="mmnamebtn" onclick={() => pick(draft.trim(), null)}>
+                          <span class="mmnm">A new deck: <b>“{draft.trim()}”</b></span>
+                          <span class="mmfaced">kept as you type it</span></button></li>
+                      {/if}
+                      {#each listed as d (d.name)}
+                        {@const sh = d.builds.reduce((m, b) => Math.max(m, shares(b)), 0)}
+                        <li><button type="button" class="mmnamebtn" onclick={() => pick(d.name, d)}>
+                          <span class="mmnm">{d.name}</span>
+                          <span class="mmfaced">faced <span class="num">{d.faced}</span>{d.builds.length > 1 ? ` · ${d.builds.length} builds` : ''}</span>
+                          <span class="mmpre">{preview(d)}{#if sh}<span class="mmshare">{` · shares ${sh} of the cards they showed`}</span>{/if}</span>
+                        </button></li>
+                      {/each}
+                      {#each fromField as n (n)}
+                        <li><button type="button" class="mmnamebtn" onclick={() => pick(n, null)}>
+                          <span class="mmnm">{n}</span><span class="mmfaced">in the tournament field</span></button></li>
+                      {/each}
+                    </ul>
+                  {:else}
+                    <p class="mtgaquiet">You haven't named a deck yet: type the first.</p>
+                  {/if}
+                  {#if !q && !showAll && matching.length > TOP}
+                    <button class="btn mmall" type="button" onclick={() => (showAll = true)}>Show all {matching.length} of your names</button>
+                  {/if}
+                </div>
+              {:else if picked.deck}
+                <fieldset class="mmbuilds">
+                  <legend class="brewlabel">which build of {picked.name}?</legend>
+                  {#each picked.deck.builds as b (b.id)}
+                    <label class="mmbuild" class:on={build === b.id}>
+                      <input type="radio" name="mm-build" checked={build === b.id} onchange={() => (build = b.id)} />
+                      <span class="mmbtext">
+                        <span class="mmbname">{picked.deck.builds.length > 1 || b.label ? buildName(b) : 'The same deck as before'}</span>
+                        <span class="mmbmeta">faced <span class="num">{b.faced}</span> · shares <span class="num">{shares(b)}</span>
+                          of the <span class="num">{cur.shown.length}</span> cards they showed</span>
+                        {#if b.cards.some(c => c.image)}
+                          <span class="mmthumbs">{#each b.cards.filter(c => c.image).slice(0, 8) as c (c.oracle_id)}<img src={c.image} alt={c.name} loading="lazy" decoding="async" />{/each}</span>
+                        {/if}
+                      </span>
+                    </label>
+                  {/each}
+                  <label class="mmbuild" class:on={build === 'new'}>
+                    <input type="radio" name="mm-build" checked={build === 'new'} onchange={() => (build = 'new')} />
+                    <span class="mmbtext"><span class="mmbname">A new build of {picked.name}</span>
+                      <span class="mmbmeta">Same plan, different cards. It's counted under {picked.name} and kept
+                        apart, and you can make it a deck of its own later.</span></span>
+                  </label>
+                  {#if build === 'new'}
+                    <div class="mmlabel">
+                      <label class="mmbmeta" for="mm-build-name">a name for this build, if you like</label>
+                      <input id="mm-build-name" type="text" maxlength="60" autocomplete="off"
+                             placeholder="e.g. the aggressive one" bind:value={label} />
+                      <p class="mtgaquiet">Left blank, it's shown by the cards it showed{cur.shown.length ? `: ${cur.shown.slice(0, 3).map(c => short(c.name)).join(', ')}` : ''}.</p>
+                    </div>
+                  {/if}
+                  <p><button class="archbtn" type="button" onclick={() => { picked = null }}>pick another name</button></p>
+                </fieldset>
+              {:else}
+                <p class="mtgaquiet">A new deck in your Opponents, kept exactly as you typed it.
+                  <button class="archbtn" type="button" onclick={() => { picked = null }}>pick another name</button></p>
+              {/if}
+              <div class="mmbar">
+                <div class="mmacts">
+                  <button class="btn primary" type="submit" disabled={busy || !draft.trim()}
+                    >{busy ? 'Saving…' : nameText}</button>
+                  <button class="btn" type="button" disabled={busy} onclick={skip}>Skip</button>
+                  <button class="btn" type="button" disabled={busy} onclick={dontKnow}>Don't know</button>
+                </div>
+                <p class="mtgaquiet mmhelp">Later matches with the same cards get the name too. <b>Skip</b>
+                  asks again next time; <b>Don't know</b> never asks again, and the match still counts.</p>
               </div>
-              <p class="mtgaquiet">Kept exactly as you type it. Later matches with the same
-                cards get the name too. <b>Skip</b> asks again next time; <b>Don't know</b>
-                never asks again, and the match still counts.</p>
             </form>
             {#if err}<p class="formmsg err mtgamsg">{err}</p>{/if}
             {#if queue.length > 1}<p class="mtgaquiet">{queue.length - 1} more after this one.</p>{/if}
@@ -321,64 +418,13 @@
         {/if}
 
       {:else}
-        {#if fieldSaid}<p class="formmsg ok mtgamsg" role="status">{fieldSaid}</p>{/if}
-        {#if !field.length}
-          <p class="mtgahead">No decks in your field yet.</p>
-          <p class="mtgaquiet">Name an opponent, or paste a deck you face into Brew, and it
-            shows here.</p>
-        {/if}
-        {#each formats as f (f)}
-          <p class="brewlabel mmfmt">{f}</p>
-          <ul class="mmfield">
-            {#each field.filter(e => e.format === f) as e (e.id)}
-              <li>
-                <div class="mmrow">
-                  <span class="mmname">{e.name}</span>
-                  <span class="mtgaquiet">{e.source === 'paste' ? 'pasted list' : 'named'}
-                    · seen {e.mentions === 1 ? 'once' : `${e.mentions} times`}{e.matches ? ` · ${matches(e.matches)} on MTGA` : ''}</span>
-                  <span class="mmrowacts">
-                    <button class="archbtn" type="button" onclick={() => begin(e, 'rename')}>rename</button>
-                    {#if others(e).length}<button class="archbtn" type="button" onclick={() => begin(e, 'merge')}>merge</button>{/if}
-                    <button class="archbtn" type="button" onclick={() => begin(e, 'forget')}>forget</button>
-                  </span>
-                </div>
-                {#if e.key_cards.length}<p class="mtgaquiet mmkeys">{e.key_cards.join(', ')}</p>{/if}
-                {#if doing && doing.id === e.id}
-                  <form class="mmedit" onsubmit={ev => act(e, ev)}>
-                    {#if doing.kind === 'merge'}
-                      <label class="brewlabel" for="mm-other">merge with</label>
-                      <select id="mm-other" bind:value={doing.other}>
-                        <option value={null}>choose a deck</option>
-                        {#each others(e) as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
-                      </select>
-                    {/if}
-                    {#if doing.kind !== 'forget'}
-                      <label class="brewlabel" for="mm-newname">{doing.kind === 'merge' ? 'keep the name' : 'new name'}</label>
-                      <input id="mm-newname" type="text" maxlength="80" bind:value={doing.name} list="mm-keep" />
-                      {#if doing.kind === 'merge' && doing.other !== null}
-                        <datalist id="mm-keep"><option value={e.name}></option>{#each others(e).filter(o => o.id === doing?.other) as o (o.id)}<option value={o.name}></option>{/each}</datalist>
-                      {/if}
-                    {:else}
-                      <p class="mtgaquiet">Forget {e.name}? Its MTGA matches go back to To name.
-                        This can't be undone.</p>
-                    {/if}
-                    <div class="mmacts">
-                      <button class="btn" class:danger={doing.kind !== 'rename'} class:armed={doing.armed}
-                              type="submit" disabled={doing.busy || (doing.kind !== 'forget' && !doing.name.trim())}
-                        >{doing.busy ? 'Saving…' : doing.armed ? (doing.kind === 'merge' ? 'Yes, merge them' : 'Yes, forget it')
-                          : doing.kind === 'rename' ? 'Rename' : doing.kind === 'merge' ? 'Merge' : 'Forget'}</button>
-                      <button class="btn" type="button" onclick={() => (doing = null)}>Cancel</button>
-                    </div>
-                    {#if doing.kind === 'merge'}<p class="mtgaquiet">Their sightings add up and their
-                      key cards join; can't be undone.</p>{/if}
-                    {#if doing.err}<p class="formmsg err mtgamsg">{doing.err}</p>{/if}
-                  </form>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        {/each}
+        <Opponents compact {onchanged} />
       {/if}
     </div>
   </div>
 </dialog>
+
+{#if viewing !== null && viewCards.length}
+  <CardModal cards={viewCards} index={viewing} group="card" rolesLabel="What it does"
+             onIndex={i => (viewing = i)} onClose={() => (viewing = null)} />
+{/if}

@@ -569,6 +569,23 @@ def test_place_refuses_noise():
     assert A.place(set("klmz"), big)["by"] == "named"
 
 
+
+def test_two_builds_of_one_name_never_split_its_vote():
+    """plans/opponents.md O3, D5: Chris met a Heliod Weenie White and a Thune
+    one that showed no card in common. Two builds of one name share its vote;
+    an opponent is put on a build only when one clearly beats the other, and
+    otherwise counts under the name with no build -- nobody is asked."""
+    heliod, thune = frozenset("hijk"), frozenset("tuvw")
+    cands = [("Weenie White", "named", heliod, 1), ("Weenie White", "named", thune, 2),
+             ("Boros Aggro", "named", frozenset("bc"), 3)]
+    p = A.place(set("hijq"), cands)
+    assert (p["name"], p["build"]) == ("Weenie White", 1)
+    p = A.place(set("hitu"), cands)                       # 2 and 2: the name, no build
+    assert (p["name"], p["build"]) == ("Weenie White", None)
+    assert A.place(set("ghq"), [("Goblins", "named", frozenset("gh"), 7)])["build"] == 7
+    assert A.place(set("ghq"), [("Goblins", "named", frozenset("gh"))])["build"] is None
+    assert A.place(set("ab"), cands)["build"] is None     # nothing placed, nothing built
+
 def test_naming_an_unplaced_deck_places_the_next_one(member, oids):
     o, _ = oids
     grp = {1000 + i: o[i] for i in range(15)} | {2000 + i: o[40 + i] for i in range(7)}

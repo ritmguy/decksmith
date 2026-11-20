@@ -341,3 +341,32 @@ def test_two_of_a_token_and_a_target_already_said():
     assert "Their Elf Warrior token ×2 hit you for 4." in text
     assert "targeted" not in text
     assert "Their Elvish Warmaster was destroyed by Fatal Push." in text
+
+
+def test_a_trip_to_the_stack_and_a_repeated_target_are_said_once():
+    """11/20's Red Deck Wins game, turn 7, as recorded: Monstrous Rage and
+    Bulk Up each `moved` to the stack twice beside their one cast, and each
+    targeted Slickshot Show-Off three times (one TargetSpec per trip). The page
+    printed nine sentences where three were news. A trip to the stack with no
+    cast stays: the record never drops what it can't name."""
+    E = lambda **k: {"who": "them", "card": None, "zone": None, "target": None, "target_who": None,
+                     "amount": None, "cause": None, **k}
+    c = lambda n: {"name": n, "oracle_id": None}
+    show, rage, bulk = c("Slickshot Show-Off"), c("Monstrous Rage"), c("Bulk Up")
+    aim = lambda s: E(kind="target", card=s, target=show, target_who="them")
+    t = {"whose": "them", "events": [
+        E(kind="cast", card=show, zone="stack"),
+        E(kind="cast", card=rage, zone="stack"), aim(rage),
+        E(kind="moved", card=rage, zone="stack"), aim(rage),
+        E(kind="moved", card=rage, zone="stack"), aim(rage),
+        E(kind="cast", card=bulk, zone="stack"), aim(bulk),
+        E(kind="moved", card=bulk, zone="stack"), aim(bulk),
+        E(kind="moved", card=c("Fable of the Mirror-Breaker"), zone="stack"),
+    ]}
+    text = "\n".join(GR._turn_lines(t))
+    assert text.count("Their Monstrous Rage targeted their Slickshot Show-Off.") == 1
+    assert text.count("Their Bulk Up targeted their Slickshot Show-Off.") == 1
+    assert "Monstrous Rage went to the stack" not in text
+    assert "Bulk Up went to the stack" not in text
+    # No cast of it this turn: the unknown move is still said.
+    assert "Their Fable of the Mirror-Breaker went to the stack." in text

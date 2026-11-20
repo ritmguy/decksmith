@@ -302,7 +302,7 @@ While a brew is a draft and still short of its size, its deck page holds back th
 
 ## Where its information comes from
 
-- **Cards**, prices and legality come from Whetstone's card data, including cards newer than the AI itself. Cards printed after mid-September 2026 haven't had their mechanics read by Whetstone yet. For those, the AI works from the card's text and says so.
+- **Cards**, prices and legality come from Whetstone's card data, including cards newer than the AI itself. The newest cards may not have had their mechanics read by Whetstone yet. For those, the AI works from the card's text and says so.
 - **Commander:** WotC's precons for the mana, and hundreds of player-built decks for average cost, tutors, salt and how many cards do each job: the same as [Command Zone](#command-zone). How often Commander players run a card comes from EDHREC. There's no Commander "field" of decks you'll face, the way Modern has one: the player decks Whetstone has are spread over hundreds of different commanders, mostly one deck each.
 - **Modern and Standard:** thousands of recent tournament decks.
 - **Historic:** the only tournament lists published in the last year are the **109 decks from Arena Championship 12** (May 2026), from magic.gg. No Historic archetype has enough decks to be sure about, so take what the AI says about the Historic field as a sketch of what strong players brought, not a full picture. It's told to say so. There are no best-of-one lists anywhere.

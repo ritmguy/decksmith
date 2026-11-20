@@ -83,14 +83,14 @@
       <p class="brewlabel">{inLabel}</p>
       {#if ins.length}
         <ul class="brewglist">{#each ins as c (c.name + c.zone)}<li><span class="qty">+{c.qty}</span>
-          {c.name}{#if c.zone === 'side'} <span class="tag">side</span>{/if}</li>{/each}</ul>
+          {c.name}{#if c.zone === 'side'}{' '}<span class="tag">side</span>{/if}</li>{/each}</ul>
       {:else}<p class="brewgsub">nothing</p>{/if}
     </div>
     <div>
       <p class="brewlabel">{outLabel}</p>
       {#if outs.length}
         <ul class="brewglist">{#each outs as c (c.name + c.zone)}<li><span class="qty">−{c.qty}</span>
-          {c.name}{#if c.zone === 'side'} <span class="tag">side</span>{/if}</li>{/each}</ul>
+          {c.name}{#if c.zone === 'side'}{' '}<span class="tag">side</span>{/if}</li>{/each}</ul>
       {:else}<p class="brewgsub">nothing</p>{/if}
     </div>
   </div>

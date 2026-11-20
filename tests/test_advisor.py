@@ -598,3 +598,23 @@ def test_mentioned_cards_says_not_released_rather_than_not_legal():
     brief = advisor.mentioned_cards(conn, f"is {name} worth playing?")
     assert f"not released until {when}" in brief
     assert "NOT LEGAL" not in brief
+
+
+def test_the_cached_prompts_carry_no_population_count():
+    """The preamble said "190 WotC precons" and the Commander shape rule "190
+    real preconstructed decks" while the corpus held 198 (2026-11-20); every
+    precon refresh moves the number, and these are the CACHED halves, so a
+    live count would break the cache too. Counts belong on the measured
+    lines (STATS, MEASURED NOW), which read the population they name."""
+    import re
+    from decksmith import brew
+    count = re.compile(r"\b\d[\d,.]*k?\s+(?:\w+\s+){0,2}"
+                       r"(?:precons?|preconstructed|decks|tournament|lists)\b", re.I)
+    texts = {"PREAMBLE": advisor.PREAMBLE,
+             "brew 60-card": brew.BREW_PREAMBLE,
+             "brew commander": brew.BREW_PREAMBLE_COMMANDER,
+             "shape commander": advisor._shape_rules("commander", decklist=False),
+             "shape modern": advisor._shape_rules("modern", decklist=False)}
+    for name, text in texts.items():
+        hit = count.search(" ".join(text.split()))
+        assert not hit, f"{name}: {hit.group(0)!r}"

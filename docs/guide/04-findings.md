@@ -44,7 +44,7 @@ Each deck tile sums up its findings in one badge:
 
 - **Banned or not allowed** — a card that isn't legal in the deck's format, like "Phlage, Titan of Fire's Fury is banned in Modern". Always fix this one: the deck can't be played as it stands.
 - **Over the copy limit** — too many copies of one card, like "Lightning Bolt: 5 copies — Modern allows 4". Main deck and sideboard count together. Basic lands don't count, and nor do cards that say a deck can have any number of them, like Relentless Rats.
-- **Mana sources short** — "36 mana sources (29 lands + 7 ramp) — below the 48-54 band for 190 Commander precons". Add lands or ramp.
+- **Mana sources short** — "36 mana sources (29 lands + 7 ramp) — below the 48-54 band for 198 Commander precons". Add lands or ramp.
 - **Castable on curve** — a table of spells with the chance you'll have the right colours to cast each one on the turn its mana value says. Under 50% is fix this; 50–75% is worth a look, like "1 spell castable on curve only 50–75% of the time". On the fix-this table, the **sources** column says how many sources of the spell's colour you run and how many it needs, like **0 black · needs 12**, and the line under the table lists all your sources: "your sources: 10 white, 18 blue, 0 black, 20 red". More sources of that colour is the cure.
 - **Curve vs mana** — your avg cost is above the middle deck while your mana sources are below it, "the worst pairing for consistency". Lower the curve or add sources.
 - **Role bands** — like "spot removal 11 (above the 5-10 band)", with a bar for each role. A key under the bars says what the shaded part, the line and **»** mean, and the line below it says how many of your cards have known roles, like "roles known for 62 of 63 nonland cards". See [Command Zone](#command-zone) for more on the bars.
@@ -58,7 +58,7 @@ Each deck tile sums up its findings in one badge:
 
 ## Explain this →
 
-**Explain this →** jumps to the **Ask** tab and puts a question about that finding in the box, ready to send. Nothing is sent until you press **Ask**, so tapping it costs nothing. The answer, like any question, costs a few cents. See [Ask](#ask).
+**Explain this →** jumps to **Ask** (the tab, or the panel beside the deck on a bigger screen) and puts a question about that finding in the box, ready to send. Nothing is sent until you press **Ask**, so tapping it costs nothing. The answer, like any question, costs a few cents. See [Ask](#ask).
 
 ## Keeping findings fresh
 
@@ -74,4 +74,4 @@ Findings are saved from the last check. The strip above them is always live.
 
 - House rules, your pod's power level, and whether a card is fun at your table.
 - Whether your sideboard is any good. It's described, not judged.
-- A few findings end with an instruction meant for whoever runs Whetstone. You can skip those.
+- A few notes are about Whetstone's own data rather than your deck, like "No Pioneer tournament results are loaded yet". There's nothing for you to do about those.

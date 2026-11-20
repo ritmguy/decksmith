@@ -206,8 +206,8 @@
                     {#if c}
                       <td class="mxc" class:lo={c.status === 'low'} class:hi={c.status === 'high'}
                           use:tip={c.tip}>{c.value}{#if c.status === 'high'}<b class="g"
-                          aria-hidden="true">▲</b><span class="vh"> above the band</span>{:else if c.status === 'low'}<b
-                          class="g" aria-hidden="true">▼</b><span class="vh"> below the band</span>{/if}</td>
+                          aria-hidden="true">▲</b><span class="vh">{' '}above the band</span>{:else if c.status === 'low'}<b
+                          class="g" aria-hidden="true">▼</b><span class="vh">{' '}below the band</span>{/if}</td>
                     {:else}
                       <td class="mxc none">—</td>
                     {/if}

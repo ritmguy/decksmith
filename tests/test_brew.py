@@ -1312,49 +1312,66 @@ def _backfill():
     return mod
 
 
-def test_the_backfill_gives_brew_218_its_start(conn):
-    """On this database's copy of brew 218: deck 217 was last changed at
-    15:53:34 and the brew created at 15:55:07, so 217 as it stands IS what the
-    brew started from. Rolled back after: nothing here is kept.
-
-    The live backfill ran on 2026-10-13, so the copy already holds 218's start
-    and its new name; the test puts back the state the script was written for
-    (no start version, the idea placeholder as its name) before running it."""
-    if not conn.execute("SELECT 1 FROM brew WHERE deck_id=218").fetchone():
-        pytest.skip("brew 218 is not in this database copy")
-    # The premise is a fact about the DATA, and the data moved: Chris applied
-    # 218 to 217 on 2026-10-14 20:09 (brew-apply), so 217 no longer holds what
-    # the brew started from, and the script rightly skips it ("changed ...
-    # after"). Red on every run since, on a clean export of HEAD too
-    # (checked 2026-10-16). Nothing here is wrong with the script.
-    changed = conn.execute("SELECT updated_at FROM deck WHERE id=217").fetchone()
-    created = conn.execute("SELECT created_at FROM brew WHERE deck_id=218").fetchone()
-    if changed and created and changed[0] > created[0]:
-        pytest.skip("deck 217 changed after brew 218 began (the 2026-10-14 Apply), "
-                    "so it no longer holds 218's start")
+def test_the_backfill_saves_a_start_only_while_the_seed_deck_still_holds_it(conn):
+    """What `scripts/brew_start_backfill.py` did for brew 218 on 2026-10-13,
+    rebuilt on a fixture. The old test ran on the live copy of 218 and has
+    skipped on every run since 2026-10-14, when Chris applied 218 to deck 217:
+    217 no longer holds 218's start, so the premise is gone for good. Here
+    three brews predate start versions (D31), dated as 217 and 218 were: two
+    from a deck untouched since (one Bo1, one Bo3), and one from a deck that
+    changed after the brew began, which must be skipped and said so, because
+    a wrong baseline is worse than none. Rolled back after."""
     mod = _backfill()
+    before, began, after = ("2026-10-13T15:53:34.000Z", "2026-10-13T15:55:07.000Z",
+                            "2026-10-14T20:09:00.000Z")
+
+    def seed_deck(name, changed_at):
+        did = conn.execute("INSERT INTO deck (name, format, created_at) VALUES (?, 'historic', ?)",
+                           (name, before)).lastrowid
+        _MADE.append(did)
+        conn.executemany(
+            "INSERT INTO deck_card (deck_id, oracle_id, zone, quantity) VALUES (?,?,?,?)",
+            [(did, _oid(conn, "Opt"), "main", 4), (did, _oid(conn, "Island"), "main", 20),
+             (did, _oid(conn, "Negate"), "side", 3)])
+        # The deck_card triggers stamp `now`; put back the moment the fixture means.
+        conn.execute("UPDATE deck SET updated_at=? WHERE id=?", (changed_at, did))
+        return did
+
+    text = "Backfill probe: my azorious affinity list, from my deck"
+    def old_brew(src, bo):
+        did = _new(conn, {"kind": "idea", "text": text})
+        conn.execute("UPDATE brew SET seed=?, bo=?, created_at=? WHERE deck_id=?",
+                     (json.dumps({"kind": "idea", "text": text, "deck_id": src}), bo, began, did))
+        conn.execute("DELETE FROM deck_version WHERE deck_id=?", (did,))
+        return did
+
+    kept, moved = seed_deck("Backfill Kept", before), seed_deck("Backfill Moved", after)
+    bo1, bo3, stale = old_brew(kept, 1), old_brew(kept, 3), old_brew(moved, 1)
+    conn.commit()
+    starts = lambda did: conn.execute("SELECT COUNT(*) FROM deck_version WHERE deck_id=?"
+                                      " AND reason='start'", (did,)).fetchone()[0]
+    mine = lambda lines, did: [ln for ln in lines if ln.startswith(f"brew {did} ")]
+    name = lambda did: conn.execute("SELECT name FROM deck WHERE id=?", (did,)).fetchone()[0]
     try:
-        seed = json.loads(conn.execute("SELECT seed FROM brew WHERE deck_id=218")
-                          .fetchone()[0] or "{}")
-        conn.execute("DELETE FROM deck_version WHERE deck_id=218 AND reason='start'")
-        conn.execute("UPDATE deck SET name=? WHERE id=218",
-                     (brew._idea_name(seed.get("text") or ""),))
         dry = mod.backfill(conn, apply=False)
-        assert any(line.startswith("brew 218 ") and "would save" in line
-                   and "would rename" in line for line in dry), dry
-        assert not conn.execute("SELECT 1 FROM deck_version WHERE deck_id=218"
-                                " AND reason='start'").fetchone()
+        [line] = mine(dry, bo1)
+        assert "would save 'start: Backfill Kept'" in line and "(24 main)" in line
+        assert "would rename to 'Backfill Kept (brew)'" in line
+        [line] = mine(dry, stale)
+        assert "skip" in line and f"deck {moved} changed" in line
+        assert not any(starts(d) for d in (bo1, bo3, stale)), "a dry run writes nothing"
+
         mod.backfill(conn, apply=True, commit=False)
-        v = brew._baseline(conn, 218)
-        assert v["reason"] == "start" and v["label"] == "start: Historic Azorious Affinity"
-        created = conn.execute("SELECT created_at FROM brew WHERE deck_id=218").fetchone()[0]
-        assert v["at"] == created
-        main = conn.execute("SELECT SUM(quantity) FROM deck_card WHERE deck_id=217"
-                            " AND zone='main'").fetchone()[0]
-        assert sum(c["quantity"] for c in v["cards"]) == main     # Bo1: no sideboard
-        assert conn.execute("SELECT name FROM deck WHERE id=218").fetchone()[0] == \
-            "Historic Azorious Affinity (brew)"
-        assert not any(line.startswith("brew 218 ") for line in mod.backfill(conn))
+        for did, held in ((bo1, 24), (bo3, 27)):    # Bo1 leaves the sideboard out
+            v = brew._baseline(conn, did)
+            assert (v["reason"], v["label"], v["at"]) == ("start", "start: Backfill Kept", began)
+            assert sum(c["quantity"] for c in v["cards"]) == held
+            assert name(did).startswith("Backfill Kept (brew)")
+        assert not starts(stale) and brew._is_idea_name(name(stale), text)
+
+        again = mod.backfill(conn)
+        assert not mine(again, bo1) and not mine(again, bo3), "a second run finds nothing"
+        assert "skip" in mine(again, stale)[0]
     finally:
         conn.rollback()
 

@@ -2,9 +2,10 @@
 
 Probed 2026-08-31; Arena re-probed 2026-09-04; `magic.db` added 2026-09-11;
 magic.gg probed for discovery and ingested by code from 2026-10-08; Arena's
-card ids (17lands, Arena's own database) probed and ingested 2026-10-16 (H).
-**Last verified against the code: 2026-09-15** (the refresh table and C's
-magic.gg rows: 2026-10-08).
+card ids (17lands, Arena's own database) probed and ingested 2026-10-16 (H);
+a member's own Arena log read from 2026-11-04 (I).
+**Last verified against the code: 2026-11-20**, the refresh table against
+`crontab` and the cron service's own log.
 
 Two pipelines: card metadata (solved) and metagame (fragile). A row's *Status*
 is what the URL returned on its probe date. Whether the code still **uses** the
@@ -15,8 +16,10 @@ Counts are not written here. `decksmith corpus status` prints them live.
 ## Refresh: `crontab` is the truth
 
 Only the `cron` compose service refreshes anything on its own (supercronic, uid
-1000, America/New_York). Every run writes a row to `corpus.sqlite.ingest_log`
-(timestamps in UTC), and the Corpus page reads that table.
+1000, America/New_York). Every corpus refresh that gets as far as the corpus
+writes a row to `corpus.sqlite.ingest_log` (timestamps in UTC), and the Corpus
+page reads that table. A job that dies before it opens the corpus writes no
+row at all, `failed` included; only `docker compose logs cron` sees it.
 
 | Job | When (ET) | Source |
 |---|---|---|
@@ -29,6 +32,18 @@ Only the `cron` compose service refreshes anything on its own (supercronic, uid
 | `ingest combos` | Sun 06:00 | Commander Spellbook local file (see B: broken until 2026-09-15). |
 | `annotations export` | Sun 06:30 | `card_predicate` → `data/db/backup/annotations-latest.json.gz` (G) |
 | `ingest precons` | 1st of month 07:00 | MTGJSON |
+| `arena recount` | daily 06:10 | No source: each member's game notes re-counted over their own game records (I) |
+| `audit --stale` | hourly at :20 | No source: re-audits decks whose findings predate the last ingest; logs no `ingest_log` row |
+
+**`meta ingest` and `meta classify` have failed every morning since
+2026-11-18** (checked 2026-11-20). Both open a member's file (`cli._meta` calls
+`db.connect()`), and with a second member on disk since 2026-11-17
+`db.resolve_user()` refuses to guess: the cron log reads "more than one user
+(chris, pattrick) -- name one" at 05:10, 05:25, 05:40 and 05:45, and the last
+`metagame:modern` / `archetypes:*` rows are 2026-11-17. Historic is unaffected:
+`meta ingest historic` dispatches before `db.connect()`.
+`cron_health()` cannot see it, because `oracle` and `printings` still log `ok`
+daily; only the per-source freshness rows on the Corpus page go stale.
 
 `oracle` went daily on 2026-10-08 (plans/brew.md D28): legality comes from
 nowhere else, and weekly left a mid-week release reading `not_legal` for up to
@@ -49,9 +64,11 @@ proxy is the latest `ok` row from a source this crontab schedules
 (`corpus.SCHEDULED`, held against this file by a test; `magnitude` is excluded
 because only a person runs it). Measured against the real log: the 2026-09-04
 outage was a 7d 22.5h gap between scheduled `ok` rows against a normal maximum
-of 22.5h, so 36h separates them cleanly. The known gap: running a scheduled
-source by hand during an outage hides it for up to 36h. Deliberately NOT in
-`/healthz` — a cron outage must not restart-loop `web`.
+of 22.5h, so 36h separates them cleanly. The known gaps: running a scheduled
+source by hand during an outage hides it for up to 36h, and one job failing
+while the others run is not an outage to it (the 2026-11-18 metagame failure
+above). Deliberately NOT in `/healthz` — a cron outage must not restart-loop
+`web`.
 
 ## A. Card metadata — Scryfall is authoritative
 
@@ -78,12 +95,20 @@ never filled, and a rebalance published since will not arrive. `wildcards.py`
 prices a rebalance through its original, which is how Arena owns one. Whether
 Scryfall now serves them elsewhere (`all_cards`, a search flag) is not probed.
 
+**Since 2026-10-08 the corpus forgets what Scryfall drops** (`sql/015`,
+`scryfall.retire`). `ingest oracle` sets `card.retired_at` on every card the
+full dump no longer carries, in the same run that refreshes legality: the row
+stays, its legality goes, and it leaves the name index, so a retired `A-X`
+resolves to `X`. 216 cards are retired (2026-11-20), all but one of the 217
+`A-` names; `A-Town` is still live.
+
 MTGJSON's precon decklists are a population, not card metadata. They are in E.
 
 Cadence: see the table above. Each run downloads a dump only when its date is
 new (cached as `data/raw/<type>-<date>.jsonl.gz`) and re-ingests either way.
 Nothing prunes `data/raw/`, so every new `default_cards` date leaves another
-~78MB file behind.
+~78MB file behind: 59 `default_cards` files, and 6.8 GB under `data/raw/` in
+all, on 2026-11-20.
 Etiquette: descriptive User-Agent, bulk files not per-card loops.
 
 ## B. Combos & synergy priors
@@ -118,8 +143,8 @@ sideboards. Sideboard data lives in constructed tournament results.
 | Source | Status | Notes |
 |---|---|---|
 | `Badaro/MTGODecklistCache` (upstream) | **stale** | Last push 2025-06-10, 14 months old. Do not use. |
-| `brossignol/MTGODecklistCache` | **live** | **Ingested**, daily. `meta ingest <fmt>` reads only `Tournaments/mtgo.com_limited_data/YYYY/MM/`, keeping files whose name *starts* with the format. Each run makes 3 unauthenticated GitHub API calls (head commit, year listing, month tree) and fetches the decklists from `raw.githubusercontent.com`, which does not count against the 60/hour API budget. |
-| `Jiliac/MTGODecklistCache` | live-ish | Pushed 2026-07 when probed. Named `BACKUP_REPO` (`metagame.py:27`) but **nothing calls it**, so there is no failover. `metagame.verify()`'s docstring records that it no longer carries current files. |
+| `brossignol/MTGODecklistCache` | **live** | **Ingested**, daily (not since 2026-11-18: see *Refresh*). `meta ingest <fmt>` reads only `Tournaments/mtgo.com_limited_data/YYYY/MM/`, keeping files whose name *starts* with the format. Each run makes 3 unauthenticated GitHub API calls (head commit, year listing, month tree) and fetches the decklists from `raw.githubusercontent.com`, which does not count against the 60/hour API budget. |
+| `Jiliac/MTGODecklistCache` | live-ish | Pushed 2026-07 when probed. Named `BACKUP_REPO` (`metagame.py:32`) but **nothing calls it**, so there is no failover. `metagame.verify()`'s docstring records that it no longer carries current files. |
 | `Badaro/MTGOFormatData` | live | **Ingested**, daily. Archetype definitions (a rule DSL under `Formats/<Format>/Archetypes/` and `Fallbacks/`), re-fetched on **every** `meta classify` and stored with the commit SHA in `archetype.source_sha`. Covers Legacy, Modern, Pauper, Pioneer, Standard and Vintage, and no Arena format. |
 | mtgo.com/decklists | 200 | Official HTML, no API. **Provenance check only.** `decksmith meta verify [fmt]` fetches a sample of decks' `AnchorUri` pages to confirm the mirror matches the primary. Never ingested. |
 | mtgtop8.com | 200 | HTML scrape. **Not used.** |
@@ -248,6 +273,11 @@ and `data/db/backup/` holds no copy (checked 2026-09-15).
 - `decksmith ingest mechanics` reads the JSON readings (`card_reading`) into
   `corpus.sqlite.card_mechanic`: what each card wants, gives and is hostile
   to. See [`mechanics.md`](mechanics.md).
+- **Forge rides inside it.** `magic.db`'s `forge_card` table holds Forge's
+  card scripts (GPL-3), which `mechanics.crosscheck` and `decksmith mechanics
+  crosscheck` read as a second annotator for `sweeps` only: nothing of them is
+  stored but a 0/1. There is no separate Forge download; lose `magic.db` and
+  this goes with it.
 - What `magnitude` imports: quantities only, and only where nothing was assumed:
   `ADD_MANA`, `DRAW`, `GAIN_LIFE`, `CREATE_TOKEN`, and (since 2026-09-12, for `anthem`) `BUFF`. See `decksmith/magnitude.py`.
 - What is **not** imported: its value model (`per_mana`, `per_horizon`,
@@ -266,7 +296,7 @@ and `data/db/backup/` holds no copy (checked 2026-09-15).
 
 | Source | Status | Notes |
 |---|---|---|
-| `mtgjson.com/api/v5/DeckList.json` + `decks/<fileName>.json` | 200 | **Ingested**, monthly, and by `ingest all`. Since 2026-09-15 the index and all 190 decks are fetched into memory BEFORE anything is deleted, and the run REFUSES (deleting nothing, logging `failed`) if fewer than 90% of the current count come back — 171 against the live 190 — or fewer than 30 on an empty corpus; `--force` overrides. The delete and inserts are one transaction. Before that, a dead network left the corpus with 0 precons and exited 0, and every Commander page 500s with no precons to compare against. Every `type == "Commander Deck"` precon, as `deck.source='mtgjson_precon'`, `target_bracket=2`. Cards join by `scryfallOracleId`, with no name matching. One request per deck, 0.12s apart. `ingest_log` has no `precons` row yet; the first scheduled run is 2026-10-01. |
+| `mtgjson.com/api/v5/DeckList.json` + `decks/<fileName>.json` | 200 | **Ingested**, monthly, and by `ingest all`. Since 2026-09-15 the index and every deck are fetched into memory BEFORE anything is deleted, and the run REFUSES (deleting nothing, logging `failed`) if fewer than 90% of the current count come back (`mtgjson.MIN_SHARE`; 171 against the 190 of that day) or fewer than 30 on an empty corpus; `--force` overrides. The delete and inserts are one transaction. Before that, a dead network left the corpus with 0 precons and exited 0, and every Commander page 500s with no precons to compare against. Every `type == "Commander Deck"` precon, as `deck.source='mtgjson_precon'`, `target_bracket=2`. Cards join by `scryfallOracleId`, with no name matching. One request per deck, 0.12s apart. The 2026-10-01 run fell inside the 09-25 → 10-08 outage, so the first scheduled run on record is 2026-11-01: `ok`, 198 decks (+8, none removed). |
 | Archidekt `www.archidekt.com/api/decks/v3/` (search), `/api/decks/<id>/` | worked 2026-09-02 | **Ingested once, frozen.** `scripts/research/archidekt_index.py` and `archidekt_fetch.py` cached 1,500 deck payloads plus `_index.json` in `data/raw/archidekt/`. `scripts/ingest_archidekt.py` reads only that cache, as `deck.source='archidekt'`. It is not refreshed, on purpose: a re-fetch samples a different week and moves every band. Unofficial, undocumented API. |
 | Moxfield | **403** | **Not used.** No public API: access is a user-agent whitelist requested from support, behind Cloudflare. Archidekt reaches the same population without asking. |
 | EDHTop16, cEDH Decklist Database | not probed here | **Not used.** Both are bracket 5, so never the default Commander population. EDHTop16's REST API returns Moxfield URLs, not cards. |
@@ -286,7 +316,7 @@ with their reasons in `HANDOFF.md` → *Explicitly NOT recommended*.
 | What | Who calls it | Notes |
 |---|---|---|
 | jsDelivr: `tesseract.js@7.0.0`, `tesseract.js-core@7.0.0` (three LSTM cores), `@tesseract.js-data/eng@1.0.0` | the operator, once | `scripts/seed-scan-assets.sh` → `data/scan/` (9 files, 23MB on disk). The web app serves them at `/scan`, so the browser makes no CDN request. Without them the API reports `scan: false` and the UI shows no camera. Not in the image, not refreshed; versions pinned in the script. |
-| Scryfall image CDN (the `image_normal` URLs) | the **browser** | The one external request the page makes: commander art on deck tiles (`web/app.py:267`) and the card scan in the card modal, loaded lazily. Offline, text and audits still work and the images do not. |
+| Scryfall image CDN (the `image_normal` URLs) | the **browser** | The one external request the page makes: commander art on deck tiles (`web/app.py:424`) and the card scan in the card modal, loaded lazily. Offline, text and audits still work and the images do not. |
 | LLM providers: Anthropic, plus the OpenAI-compatible chain in `advisor.OPENAI_COMPAT` (OpenAI, Groq, OpenRouter, DeepInfra, Together, Fireworks, Baseten, Hugging Face, Cerebras, or any `OPENAI_BASE_URL`) | the server only | Not a data source: the engine measures, the model explains. Keys and chain order are in `.env.example` Part 2. Annotation is Anthropic Batches only. |
 | Doppler API | `entrypoint.sh`, at container start, when `DOPPLER_TOKEN` is set | Secrets only. See `docs/doppler.md`. |
 
@@ -332,12 +362,41 @@ Chris's first Player.log are named** (Scryfall 136, 17lands 17) — the 17 it
 left unread, his own Ancient Den, Drix Interlacer and SLD basics among them,
 with no database upload needed.
 
+**17lands' file has not changed since.** Its `Last-Modified` still reads
+2026-10-16: the daily job logs `cached: 17lands-cards-2026-10-16.csv` (cron log,
+2026-11-20), and that is the only copy in `data/raw/`. So an Arena id from a set
+after Reality Fracture is named only once Scryfall's dump carries it, or by an
+`ingest arena-db` upload. On 2026-11-20 `arena_card` held 25,574 ids, 23 of
+them unnamed.
+
+## I. A member's own Arena log — the only Bo1 data there is (since 2026-11-04)
+
+Not fetched: uploaded. A member sends MTGA's `Player.log` (and
+`Player-prev.log`) from the Match log page (`POST /api/mtga/log`), or the
+operator runs `decksmith --user <name> arena add <folder or files>`, which takes
+the same path (`arenalog.upload`). `plans/brew-import.md` D47–D57 and
+`plans/game-memory.md` hold the decisions; `decksmith/arenalog.py`'s docstring
+holds the traps.
+
+- **The log is never kept** (D50). It is parsed in memory into the member's own
+  file: `arena_match` (one row per match, with the exact 60 played),
+  `field_deck` (one per opponent, "your field"), `arena_upload`, and the game
+  record (`arena_game`, `arena_turn`, `arena_event`, `arena_board`). Account
+  id, display names and paths never leave `parse`.
+- **Card ids** are Arena `grpId`s, named through `arena_card` (H) when read,
+  so an id the corpus cannot name today is named after a refresh.
+- **It needs Detailed Logs on** (MTGA: Options → Account → Detailed Logs). A
+  log without game data reads as no new matches, and the upload says why
+  under its result line on the Match log (found 2026-11-15 on a new MacBook).
+- Nothing in `cron` reads it; `arena recount` only re-counts notes over what
+  uploads already wrote.
+
 ## Legal
 Card data/text usable under WotC Fan Content Policy; card **images** are restricted.
 Review before anything public or commercial. Specifically:
 
 - The page hotlinks Scryfall's scans and says so ("Card images and prices come
-  from Scryfall.", `webapp/src/components/DeckCards.svelte:220`). No Fan Content
+  from Scryfall.", `webapp/src/components/DeckCards.svelte:234`). No Fan Content
   Policy notice appears anywhere in `webapp/src`.
 - **17lands' public datasets are CC BY 4.0** (checked 2026-10-16): the Public
   Data page, rendered by JavaScript and read from its bundle, says *"Unless

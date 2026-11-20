@@ -1,9 +1,11 @@
 """decksmith command line.
 
-    decksmith ingest [oracle|printings|arena-ids|precons|combos|magnitude
-                      |mechanics|all] [--force]
-                                             --force: replace the precons even
-                                             when the fetch came back thin
+    decksmith ingest [oracle|predicates|printings|arena-ids|precons|combos
+                      |magnitude|mechanics|all] [--force]
+                                             oracle re-runs the rule pass
+                                             (predicates) after it; --force:
+                                             replace the precons even when
+                                             the fetch came back thin
     decksmith ingest arena-db <Raw_CardDatabase_*.mtga>
                                              Arena's own card ids, for the few
                                              17lands and Scryfall lack; the
@@ -68,7 +70,7 @@ MAGIC_DB = db.DB_DIR / "magic.db"
 
 
 def _ingest(args):
-    from . import mtgjson, scryfall, spellbook
+    from . import mtgjson, predicates, scryfall, spellbook
     force = "--force" in args
     args = [a for a in args if a != "--force"]
     what = args[0] if args else "all"
@@ -104,7 +106,7 @@ def _ingest(args):
         print(f"[{label}]")
         try:
             n = fn()
-        except mtgjson.Refused as e:
+        except (mtgjson.Refused, predicates.Refused) as e:
             # A refusal is the guard WORKING: nothing was changed, so it is
             # logged and reported without a traceback, and `ingest all` goes
             # on to the next source. The exit code still says it failed.
@@ -132,6 +134,16 @@ def _ingest(args):
         if r.get("names_fixed") or r.get("names_repointed"):
             print(f"    reresolved: {r['names_fixed']} names fixed, "
                   f"{r['names_repointed']} repointed")
+    if what in ("oracle", "predicates", "all"):
+        # The rule pass (tutors, extra turns, mass land denial) reads only
+        # card text, so it follows the run that brings new cards, every
+        # night. It had no caller at all until 2026-11-20, and 34 rows were
+        # missing, every one on a card first printed since 2026-09-12 --
+        # H.M.S. Bounty's extra turns, which bracket detection reads, among
+        # them. ~5s; deterministic, no network. `ingest predicates` runs it
+        # alone, after a rule change.
+        run("predicates", lambda: sum(predicates.annotate_corpus(conn).values()),
+            predicates.SOURCE)
     if what in ("printings", "all"):
         p, u = scryfall.download("default_cards")
         run("printings", lambda: scryfall.ingest_printings(conn, p), "default_cards", u)
@@ -540,21 +552,15 @@ def _meta(args):
               "WotC's own archetype\n  (its `subtitle`), and MTGOFormatData "
               "has no Historic definitions to match against")
         return 1
-    conn = db.connect()
+    # The corpus as `main`, never a member's file: every `meta` subcommand
+    # reads and writes corpus tables only. With `db.connect()` here, the
+    # second member file (pattrick, 2026-11-17 21:33) made `resolve_user()`
+    # refuse, and every Modern/Standard ingest and classify cron job exited
+    # before writing a row from 2026-11-18 until the fix (found 2026-11-20).
+    conn = db.connect_corpus()
 
     if sub == "ingest":
-        # `meta ingest <fmt>` with no date means the CURRENT month, so a
-        # scheduled job can be written once instead of being rewritten every
-        # time the month rolls over -- which is the failure mode of every cron
-        # line that hardcodes a date.
-        if len(args) > 2 and args[1].isdigit() and args[2].isdigit():
-            y, m = int(args[1]), int(args[2])
-            fmt = args[3] if len(args) > 3 else DEFAULT_FMT
-        else:
-            from datetime import datetime, timezone
-            now = datetime.now(timezone.utc)
-            y, m = now.year, now.month
-            fmt = args[1] if len(args) > 1 else DEFAULT_FMT
+        y, m, fmt = _meta_ingest_target(args)
         print(f"[{fmt}, {y}-{m:02d}]")
         st = metagame.ingest_month(conn, y, m, fmt)
         print(f"  source {st['sha'][:8]} @ {st['sha_date']}   unmatched {st['unmatched']}")
@@ -644,12 +650,31 @@ def _meta(args):
     return 0
 
 
+def _meta_ingest_target(args) -> tuple[int, int, str]:
+    """(year, month, format) for `meta ingest [YYYY MM] [format]`.
+
+    No date means the CURRENT month, so a scheduled job can be written once
+    instead of being rewritten every time the month rolls over -- which is
+    the failure mode of every cron line that hardcodes a date. One parse,
+    because `_job_source` must name the same format the ingest logs under.
+    """
+    if len(args) > 2 and args[1].isdigit() and args[2].isdigit():
+        return int(args[1]), int(args[2]), (args[3] if len(args) > 3 else DEFAULT_FMT)
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    return now.year, now.month, (args[1] if len(args) > 1 else DEFAULT_FMT)
+
+
 MARK = {"archetype": " ", "fallback": "~", "unmatched": "?"}
 
 
 def _sideboard(args):
     from . import sideboard as S
-    conn = db.connect()
+    # The corpus as `main`, like `_meta`: every query here is the tournament
+    # field (`meta_*`), the card table and the annotations -- no member table.
+    # `db.connect()` made it refuse outright once a second member file
+    # existed (2026-11-17), the same family as the cron outage.
+    conn = db.connect_corpus()
     sub = args[0] if args else "field"
     rest = args[1:]
 
@@ -1026,4 +1051,89 @@ def main(argv=None) -> int:
     fn = COMMANDS.get(argv[0])
     if not fn:
         print(f"unknown command {argv[0]!r}\n{__doc__}"); return 1
-    return fn(argv[1:])
+    source = _job_source(argv)
+    if source is None:
+        return fn(argv[1:])
+    from .scryfall import _now
+    started = _now()
+    try:
+        rc = fn(argv[1:])
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            _record_failure(source, argv, started, f"{type(e).__name__}: {e}")
+        raise
+    except BaseException as e:
+        _record_failure(source, argv, started, f"{type(e).__name__}: {e}")
+        raise
+    if rc:
+        _record_failure(source, argv, started, f"exit status {rc}")
+    return rc
+
+
+# What `ingest <what>` logs under: its own name, one `run()` label each.
+# `all` is several sources and names none; each of its steps logs its own.
+_INGEST_SOURCES = ("oracle", "predicates", "printings", "arena-ids", "arena-db",
+                   "precons", "combos", "magnitude", "mechanics")
+
+
+def _job_source(argv) -> str | None:
+    """The `ingest_log` source a corpus-writing command logs under, or None.
+
+    Every crontab job but the per-member two (`arena recount`, `audit
+    --stale`) and `annotations export` maps to the source the Corpus page
+    shows, so `_record_failure` can put a failed run where it will be seen.
+    `meta classify historic` is refused by design and maps to nothing: a
+    `failed` row would add an `archetypes:historic` source that never runs.
+    """
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "ingest":
+        what = [a for a in rest if a != "--force"]
+        what = what[0] if what else "all"
+        return what if what in _INGEST_SOURCES else None
+    if cmd == "meta" and rest[:1] == ["ingest"]:
+        if "historic" in rest[1:]:
+            return "metagame:historic"
+        return f"metagame:{_meta_ingest_target(rest)[2]}"
+    if cmd == "meta" and rest[:1] == ["classify"]:
+        fmt = rest[1] if len(rest) > 1 else DEFAULT_FMT
+        return None if fmt == "historic" else f"archetypes:{fmt}"
+    return None
+
+
+def _record_failure(source: str, argv, started: str, why: str) -> None:
+    """A `failed` `ingest_log` row for a corpus job that did not finish,
+    unless the job already wrote one for its source this run.
+
+    **Why.** `meta ingest modern` and three sibling jobs died on
+    `resolve_user()` before connecting, from 2026-11-18 to 11-20, and wrote
+    nothing. The Corpus page reads `ingest_log` alone, so it showed the
+    metagame as current: `freshness()` kept the 11-17 `ok` row as the
+    latest attempt and would not have called it stale until day three, and
+    `cron_health()` stayed green because oracle and printings still ran.
+    A `failed` row as the latest attempt is what the page already prints as
+    "The last update didn't finish", from the next page load. Status only:
+    nothing here moves `last` or `audit.last_ingest`, which read `ok` rows,
+    so a failure can never mark findings stale.
+
+    A source whose step logged its own failure (`_ingest.run`, `magicgg`)
+    is left alone: that row carries the better reason. Best-effort: if the
+    corpus cannot be opened either, the exit code and the traceback are
+    still the job's, and this says why no row was written.
+    """
+    from . import scryfall
+    try:
+        conn = db.connect_corpus()
+        try:
+            got = [r[0] for r in conn.execute(
+                "SELECT DISTINCT source FROM ingest_log WHERE status='failed'"
+                " AND finished_at >= ?", (started,))]
+            if source in got:
+                return
+            also = f" (failed: {', '.join(got)})" if got else ""
+            scryfall.log(conn, source, f"{' '.join(argv)} -- {why}{also}"[:500],
+                         None, None, started, "failed")
+        finally:
+            conn.close()
+    except Exception as e:
+        print(f"[ingest_log] could not record that {source} failed: {e}",
+              file=sys.stderr)

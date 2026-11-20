@@ -120,19 +120,23 @@ def test_entries_and_likely_pairs(member, oids):
 
 def test_brew_proposes_and_never_applies(conn, engine):
     """The proposal is a typed turn result: an event, and the button's data on
-    the saved answer. Nothing in the field changes until the member presses."""
+    the saved answer. Nothing in the field changes until the member presses.
+
+    "Tempo", not "Control": `conn` is a copy of chris's file, which has an
+    "Azorious Control" of its own, and since builds (plans/opponents.md O3) a
+    second row of that name is a second BUILD of it, which merge refuses."""
     did = _new(conn)
-    a = _said(conn, "Azorius Control")
-    b = _said(conn, "Azorious Control")
+    a = _said(conn, "Azorius Tempo")
+    b = _said(conn, "Azorious Tempo")
     conn.commit()
     try:
         events = _turn(conn, did, "those two are the same deck", Script("anthropic",
                        [call_args("propose_field_edit",
-                                  {"action": "merge", "ids": [a, b], "name": "Azorius Control"})],
-                       [say("Proposed merging them as Azorius Control.")]))
+                                  {"action": "merge", "ids": [a, b], "name": "Azorius Tempo"})],
+                       [say("Proposed merging them as Azorius Tempo.")]))
         edits = [e["field_edit"] for e in events if "field_edit" in e]
         assert len(edits) == 1 and set(edits[0]) == declared("FieldEdit")
-        assert edits[0]["text"] == "Merge “Azorius Control” and “Azorious Control” as “Azorius Control”"
+        assert edits[0]["text"] == "Merge “Azorius Tempo” and “Azorious Tempo” as “Azorius Tempo”"
         assert not edits[0]["stale"]
         assert conn.execute("SELECT COUNT(*) FROM field_deck WHERE id IN (?,?)",
                             (a, b)).fetchone()[0] == 2           # nothing applied
@@ -140,7 +144,7 @@ def test_brew_proposes_and_never_applies(conn, engine):
         assert msgs[-1]["field_edits"][0]["ids"] == [a, b]
         assert msgs[0]["field_edits"] == []
         # The press, through the field module; the saved proposal goes stale.
-        FD.merge(conn, a, b, "Azorius Control")
+        FD.merge(conn, a, b, "Azorius Tempo")
         assert brew.state(conn, did)["messages"][-1]["field_edits"][0]["stale"]
         # A bad proposal is refused and the model hears why.
         script = Script("anthropic", [call_args("propose_field_edit",
@@ -155,8 +159,8 @@ def test_brew_proposes_and_never_applies(conn, engine):
 
 def test_field_lists_a_likely_pair_for_brew_to_ask_about(conn, engine):
     did = _new(conn)
-    a = _said(conn, "Azorius Control")
-    b = _said(conn, "Azorious Control")
+    a = _said(conn, "Azorius Tempo")
+    b = _said(conn, "Azorious Tempo")
     conn.commit()
     try:
         ctx = tools.Ctx(conn=conn, deck_id=did, fmt="historic", bo=3)
@@ -196,3 +200,101 @@ def test_the_routes_are_thin_and_the_members_own(players):
         == "UW Control"
     assert me.post(f"/api/field/{a}/forget").status_code == 200
     assert me.get("/api/field").json()["entries"] == []
+
+
+# ==================================================================== builds
+
+def _built(conn, name, build_of, cards=()):
+    """A log row (an opponent) filed under `name`, as build `build_of`."""
+    return conn.execute(
+        """INSERT INTO field_deck (format, name, seen_at, source, complete, cards, build_of)
+           VALUES (?,?,?,?,?,?,?)""",
+        ("historic", name, "2026-11-17", "log", 0,
+         json.dumps([{"oracle_id": o, "name": n, "zone": "main", "quantity": 0} for o, n in cards]),
+         build_of)).lastrowid
+
+
+def _row(conn, i):
+    return conn.execute("SELECT name, build, build_of FROM field_deck WHERE id=?", (i,)).fetchone()
+
+
+def test_a_build_moves_under_another_name_and_back(member):
+    """plans/opponents.md O3, D6. Chris named a Thune deck "Mono White Aggro"
+    to keep it apart from the Heliod "Weenie White" he'd met: "it was just
+    like weenie white but spicier". Made a build of Weenie White, it keeps its
+    old name as its label and its match, so making it its own deck again is
+    the exact undo."""
+    w = _said(member, "Weenie White", [("h", "Heliod, Sun-Crowned")])
+    m = _said(member, "Mono White Aggro", [("t", "Archangel of Thune")])
+    lw, lm = _built(member, "Weenie White", w), _built(member, "Mono White Aggro", m)
+    member.commit()
+    assert FD.make_build_of(member, m, "weenie white") == {
+        "id": m, "name": "Weenie White", "builds": 2, "matches": 1}
+    assert tuple(_row(member, m)) == ("Weenie White", "Mono White Aggro", None)
+    assert tuple(_row(member, lm)) == ("Weenie White", None, m)        # still that build
+    assert [(e["build"], e["builds"]) for e in FD.entries(member, "historic")] == [
+        (None, 2), ("Mono White Aggro", 2)]
+    with pytest.raises(ValueError, match="already Weenie White"):
+        FD.make_build_of(member, m, "Weenie White")
+    with pytest.raises(LookupError):
+        FD.make_build_of(member, w, "Izzet Wizards")
+    assert FD.own_deck(member, m) == {"id": m, "name": "Mono White Aggro", "matches": 1}
+    assert tuple(_row(member, m)) == ("Mono White Aggro", None, None)
+    assert tuple(_row(member, lm)) == ("Mono White Aggro", None, m)
+    assert tuple(_row(member, lw)) == ("Weenie White", None, w)        # untouched
+    with pytest.raises(ValueError, match="no other build"):
+        FD.own_deck(member, w)
+
+
+def test_rename_and_forget_take_every_build_of_the_name(member):
+    w = _said(member, "Weenie White")
+    m = _said(member, "Weenie White")
+    loose = _log(member, "Weenie White")                               # build not settled
+    member.commit()
+    assert FD.rename(member, m, "White Weenie")["matches"] == 1
+    assert {_row(member, i)["name"] for i in (w, m, loose)} == {"White Weenie"}
+    assert FD.label_build(member, m, "  the   Thune one ")["build"] == "the Thune one"
+    assert FD.label_build(member, m, "")["build"] is None
+    assert FD.forget(member, w)["unplaced"] == 1
+    assert member.execute("SELECT COUNT(*) FROM field_deck WHERE source='said'").fetchone()[0] == 0
+    assert tuple(_row(member, loose)) == (FD.UNPLACED, None, None)
+
+
+def test_merge_joins_spellings_or_builds_but_never_moves_builds(member):
+    """Merge still means one deck under two spellings (U6). Two builds of one
+    name can become one; a name WITH builds goes under another name by "make
+    it a build of", which can be undone, never by a merge, which can't."""
+    a = _said(member, "Weenie White", [("h", "Heliod")])
+    b = _said(member, "Weenie White", [("t", "Thune")])
+    g = _said(member, "Goblins")
+    lb = _built(member, "Weenie White", b)
+    member.commit()
+    with pytest.raises(ValueError, match="has builds"):
+        FD.merge(member, g, a)
+    r = FD.merge(member, a, b)
+    assert r["name"] == "Weenie White" and set(r["key_cards"]) == {"Heliod", "Thune"}
+    assert _row(member, lb)["build_of"] == a                            # its match follows
+    assert len(FD.entries(member, "historic")) == 2
+
+
+def test_naming_says_which_build(member):
+    """The naming step (D11) asks which build; the engine's own default, for a
+    caller that doesn't ask, is the build that shares the most of what they
+    showed, never a new one."""
+    h = _said(member, "Weenie White", [("h1", "Heliod"), ("h2", "Cleric Class")])
+    t = _built(member, FD.UNPLACED, None, [("t1", "Thune"), ("t2", "Ocelot Pride")])
+    x = _built(member, FD.UNPLACED, None, [("h1", "Heliod"), ("z", "Plains")])
+    g = _said(member, "Goblins")
+    member.commit()
+    r = AL.name_opponent(member, t, "weenie white", build="new", label="the Thune one")
+    assert r["new_build"] and r["build"] != h
+    assert tuple(_row(member, r["build"])) == ("Weenie White", "the Thune one", None)
+    assert tuple(_row(member, t)) == ("weenie white", None, r["build"])    # as typed (U6)
+    r2 = AL.name_opponent(member, x, "Weenie White")
+    assert r2["build"] == h and not r2["new_build"]
+    with pytest.raises(ValueError, match="isn't one of"):
+        AL.name_opponent(member, x, "Weenie White", build=g)
+    fresh = _built(member, FD.UNPLACED, None, [("q", "Krenko")])
+    member.commit()
+    r3 = AL.name_opponent(member, fresh, "Izzet Wizards", build=h)   # a new name: its first build
+    assert r3["new_build"] is False and _row(member, r3["build"])["name"] == "Izzet Wizards"

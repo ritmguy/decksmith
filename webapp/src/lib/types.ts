@@ -69,8 +69,11 @@ export type UsageMember = {
   cache_write: number
   /** ISO-8601 UTC, or null for a member who has never called. */
   last_at: string | null
-  /** Calls per SSE route. A route nobody has used may be absent, not 0. */
-  routes: { ask?: number; brief?: number; build?: number; brew?: number }
+  /** Calls per route (`usage.record`'s `route`): ask, brew, review,
+   *  note-write, note-check, and the retired brief and build. A route this
+   *  member never used is absent, not 0. Keyed by string because the admin
+   *  page draws a column for whatever routes the rows hold. */
+  routes: Record<string, number>
 }
 
 export type UsagePayload = {
@@ -1085,7 +1088,61 @@ export type MtgaUpload = {
 
 /** An opponent no list placed, with the match it came from (U6): named by
  *  remembering the game, so the date, your deck and the result travel with it. */
-export type MtgaUnplaced = { field_id: number; played_at: string | null; cards: string[]; format: string | null; won: boolean | null; bo: number | null; deck: { deck_id: number; name: string } | null; deck_name: string | null }
+export type MtgaUnplaced = { field_id: number; played_at: string | null; cards: string[]; shown: ShownCard[]; format: string | null; won: boolean | null; bo: number | null; deck: { deck_id: number; name: string } | null; deck_name: string | null }
+
+/** A card an opponent showed, or one of a build's key cards, with the scan the
+ *  card viewer shows (plans/opponents.md D2: named by sight, not by name). */
+export type ShownCard = { oracle_id: string; name: string; image: string | null }
+
+/** Matches against a deck: counts only, never a rate (one or two a deck). */
+export type OpponentTally = { faced: number; won: number; lost: number }
+
+/** One build of a named deck (O3): the same plan, a different list. `label`
+ *  is the member's name for it (D4); without one, `own` -- the cards only this
+ *  build has shown -- stands in. */
+export type OpponentBuild = {
+  id: number
+  label: string | null
+  own: string[]
+  source: 'said' | 'paste'
+  cards: ShownCard[]
+  faced: number
+  won: number
+  lost: number
+}
+
+/** One deck faced (`GET /api/mtga/opponents`). `by` is who put the name on
+ *  it: the member (it has builds) or Whetstone (a tournament list matched,
+ *  and `seen` is what it showed). `ids` are its builds' field ids, the first
+ *  the one rename/merge/forget act through. `unsettled`: with two builds or
+ *  more, the matches no build was settled for (D5). */
+export type OpponentDeck = {
+  name: string
+  faced: number
+  won: number
+  lost: number
+  by: 'you' | 'whetstone'
+  ids: number[]
+  builds: OpponentBuild[]
+  unsettled: OpponentTally | null
+  seen: ShownCard[]
+}
+
+export type OpponentsFormat = {
+  format: string
+  matches: number
+  won: number
+  first_at: string | null
+  last_at: string | null
+  decks: OpponentDeck[]
+  /** Matches where they showed nothing that could be named. */
+  unnamed: OpponentTally
+  /** Opponents the member marked "Don't know": listed nowhere, still counted. */
+  dropped: number
+}
+
+/** `GET /api/mtga/opponents`: the Match log's Opponents (plans/opponents.md). */
+export type MtgaOpponents = { formats: OpponentsFormat[] }
 
 /** `GET /api/mtga`: the Brew page's line under "Add your MTGA log". */
 export type MtgaStatus = {
@@ -1287,8 +1344,9 @@ export type ArenaStats = {
 
 /** `POST /api/mtga/opponent/{field_id}` body and answer. Naming one also places
  *  later matches whose cards fit it (D56). */
-export type MtgaNameBody = { name: string }
-export type MtgaNamed = { field_id: number; name: string; placed: number }
+/** `build`: "new", or one of the name's builds (O3); `label` names a new build (D4). */
+export type MtgaNameBody = { name: string; build?: 'new' | number; label?: string }
+export type MtgaNamed = { field_id: number; name: string; placed: number; build: number; new_build: boolean }
 /** `POST /api/mtga/opponent/{field_id}/drop`: "Don't know" (U6). */
 export type MtgaDropped = { field_id: number; dropped: boolean }
 
@@ -1305,6 +1363,10 @@ export type FieldEntry = {
   matches: number
   key_cards: string[]
   cards: number | null
+  /** This build's own name (O3, D4), if it has one. */
+  build: string | null
+  /** How many builds its name has. */
+  builds: number
 }
 
 /** A tidy-up of the field a Brew turn PROPOSED (U6, the `field_edit` event

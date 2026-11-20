@@ -6,7 +6,7 @@ can see everyone's usage in tokens, and nobody else's decks. **Since
 2026-11-18 the operator makes accounts** (`decksmith user add`); open sign-up
 is off unless `DECKSMITH_SIGNUP=open`.
 
-Last verified against the code: 2026-11-18
+Last verified against the code: 2026-11-20
 
 Before this, the app assumed that reaching the host *was* the login: `?user=`
 in the URL chose whose decks to show, and nothing said who was asking. That
@@ -46,14 +46,27 @@ In the container: `docker compose run --rm decksmith user passwd <name>`. On
 the host: `.venv/bin/python -m decksmith user ...`. `passwd` asks twice at a
 terminal and reads one line from stdin otherwise, so it can be scripted.
 
+**With two members, name one.** A second member file exists since
+2026-11-17, and every command that reads one member's decks refuses to guess
+(`db.resolve_user`): `decks`, `audit <id>`, `import`, `commander`, `upgrade`,
+`mechanics <id>`, `sideboard`, `annotate` and `arena add` need `--user <name>` (or
+`DECKSMITH_USER`). `user ...` names its member already; `audit --stale` and
+`arena recount` loop every member. **`meta` needs it too**, though it reads
+only the corpus: `meta ingest` and `meta classify` open a member's file, so
+cron's daily Modern and Standard runs have exited "more than one user" since
+2026-11-18 (checked 2026-11-20 in `docker compose logs cron` and
+`ingest_log`). `meta ingest historic` does not.
+
 **A passwordless account cannot sign in.** Accounts created before passwords
 existed must be given one with `user passwd` — the first person to type the
 name does not get to claim it. That rule is the whole reason an old account
 is not a free account.
 
 **The usage page** (`/admin`, linked in the nav for admins) lists every member:
-calls, input/output/cache tokens, last use, and calls per route (`ask`, `brief`,
-`build`). Tokens rather than dollars: prices change and there is no price table
+calls, input/output/cache tokens, last use, and calls per route. The table's
+route columns are `ask`, `brief`, `build` and `brew`; `brief` and `build`
+stopped growing when Build retired (2026-11-05), and the game review's
+`review`, `note-write` and `note-check` calls count in the totals only. Tokens rather than dollars: prices change and there is no price table
 in the repo; the tokens are what was actually spent. There is **no cap** —
 a cap, if one is ever wanted, is set from these numbers rather than guessed.
 
@@ -109,8 +122,8 @@ a success and on a deploy, which is acceptable for a pod.
 finished model call to its `usage` list — and the web layer writes those rows to
 `llm_usage` in the member's own file when the stream ends. It cannot be an
 event: every consumer of the model's event stream treats an unknown type as
-answer text, so a usage event would print into an Ask answer and be appended to
-a drafted decklist. A request that ends in an error still writes its rows, with
+answer text, so a usage event would print into an Ask answer or a Brew turn
+(and, while Build lived, into a drafted decklist). A request that ends in an error still writes its rows, with
 `ok = 0`, because the tokens were still spent. `ok` describes the request, not
 each call: a provider that failed before a fallback answered is logged `ok = 1`
 with the rest. More in [ask-and-builder.md](ask-and-builder.md).
@@ -168,7 +181,9 @@ built (2026-09-15). All three fired the moment a second user file existed:
   model on the operator's key. `DECKSMITH_SIGNUP` opens it with `open`, `on`,
   `true`, `yes` or `1`; anything else, unset included, is closed. It is read
   per request, and the container sees a Doppler change after
-  `docker compose restart web`. A join code was considered and declined.
+  `docker compose restart web`. `compose.yaml` does not name it, so a `.env`
+  line does nothing to the container; Doppler is the route. A join code was
+  considered and declined.
 - **No sharing.** Decks are strictly private; if sharing is ever wanted, the
   shape is an explicit share link, not a return of the old user list.
 - **Collections** still import only from the CLI:

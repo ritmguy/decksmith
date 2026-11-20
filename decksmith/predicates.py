@@ -12,8 +12,8 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from pathlib import Path
 from . import db
+from .scryfall import RAW_DIR
 
 VERSION = 1
 SOURCE = "rule:v1"
@@ -35,7 +35,14 @@ SUPERTYPES = ("artifact", "creature", "enchantment", "instant", "sorcery",
               "vehicle", "saga")
 LAND_WORDS = ("land", "forest", "island", "mountain", "plains", "swamp",
               "gate", "desert", "cave", "sphere")
-_CATALOG = Path(__file__).resolve().parent.parent / "data" / "raw" / "catalog"
+# Under DECKSMITH_RAW like every other raw file, not beside the source. This
+# was `<repo>/data/raw/catalog`, which in the image is `/app/data/raw/catalog`
+# -- absent; the catalog is on the data mount at `/data/raw/catalog`. Nothing
+# ran this pass in a container until it joined the daily `ingest oracle`
+# (2026-11-20), and run there it would have read no creature types and
+# dropped every tribal tutor: 81 `tutor_typed` rows, measured on the live
+# corpus ("search for a Goblin card" is typed only through this list).
+_CATALOG = RAW_DIR / "catalog"
 
 
 def _creature_types() -> set[str]:
@@ -124,8 +131,25 @@ def extract(text: str) -> list[tuple[str, str]]:
     return out
 
 
+class Refused(RuntimeError):
+    """The pass would run degraded, so it did not run. Nothing changed."""
+
+
 def annotate_corpus(conn: sqlite3.Connection) -> dict[str, int]:
-    """Run v1 rules over every card, replacing prior v1 annotations."""
+    """Run v1 rules over every card, replacing prior v1 annotations.
+
+    Daily, from `ingest oracle` (2026-11-20). Before that nothing called it:
+    the 34 rows the rules give cards first printed since 2026-09-12 were
+    missing, H.M.S. Bounty's extra turns among them, which bracket detection
+    reads from here (`audit.deck_stats`).
+
+    Refuses without the creature-type catalog rather than writing a smaller
+    answer: the DELETE below would take every tribal tutor with it (81 rows
+    on 2026-11-20), and a missing tutor reads as a cleaner deck.
+    """
+    if not CREATURE_TYPES:
+        raise Refused(f"no creature types at {_CATALOG / 'creature-types.json'}: "
+                      "every tribal tutor would be dropped, so nothing was changed")
     faces: dict[str, list[str]] = {}
     for oid, txt in conn.execute(
             "SELECT oracle_id, oracle_text FROM card_face WHERE oracle_text IS NOT NULL"):

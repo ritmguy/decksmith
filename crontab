@@ -17,7 +17,9 @@
 # legal until it was run by hand on 10-08. It runs BEFORE printings because
 # `ingest_printings` skips every printing whose card `oracle` has not created
 # yet, so a card that is new tonight gets its rarity, price and Arena flag
-# tonight rather than tomorrow.
+# tonight rather than tomorrow. It also re-runs the rule predicates (tutors,
+# extra turns, mass land denial; logged as `predicates`), which read only card
+# text: nothing ran them from 2026-09-12 to 11-20, and 34 rows were missing.
 15 4 * * *   python -m decksmith ingest oracle
 
 # PRICES are the reason `printings` runs daily. They come down with

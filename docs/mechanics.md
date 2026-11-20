@@ -9,15 +9,16 @@ deck, where EDHREC ranks them 383 and 142. Mechanics stores what each card
 own cards with no declared archetype. The rule: **a theme is a claim, and a
 claim needs a population.**
 
-Last verified against the code: 2026-10-08 (draw-matters, format-aware
-obtainability and our own reading pass added for Brew, `plans/brew.md` D17,
-D18, D29). On the deck page since 2026-09-18 (Commander decks; "What this
-deck is doing", under the stat strip).
+Last verified against the code: 2026-11-20 (draw-matters, format-aware
+obtainability and our own reading pass were added for Brew on 2026-10-08,
+`plans/brew.md` D17, D18, D29; "as a sorcery" stopped being a want on
+2026-10-13). On the deck page since 2026-09-18 ("What this deck is doing",
+under the stat strip), for every format with a population.
 
 ## The input: `magic.db`'s JSON readings, not its flat index
 
 Same file as [magnitude](magnitude.md), read a second way. `card_reading_current`
-holds a structured reading of 34,032 cards: abilities, each with a trigger, a
+(a view over `card_reading`) holds a structured reading of 34,032 cards: abilities, each with a trigger, a
 cost, and effects carrying action, owner, object and filters, zones, amount,
 conditions and token.
 
@@ -142,7 +143,9 @@ list, 562 are only hostile.** `decksmith corpus status` prints the live count.
 ## The import
 
 `decksmith ingest mechanics` (also part of `ingest all`), or
-`decksmith mechanics import` to skip `ingest_log`. About 11 seconds. Names
+`decksmith mechanics import`, which since 2026-10-13 logs to `ingest_log`
+exactly as the ingest does: a re-import moves every theme a finding reads, and
+findings are stale when checked before the last ingest. About 11 seconds. Names
 resolve once through `magnitude.name_index`, so tokens and ambiguous names are
 dropped, not guessed. Idempotent, and it replaces **only its own rows**
 (`source LIKE 'magic.db:%'`). A missing file returns `{"missing": 1}` and
@@ -159,6 +162,12 @@ Neither deletes the other's rows. To hand a card back to the file, delete its
 **Draw went live on 2026-10-08,** when the import ran after deploy: 2,377
 cards give draw and 134 want it. The table always holds what the last import
 wrote, so a change to `read` needs an import before anyone sees it.
+
+**"As a sorcery" is not a want** (2026-10-13, `plans/mechanics-timing.md`).
+`read()` had turned a timing restriction ("activate only as a sorcery") into
+`wants sorcery`; a condition after "only if" is still read. 483 false wants
+went (Drix Interlacer's among them), `magic.db:` rows 80,162 → 79,678 on the
+re-import, and Commander's spellcast theme bar went 9 → 8.
 
 ## Reading a deck
 
@@ -197,9 +206,11 @@ it deck 196 read "12 want the graveyard, 2 fill it" while running 14 ways to
 put a creature there.
 
 **The population follows the format** (`_source`). Commander and Brawl read the
-1,004 Commander decks (190 precons plus 814 Archidekt), counting distinct
-cards. A constructed format reads **its own tournament field, the whole of it,
-by copies**: Modern 14,854 decks, Standard 6,365 (maindeck, resolved names).
+Commander decks, precons plus the 814 Archidekt (1,004 when the bars here were
+measured on 2026-09-18; 1,012 since the 2026-11-01 precon refresh), counting
+distinct cards. A constructed format reads **its own tournament field, the
+whole of it, by copies** (maindeck, resolved names): Modern 14,854 decks and
+Standard 6,365 when measured; 19,167 and 8,636 on 2026-11-20, and Historic 109.
 The whole field and not the deck's archetype, which is the opposite of what the
 stat strip does and is deliberate: a theme is what makes a deck unusual, and
 against 418 Boros Energy decks a Boros Energy deck is unusual in nothing.
@@ -250,7 +261,8 @@ the tabs: one `<details>` row per theme, lists capped at 14 names, and by
 copies a name carries them ("Ocelot Pride ×4") so the list adds up to the count. It draws
 nothing when `reliable` is false. About 25ms per deck; the populations (cold:
 Commander 1.2s, Standard 1.4s, Modern 3.9s in the container) are warmed at
-startup with the baselines, which takes startup to ~14-18s. Guide: "What this deck is doing" in
+startup with the baselines, on a background thread since 2026-10-08 (the
+warm-up had reached 28.8s; `web/app.py` `_warm_baselines`). Guide: "What this deck is doing" in
 `docs/guide/03-reading-a-deck.md`, linked by id and guarded by
 `tests/test_help_links.py`.
 
@@ -397,7 +409,8 @@ cards, 12 requests, ~$0.79; the real pass 549 cards, 28 requests, ~$1.94**.
 The output side is an assumption (250 tokens a card, thinking included,
 about four times what the FRA role batch implies for roles at effort low);
 `collect` prints the real usage, so the calibration batch measures it before
-the real pass is sent. **Nothing has been submitted.**
+the real pass is sent. Nothing had been submitted when this was written; the
+first live run is below.
 
 ### First live run (2026-10-08)
 
@@ -440,7 +453,10 @@ the real pass is sent. **Nothing has been submitted.**
 - **12% of the source's triggers are `other`** (scry, becomes tapped, counters
   placed). Engines on those events are invisible.
 - **The input stops at 2026-09-11.** Later cards are unread, never "no facts",
-  until our own reading pass is run and imported.
+  until our own reading pass is run and imported. It has run once (2026-10-08)
+  and nothing schedules it: on 2026-11-20, **563 legal cards had no reading**,
+  294 of them from the set released 2026-11-13 (`trk`) and 172 from its
+  Commander decks (`trc`).
 - **Draw: what is not read.** An opponent's draws (Nekusar's payoff,
   Sheoldred's second ability, Orcish Bowmasters): a different deck, not
   mapped. Draw hate (Narset, Spirit of the Labyrinth) is not a `hostile` fact.
