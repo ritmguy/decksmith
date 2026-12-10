@@ -337,6 +337,11 @@ bind mount.
 - It is one "latest" file on the **same disk as the corpus**. Getting a copy off
   this box is a host job, outside this repo, and it wants DATED copies: a
   slowly-corrupted table would otherwise overwrite the good copy within a week.
+- **The tracked file is no longer stuck at v15.** Since 2026-12-10 it is written
+  by `annotations ship`: the hand baseline (v2) and the active pass (v18) only,
+  76,867 rows, nothing on a retired card. Until then it held 5 rows on retired
+  `A-` cards, and a fresh install's import failed on them and loaded nothing
+  ([operations.md](operations.md#shipping-card-roles-to-clones)).
 
 ## H. Arena card ids — what a Player.log's numbers are (probed 2026-10-16)
 

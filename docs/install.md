@@ -91,7 +91,9 @@ docker compose run --rm --entrypoint python decksmith scripts/seed_brackets.py
 - **The annotation import** loads card roles (ramp, removal, card advantage
   and the rest) from a snapshot committed to the repository. The roles are what
   most of the audit measures, and they come from a paid model pass you would
-  otherwise have to run yourself.
+  otherwise have to run yourself. It holds the hand-labelled baseline and the
+  current pass (v18, 31,462 cards, shipped 2026-12-10). A row on a card your
+  card data doesn't have is skipped and counted, not fatal.
 - **The seed script** loads WotC's Commander bracket rules, which no ingest
   fills. Without them every deck reads as bracket 1–2.
 
@@ -181,7 +183,7 @@ guess, so the gaps show up as missing numbers, not wrong ones.
 | Cards, legality, prices, Game Changers | Scryfall | Loaded; refreshed daily. |
 | Commander precons | MTGJSON | Loaded; refreshed monthly. |
 | Combos and their bracket tags | Commander Spellbook | Loaded from the file you downloaded. Re-read weekly, but only refreshed when you download it again. |
-| Card roles (ramp, removal, ...) | The committed snapshot | Loaded, for cards printed up to the snapshot's date. Newer cards count as ramp by their rules text and carry no other role until you run your own [annotation pass](configuration.md#the-paid-annotation-pipeline). |
+| Card roles (ramp, removal, ...) | The committed snapshot | Loaded: the hand-labelled baseline and the v18 pass, 31,462 cards (2026-12-10). Newer cards count as ramp by their rules text and carry no other role until you run your own [annotation pass](configuration.md#the-paid-annotation-pipeline). |
 | Bracket rules | `scripts/seed_brackets.py` | Loaded in step 4. |
 | Modern and Standard fields | MTGO results, via MTGODecklistCache | The months you load in step 6, then the current month daily. |
 | Historic field | magic.gg | Loaded; refreshed weekly. |

@@ -122,6 +122,7 @@ decksmith/            pure engine. MUST NOT import a web framework.
   predicates.py       rule-based annotation (v1): the deterministic baseline
   roles.py            the role taxonomy the LLM pass is asked for
   annotate.py         LLM role annotation, sync + Batches; Anthropic-native by design
+  annotation_snapshot.py  the card-role file a clone imports, and a restore that skips unknown cards
   evaluate.py         scores a prompt against the hand pass before paying for the corpus
   annotation_agreement.py  LLM annotations against the rule baseline
   corpus.py           the annotations browsed for judging, plus source freshness
@@ -186,7 +187,7 @@ sql/                  schema.sql + numbered corpus migrations, gated on PRAGMA
                       user_version; user_schema.sql, the per-member side
 tests/                pytest over a throwaway copy of data/db -- see Testing
 docs/                 this documentation; guide/ is the player guide
-data/annotations.json.gz   a committed, dated export of card_predicate -- not a backup
+data/annotations.json.gz   what a clone imports: hand baseline + active pass (`annotations ship`) -- not a backup
 data/eval_set*.json        pinned eval sets; tracked, because changing one breaks
                            every past score
 data/db/  corpus.sqlite    shared: cards, printings, combos, precons, player decks,

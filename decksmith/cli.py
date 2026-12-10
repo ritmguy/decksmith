@@ -35,6 +35,12 @@
     decksmith annotations export [file]      back up the hand pass + paid runs
                                              (default data/db/backup/
                                              annotations-latest.json.gz)
+    decksmith annotations ship [file]        the snapshot a clone imports:
+                                             hand baseline + active pass only
+                                             (default data/annotations.json.gz,
+                                             the git-tracked file)
+    decksmith annotations import <file>      load any export; rows on cards
+                                             this corpus lacks are skipped
     decksmith corpus status                  live counts -- do not type these
                                              into prose, they rot
     decksmith magnitude [import]             how-much quantities from magic.db;
@@ -879,14 +885,38 @@ def _annotations(args):
         os.replace(tmp, path)
         print(f"wrote {r['rows']:,} rows (versions {r['versions']}) -> {path}")
         return 0
+    if what == "ship":
+        from . import annotation_snapshot as AS
+        try:
+            r = AS.ship(db.connect_corpus(), Path(args[1]) if len(args) > 1 else None)
+        except ValueError as e:
+            print(f"REFUSED: {e}", file=sys.stderr)
+            return 1
+        print(f"wrote {r['rows']:,} rows -> {r['path']}\n"
+              f"  hand baseline v{r['baseline']}: {r['cards'][r['baseline']]:,} cards; "
+              f"active pass v{r['active']}: {r['cards'][r['active']]:,} cards"
+              + (f"\n  left out {r['retired_rows']:,} rows on retired cards"
+                 if r["retired_rows"] else ""))
+        return 0
     if what == "import":
         if len(args) < 2:
             print("usage: decksmith annotations import <file>")
             return 1
-        r = annotate.import_annotations(db.connect_corpus(), args[1])
-        print(f"restored {r['rows']:,} rows")
+        # `annotation_snapshot.restore`, not `annotate.import_annotations`: one
+        # row on a card this corpus lacks made the old import load NOTHING
+        # (the shipped snapshot's 5 retired `A-` rows, 2026-12-10).
+        from . import annotation_snapshot as AS
+        try:
+            r = AS.restore(db.connect_corpus(), args[1])
+        except ValueError as e:
+            print(f"REFUSED: {e}", file=sys.stderr)
+            return 1
+        print(f"restored {r['rows']:,} rows (versions {r['versions']})"
+              + (f"; skipped {r['skipped']:,} rows on {r['skipped_cards']:,} cards this "
+                 "corpus does not have (retired, or newer than its card data)"
+                 if r["skipped"] else ""))
         return 0
-    print("usage: decksmith annotations [export [file] | import <file>]")
+    print("usage: decksmith annotations [export [file] | ship [file] | import <file>]")
     return 1
 
 

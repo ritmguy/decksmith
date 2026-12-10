@@ -12,6 +12,7 @@ backups, disk space, troubleshooting, and the command line. To install it, see
 - [Is it healthy?](#is-it-healthy)
 - [Members](#members)
 - [Backups, and what cannot be rebuilt](#backups-and-what-cannot-be-rebuilt)
+- [Shipping card roles to clones](#shipping-card-roles-to-clones)
 - [Disk space](#disk-space)
 - [Troubleshooting](#troubleshooting)
 - [Command-line reference](#command-line-reference)
@@ -109,7 +110,8 @@ deleting `corpus.sqlite` on the strength of "it is rebuildable" loses them:
   Back it up before deleting anything:
 
       decksmith annotations export [file]     # every version -> data/db/backup/
-      decksmith annotations import <file>     # idempotent restore
+      decksmith annotations import <file>     # restore; idempotent, and rows on
+                                              # cards this corpus lacks are skipped
 
   The default is now the ABSOLUTE `data/db/backup/annotations-latest.json.gz`
   (`cli.ANNOTATIONS_BACKUP`), which is inside the bind mount: the old default
@@ -120,8 +122,8 @@ deleting `corpus.sqlite` on the strength of "it is rebuildable" loses them:
   renames it, and refuses outright when `card_predicate` is empty, so a broken
   run cannot replace the last good copy. Copying it OFF this box is a host job
   and is not in this repo — keep dated copies, because the weekly run
-  overwrites this one. The committed `data/annotations.json.gz` is a dated
-  snapshot, not a backup — check the versions it holds before restoring.
+  overwrites this one. The committed `data/annotations.json.gz` is what a
+  fresh clone imports (below), not a backup: it holds two versions, not all.
 - **`card.salt` and commander eligibility**, from MTGJSON AtomicCards, loaded
   once. No ingester for them is in the repo.
 - **`card_magnitude` and `card_mechanic`**, which `ingest` rebuilds only from
@@ -139,6 +141,36 @@ deleting `corpus.sqlite` on the strength of "it is rebuildable" loses them:
   walks the older event pages.
 
 [`SOURCES.md`](SOURCES.md) records every source and how it last arrived.
+
+## Shipping card roles to clones
+
+A fresh clone gets its card roles from the git-tracked `data/annotations.json.gz`
+(install step 4), so it never pays for an annotation pass. The file is made
+here, from the corpus your own deployment reads, and committed:
+
+```sh
+docker compose run --rm decksmith annotations ship   # or .venv/bin/python -m decksmith annotations ship
+git add data/annotations.json.gz                     # then commit and push
+```
+
+`annotations ship` writes only what a clone reads: the hand-labelled baseline
+(v2) and the active paid pass (the version covering the most cards; v18 on
+2026-12-10). It leaves out:
+
+- **the rule pass (v1)**, which `ingest oracle` recomputes from card text on
+  the clone just before the import;
+- **eval runs**, which nothing but `evaluate` reads;
+- **rows on retired cards**, which a fresh card database does not have.
+
+The file is byte-for-byte the same when nothing changed, so git shows a change
+only when there is one.
+
+**When to ship:** after a full or top-up pass has passed its eval against the
+hand-labelled set, typically once a new set's cards are annotated. Not after
+every small run: each commit adds about 1.7 MB to the repository's history.
+
+The weekly `annotations export` is a different file for a different job: every
+version, for restoring this deployment. Don't commit it.
 
 ## Disk space
 
@@ -227,6 +259,8 @@ decksmith annotate estimate                 # LLM cost before you spend
 decksmith --user <name> annotate decks      # needs ANTHROPIC_API_KEY
 decksmith annotations export [file]         # back up what ingest cannot rebuild
                                             # default: data/db/backup/annotations-latest.json.gz
+decksmith annotations ship [file]           # the snapshot a clone imports (default data/annotations.json.gz)
+decksmith annotations import <file>         # load either; skips rows on cards this corpus lacks
 decksmith magnitude                         # where magic.db and the annotations disagree
 ```
 
