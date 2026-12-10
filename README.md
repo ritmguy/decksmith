@@ -5,11 +5,12 @@
 **Paste a decklist. Get told the truth about it.**
 
 A self-hosted deck analyser for Magic: The Gathering. Whetstone measures your
-Commander, Modern, Standard or Historic deck against real decks (WotC's
-Commander precons, hundreds of player-built Commander decks and tens of
-thousands of recent tournament lists) and tells you what it found in plain
-words. An optional AI advisor explains the measurements and helps you build.
-It never makes them up.
+deck against real ones (WotC's Commander precons and thousands of recent
+tournament lists) and tells you what it found in plain words. An optional AI
+advisor explains the measurements and helps you build. It never makes them up.
+
+**Commander · Modern · Standard · Historic**<br>
+MTG Arena match log · phone card scanner · runs on your own machine · AI optional
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab.svg?logo=python&logoColor=white)](https://python.org)
 [![Svelte 5](https://img.shields.io/badge/svelte-5-ff3e00.svg?logo=svelte&logoColor=white)](https://svelte.dev)
@@ -30,89 +31,100 @@ numbers.</sub>
 
 ## Why Whetstone
 
-**It measures against real decks, not rules of thumb.** "Run ten ramp" is a
-heuristic. Whetstone counts what real decks in your format actually run and
-puts your deck on that band. A Commander deck's mana is compared with WotC's
-precons, and its curve, tutors and salt with decks players built. A Modern deck
-is compared with its own archetype in the tournament field, so 22 lands reads
-as normal rather than "24 short" of a Commander deck.
+### 📏 Real decks set the bar
 
-**The engine measures; the AI explains.** Every finding, band and verdict
-comes from the engine and the card database. The AI narrates them, answers
-questions from them, and suggests cards. Every card it suggests is checked
-before it reaches your deck: that it exists, is legal in the format, is within
-copy limits, fits the deck size and, in Commander, matches your colour
-identity. A made-up card fails exactly like a typo.
+"Run ten ramp" is a rule of thumb. Whetstone counts what decks in your format
+actually run and puts yours on that band. Commander mana is weighed against
+WotC's precons; a Modern list against its own archetype in the tournament
+field, so its 22 lands read as normal, not "24 short".
 
-**It says "I don't know" rather than guess.** When a sample is too small to
-carry a number, the page says so instead of printing one. The phone scanner
-refuses a card it cannot read cleanly: on 150 real cards it accepted 111 and
-got none wrong. A pasted line it cannot match is reported by name, never
-dropped.
+### 🧠 The engine measures. The AI explains.
 
-**It reads your own games.** Upload MTG Arena's log and Whetstone keeps every
-match turn by turn, with the decks you faced. For Arena's best-of-one queues,
-the decks you meet on the ladder are the only field data there is.
+Every number and verdict comes from the engine and the card database. The AI
+talks you through them and suggests cards, and each suggestion is checked
+before it reaches your deck: real, legal, within copy limits and inside your
+colour identity. A made-up card fails exactly like a typo.
 
-**It runs on your machine, for your playgroup.** Accounts with one private
-database per player, a phone-friendly page for the game store, and a
-plain-language guide behind a **?** on every page. The AI features appear only
-once you add a key, and every AI call is made by the server, never the
-browser. The page's only outside request is card art from Scryfall.
+### 🎯 It won't bluff
+
+When a sample is too small to carry a number, the page says so instead of
+printing one. The phone scanner refuses a card it can't read cleanly: 115 of
+150 accepted on its test bench, none of them wrong. A pasted line it can't
+match is named, never dropped.
+
+### 🎮 It learns from your games
+
+Upload MTG Arena's log and every match is kept turn by turn, with the deck you
+faced. Best-of-one has no public data anywhere, so the decks you meet on the
+ladder become your field.
+
+### 👥 Made for a playgroup
+
+Every player gets an account and a private database, their own prices
+(TCGplayer in dollars or Cardmarket in euros), a page that works on a phone at
+the game store, and a plain-language guide behind the **?** on every page.
+
+### 🔒 Yours to run
+
+Docker on your own machine, with no account anywhere else. The AI appears only
+once you add a key: Anthropic's, any OpenAI-compatible provider's, or a local
+model's. Every AI call is made by the server, and the page's only outside
+request is card art from Scryfall.
 
 ## What it does
 
 ### Check a deck
 
-- **Paste any list:** Moxfield, Arena, MTGO, Archidekt or a plain `1 Sol Ring`
-  per line. Or point your phone's camera at a card.
-- **A three-part check:** what we noticed, how it measures up, and suggested
-  fixes. It re-checks the moment you change a card and keeps a history of what
-  appeared and what you fixed.
-- **Role bands** for ramp, removal, card advantage, protection and the rest,
-  drawn against what real decks run, with "how much" wherever it can be
-  measured.
-- **Castability** from Frank Karsten's colour-source maths, counting copies and
-  fetchlands.
-- **Commander brackets 1–5**, read from the list: Game Changers, tutors, extra
-  turns, mass land denial and two-card combos. **Salt** is measured on its own
-  axis, because a deck can be low-power and still miserable to play against.
-- **Upgrades:** the best set of cards for your budget *and* your free slots,
-  under a bracket ceiling, with cards you already own counted as free. Each
-  player picks their prices: TCGplayer in US dollars or Cardmarket in euros.
-- **Edit in place:** add, cut and swap cards, update from a pasted list with a
-  diff, export, save versions, and compare two decks side by side.
+- **Paste it in.** Moxfield, Arena, MTGO, Archidekt, or just `1 Sol Ring` on
+  each line. You can also scan cards with your phone's camera.
+- **Get a report.** What stands out, how the deck compares, and what to change.
+  Change a card and it checks again, keeping a history of what you've fixed.
+- **See where you stand on each role.** Ramp, removal, card draw, protection
+  and more, each compared with what real decks in your format run.
+- **Know whether you can cast your spells.** The odds of casting each one on
+  curve, worked out with Frank Karsten's mana maths.
+- **Know your bracket.** Whetstone reads the Commander bracket (1 to 5) from the
+  list itself, by its Game Changers, tutors, extra turns, mass land denial and
+  two-card combos. Salt gets a score of its own, because a weak deck can still
+  be miserable to play against.
+- **Upgrade on a budget.** Say what you'll spend and it picks the best cards
+  that fit your budget and your open slots. Cards you already own count as
+  free, and a bracket cap keeps it from pushing your deck past your pod.
+- **Edit as you go.** Add, cut and swap cards, paste an updated list to see what
+  changed, save versions, and compare two decks side by side.
 
 ### Know the field
 
-- **Modern and Standard metagames** from MTGO results, refreshed daily and
-  sorted into archetypes. **Historic** from WotC's official event lists.
-- **Sideboard:** who you'll sit across from, how the field is moving, what
-  sideboards bring in, and one real list per archetype, ready to import.
-- **Command Zone:** the Commander yardstick itself, precons against player
-  decks, statistic by statistic.
+- **Modern and Standard metagames** built from MTGO results, updated daily and
+  sorted into archetypes. Historic comes from WotC's official event lists.
+- **Sideboard** shows who you're likely to play against, which decks are rising
+  or falling, what they bring in after game one, and a real list for each
+  archetype that you can import.
+- **Command Zone** puts WotC's precons next to player-built decks, stat by stat,
+  so you can see what your Commander deck is being measured against.
 
 ### Build with the AI (optional)
 
-- **Ask** chats about one deck from its measurements, and looks up legality,
-  prices, roles and rules text in the card database instead of recalling them.
-  Every finding has an **Explain this** button. Ask never edits your deck: a
-  change it settles is handed to Brew.
-- **Brew** builds a Commander or 60-card deck with you, from an idea, a card, a
-  pasted list or one of your decks. The AI suggests cards in batches, you keep
-  or strike them, and the engine measures the draft every turn. **Build the
-  rest** fills the empty slots within your budget and bracket, and **Apply**
-  writes the result back to your deck after showing what comes in and goes out.
-- Runs on Anthropic's Claude by default, or on any OpenAI-compatible provider,
-  including a local model.
+- **Ask** answers questions about one deck using its actual numbers, and looks
+  up legality, prices and rules text instead of going from memory. Every
+  finding has an **Explain this** button. Ask never changes your deck: once you
+  agree on a change, it hands it to Brew.
+- **Brew** builds a deck with you, Commander or 60-card, starting from an idea,
+  a card, a pasted list or one of your decks. The AI suggests cards a batch at
+  a time, you keep or strike them, and the engine measures the draft every
+  turn. **Build the rest** fills the empty slots within your budget and
+  bracket, and **Apply** shows you what goes in and out before it touches your
+  deck.
+- Works with Anthropic's Claude out of the box, or any OpenAI-compatible
+  provider, including a model running on your own machine.
 
 ### Track your Arena games
 
-- **Match log** from MTG Arena's `Player.log`: the list you played, the deck you
-  faced, and each game turn by turn.
-- **Game review** on a press. The AI's observations become notes, which the
-  engine then counts against your actual games rather than taking the AI's word.
-- **Your field:** the decks you actually face, beside the tournament field.
+- **Match log** reads MTG Arena's `Player.log`: what you played, what you
+  faced, and every game turn by turn.
+- **Game review** has the AI look over a game. What it notices becomes a note,
+  and Whetstone counts it across all your games before trusting it.
+- **Your field** puts the decks you actually face next to the tournament field.
 
 <table>
 <tr>
@@ -127,8 +139,9 @@ browser. The page's only outside request is card art from Scryfall.
 
 ## Quick start
 
-You need Docker with Compose. [docs/install.md](docs/install.md) explains each
-step, and what a fresh install does not include.
+All you need is Docker with Compose. The commands below load the card
+database, make your account and start the app; [docs/install.md](docs/install.md)
+explains each step, and what a fresh install does not include.
 
 ```sh
 git clone https://github.com/ritmguy/decksmith.git && cd decksmith
