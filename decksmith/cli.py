@@ -76,7 +76,7 @@ MAGIC_DB = db.DB_DIR / "magic.db"
 
 
 def _ingest(args):
-    from . import mtgjson, predicates, scryfall, spellbook
+    from . import arenacards, mtgjson, predicates, scryfall, spellbook
     force = "--force" in args
     args = [a for a in args if a != "--force"]
     what = args[0] if args else "all"
@@ -112,6 +112,15 @@ def _ingest(args):
         print(f"[{label}]")
         try:
             n = fn()
+        except arenacards.SourceDown as e:
+            # Partly done: the other sources' rows were written. Logged as a
+            # failure all the same, so the source shows its age, and `ingest
+            # all` goes on -- the Match log is the only reader of these ids.
+            scryfall.log(conn, label, _reason(bulk_type, e), updated, None,
+                         started, "failed")
+            print(f"  PARTLY DONE: {e}", file=sys.stderr)
+            refused.append(label)
+            return None
         except (mtgjson.Refused, predicates.Refused) as e:
             # A refusal is the guard WORKING: nothing was changed, so it is
             # logged and reported without a traceback, and `ingest all` goes
@@ -157,11 +166,14 @@ def _ingest(args):
         # After `printings`: it reads the dump that run downloaded, plus
         # 17lands' card list. What a Player.log's card ids are (D55); 17 of
         # the 153 in Chris's first log had no Scryfall `arena_id`.
-        from . import arenacards
         got = {}
 
         def arena_ids():
             got.update(arenacards.refresh(conn))
+            if got["down"]:
+                raise arenacards.SourceDown(
+                    "; ".join(f"{s} unreachable ({why})" for s, why in got["down"].items())
+                    + " -- Scryfall's ids were refreshed and 17lands' kept as they were")
             return got["rows"]
         run("arena-ids", arena_ids, "17lands cards.csv + scryfall arena_id")
         if got:
@@ -172,7 +184,6 @@ def _ingest(args):
         if len(args) < 2:
             print("usage: decksmith ingest arena-db <Raw_CardDatabase_*.mtga>")
             return 1
-        from . import arenacards
         got = {}
 
         def arena_db():

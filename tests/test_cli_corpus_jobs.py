@@ -130,7 +130,7 @@ def _stub(job: list[str], monkeypatch, tmp_path: Path) -> list[str]:
                             lambda conn: {"names_fixed": 0, "names_repointed": 0})
     elif key == "ingest arena-ids":
         monkeypatch.setattr(arenacards, "refresh",
-                            lambda conn: {"rows": 0, "unresolved": 0, "by_source": {}})
+                            lambda conn: {"rows": 0, "unresolved": 0, "by_source": {}, "down": {}})
     elif key == "ingest precons":
         monkeypatch.setattr(mtgjson, "ingest_precons", lambda conn, force=False: {"decks": 0})
     elif key == "ingest combos":

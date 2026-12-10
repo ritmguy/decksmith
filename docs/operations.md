@@ -218,6 +218,15 @@ once, `data/db/session.key` was replaced or deleted.
 **Permission denied under `./data`.** The containers run as uid 1000; see
 [configuration.md](configuration.md#paths-user-and-time-zone).
 
+**`arena-ids` reports `PARTLY DONE: 17lands unreachable`.** Scryfall's ids
+were refreshed and 17lands' were kept from the last good run, so the Match log
+still reads every card it read yesterday; only cards newer than that are
+missing. If it repeats for days, 17lands may have moved its files again: their
+dataset index, `https://www.17lands.com/api/public_datasets`, names the current
+host, and `SEVENTEEN_LANDS_URL` in `decksmith/arenacards.py` is the one line to
+change. The 2026-11-24 move from S3 to `data.17landscapes.com` kept the file's
+path and columns.
+
 **A card in a pasted list did not resolve.** The line is reported by name, never
 dropped. Most often it is a typo, a card newer than last night's refresh, or a
 printing name the index does not know yet; names are stored as written, so a

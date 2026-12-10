@@ -55,8 +55,14 @@ from .scryfall import RAW_DIR
 # later source; ANY resolved row beats an unresolved one.
 SOURCES = ("scryfall", "17lands", "arena-db")
 
+# 17lands moved its public files off S3 around 2026-11-24: the old bucket
+# (`17lands-public.s3.amazonaws.com`) answers 403 to every request, even its
+# root, and `arena-ids` failed daily from 11-24 to 12-10. Their own dataset
+# index (www.17lands.com/api/public_datasets) now names `data.17landscapes.com`
+# for every file, and `cards.csv` kept its path there: probed 2026-12-10, the
+# same eight columns and 27,423 rows (26,907 on 10-16).
 SEVENTEEN_LANDS_URL = (
-    "https://17lands-public.s3.amazonaws.com/analysis_data/cards/cards.csv")
+    "https://data.17landscapes.com/analysis_data/cards/cards.csv")
 # 17lands' file is rewritten daily (Last-Modified 2026-10-16 12:23 GMT) and
 # barely changes between days. Scryfall's dumps are kept forever because they
 # carry prices; these carry nothing a past copy is needed for, so only the
@@ -64,6 +70,15 @@ SEVENTEEN_LANDS_URL = (
 KEEP_CSV = 3
 
 _MARKUP = re.compile(r"<[^>]+>")
+
+
+class SourceDown(Exception):
+    """A source could not be fetched, and the run went on without it: the
+    others were refreshed and its own rows were kept as they were. The CLI
+    logs the step as failed (so the Card data page shows it ageing) and lets
+    `ingest all` go on. Until 2026-12-10 one 17lands 403 took Scryfall's half
+    down with it, and on a fresh install stopped `ingest all` before the
+    precons and combos."""
 
 
 # ------------------------------------------------------------------ reading
@@ -333,8 +348,16 @@ def refresh(conn: sqlite3.Connection, *, csv_path: Path | None = None,
     unresolved is re-resolved. Idempotent.
     """
     dump = dump_path or newest_dump()
-    if csv_path is None:
-        csv_path = download_17lands()[0] if fetch else newest_csv()
+    down: dict[str, str] = {}
+    if csv_path is None and fetch:
+        try:
+            csv_path = download_17lands()[0]
+        except OSError as e:          # URLError, HTTPError and timeouts all are
+            # No list this run: 17lands' rows stay as they are (`held`, at
+            # their own rank), and Scryfall's are refreshed regardless.
+            down["17lands"] = f"{type(e).__name__}: {e}"
+    elif csv_path is None:
+        csv_path = newest_csv()
     resolve, live = _resolver(conn)
     held = _held(conn)
 
@@ -368,7 +391,7 @@ def refresh(conn: sqlite3.Connection, *, csv_path: Path | None = None,
     _write(conn, rows)
     healed = sum(1 for g, (_, oid, _) in rows.items()
                  if oid and g in held and not held[g][1])
-    out = status(conn) | {"read": read, "healed": healed,
+    out = status(conn) | {"read": read, "healed": healed, "down": down,
                           "csv": Path(csv_path).name if csv_path else None,
                           "dump": Path(dump).name if dump else None}
     return out

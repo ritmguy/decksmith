@@ -182,6 +182,42 @@ def test_no_input_leaves_a_source_s_rows_alone(corpus, tmp_path):
     assert _table(corpus) == before
 
 
+def _forbidden(monkeypatch):
+    """17lands as it answered from 2026-11-24: 403 to every request."""
+    def deny(req, *a, **k):
+        raise urllib.error.HTTPError(getattr(req, "full_url", req), 403, "Forbidden", {}, None)
+    monkeypatch.setattr(urllib.request, "urlopen", deny)
+
+
+def test_17lands_down_still_refreshes_scryfall_and_keeps_17lands_rows(corpus, tmp_path, monkeypatch):
+    """Until 2026-12-10 the 403 was raised out of `refresh`, so Scryfall's
+    half -- read from a dump already on disk -- was never written either."""
+    _refresh(corpus, tmp_path)
+    _forbidden(monkeypatch)
+    newer = SCRYFALL + [{"arena_id": 4, "name": "Tormod's Crypt", "oracle_id": CRYPT,
+                         "layout": "normal"}]
+    got = arenacards.refresh(corpus, dump_path=_dump(tmp_path, newer), fetch=True)
+    assert "403" in got["down"]["17lands"]
+    table = _table(corpus)
+    assert table[4] == (CRYPT, "scryfall"), "today's Scryfall id was written"
+    assert table[10] == (DEN, "17lands") and table[11] == (DRIX, "17lands"), \
+        "17lands' rows were kept"
+
+
+def test_the_cli_logs_17lands_down_as_a_failure_and_goes_on(corpus, tmp_path, monkeypatch, capsys):
+    from decksmith import cli
+    _refresh(corpus, tmp_path)
+    _forbidden(monkeypatch)
+    _dump(tmp_path / "raw", SCRYFALL)        # the dump `ingest printings` left
+    monkeypatch.setattr(db, "connect_corpus", lambda: corpus)
+    assert cli._ingest(["arena-ids"]) == 1, "the exit code still says it failed"
+    assert "PARTLY DONE: 17lands unreachable" in capsys.readouterr().err
+    status, detail = corpus.execute(
+        "SELECT status, bulk_type FROM ingest_log WHERE source = 'arena-ids'"
+        " ORDER BY id DESC LIMIT 1").fetchone()
+    assert status == "failed" and "403" in detail
+
+
 def _arena_db(tmp_path, rows: list[tuple]):
     """A fake `Raw_CardDatabase_*.mtga`: just the two tables read."""
     p = tmp_path / "Raw_CardDatabase_test.mtga"

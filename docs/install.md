@@ -87,7 +87,8 @@ docker compose run --rm --entrypoint python decksmith scripts/seed_brackets.py
   newer combos.
 - **`ingest precons`** makes one request per precon and takes a few minutes.
 - **`ingest arena-ids`** is only needed for the [Match log](guide/14-match-log.md).
-  If it fails, everything else still works.
+  If it fails, everything else still works. If 17lands can't be reached, it
+  still loads Scryfall's ids and reports `PARTLY DONE`.
 - **The annotation import** loads card roles (ramp, removal, card advantage
   and the rest) from a snapshot committed to the repository. The roles are what
   most of the audit measures, and they come from a paid model pass you would
@@ -98,7 +99,8 @@ docker compose run --rm --entrypoint python decksmith scripts/seed_brackets.py
   fills. Without them every deck reads as bracket 1–2.
 
 `ingest all` runs every source in one command, but it stops at the first one
-that fails. One at a time, a failed optional source costs you nothing else.
+that fails (an unreachable 17lands is the exception: it is reported and the run
+goes on). One at a time, a failed optional source costs you nothing else.
 
 ## 5. Create your account
 
