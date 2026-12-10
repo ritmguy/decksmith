@@ -23,7 +23,7 @@ import sqlite3
 
 from .cardtext import fill_faces
 from .cards import land_sql, nonland_sql
-from . import names
+from . import names, prices
 from .names import _NOT_PLAYABLE, _NP_Q
 
 LAND = land_sql("c")
@@ -448,10 +448,13 @@ def printings(conn: sqlite3.Connection, oracle_ids: list[str]) -> dict:
             JOIN corpus.printing p ON p.scryfall_id = ci.scryfall_id
             WHERE p.oracle_id IN ({marks})""", oracle_ids)}
     out: dict[str, dict] = {}
+    # THIS printing's price, in the member's market (`prices`); the field was
+    # `price_usd` until 2026-12-10.
+    col = prices.market(conn).col
     for r in conn.execute(
             f"""SELECT oracle_id, scryfall_id, set_code, set_name,
                        collector_number, rarity, released_at, image_normal,
-                       price_usd, is_promo
+                       {col} AS price, is_promo
                 FROM corpus.printing
                 WHERE oracle_id IN ({marks}) AND image_normal IS NOT NULL
                 ORDER BY is_promo, released_at DESC""", oracle_ids):

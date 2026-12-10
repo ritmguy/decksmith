@@ -394,7 +394,7 @@ def test_the_hard_path_refuses_instead(conn, engine):
     assert [r["card"] for r in out["refused"]] == ["Grave Pact"]
     assert "over the $20 budget" in out["refused"][0]["reason"]
     # Inside Build's 5% tolerance it stands: the bill 3% over its budget.
-    bill = brew.bill_usd(conn, [{"oracle_id": _oid(conn, n), "zone": "main", "quantity": 1}
+    bill = brew.bill(conn, [{"oracle_id": _oid(conn, n), "zone": "main", "quantity": 1}
                                 for n in (MEREN, "Grave Pact")])
     plan["budget"] = round(bill / 1.03, 2)
     assert brew._check_propose(conn, plan, pending, {"add": [add("Grave Pact")]})["add"]

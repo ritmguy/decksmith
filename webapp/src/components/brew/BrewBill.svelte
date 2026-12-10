@@ -14,7 +14,8 @@
                draft the collection holds, basics left out (E2); else null
 -->
 <script lang="ts">
-  import { dollars, wildcardParts } from '../../lib/brew'
+  import { wildcardParts } from '../../lib/brew'
+  import { amount as dollars } from '../../lib/money.svelte'
   import { day } from '../../lib/util'
   import type { CraftBill, Wildcards } from '../../lib/types'
 

@@ -26,6 +26,8 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from . import prices
+
 SHORTLIST_PER_ROLE = 15
 OWNED_SLOTS = 8           # of the 15; the rest are reserved for cards you lack
 
@@ -65,17 +67,15 @@ def by_role(conn: sqlite3.Connection, identity: str | None, fmt: str, *,
     # more than an eighth of the deck -- and playability does the ordering.
     ident_clause = ("AND NOT EXISTS (SELECT 1 FROM json_each(c.color_identity) je "
                     "WHERE instr(?, je.value) = 0)" if identity is not None else "")
-    price_clause = ("AND COALESCE((SELECT MIN(pr.price_usd) FROM corpus.printing pr "
-                    "WHERE pr.oracle_id = c.oracle_id AND pr.price_usd > 0), 0) <= ?"
-                    if ceiling else "")
+    cheapest = prices.cheapest_sql(prices.market(conn), "c.oracle_id")
+    price_clause = (f"AND COALESCE({cheapest}, 0) <= ?" if ceiling else "")
     skip = sorted(set(exclude or ()))
     skip_clause = "AND c.oracle_id NOT IN (SELECT value FROM json_each(?))" if skip else ""
     gc_clause = "" if game_changers else "AND COALESCE(c.is_game_changer, 0) = 0"
     rows = conn.execute(f"""
         WITH cand AS (
           SELECT cp.predicate AS role, c.name, c.mana_cost, c.edhrec_rank,
-                 (SELECT MIN(pr.price_usd) FROM corpus.printing pr
-                   WHERE pr.oracle_id = c.oracle_id AND pr.price_usd > 0) AS price,
+                 {cheapest} AS price,
                  EXISTS(SELECT 1 FROM collection_item ci
                          WHERE ci.oracle_id = c.oracle_id) AS owned
           FROM card_predicate cp
@@ -129,13 +129,15 @@ def by_role(conn: sqlite3.Connection, identity: str | None, fmt: str, *,
     return out
 
 
-def line(c: dict) -> str:
-    """One shortlisted card as the prompt says it: "Sol Ring *owned* $1.35"."""
+def line(c: dict, mkt: prices.Market = prices.USD) -> str:
+    """One shortlisted card as the prompt says it: "Sol Ring *owned* $1.35",
+    in the market its price was read in."""
     return (f"{c['name']}{' *owned*' if c['owned'] else ''}"
-            + (f" ${c['price']:.2f}" if c["price"] else ""))
+            + (f" {mkt.money(c['price'])}" if c["price"] else ""))
 
 
-def text(lists: dict[str, list[dict]], identity: str | None) -> str:
+def text(lists: dict[str, list[dict]], identity: str | None,
+         mkt: prices.Market = prices.USD) -> str:
     """The CANDIDATES block Build sent, word for word."""
     if not lists:
         return ""
@@ -144,7 +146,7 @@ def text(lists: dict[str, list[dict]], identity: str | None) -> str:
            + ". You may use others, but these are guaranteed to exist and to "
              "resolve:"]
     for role, cards in lists.items():
-        out.append(f"{role}: " + "; ".join(line(c) for c in cards))
+        out.append(f"{role}: " + "; ".join(line(c, mkt) for c in cards))
     return "\n".join(out)
 
 

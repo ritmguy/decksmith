@@ -11,6 +11,15 @@
 #
 # Times are deliberately staggered: these all write the same SQLite corpus.
 #
+# THE SCHEDULE'S ZONE IS PINNED HERE, not taken from the container. The times
+# below are chosen around when the sources publish (Scryfall's daily dumps,
+# MTGO results, a Saturday magic.gg event), so they must not move when an
+# operator sets DECKSMITH_TZ for readable logs (regional-settings D8,
+# 2026-12-10). Verified with `supercronic -debug` under TZ=Europe/Berlin: "job
+# will run next at 04:15 EST". Supercronic also hands this zone to the jobs as
+# TZ, so a job's "this month" is the same month wherever the box is.
+CRON_TZ=America/New_York
+#
 # LEGALITY is the reason `oracle` runs daily (plans/brew.md D28): it is the only
 # source of it, and weekly left a mid-week release reading `not_legal` for up
 # to seven days -- the missed 2026-10-04 run left all of Reality Fracture not

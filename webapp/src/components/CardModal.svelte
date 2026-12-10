@@ -40,6 +40,7 @@
   import State from './State.svelte'
   import { roleName } from '../lib/roles'
   import type { Card } from '../lib/types'
+  import { money } from '../lib/money.svelte'
 
   let { cards, index, group, onIndex, onClose, why, rolesLabel = 'In this deck for' }: {
     cards: C[]; index: number; group: string
@@ -163,7 +164,7 @@
             <p class="note">
               {body.print.set_name} · #{body.print.collector_number} · {body.print.rarity}
               {#if body.print.owned}· <b>your copy</b>{/if}
-              {#if body.print.price_usd}· ${body.print.price_usd.toFixed(2)}{/if}
+              {#if body.print.price}· {money(body.print.price)}{/if}
             </p>
           {/if}
         </div>

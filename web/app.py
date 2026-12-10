@@ -52,7 +52,7 @@ from decksmith import (advisor, archetypes as AR, arenagame as AG, arenalog as A
                        audit as A, auth, brew, compare, upgrade as B, role_budget as BU,
                        corpus as CO, db, edit as E, field as FD, findings as F,
                        formats as FM, gamenotes as GN, gamereview as GR, mechanics as ME, metagame as MG,
-                       names as N,
+                       names as N, prices,
                        scanner as SC, sheet, sideboard as S, usage, versions)
 
 
@@ -360,7 +360,12 @@ def _base(user):
             # inferred from the request. Both gates, or a scan button that
             # silently does nothing -- the one outcome to avoid, because it
             # reads as broken rather than as unavailable.
-            "scan": SC.assets_ready()}
+            "scan": SC.assets_ready(),
+            # Whose money every price in the answer is (plans/regional-
+            # settings.md D7): the page writes this symbol, never its own `$`.
+            # `money`, not `price`: routes answer `_base(user) | {...}`, and
+            # Brew's state carries a numeric `price` that would overwrite it.
+            "money": prices.of_member(user).payload()}
 
 
 # --------------------------------------------------------------- deck data
@@ -726,6 +731,34 @@ def api_password(request: Request, body: dict = Body(...)):
                                 status_code=401)
         return _auth_error(e)
     return _signed_in(user, ep, admin)
+
+
+# How long a market change may spend re-checking decks before it answers.
+# Measured 2026-12-10 on Chris's 13: 0.07-0.7s a deck once the format's
+# baselines are warm, 3.3s for the first Modern deck that builds them. What
+# is left over is stale by `audit.stale`'s market rule, so the startup warmer
+# or the hourly cron finishes it.
+MARKET_RECHECK_S = 20.0
+
+
+@app.post("/api/account/market")
+def api_market(body: dict = Body(...), user: str = Depends(_me)):
+    """Choose the market every price is read in (D2, D5): TCGplayer dollars
+    or Cardmarket euros. The stored findings that carry money (a land plan,
+    a combo completion) are re-checked here, so the next deck page agrees
+    with the setting rather than with the one before it."""
+    conn = _conn(user)
+    try:
+        try:
+            prices.choose(conn, str(body.get("market") or ""))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        until = time.monotonic() + MARKET_RECHECK_S
+        got = A.refresh_stale(conn, lambda: time.monotonic() < until)
+        left = len(A.stale_decks(conn))
+    finally:
+        conn.close()
+    return _base(user) | {"rechecked": len(got), "left": left}
 
 
 @app.get("/api/admin/usage")

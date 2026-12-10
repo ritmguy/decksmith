@@ -85,7 +85,7 @@ number. `baseline.label` names the mix once; each finding prints `audit._populat
 | tutors | copies carrying `tutor_broad` or `tutor_typed` |
 | combos | assembled combos legal in the format. No population, so no base and no verdict |
 
-Both sides exclude lands from avg cost and salt (README: "Empirical baselines"). On 2026-09-04
+Both sides exclude lands from avg cost and salt ([design notes: "Commander baselines"](design-notes.md#commander-baselines-the-precons-for-mana-the-players-for-the-rest)). On 2026-09-04
 deck 194 read avg 2.09 / salt 35.25 with its sideboard counted and 1.83 / 25.0 without.
 
 **Each population keeps its own band rule** (D14, `audit._stat_bands`). Commander is p20–p80
@@ -124,12 +124,12 @@ clearing `COVERAGE_GATE = 0.95` once `MIN_N = 8` exist, else the precons, else h
 `TARGETS`, counting distinct cards. Percentiles replaced `median * 0.40`, whose `protection`
 band excluded 56% of the precons it came from. Players replaced precons 2026-09-02: at n=812
 over 2,000 bootstrap resamples every role differed at one edge or more, `tutor` went 0–1 to
-0–4, and a pod deck dropped from 6 off-band roles to 3 (README: "Empirical role baselines beat
-the heuristics").
+0–4, and a pod deck dropped from 6 off-band roles to 3 ([design notes: "Commander
+baselines"](design-notes.md#commander-baselines-the-precons-for-mana-the-players-for-the-rest)).
 
 **Constructed** (`field_baselines`, `field_targets`, `evaluate_field`): per archetype,
 p10–p90 ±1 card, in **copies**, **maindeck only** (`4x Fatal Push` is four removal slots;
-README: "A single card is never reliable in constructed" says why effects, not copies, count).
+[design notes: "A single card is never reliable in constructed"](design-notes.md#a-single-card-is-never-reliable-in-constructed) says why effects, not copies, count).
 Set by three measurements on Modern, 2026-09-02:
 
 - format-wide `ramp` p20–p80 was 0–18, a third of a deck (Eldrazi 17–22, Temur Aggro 0–0);
@@ -138,7 +138,7 @@ Set by three measurements on Modern, 2026-09-02:
   tournament decks copy each other;
 - p10–p90 ±1 contains 97.7% (Standard 98.3%) with no zero-width band;
   `tests/test_field_bands.py` holds each band to ≥80% (worst measured 83.3%), the mean to ≥95%.
-  (README: "A constructed role band is meaningless until it is conditioned on archetype".)
+  ([design notes: "A constructed role band is meaningless until it is conditioned on archetype"](design-notes.md#a-constructed-role-band-is-meaningless-until-it-is-conditioned-on-archetype).)
 
 **Gates.** A population deck counts only if it clears `COVERAGE_GATE` in the budget's unit
 (distinct cards for Commander, nonland maindeck copies for the field, unresolved names
@@ -212,8 +212,8 @@ payload for every member; the switcher lists formats actually ingested (Pauper w
 `sideboard.MIN_DECKS = 25` marks `profile()` `reliable: False` and empties `lift()` under 25
 decks with results; `MIN_CARD_DECKS = 8` drops lift cards run by fewer decks (or all). Both
 feed `decksmith sideboard profile|lift` and the advisor's grounding ("a sketch, not a
-consensus"), not the page (README: "Sideboard numbers are reported only where the sample
-carries them").
+consensus"), not the page ([design notes: "Sideboard numbers are reported only where the sample
+carries them"](design-notes.md#sideboard-numbers-are-reported-only-where-the-sample-carries-them)).
 
 ## Land counting
 

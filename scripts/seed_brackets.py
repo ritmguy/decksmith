@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-"""Seed Commander bracket definitions and their rules (WotC brackets beta)."""
+"""Seed Commander bracket definitions and their rules (WotC brackets beta).
+
+The ONLY writer of `bracket` and `bracket_rule`: no migration and no ingest
+fills them, so a fresh corpus detects every Commander deck against an empty
+rule table until this runs.
+
+It writes corpus tables and belongs to no member, so it opens the corpus as
+`main`. It used `db.connect()` until 2026-12-10, which needs a member file:
+run on a fresh install (where a corpus exists before any account) it refused
+with "no users yet", and with two members it refused to guess between them.
+Run it after the first `decksmith ingest`, which creates the tables.
+"""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -51,7 +62,11 @@ RULES = [
     (5, "tutors",           "allowed", None, "No restrictions beyond the ban list"),
 ]
 
-conn = db.connect()
+conn = db.connect_corpus()
+if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                    "AND name='bracket_rule'").fetchone():
+    sys.exit(f"no bracket tables in {db.CORPUS_PATH} -- "
+             "run `decksmith ingest oracle` first, which creates them")
 conn.executemany("INSERT OR REPLACE INTO bracket (id,slug,name,description)"
                  " VALUES (?,?,?,?)", BRACKETS)
 conn.executemany("INSERT OR REPLACE INTO bracket_rule"

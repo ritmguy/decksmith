@@ -21,6 +21,8 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from . import prices
+
 TAG_NAME = {"R": "Ruthless", "S": "Spicy", "P": "Powerful", "O": "Oddball",
             "C": "Core", "E": "Exhibition", "B": "Banned"}
 # Tags representing real competitive power -- these gate the low brackets.
@@ -126,6 +128,7 @@ def one_away(conn: sqlite3.Connection, deck_id: int, limit: int = 12) -> list[di
       ORDER BY k.popularity DESC LIMIT 400""",
         (deck_id, *formats.SIZE_ZONES, deck_id, *formats.SIZE_ZONES, fmt)).fetchall()
 
+    mkt = prices.market(conn)
     out = []
     for r in rows:
         if not set(r["identity"] or "") <= ident:
@@ -133,9 +136,8 @@ def one_away(conn: sqlite3.Connection, deck_id: int, limit: int = 12) -> list[di
         oid = r["missing_oid"]
         if not oid:
             continue
-        card = conn.execute("""SELECT c.name, c.color_identity, c.mana_value,
-              (SELECT MIN(p.price_usd) FROM printing p
-               WHERE p.oracle_id=c.oracle_id AND p.price_usd IS NOT NULL) price,
+        card = conn.execute(f"""SELECT c.name, c.color_identity, c.mana_value,
+              {prices.cheapest_sql(mkt, "c.oracle_id", "printing", "p")} price,
               EXISTS(SELECT 1 FROM collection_item ci WHERE ci.oracle_id=c.oracle_id) owned
             FROM card c WHERE c.oracle_id=?""", (oid,)).fetchone()
         if not card:

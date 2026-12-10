@@ -126,7 +126,7 @@ def test_a_fill_over_budget_is_refused_dearest_first_and_redone_in_the_turn(conn
     rows = [{"oracle_id": _oid(conn, MEREN), "zone": "commander", "quantity": 1}] + [
         {"oracle_id": _oid(conn, e["card"]), "zone": "main", "quantity": e.get("qty", 1)}
         for e in first]
-    bill = brew.bill_usd(conn, rows)
+    bill = brew.bill(conn, rows)
     budget = round(bill / 1.2, 2)           # over by 20%: past the 5% tolerance
     brew.update(conn, did, budget=budget)
     script = Script("anthropic", [call("propose", add=first)],

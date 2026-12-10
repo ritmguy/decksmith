@@ -36,7 +36,7 @@ As you type, the line under the box says what Whetstone reads your words as. Thi
 - **Reads as Commander · commander Meren of Clan Nel Toth · budget $100 · change**
 - **Reads as Historic · Bo1 · change**
 
-It looks for a format ("Historic", "EDH", "for the pod"), a commander's name, a dollar figure ("$100", "about 100 bucks"), and best of one or three ("Bo1", "ladder"). A commander's name with no other format means Commander. A 60-card brew is best of three unless you say otherwise.
+It looks for a format ("Historic", "EDH", "for the pod"), a commander's name, a budget ("$100", "about 100 bucks", "€100", "100 euros"), and best of one or three ("Bo1", "ladder"). A commander's name with no other format means Commander. A 60-card brew is best of three unless you say otherwise.
 
 **change** opens a small box where you set it yourself: the **Format**, then the **Commander**, **Budget** and **Bracket** for Commander, or **Bo1** or **Bo3** for a 60-card format. What you set there wins over your words, and the line then starts **Set to** instead of **Reads as**. **Go back to what it reads** undoes it.
 

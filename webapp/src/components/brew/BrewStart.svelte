@@ -31,6 +31,7 @@
            type BrewStart as StartBody, type Format } from '../../lib/api'
   import { navigate } from '../../lib/router.svelte'
   import { firstTurn } from '../../lib/brew'
+  import { market } from '../../lib/money.svelte'
   import BrewListHint from './BrewListHint.svelte'
   import BrewReads, { known, settle, type Choice } from './BrewReads.svelte'
   import type { BrewListRead } from '../../lib/types'
@@ -43,11 +44,13 @@
   /** The suggestions when the server has none to offer -- one Commander, one
    *  60-card with Bo1 in it, one around a card, so the three show what the
    *  line under the box can read. */
-  const FALLBACK = [
-    'A Meren graveyard deck for the pod, about $100',
+  // The sign is the member's (`lib/money.svelte`): a euro member offered
+  // "about $100" would be shown a budget in money they never see elsewhere.
+  const FALLBACK = $derived([
+    `A Meren graveyard deck for the pod, about ${market().symbol}100`,
     'Izzet prowess for Historic, best of one',
     'Something around The Theorist for Historic',
-  ]
+  ])
 
   let what = $state('')
   let busy = $state(false)
@@ -187,7 +190,7 @@
 <form class="brewbox" onsubmit={start}>
   <textarea id="bs-what" bind:this={box} bind:value={what} rows="3" disabled={busy}
             onkeydown={key} aria-labelledby="bs-invite"
-            placeholder="For example: Meren for the pod, about $100"></textarea>
+            placeholder={`For example: Meren for the pod, about ${market().symbol}100`}></textarea>
   <!-- `aria-disabled`, not `disabled`, while the format is unknown: it looks
        and reads as disabled, but a press still lands in `start`, which says
        why and moves to the choices instead of doing nothing. -->

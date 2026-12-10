@@ -32,6 +32,18 @@ export type Base = {
   admin: boolean
   llm: boolean
   scan: boolean
+  /** Whose money every price in the answer is (`prices.Market.payload`). */
+  money: Money
+}
+
+/** A price market: TCGplayer dollars or Cardmarket euros, chosen per member
+ *  on the Account page. `lib/money.svelte.ts` writes the sign from it. */
+export type Money = {
+  market: 'usd' | 'eur'
+  symbol: string
+  code: string
+  name: string
+  source: string
 }
 
 // ---------------------------------------------------------------- accounts
@@ -105,7 +117,8 @@ export type Print = {
   rarity: string
   released_at: string | null
   image_normal: string | null
-  price_usd: number | null
+  /** This printing, in the member's market (`Base.price`). */
+  price: number | null
   is_promo: number
   owned: boolean
 }

@@ -60,7 +60,7 @@ Under the picks is a second set of lists. The picks fix what the deck lacks: man
 
 ## Budget
 
-Type a dollar amount in **Budget**, the box with the **$**. It's the total for all the picks together. Leave it empty (it shows **any**) to see the best picks at any price.
+Type an amount in **Budget**, the box with the **$** (or **€**, if you read prices in euros). It's the total for all the picks together. Leave it empty (it shows **any**) to see the best picks at any price.
 
 With a budget, Whetstone finds the set with the most impact that fits. It won't spend $25 on five marginal cards and skip the one that matters.
 
@@ -83,4 +83,4 @@ A card you own shows **owned** instead of a price, costs nothing against your bu
 
 ## Prices
 
-Prices come from Scryfall and update daily. Treat them as a guide, not a quote from your local shop.
+Prices come from Scryfall and update daily. They're TCGplayer's in US dollars, or Cardmarket's in euros if you picked that on your account page. See [Prices](#your-account-prices). Treat them as a guide, not a quote from your local shop.

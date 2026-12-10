@@ -29,6 +29,8 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from . import prices
+
 CARD_LIST, TABLE, BANDS, PROSE = "card_list", "table", "bands", "prose"
 
 # Which shape each finding code draws as. A code absent here renders as prose,
@@ -111,7 +113,7 @@ def _card_list(code: str, ev: dict) -> dict:
                                _spellbook(o.get("tag")),
                                f"with {o.get('with','')} → {_effects(o.get('produces'))}"))
         if ev.get("spend") is not None:
-            note = f"${ev['spend']:.2f} to complete all of them"
+            note = f"{prices.carried(ev).money(ev['spend'])} to complete all of them"
     elif code == "COMBO_OVER_BRACKET":
         for o in ev.get("options", []):
             items.append(_card(o.get("add"), tag=_spellbook(o.get("tag")),

@@ -60,6 +60,57 @@ def test_services_build_the_image_that_has_the_entrypoint(service):
     assert COMPOSE["services"][service].get("image") == "decksmith:latest"
 
 
+def test_signup_setting_reaches_the_web_service():
+    """`auth.signup_open()` reads DECKSMITH_SIGNUP in the web process. Until
+    2026-12-10 compose did not name it, so `DECKSMITH_SIGNUP=open` in `.env`
+    changed nothing and only a Doppler deploy could open sign-up -- and the
+    page simply kept saying "Sign in", which is also the correct closed state.
+    """
+    assert "DECKSMITH_SIGNUP" in _env("web")
+
+
+@pytest.mark.parametrize("service", ["web", "cron", "decksmith"])
+def test_the_default_price_market_reaches_every_service_that_prices(service):
+    """`prices.default()` reads DECKSMITH_PRICE_MARKET wherever a finding is
+    priced: the web (pages, the Account change), cron (the hourly `audit
+    --stale`) and the CLI. Named here from the start, so it cannot repeat
+    DECKSMITH_SIGNUP, whose `.env` line reached nothing until 2026-12-10. An
+    empty value reads as dollars, so the mapping form is safe."""
+    assert _env(service).get("DECKSMITH_PRICE_MARKET") == "${DECKSMITH_PRICE_MARKET:-}"
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_the_only_bind_mount_is_the_data_directory(service):
+    """One copy of the truth: every service shares `./data` with the host CLI.
+    A mount of a host FILE outside it is personal to one machine -- the
+    `decksmith` service mounted `./ManaBox_Collection 2.csv` until 2026-12-10,
+    a file absent even from the repo it lived in, and Docker answers a missing
+    bind source by creating a root-owned DIRECTORY of that name on the first
+    `docker compose run`. A collection to import goes under ./data instead.
+    """
+    for vol in COMPOSE["services"][service].get("volumes", []):
+        src = str(vol).split(":", 1)[0]
+        assert src == "./data", f"{service} mounts {vol!r}; put it under ./data"
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_every_service_takes_its_clock_from_decksmith_tz(service):
+    """One setting for the zone the logs are in (regional-settings D8). A
+    service left on the image's baked TZ would log an hour or a day apart from
+    the rest, and nothing would say which clock a line was written in."""
+    assert _env(service).get("TZ") == "${DECKSMITH_TZ:-America/New_York}"
+
+
+def test_the_schedule_is_pinned_before_the_first_job():
+    """The crontab's times follow the sources, not the operator: Scryfall's
+    dump lands overnight US time, so `ingest oracle` at 04:15 New York must
+    stay 04:15 New York when DECKSMITH_TZ moves the containers' clock.
+    supercronic reads `CRON_TZ=` for every job below it."""
+    lines = [ln.strip() for ln in (ROOT / "crontab").read_text().splitlines()
+             if ln.strip() and not ln.lstrip().startswith("#")]
+    assert lines[0] == "CRON_TZ=America/New_York"
+
+
 def test_annotation_version_is_never_passed_as_an_empty_string():
     """A bare name passes a variable ONLY IF SET. `${VAR:-}` sets the empty
     string instead, and annotate.py parses this one with int() AT IMPORT --

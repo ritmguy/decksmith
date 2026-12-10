@@ -63,6 +63,8 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Callable, Iterator
 
+from . import prices
+
 # The last N transcript messages go to the model verbatim; older ones are
 # dropped, because the thesis, packages, risks and batch history are the
 # long-term memory and go in full every turn (plans/brew.md, Defaults).
@@ -1066,10 +1068,17 @@ _INTENT_FORMATS = (
 )
 _INTENT_BO = ((r"\bbo-?1\b|\bbest[ -]of[ -](?:one|1)\b|\bladder\b", 1),
               (r"\bbo-?3\b|\bbest[ -]of[ -](?:three|3)\b", 3))
+# A figure is in the member's market (`prices`), whichever sign it was typed
+# with: a euro member who types "$100" means 100 of the money the bill is
+# counted in, because that is the only money the page shows them. Euros since
+# 2026-12-10, and both sides of the number, since "100€" is how most of
+# Europe writes it. A "1.000€" thousands point reads as 1 -- a budget that
+# size is typed rarely enough to leave it.
 _INTENT_MONEY = (
-    re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s*(k\b)?", re.I),
-    re.compile(r"\b(\d[\d,]*(?:\.\d+)?)\s*(k)?\s*(?:dollars?|bucks|usd)\b", re.I),
-    re.compile(r"\bbudget(?: of| is|:)?\s*(?:about |around |under |of )?\$?(\d[\d,]*)\b()",
+    re.compile(r"[$€]\s?(\d[\d,]*(?:\.\d+)?)\s*(k\b)?", re.I),
+    re.compile(r"\b(\d[\d,]*(?:\.\d+)?)\s*(k)?\s*"
+               r"(?:€|(?:dollars?|bucks|usd|euros?|eur)\b)", re.I),
+    re.compile(r"\bbudget(?: of| is|:)?\s*(?:about |around |under |of )?[$€]?(\d[\d,]*)\b()",
                re.I),
 )
 _COMMANDER_INDEX: tuple | None = None
@@ -1172,7 +1181,8 @@ def read_intent(conn: sqlite3.Connection, text: str) -> dict:
       word it is a card to build around, not a commander. A short name that
       fits more than one ("Krenko") leaves `commander` null and lists them in
       `commander_options` (E2); the frame is read all the same.
-    - A $ figure: "$100", "100 dollars", "about 100 bucks", "budget of 100".
+    - A money figure, in the member's market: "$100", "100 dollars", "about
+      100 bucks", "budget of 100", "€100", "100€", "100 euros".
 
     `sure` is false when two formats are named, or none and no commander, or
     the one named is not built here. `said` is the words it read, in the
@@ -1311,7 +1321,8 @@ def openers(conn: sqlite3.Connection, n: int = 3) -> list[str]:
         for w in S.field_weights(conn, key, 3):
             out.append((w["share"], f"{w['archetype']} in {f.name}"))
     out.sort(key=lambda o: o[0], reverse=True)
-    return (["A Meren graveyard Commander deck for about $50"]
+    return ([f"A Meren graveyard Commander deck for about "
+             f"{prices.market(conn).money(50, 0)}"]
             + [t for _, t in out[:max(0, n - 1)]])
 
 
@@ -1472,17 +1483,19 @@ def _idea_name(text: str) -> str:
 
 
 def _budget(v) -> float | None:
-    """A $ budget as the brew keeps it: None is "no budget", not $0."""
+    """A budget as the brew keeps it, in the member's market (`prices`): a
+    bare number, because the bill it is held against is one. None is "no
+    budget", not 0."""
     if v is None:
         return None
     if isinstance(v, bool):
-        raise ValueError("budget is a number of dollars")
+        raise ValueError("budget is an amount of money")
     try:
         b = float(v)
     except (TypeError, ValueError):
-        raise ValueError("budget is a number of dollars")
+        raise ValueError("budget is an amount of money")
     if not b > 0 or b != b or b > 1_000_000:
-        raise ValueError("budget is a number of dollars, more than 0")
+        raise ValueError("budget is an amount of money, more than 0")
     return round(b, 2)
 
 
@@ -2410,10 +2423,9 @@ def _price(conn, deck_id) -> float | None:
     # every printing in the corpus to read sixty of them (0.59s measured, on
     # every page load).
     r = conn.execute(
-        """SELECT SUM(quantity * m), COUNT(m) FROM (
+        f"""SELECT SUM(quantity * m), COUNT(m) FROM (
              SELECT dc.quantity,
-                    (SELECT MIN(pr.price_usd) FROM corpus.printing pr
-                      WHERE pr.oracle_id = dc.oracle_id AND pr.price_usd > 0) AS m
+                    {prices.cheapest_sql(prices.market(conn), "dc.oracle_id")} AS m
                FROM deck_card dc
               WHERE dc.deck_id = ? AND dc.zone IN ('main', 'side', 'commander'))""",
         (deck_id,)).fetchone()
@@ -2495,8 +2507,8 @@ def _strip(conn, b, fmt: str, guide: dict, waiting: int, budget: float | None,
     if arena:
         out.append(item("wildcards", "to craft", _crafts(bill)))
     else:
-        p = price or 0.0
-        out.append(item("bill", "bill", f"${p:,.0f}", f"${budget:,.0f}" if budget else None,
+        p, mkt = price or 0.0, prices.market(conn)
+        out.append(item("bill", "bill", mkt.money(p, 0), mkt.money(budget, 0) if budget else None,
                         "warn" if budget and p > budget else None))
     if bracket is not None:
         from . import audit as A
@@ -2642,15 +2654,16 @@ def card_costs(conn: sqlite3.Connection, fmt: str, oids) -> dict[str, tuple]:
 
 
 def _unit_prices(conn, oids) -> dict[str, float]:
-    """oracle_id -> its cheapest printing's $, for the cards that have one:
-    the per-copy price `bill_usd` and `_price` sum."""
+    """oracle_id -> its cheapest printing's price in the member's market, for
+    the cards that have one: the per-copy price `bill` and `_price` sum."""
     oids = sorted({o for o in oids if o})
+    col = prices.market(conn).col
     out: dict[str, float] = {}
     for i in range(0, len(oids), 900):
         chunk = oids[i:i + 900]
         out.update(conn.execute(
-            f"""SELECT oracle_id, MIN(price_usd) FROM corpus.printing
-                 WHERE oracle_id IN ({','.join('?' * len(chunk))}) AND price_usd > 0
+            f"""SELECT oracle_id, MIN({col}) FROM corpus.printing
+                 WHERE oracle_id IN ({','.join('?' * len(chunk))}) AND {col} > 0
                  GROUP BY oracle_id""", chunk).fetchall())
     return out
 
@@ -3045,7 +3058,9 @@ def _record_overs(conn, deck_id: int, kept_rows) -> list[str]:
     if "budget" in flagged and b["budget"] and "bill" not in live:
         now = _price(conn, deck_id) or 0.0
         if now > b["budget"]:
-            add(f"over the ${b['budget']:.0f} budget, kept at ${now:.0f}", "bill", now)
+            mkt = prices.market(conn)
+            add(f"over the {mkt.money(b['budget'], 0)} budget, kept at {mkt.money(now, 0)}",
+                "bill", now)
     if "bracket" in flagged and "bracket" not in live:
         target = conn.execute("SELECT target_bracket FROM deck WHERE id=?",
                               (deck_id,)).fetchone()[0]
@@ -3349,13 +3364,19 @@ def _commander_lines(conn, deck_id: int, b, f) -> list[str]:
         out.append("COMMANDER: not chosen yet. Settle it first and propose it into the "
                    "`commander` zone: until then the engine cannot check colours.")
     if b["format"] not in _ARENA:
-        price = _price(conn, deck_id) or 0.0
+        price, mkt = _price(conn, deck_id) or 0.0, prices.market(conn)
+        # Whose prices, said once: the symbol alone does not say a euro is a
+        # Cardmarket euro, and the model's own sense of a card's price is
+        # mostly TCGplayer's.
         if b["budget"]:
-            out.append(f"BUDGET: ${b['budget']:.0f}; the bill now ${price:.0f}"
-                       + (f" -- OVER by ${price - b['budget']:.0f}" if price > b["budget"]
-                          else f", ${b['budget'] - price:.0f} left"))
+            out.append(f"BUDGET: {mkt.money(b['budget'], 0)}; the bill now {mkt.money(price, 0)}"
+                       + (f" -- OVER by {mkt.money(price - b['budget'], 0)}"
+                          if price > b["budget"]
+                          else f", {mkt.money(b['budget'] - price, 0)} left")
+                       + f"; every price here is {mkt.describe()}")
         else:
-            out.append(f"BUDGET: none set; the bill now ${price:.0f}")
+            out.append(f"BUDGET: none set; the bill now {mkt.money(price, 0)}; "
+                       f"every price here is {mkt.describe()}")
     target = conn.execute("SELECT target_bracket FROM deck WHERE id=?",
                           (deck_id,)).fetchone()[0]
     n = _detected_now(conn, deck_id, b["format"])
@@ -3719,7 +3740,10 @@ def fill_facts(conn: sqlite3.Connection, deck_id: int) -> dict:
            "nearest": None if cmdr else (lc["estimates"] or {}).get("nearest"),
            "identity": identity, "commander": bool(commanders(conn, deck_id)) if cmdr else None,
            "budget": None, "bracket": None, "prefer_owned": bool(b["prefer_owned"]),
-           "budget_spent": False, "shortlists": {}, "ceiling": None}
+           "budget_spent": False, "shortlists": {}, "ceiling": None,
+           # Whose money the budget and the shortlists' prices are in
+           # (`prices`): `_fill_lines` writes the symbol from it.
+           "market": prices.market(conn).key}
     budget = b["budget"]
     if budget and fmt not in _ARENA:
         bill = _price(conn, deck_id) or 0.0
@@ -3801,17 +3825,18 @@ def _fill_lines(fill: dict) -> list[str]:
                    f"{near['overlap']:.0%} overlap): `archetype` has its typical list, "
                    "`field` what it meets. The matcher has not placed this draft in it, so "
                    "no ranges are read from it.")
-    bud = fill["budget"]
+    bud, mkt = fill["budget"], prices.carried(fill)
+    m = lambda v, places=0: mkt.money(v, places)
     if bud and fill["budget_spent"]:
-        out.append(f"- budget: ${bud['budget']:.0f}, and the bill is already ${bud['bill']:.0f} "
+        out.append(f"- budget: {m(bud['budget'])}, and the bill is already {m(bud['bill'])} "
                    "on cards the player kept, so this fill cannot keep it inside. Fill each "
                    "slot with the cheapest card that does the job, and say so once.")
     elif bud:
-        out.append(f"- budget: ${bud['budget']:.0f}; the bill is ${bud['bill']:.0f} now, so "
-                   f"${max(bud['left'], 0):.0f} is left for {n} cards. HARD LIMIT: a batch "
-                   f"that takes the bill past ${bud['cap']:.0f} (the budget and 5%) is refused, "
+        out.append(f"- budget: {m(bud['budget'])}; the bill is {m(bud['bill'])} now, so "
+                   f"{m(max(bud['left'], 0))} is left for {n} cards. HARD LIMIT: a batch "
+                   f"that takes the bill past {m(bud['cap'])} (the budget and 5%) is refused, "
                    "its dearest cards first."
-                   + (f" The shortlists stop at ${fill['ceiling']:.2f} a card, an eighth of "
+                   + (f" The shortlists stop at {m(fill['ceiling'], 2)} a card, an eighth of "
                       "what is left." if fill["ceiling"] else ""))
     elif cmdr:
         out.append("- budget: none set.")
@@ -3832,7 +3857,7 @@ def _fill_lines(fill: dict) -> list[str]:
                    "where it does the job as well.")
     if fill["shortlists"]:
         from . import shortlist as SL
-        lists = (SL.text(fill["shortlists"], fill["identity"]).lstrip("\n")
+        lists = (SL.text(fill["shortlists"], fill["identity"], prices.carried(fill)).lstrip("\n")
                  .replace("CANDIDATES THE CORPUS KNOWS", "SHORTLISTS FOR THE GAPS", 1))
         if not cmdr:
             # A 60-card deck has colours, not an identity; and EDHREC ranks
@@ -4452,7 +4477,7 @@ def _check_limits(conn, plan: dict, held: dict, kept: list[dict], after_of,
                          for (o, z), q in d.items() if q > 0]
     budget = plan.get("budget")
     if budget and plan["format"] not in _ARENA:
-        was, now = bill_usd(conn, as_list(held)), bill_usd(conn, as_list(after_of(kept)))
+        was, now = bill(conn, as_list(held)), bill(conn, as_list(after_of(kept)))
         if now > budget and now > was:
             cap = budget * BUDGET_TOLERANCE
             if budget_hard and now > cap:
@@ -4465,12 +4490,13 @@ def _check_limits(conn, plan: dict, held: dict, kept: list[dict], after_of,
                     out_.append(e)
                     cut += cost(e)
                 left = max(0.0, cap - (now - cut))
+                m = prices.market(conn).money
                 for e in out_:
                     refused.append({"card": e["name"], "reason": (
-                        f"${price.get(e['oracle_id'], 0.0):.2f}: this batch took the bill "
-                        f"to ${now:.0f}, over the ${budget:.0f} budget (Build the rest "
-                        f"allows ${cap:.0f}), so its dearest cards are refused. "
-                        f"${left:.2f} is left: propose cheaper cards for these slots")})
+                        f"{m(price.get(e['oracle_id'], 0.0))}: this batch took the bill "
+                        f"to {m(now, 0)}, over the {m(budget, 0)} budget (Build the rest "
+                        f"allows {m(cap, 0)}), so its dearest cards are refused. "
+                        f"{m(left)} is left: propose cheaper cards for these slots")})
                 kept = [e for e in kept if e not in out_]
             elif not budget_hard:
                 over["budget"] = {"bill": round(now, 2), "budget": budget,
@@ -4528,21 +4554,19 @@ def _lifting(conn, plan: dict, target: int, kept: list[dict], cards: list[dict])
     return bad or set(ids)
 
 
-def bill_usd(conn, cards: list[dict]) -> float:
+def bill(conn, cards: list[dict]) -> float:
     """The paper bill of `cards` ([{oracle_id, zone, quantity}]): each copy at
-    its card's cheapest printing, main, side and command zone. The same sum as
-    `_price` (the state's `price`), for a draft that is not in `deck_card`
-    yet; 0.0 when nothing has a price."""
+    its card's cheapest printing, main, side and command zone, in the member's
+    market (`prices`; `bill_usd` until 2026-12-10). The same sum as `_price`
+    (the state's `price`), for a draft that is not in `deck_card` yet; 0.0
+    when nothing has a price."""
     qty: dict[str, int] = {}
     for c in cards:
         if c.get("zone") in ("main", "side", "commander") and c.get("quantity"):
             qty[c["oracle_id"]] = qty.get(c["oracle_id"], 0) + int(c["quantity"])
     if not qty:
         return 0.0
-    marks = ",".join("?" * len(qty))
-    price = {r[0]: r[1] for r in conn.execute(
-        f"""SELECT oracle_id, MIN(price_usd) FROM corpus.printing
-             WHERE oracle_id IN ({marks}) AND price_usd > 0 GROUP BY oracle_id""", list(qty))}
+    price = _unit_prices(conn, qty)
     return round(sum(q * price.get(o, 0.0) for o, q in qty.items()), 2)
 
 
@@ -5271,8 +5295,9 @@ def _attempt(provider, plan: dict, conn) -> Iterator[dict]:
             res["over"] = over
             said = []
             if "budget" in over:
-                said.append(f"the bill is now ${over['budget']['bill']:.0f}, over the "
-                            f"${over['budget']['budget']:.0f} budget")
+                money = prices.market(conn).money
+                said.append(f"the bill is now {money(over['budget']['bill'], 0)}, over the "
+                            f"{money(over['budget']['budget'], 0)} budget")
             if "bracket" in over:
                 said.append(f"the draft now plays as bracket {over['bracket']['detected']}, "
                             f"above the target {over['bracket']['target']}"

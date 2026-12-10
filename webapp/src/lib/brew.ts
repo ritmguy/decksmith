@@ -280,12 +280,6 @@ export const BRACKETS: Record<number, string> = {
   1: 'just for fun', 2: 'precon strength', 3: 'upgraded', 4: 'optimised', 5: 'cEDH',
 }
 
-/** A dollar figure as the strip and bill print one: "$68", "$68.40" under
- *  $100 where cents still matter to a $100 budget, whole dollars above. */
-export function dollars(v: number | null | undefined): string {
-  if (v === null || v === undefined || Number.isNaN(v)) return '—'
-  return v < 100 ? `$${v.toFixed(2)}` : `$${Math.round(v).toLocaleString()}`
-}
 
 const same = (a: { oracle_id: string; zone: string }, b: { oracle_id: string; zone: string }) =>
   a.oracle_id === b.oracle_id && a.zone === b.zone

@@ -1786,6 +1786,20 @@ table.trend th.partial,table.trend td.partial{color:var(--ink-3);opacity:.72}
 .authforgot{margin:var(--s2) 0 0}
 .acctnote{font:400 var(--t-xs)/1.5 "Alegreya Sans",sans-serif;color:var(--ink-2);
   margin:0 0 var(--s2);max-width:52ch}
+/* The price market: one card per choice, the radio beside a name and where
+   its prices come from -- the shape of the Arena log's "which build" list. */
+.acctchoices{display:grid;gap:.5rem;margin:0 0 var(--s2);padding:0;border:0;
+  min-width:0;max-width:24rem}
+.acctchoice{display:grid;grid-template-columns:1.6rem minmax(0,1fr);gap:.2rem .4rem;
+  padding:.6rem .7rem;border:1px solid var(--rule);border-radius:var(--radius);
+  background:var(--ground);cursor:pointer}
+.acctchoice.on{border-color:var(--link)}
+.acctchoice input{accent-color:var(--link);width:18px;height:18px;margin:.2rem 0 0}
+.acctchoices:disabled .acctchoice{cursor:progress;opacity:.75}
+.acctchoicetext{display:grid;gap:.15rem;min-width:0}
+.acctchoicename{font:500 var(--t-m)/1.4 "Alegreya Sans",sans-serif;color:var(--ink)}
+.acctchoicesign{font-family:"IBM Plex Mono",monospace;font-size:var(--t-xs);color:var(--ink-2)}
+.acctchoicemeta{font:400 var(--t-xs)/1.45 "Alegreya Sans",sans-serif;color:var(--ink-2)}
 @media(max-width:44rem){.authform .btn,.acctnote+.btn{min-height:44px}
   /* An <a class="btn"> is inline-block, so the 44px went under its text:
      "Members and usage" sat high in its box beside "Sign out" centred in its. */

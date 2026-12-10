@@ -1,3 +1,4 @@
+import { heard } from './money.svelte'
 import type { AskTurn, BrewApply, BrewListRead, BrewSeed, BrewState, BrewSummary, Comparison, DeckVersion, FieldList, FieldRecord, Handoff, LandingResult, Thesis } from './types'
 
 // Thin fetch layer. Identity rides on the session cookie, which the server sets
@@ -61,7 +62,10 @@ async function req(method: string, path: string, body?: unknown) {
     } catch { /* not json */ }
     throw new ApiError(detail, r.status, payload)
   }
-  return r.json()
+  // Every `_base()` answer says whose money its prices are in.
+  const out = await r.json()
+  heard(out)
+  return out
 }
 
 export const get = (path: string) => req('GET', path)

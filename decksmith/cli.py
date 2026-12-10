@@ -55,7 +55,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import db
+from . import db, prices
 
 # The format a metagame subcommand assumes when argv does not say. A CLI may
 # reasonably default -- unlike a measuring function, a person can see what they
@@ -464,14 +464,15 @@ def _upgrade(args):
         print(f"no deck {did}")
         return 1
     p = upgrade.plan(conn, did, budget=cash, max_bracket=ceil)
-    lab = f"${cash:.2f}" if cash is not None else "unlimited"
+    m = prices.market(conn).money          # the member's market, as on the page
+    lab = m(cash) if cash is not None else "unlimited"
     print(f"{name[0]} — budget {lab}"
           + (f", bracket ceiling {ceil}" if ceil else ""))
-    print(f"  {len(p['picks'])}/{p['slots']} slots used, ${p['spend']:.2f} spent, "
+    print(f"  {len(p['picks'])}/{p['slots']} slots used, {m(p['spend'])} spent, "
           f"impact {p['total_impact']}, {p['free_upgrades']} already owned\n")
     if p["swaps"]:
         for sw in p["swaps"]:
-            tag = "OWNED" if sw["cost"] == 0 else f"${sw['cost']:.2f}"
+            tag = "OWNED" if sw["cost"] == 0 else m(sw["cost"])
             print(f"   + {sw['add'][:30]:<30} {tag:>8}  [{sw['impact']}] {sw['kind']}")
             print(f"     - {sw['cut'][:30]:<30} {sw['cut_reason']}")
         # A full deck's picks do not all pair with a cut: `swaps` only covers
@@ -479,12 +480,12 @@ def _upgrade(args):
         # Printing `swaps` alone dropped the rest off the page entirely (E3,
         # the CLI half -- the web view had the same hole).
         for x in p.get("unpaired_picks") or []:
-            tag = "OWNED" if x["owned"] else f"${x['cost']:.2f}"
+            tag = "OWNED" if x["owned"] else m(x["cost"])
             print(f"   + {x['add'][:30]:<30} {tag:>8}  [{x['impact']}] {x['kind']}")
             print(f"     - cut: your call — none of your spells is hard to cast")
     else:
         for x in p["picks"]:
-            tag = "OWNED" if x["owned"] else f"${x['cost']:.2f}"
+            tag = "OWNED" if x["owned"] else m(x["cost"])
             print(f"   + {x['add'][:30]:<30} {tag:>8}  [{x['impact']}] {x['kind']}")
             print(f"     {x['why'][:74]}")
     if p["over_budget"]:
@@ -496,7 +497,7 @@ def _upgrade(args):
         print(f"\n   next best ({why}):")
         for x in p["over_budget"][:3]:
             note = "affordable" if (cash is None or x["cost"] <= cash) else "over budget"
-            print(f"     {x['add'][:30]:<30} ${x['cost']:>7.2f}  [{x['impact']}]  {note}")
+            print(f"     {x['add'][:30]:<30} {m(x['cost']):>8}  [{x['impact']}]  {note}")
     return 0
 
 

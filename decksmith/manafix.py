@@ -19,6 +19,7 @@ import re
 import sqlite3
 
 from . import mana
+from . import prices
 
 from .cards import land_sql, nonland_sql
 
@@ -166,8 +167,7 @@ def candidates(conn: sqlite3.Connection, deck_id: int, limit: int = 25,
 
     rows = conn.execute(f"""
         SELECT c.oracle_id, c.name, c.oracle_text, c.produced_mana,
-               (SELECT MIN(p.price_usd) FROM printing p
-                WHERE p.oracle_id=c.oracle_id AND p.price_usd IS NOT NULL) price,
+               {prices.cheapest_sql(prices.market(conn), "c.oracle_id", "printing", "p")} price,
                EXISTS(SELECT 1 FROM collection_item ci
                       WHERE ci.oracle_id=c.oracle_id) owned
         FROM card c

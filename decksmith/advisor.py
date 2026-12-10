@@ -19,6 +19,8 @@ import os
 import sqlite3
 from typing import Callable, Iterator, Protocol
 
+from . import prices
+
 MAX_HISTORY = 20          # a chat drawer, not an archive
 # `max_tokens` is a THINKING PLUS OUTPUT budget, and opus-5 is adaptive: one
 # measured answer to "what should I add to fix the ramp band" spent 619 of its
@@ -851,7 +853,8 @@ def whole_turn(provider: Provider,
 
 # ---------------------------------------------------------------- context
 
-def _payload_text(kind: str, payload: dict, pad: str = "    ") -> list[str]:
+def _payload_text(kind: str, payload: dict, pad: str = "    ",
+                  mkt: prices.Market = prices.USD) -> list[str]:
     """A finding's payload as lines the model can quote back.
 
     **The bug this exists to end.** `deck_context` used to pass a finding's
@@ -871,7 +874,7 @@ def _payload_text(kind: str, payload: dict, pad: str = "    ") -> list[str]:
         for c in payload.get("cards") or []:
             bits = [c["name"]]
             if c.get("price"):
-                bits.append(f"${c['price']:.2f}")
+                bits.append(mkt.money(c["price"]))
             if c.get("owned"):
                 bits.append("*owned*")
             if c.get("tag"):
@@ -938,6 +941,7 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
                               key=lambda c: "WUBRG".index(c)))
     from . import formats as FMT
     has_commander = FMT.get(deck["format"]).has_commander
+    mkt = prices.market(conn)
 
     # The bracket in ONE spelling (S9). This printed the raw column, so a clean
     # list read "detected bracket 1" to the model while the deck header and the
@@ -999,7 +1003,7 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
             note = payload.get("note")
             out.append(f"- [{f['severity']}/{f['layer']}] {f['code']}: {f['claim']}"
                        + (f" ({note})" if note else ""))
-            out += _payload_text(f.get("kind") or "prose", payload)
+            out += _payload_text(f.get("kind") or "prose", payload, mkt=mkt)
     elif F.runs(conn, deck_id):
         out.append("\nAUDIT FINDINGS: none — the deck WAS checked and every "
                    "measurement came back inside its band. This is a clean "
@@ -1025,7 +1029,7 @@ def deck_context(conn: sqlite3.Connection, deck_id: int) -> str:
         for b in blocks:
             out.append(f"{b['title']}"
                        + (f" — {b['note']}" if b.get("note") else "") + ":")
-            out += _payload_text(b["kind"], b, pad="  ")
+            out += _payload_text(b["kind"], b, pad="  ", mkt=mkt)
 
     # The deck's results from the member's own MTGA logs (plans/brew-import.md
     # D57, D59): the deck page's "on MTGA" line, said to Ask as well, so "how
@@ -1276,6 +1280,7 @@ def mentioned_cards(conn: sqlite3.Connection, question: str, *,
                      f" WHERE l.oracle_id=c.oracle_id"
                      f" AND l.format IN ({','.join('?' * len(keys))}))")
         args = [*keys, *oids]
+    mkt = prices.market(conn)
     for r in conn.execute(
             # Faces when the card has no text or cost of its own: 3,221 cards
             # keep theirs only in `card_face`, and the model was being sent a
@@ -1283,8 +1288,7 @@ def mentioned_cards(conn: sqlite3.Connection, question: str, *,
             f"""SELECT c.oracle_id, c.name, {CT.cost_sql("c")} AS mana_cost, c.type_line,
                        {CT.text_sql("c", names=True)} AS oracle_text,
                        {legal_sql} AS legal,
-                       (SELECT MIN(pr.price_usd) FROM corpus.printing pr
-                         WHERE pr.oracle_id=c.oracle_id AND pr.price_usd>0) AS price
+                       {prices.cheapest_sql(mkt, "c.oracle_id")} AS price
                 FROM card c WHERE c.oracle_id IN ({marks})""", args):
         bits = [r["name"]]
         if r["mana_cost"]:
@@ -1307,7 +1311,7 @@ def mentioned_cards(conn: sqlite3.Connection, question: str, *,
         else:
             bits.append(_legality_across(r["legal"], keys))
         if r["price"]:
-            bits.append(f"${r['price']:.2f}")
+            bits.append(mkt.money(r["price"]))
         if deck_id is not None:
             bits.append("already in this deck" if r["oracle_id"] in have
                         else "not in this deck")

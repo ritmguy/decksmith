@@ -39,7 +39,8 @@
   import { readSse, type SseEvent } from '../../lib/stream'
   import { link } from '../../lib/router.svelte'
   import { titleCase } from '../../lib/util'
-  import { dollars, drawerPinned, firstTurn, FILL_LINE, isOpen, rememberDrawer,
+  import { amount } from '../../lib/money.svelte'
+  import { drawerPinned, firstTurn, FILL_LINE, isOpen, rememberDrawer,
            type LocalTurn, type Row } from '../../lib/brew'
   import State from '../State.svelte'
   import BrewConversation from './BrewConversation.svelte'
@@ -387,7 +388,7 @@
   const LETTER: Record<string, string> = { mythic: 'M', rare: 'R', uncommon: 'U', common: 'C' }
   function cost(c: BrewBatchCard): string | null {
     if (st?.wildcards) return c.rarity && LETTER[c.rarity] ? `${c.qty}${LETTER[c.rarity]}` : null
-    return c.price != null ? dollars(c.price * c.qty) : null
+    return c.price != null ? amount(c.price * c.qty) : null
   }
 
   const bo1 = $derived(st?.frame !== 'commander' && st?.bo === 1)

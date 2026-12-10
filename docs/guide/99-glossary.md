@@ -20,7 +20,7 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **brew** — building a deck together with the AI on the **Brew** page, Commander or 60-card, a few cards at a time or the rest in one go; also a deck built that way.
 - **build (of an opponent's deck)** — one list of a deck that comes in several, like a Heliod Weenie White and a faster one with Archangel of Thune. Builds share a name and are kept apart, each with its own cards and record. See [Opponents](#match-log-opponents).
 - **Build the rest** — the Brew button that fills every empty slot in one turn, as one pencilled batch. In a Commander brew it keeps inside your budget and bracket.
-- **budget** — in a Commander brew, the most you want the whole deck to cost, in dollars. Build the rest keeps inside it; a card you ask for can go over.
+- **budget** — in a Commander brew, the most you want the whole deck to cost, in dollars or euros, whichever your prices are in. Build the rest keeps inside it; a card you ask for can go over.
 - **card advantage** — a role: cards that draw or otherwise get you extra cards.
 - **card data** — every card Whetstone knows, with its text, prices and role tags. The **Card data** page shows how the role tags were decided and how fresh the data is.
 - **castable on curve** — the chance you'll have the right colours of mana to cast a spell on the turn matching its mana value.
@@ -57,6 +57,7 @@ The words you'll meet around Whetstone, in alphabetical order.
 - **picked** — a scanned card you chose from the scanner's "Not sure" list.
 - **player decks** — hundreds of Commander decks built by real players and shared online. Commander curve, tutors, salt and role bands are compared with them.
 - **precon** — a preconstructed Commander deck from WotC. Whetstone compares Commander mana with them: 198 in November 2026.
+- **prices** — what a card costs to buy on paper: TCGplayer's in US dollars, or Cardmarket's in euros. You pick one on your account page. See [Prices](#your-account-prices).
 - **protection** — a role: cards that keep your creatures or commander safe, like Lightning Greaves or Heroic Intervention.
 - **ramp** — cards tagged with the ramp role: anything that gets you extra mana, including Treasure makers and cost reducers. The strip, the role band and mana sources all use this one count.
 - **recursion** — a role: cards that get things back from your graveyard.

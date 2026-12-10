@@ -39,7 +39,7 @@ import sqlite3
 from itertools import combinations
 from statistics import median
 
-from . import db, formats, mana, names
+from . import db, formats, mana, names, prices
 from .annotate import active_version
 from .archetypes import GUILD, colour_name
 from .cards import _FRONT, is_land
@@ -483,8 +483,9 @@ def card_info(conn: sqlite3.Connection, fmt: str, name: str) -> dict:
                           (oid, fmt)).fetchone()
     arena = conn.execute("SELECT 1 FROM legality WHERE oracle_id = ? AND format = 'historic'"
                          " AND status = 'legal'", (oid,)).fetchone() is not None
-    price = conn.execute("SELECT MIN(price_usd) FROM printing WHERE oracle_id = ?"
-                         " AND price_usd IS NOT NULL", (oid,)).fetchone()[0]
+    mkt = prices.market(conn)
+    price = conn.execute(f"SELECT {prices.cheapest_sql(mkt, '?', 'printing', 'p')}",
+                         (oid,)).fetchone()[0]
     out = {"name": row["name"], "oracle_id": oid, "mana_cost": row["mana_cost"],
            "mana_value": row["mana_value"], "type_line": row["type_line"],
            "text": row["oracle_text"], "roles": sorted(roles),
@@ -493,7 +494,8 @@ def card_info(conn: sqlite3.Connection, fmt: str, name: str) -> dict:
            "legal": status[0] if status else "unknown",
            "stats": _stats(conn, oid, row["name"]),
            "rarity": _rarity(conn, oid, arena=fmt == "historic"),
-           "price": price, "arena": arena, **_history(conn, fmt, oid, row["name"])}
+           "price": price, "currency": mkt.code,
+           "arena": arena, **_history(conn, fmt, oid, row["name"])}
     if reread:
         out["roles_note"] = _REREAD_NOTE
     if not out["roles_read"]:

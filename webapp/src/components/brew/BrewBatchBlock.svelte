@@ -39,6 +39,7 @@
   import CardModal from '../CardModal.svelte'
   import { batchGroups, FOLD_ROWS, isOpen, type BatchGroup, type BatchRow } from '../../lib/brew'
   import type { BrewBatch, BrewBatchCard } from '../../lib/types'
+  import { market, money } from '../../lib/money.svelte'
 
   let { batch, n, cost, disabled, pending = '', newest = false, onstrike, onreopen, onkeep }: {
     batch: BrewBatch
@@ -64,12 +65,13 @@
   // cards would read as the package's cost.
   function groupCost(g: BatchGroup): string | null {
     let total = 0
+    const sign = market().symbol
     for (const r of g.rows) {
       const c = cost(r.card)
-      if (!c?.startsWith('$')) return null
-      if (!r.struck) total += Number(c.slice(1).replace(/,/g, ''))
+      if (!c?.startsWith(sign)) return null
+      if (!r.struck) total += Number(c.slice(sign.length).replace(/,/g, ''))
     }
-    return `$${total.toFixed(2)}`
+    return money(total)
   }
   const sample = (g: BatchGroup) =>
     g.rows.map(r => (r.card.qty > 1 ? `${r.card.qty} ${r.card.name}` : r.card.name)).join(', ')

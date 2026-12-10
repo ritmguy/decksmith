@@ -23,7 +23,6 @@ services:
     user: "1000:1000"
     volumes:
       - ./data:/data
-      - ./ManaBox_Collection 2.csv:/import/collection.csv:ro
     # List form, not the mapping the web service uses, for one reason: a bare
     # name passes a variable through ONLY IF IT IS SET. `VAR: ${VAR:-}` would
     # set it to the empty string instead, and annotate.py parses its version
@@ -43,12 +42,15 @@ services:
       - DECKSMITH_MODEL=${DECKSMITH_MODEL:-claude-opus-5}
       - DECKSMITH_EFFORT=${DECKSMITH_EFFORT:-low}
       - DECKSMITH_ANNOTATION_VERSION
+      - TZ=${DECKSMITH_TZ:-America/New_York}
+      - DECKSMITH_PRICE_MARKET=${DECKSMITH_PRICE_MARKET:-}
     profiles: ["cli"]
 
   # The web app. Every page is behind a name + password sign-in since
-  # 2026-09-15 (docs/accounts.md), but sign-up is OPEN, so the bind address
-  # still decides who can make an account and spend the model key. Prefer the
-  # tailnet address to 0.0.0.0, and remember the app speaks plain HTTP.
+  # 2026-09-15 (docs/accounts.md). Sign-up is CLOSED unless DECKSMITH_SIGNUP
+  # opens it (2026-11-18); opened, the bind address decides who can make an
+  # account and spend the model key. Prefer the tailnet address to 0.0.0.0,
+  # and remember the app speaks plain HTTP.
   web:
     build: .
     image: decksmith:latest
@@ -86,6 +88,19 @@ services:
       # Brew's default depth for a new build (plans/brew.md D12); each build
       # can change its own on the page.
       DECKSMITH_BREW_EFFORT: ${DECKSMITH_BREW_EFFORT:-high}
+      # Whether /login offers "Create account" (auth.signup_open). Until
+      # 2026-12-10 it was not named here, so a value in .env never reached the
+      # container and only Doppler could open sign-up. The empty string this
+      # sets when .env is silent reads as CLOSED, which is the default anyway,
+      # so unlike DECKSMITH_ANNOTATION_VERSION the mapping form is safe.
+      DECKSMITH_SIGNUP: ${DECKSMITH_SIGNUP:-}
+      # The clock this service logs in (regional-settings D8). Pages format
+      # every date in the reader's own browser, so nothing a member sees moves.
+      TZ: ${DECKSMITH_TZ:-America/New_York}
+      # The price market of a member who never chose one on the Account page:
+      # usd (TCGplayer) or eur (Cardmarket). Empty or unknown reads as usd
+      # (decksmith/prices.py), so the mapping form is safe here too.
+      DECKSMITH_PRICE_MARKET: ${DECKSMITH_PRICE_MARKET:-}
       # Multi-provider. Unset means Anthropic, which is every deployment so
       # far; a name or a comma-separated fallback chain overrides it.
       DECKSMITH_PROVIDER: ${DECKSMITH_PROVIDER:-}
@@ -127,8 +142,10 @@ services:
   #
   # Same image, same entrypoint, so it takes the Doppler path exactly as the
   # others do; `cron` is the argument entrypoint.sh routes to supercronic.
-  # TZ is baked into the image (America/New_York) and repeated here so the
-  # schedule is readable from compose without opening the Dockerfile.
+  # TZ is the CLOCK every service logs in: DECKSMITH_TZ, default
+  # America/New_York (baked into the image too). The SCHEDULE does not follow
+  # it: `CRON_TZ=` at the top of ./crontab pins the jobs to the times the
+  # sources publish (regional-settings D8, 2026-12-10).
   cron:
     build: .
     image: decksmith:latest
@@ -143,7 +160,9 @@ services:
       - DOPPLER_TOKEN
       - ANTHROPIC_API_KEY
       - DECKSMITH_ANNOTATION_VERSION
-      - TZ=America/New_York
+      - TZ=${DECKSMITH_TZ:-America/New_York}
+      # The hourly `audit --stale` prices findings like the web does.
+      - DECKSMITH_PRICE_MARKET=${DECKSMITH_PRICE_MARKET:-}
     volumes:
       - ./data:/data
     restart: unless-stopped
@@ -162,6 +181,7 @@ services:
       # Same optional Doppler path as the other two services.
       DOPPLER_TOKEN: ${DOPPLER_TOKEN:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      TZ: ${DECKSMITH_TZ:-America/New_York}
     command: ["ingest", "all"]
     restart: "no"
     profiles: ["cli"]

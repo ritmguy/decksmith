@@ -6,6 +6,7 @@
   import HelpLink from './HelpLink.svelte'
   import Info from './Info.svelte'
   import { deckmarks } from '../lib/deckmarks.svelte'
+  import { market, money } from '../lib/money.svelte'
   import type { Bracket, Card, DeckBundle, PayloadCard } from '../lib/types'
 
   // stamp changes whenever the deck changed; budget/bracket are this block's
@@ -228,11 +229,11 @@
   <State kind="loading" text="Pricing the upgrades…" />
 {:else}
   <form class="controls" onsubmit={e => e.preventDefault()}>
-    <!-- The `$` names the unit (first-look L4): a bare box reading "any"
-         did not say whether it wanted dollars, cards or a count. -->
-    <label>Budget <span class="unit" aria-hidden="true">$</span>
+    <!-- The sign names the unit (first-look L4): a bare box reading "any"
+         did not say whether it wanted money, cards or a count. -->
+    <label>Budget <span class="unit" aria-hidden="true">{market().symbol}</span>
       <input type="number" min="0" step="5" placeholder="any" bind:value={budget}
-             aria-label="Budget in dollars" />
+             aria-label={`Budget in ${market().name}`} />
     </label>
     {#if ceiling}
       <label>Bracket ceiling
@@ -271,7 +272,7 @@
            spend" on deck 196 read as a balance -- "I didn't set a budget" --
            when it is the five picks' prices added up. -->
       {#if data.plan.picks.length}
-        · <b>${data.plan.spend.toFixed(2)}</b>
+        · <b>{money(data.plan.spend)}</b>
         {data.plan.picks.length === 1 ? 'for the one pick' : `for all ${data.plan.picks.length}`} ·
         <!-- `impact` is a 1-10 score per card, summed. Printed bare it was a
              number with no scale: "impact 30" says nothing unless you know how

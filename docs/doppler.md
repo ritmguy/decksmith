@@ -172,10 +172,11 @@ apply to different paths:
 So a variable that works for a Doppler-backed deploy can be quietly missing
 for an `.env`-backed one. When adding a new setting, add it to `compose.yaml`
 too, except for `DECKSMITH_SESSION_KEY`, which is left out on purpose (below).
-Five later settings were not added (checked 2026-11-20): `DECKSMITH_SIGNUP`,
+Four later settings were not added (checked 2026-11-20):
 `DECKSMITH_REVIEW_EFFORT`, `DECKSMITH_NOTE_WRITER_MODEL`,
 `DECKSMITH_NOTE_CHECKER_MODEL` and `DECKSMITH_CHAT_CUTOFF` reach `web` only
-through Doppler, and none is in `.env.example`.
+through Doppler, and none is in `.env.example`. `DECKSMITH_SIGNUP`, the fifth,
+was added to both on 2026-12-10.
 
 ## What can live in Doppler
 
@@ -192,7 +193,8 @@ Everything in Part 2 of `.env.example`. By reader:
 | `DECKSMITH_BREW_EFFORT` | `web` | A new 60-card brew's effort, default `high`. Commander brews start at `medium` regardless. |
 | `DECKSMITH_REVIEW_EFFORT`, `DECKSMITH_NOTE_WRITER_MODEL`, `DECKSMITH_NOTE_CHECKER_MODEL` | `web` | The Match log's game review (default `high`) and its notes' writer and checker (`claude-sonnet-5`, `claude-opus-5`). Doppler is the only route in. |
 | `DECKSMITH_CHAT_CUTOFF` | `web` | The model's knowledge cutoff, default `2026-06-30`, for "newer than you". Doppler only. |
-| `DECKSMITH_SIGNUP` | `web` (`auth.signup_open`) | `open`/`on`/`true`/`yes`/`1` opens sign-up; anything else, unset included, keeps it closed. Read per request; a Doppler change needs `restart web`. Doppler only. |
+| `DECKSMITH_SIGNUP` | `web` (`auth.signup_open`) | `open`/`on`/`true`/`yes`/`1` opens sign-up; anything else, unset included, keeps it closed. Read per request; a Doppler change needs `restart web`. Also settable in `.env` since 2026-12-10. |
+| `DECKSMITH_PRICE_MARKET` | `web`, `cron`, `decksmith` (`prices.default`) | The card prices of a member who has not picked their own: `usd` (TCGplayer) or `eur` (Cardmarket). Empty or unknown reads as `usd`. In `compose.yaml` and `.env.example` from the start (2026-12-10). |
 | `DECKSMITH_EFFORT`, `DECKSMITH_ANNOTATION_VERSION` | `decksmith` (annotation) | The version must be a number or absent (above). |
 | `DECKSMITH_SESSION_KEY` | `web` (`auth._key`) | Optional. Doppler is the only route into a container. |
 

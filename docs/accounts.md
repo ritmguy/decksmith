@@ -180,10 +180,10 @@ built (2026-09-15). All three fired the moment a second user file existed:
   the port (the LAN as well as the tailnet) can make an account and use the
   model on the operator's key. `DECKSMITH_SIGNUP` opens it with `open`, `on`,
   `true`, `yes` or `1`; anything else, unset included, is closed. It is read
-  per request, and the container sees a Doppler change after
-  `docker compose restart web`. `compose.yaml` does not name it, so a `.env`
-  line does nothing to the container; Doppler is the route. A join code was
-  considered and declined.
+  per request. Set it in `.env` and run `docker compose up -d web`, or in
+  Doppler and run `docker compose restart web`; `compose.yaml` has named it
+  since 2026-12-10, before which only Doppler could reach the container. A
+  join code was considered and declined.
 - **No sharing.** Decks are strictly private; if sharing is ever wanted, the
   shape is an explicit share link, not a return of the old user list.
 - **Collections** still import only from the CLI:

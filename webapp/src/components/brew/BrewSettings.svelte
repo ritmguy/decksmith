@@ -27,6 +27,7 @@
   import { plural } from '../../lib/util'
   import { BRACKETS, WISHBOARD } from '../../lib/brew'
   import type { BrewFrame } from '../../lib/types'
+  import { market } from '../../lib/money.svelte'
 
   let { frame = 'constructed', bo, effort, status, side = 0, budget = null, bracket = null,
         prefer_owned = false, disabled, pending = '', onchange }: {
@@ -80,7 +81,7 @@
     {#if frame === 'commander'}
     <label class="brewlabel" for="bs2-budget">budget</label>
     <div class="brewsetval">
-      <span class="bsmoney">$<input id="bs2-budget" type="number" min="0" step="10" inputmode="numeric"
+      <span class="bsmoney">{market().symbol}<input id="bs2-budget" type="number" min="0" step="10" inputmode="numeric"
              bind:value={money} {disabled} placeholder="none"
              onkeydown={e => { if (e.key === 'Enter') { e.preventDefault(); saveBudget() } }}
              onblur={saveBudget} /></span>

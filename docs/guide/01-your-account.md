@@ -38,6 +38,19 @@ Tap your name in the rounded box at the top right. The page shows your name and 
 
 An admin also gets a **Members and usage** link here, to see who has an account and how much of the model each member has used.
 
+### Prices
+
+Pick the card prices you'd rather see:
+
+- **US dollars** — TCGplayer's prices, the usual ones in North America.
+- **Euros** — Cardmarket's prices, the usual ones in Europe.
+
+Tap one and it's saved. Every price in Whetstone switches: deck bills, budgets, upgrades, land plans, and the prices the AI sees. They're that market's own prices, not dollars turned into euros, so a card can be cheap in one and dear in the other.
+
+Your decks are checked again straight away so their findings match. If you have a lot of decks, a few may finish within the hour.
+
+Only you see the change. Each member picks their own.
+
 ### Changing your password
 
 1. Fill in **Current password**, **New password** and **New password again**.

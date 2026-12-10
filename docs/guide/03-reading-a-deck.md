@@ -106,4 +106,4 @@ Cards are grouped the way you'd lay out a deck sheet: Commander, Creatures, Plan
 - On a phone, a row of group names at the top jumps straight to a group.
 - The **− 1 +** and **⇄ swap** controls change the deck. On a computer they show on the row you point at; on a phone, press **Edit cards** above the list. See [Editing a deck](#editing-a-deck).
 
-Card images and prices come from Scryfall.
+Card images and prices come from Scryfall. Prices are in the money you picked on your account page: see [Prices](#your-account-prices).

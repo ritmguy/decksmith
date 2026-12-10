@@ -13,8 +13,9 @@
 <script lang="ts">
   import Finding from '../Finding.svelte'
   import type { Finding as FindingRow } from '../../lib/types'
+  import { money } from '../../lib/money.svelte'
 
-  const rows: FindingRow[] = [
+  const rows: FindingRow[] = $derived([
     { id: -1, code: 'DECK_SIZE', layer: 'measurement', severity: 'error',
       claim: '95 cards; Commander requires exactly 100 (-5)', kind: 'bands',
       payload: { kind: 'bands', note: null,
@@ -30,8 +31,8 @@
       payload: { kind: 'card_list',
                  cards: [{ name: 'Exquisite Blood', price: 4.5,
                            detail: 'with Sanguine Bond → drains every opponent' }],
-                 note: '$4.50 to complete all of them' } },
-  ]
+                 note: `${money(4.5)} to complete all of them` } },
+  ])
 </script>
 
 <div class="gexfindings">

@@ -20,6 +20,7 @@
   import type { Snippet } from 'svelte'
   import { link } from '../lib/router.svelte'
   import type { CardsPayload, PayloadCard } from '../lib/types'
+  import { money } from '../lib/money.svelte'
 
   let { p, onopen, onadd, addLabel = 'Add', adding = '', after, brewHref }: {
     p: CardsPayload
@@ -31,11 +32,13 @@
     brewHref?: string
   } = $props()
 
-  // "Oct 13": the day is what a player remembers a build session by.
+  // "Oct 13": the day is what a player remembers a build session by. In the
+  // reader's own locale ("13 Oct" in Britain), like every other date in the
+  // app; this one alone said 'en-US' until 2026-12-10 (regional-settings R2).
   function day(at: string) {
     const d = new Date(at)
     return isNaN(+d) ? at.slice(0, 10)
-      : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+      : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
   }
 </script>
 
@@ -49,7 +52,7 @@
       {/if}
       {#if it.tag}<span class="tag">{it.tag}</span>{/if}
       {#if it.owned}<span class="price owned">owned</span>
-      {:else if it.price}<span class="price">${it.price.toFixed(2)}</span>{/if}
+      {:else if it.price}<span class="price">{money(it.price)}</span>{/if}
       {#if onadd && it.oracle_id}
         <button class="btn addbtn" type="button" aria-pressed={adding === it.oracle_id}
                 aria-label="{addLabel === 'Add' ? 'Add' : 'Add, choosing a card to take out:'} {it.name}"

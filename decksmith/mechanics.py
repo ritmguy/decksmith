@@ -61,7 +61,7 @@ import sqlite3
 from pathlib import Path
 from typing import Iterable, NamedTuple
 
-from . import db
+from . import db, prices
 from .magnitude import name_index
 
 # Marks a card the source read at all. Mirrors `card_predicate._annotated` and
@@ -1598,7 +1598,10 @@ def fit(conn: sqlite3.Connection, deck_id: int, oracle_ids: Iterable[str],
 SUGGEST_PER_LIST = 8
 MIN_SUGGEST = 5
 # A card with no USD price on any printing cannot be bought in paper: Alchemy
-# rebalances ("A-The One Ring"), Arena-only cards, playtest cards.
+# rebalances ("A-The One Ring"), Arena-only cards, playtest cards. This is an
+# EXISTENCE test, not a price, so it stays on USD whatever market a member
+# reads (`prices`, plans/regional-settings.md D4): it is the one `price_usd`
+# outside `prices.py` and the ingest, on purpose.
 _OBTAINABLE = ("EXISTS(SELECT 1 FROM printing p WHERE p.oracle_id = c.oracle_id"
                " AND p.price_usd IS NOT NULL)")
 # ...which is a PAPER rule. On Arena those same cards are the ones you craft:
@@ -1697,12 +1700,12 @@ def suggest(conn: sqlite3.Connection, deck_id: int, src: str = "",
         names = [sub, *[k for k, v in _CANON.items() if v == sub]]
         gives = names + [f for a, fr in _ALSO_SUPPLIES.items() if a == sub for f in fr]
         lists = []
+        mkt = prices.market(conn)
         for side, subjects, role in ((GIVES, gives, "enablers"), (WANTS, names, "payoffs")):
             marks = ",".join("?" * len(subjects))
             rows = conn.execute(f"""
                 SELECT c.oracle_id, c.name, c.color_identity, m.how, m.subject,
-                       (SELECT MIN(p.price_usd) FROM printing p
-                         WHERE p.oracle_id = c.oracle_id AND p.price_usd IS NOT NULL),
+                       {prices.cheapest_sql(mkt, "c.oracle_id", "printing", "p")},
                        EXISTS(SELECT 1 FROM collection_item ci WHERE ci.oracle_id = c.oracle_id)
                   FROM card_mechanic m JOIN card c ON c.oracle_id = m.oracle_id
                  WHERE m.side = ? AND m.subject IN ({marks}) AND m.broad = 0 AND m.shared = 0

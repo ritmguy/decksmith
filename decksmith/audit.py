@@ -24,7 +24,7 @@ import sqlite3
 import statistics as st
 
 from . import (archetypes, coherence, combos, formats, legality, mana, manafix,
-               role_budget, role_names)
+               prices, role_budget, role_names)
 # Combo vocabulary has ONE owner. `audit` carried its own copies of all four of
 # these -- the tag table, the strong-tag tuple, the cheap-combo mana value as a
 # bare `5`, and a byte-for-byte `deck_identity`. `deck_identity` is re-exported
@@ -905,6 +905,15 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
     # decides whether there is a population to compare against at all.
     cmdr_format = rules.has_commander
     measured = b["n"] >= MIN_POPULATION
+    # Whose prices: the member's market (`prices`). A priced finding stores it
+    # in its evidence, so the note the normaliser writes on READ uses the
+    # symbol the numbers were measured in -- but only when it is NOT dollars.
+    # Evidence without one reads as dollars (`prices.of_evidence`), and adding
+    # the key for everyone would change every stored priced finding's
+    # evidence, so `refresh` would file a "new" run for each of those decks
+    # that differed from the old one in nothing a player can see.
+    mkt = prices.market(conn)
+    priced = {} if mkt is prices.USD else {"market": mkt.key}
     F: list[Finding] = []
 
     def add(layer, code, claim, severity="warn", subject=None, **ev):
@@ -1065,9 +1074,9 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
         ceil = (f" within bracket {cp['bracket_ceiling']}"
                 if cp["bracket_ceiling"] else "")
         add("prescription", "COMBO_ONE_AWAY",
-            f"{_plural(len(cp['picks']), 'combo')} one card away{ceil}, ${cp['spend']:.2f}"
+            f"{_plural(len(cp['picks']), 'combo')} one card away{ceil}, {mkt.money(cp['spend'])}"
             + (" — deck is full, each needs a cut" if cp["needs_cut"] else ""),
-            "info", spend=cp["spend"], needs_cut=cp["needs_cut"],
+            "info", spend=cp["spend"], **priced, needs_cut=cp["needs_cut"],
             ceiling=cp["bracket_ceiling"],
             options=[{"add": k["add"], "with": k["pieces"], "tag": k["tag"],
                       "price": k["price"], "owned": k["owned"],
@@ -1243,11 +1252,11 @@ def audit(conn: sqlite3.Connection, deck_id: int, base: dict | None = None) -> l
         # went on saying "cutting the least castable spells" over an empty
         # list -- which only became reachable once source counting was fixed.
         add(("prescription"), "MANA_PLAN",
-            f"{lead} for ${lp['spend']:.2f}"
+            f"{lead} for {mkt.money(lp['spend'])}"
             + (", cutting the spells hardest to cast" if lp["cuts"] else
                ", but nothing here is a clear cut — the spells all cast"
                if lp["mode"] == "swap" else ""),
-            "info", mode=lp["mode"], spend=lp["spend"],
+            "info", mode=lp["mode"], spend=lp["spend"], **priced,
             deficits=lp["deficits"],
             picks=[{"name": p["name"], "produces": p["produces"],
                     "price": p["price"], "owned": p["owned"]} for p in lp["picks"]],
@@ -1383,13 +1392,30 @@ def last_ingest(conn: sqlite3.Connection) -> datetime | None:
     return None
 
 
+# The findings whose claims and evidence carry money (`prices`).
+PRICED = ("COMBO_ONE_AWAY", "MANA_PLAN")
+
+
+def _priced_elsewhere(conn: sqlite3.Connection, deck_id: int, run_id: str,
+                      mkt: prices.Market) -> bool:
+    """Was this run's money counted in another market than the member reads
+    now? A member who switches to euros would otherwise read "$59.58" in a
+    stored land plan until the next ingest made it stale -- up to a day."""
+    return any(prices.carried(json.loads(ev or "{}")) is not mkt
+               for (ev,) in conn.execute(
+                   f"SELECT evidence FROM finding WHERE deck_id=? AND run_id=?"
+                   f" AND code IN ({','.join('?' * len(PRICED))})",
+                   (deck_id, run_id, *PRICED)))
+
+
 def stale(conn: sqlite3.Connection, deck_id: int,
-          since: datetime | None = None) -> bool:
-    """Is this deck's latest run from another engine, or older than the last
-    ingest? A deck that was never audited is not stale: it has no findings
-    to be wrong, and its first audit is the import's job, not the refresher's."""
+          since: datetime | None = None, mkt: prices.Market | None = None) -> bool:
+    """Is this deck's latest run from another engine, older than the last
+    ingest, or priced in a market the member no longer reads? A deck that was
+    never audited is not stale: it has no findings to be wrong, and its first
+    audit is the import's job, not the refresher's."""
     run = conn.execute(
-        "SELECT engine, COALESCE(checked_at, created_at) AS at FROM deck_run"
+        "SELECT engine, COALESCE(checked_at, created_at) AS at, run_id FROM deck_run"
         " WHERE deck_id=? ORDER BY created_at DESC LIMIT 1", (deck_id,)).fetchone()
     if run is None:
         return False
@@ -1397,7 +1423,9 @@ def stale(conn: sqlite3.Connection, deck_id: int,
         return True
     since = since if since is not None else last_ingest(conn)
     at = _when(run[1])
-    return bool(since and at and at < since)
+    if since and at and at < since:
+        return True
+    return _priced_elsewhere(conn, deck_id, run[2], mkt or prices.market(conn))
 
 
 def _same(conn: sqlite3.Connection, run_id: str, deck_id: int,
@@ -1434,9 +1462,9 @@ def refresh(conn: sqlite3.Connection, deck_id: int) -> str:
 
 def stale_decks(conn: sqlite3.Connection) -> list[int]:
     """Every deck in this member's file whose findings are stale."""
-    since = last_ingest(conn)
+    since, mkt = last_ingest(conn), prices.market(conn)
     return [d for (d,) in conn.execute("SELECT id FROM deck ORDER BY id")
-            if stale(conn, d, since)]
+            if stale(conn, d, since, mkt)]
 
 
 def refresh_stale(conn: sqlite3.Connection, between=None) -> dict[int, str]:

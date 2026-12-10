@@ -13,6 +13,7 @@ it does in the cron container.
 the whole family: it reads the crontab itself, so a job added there is either
 covered or fails here asking for its stub.
 """
+import re
 import importlib.util
 import shutil
 import sqlite3
@@ -60,10 +61,14 @@ def test_sideboard_needs_no_member(two_members, capsys):
 PER_MEMBER = ("audit --stale", "arena recount")
 
 
+# `CRON_TZ=America/New_York`: a variable for supercronic, not a job.
+ENV_LINE = re.compile(r"^[A-Z_]+=")
+
+
 def _cron_jobs() -> list[list[str]]:
     jobs = []
     for ln in (ROOT / "crontab").read_text().splitlines():
-        if not ln.strip() or ln.lstrip().startswith("#"):
+        if not ln.strip() or ln.lstrip().startswith("#") or ENV_LINE.match(ln):
             continue
         jobs.append(ln.split("python -m decksmith ", 1)[1].split())
     return jobs

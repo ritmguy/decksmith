@@ -21,7 +21,10 @@ export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 /** ["a", "b", "c"] -> "a, b and c" */
 export const and = (xs: string[]) =>
   xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`
-/** "2026-05" -> "May"; with the year when the span crosses one. */
+/** "2026-05" -> "May"; with the year when the span crosses one. English on
+ *  purpose, unlike the app's dates: the name sits inside an English sentence
+ *  ("Eldrazi rose 4.3 points since May"), and a German browser would make it
+ *  "since Mai" (regional-settings R2, 2026-12-10). */
 export function monthName(ym: string, withYear = false): string {
   const [y, m] = ym.split('-').map(Number)
   if (!y || !m) return ym

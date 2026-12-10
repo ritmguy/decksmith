@@ -278,7 +278,7 @@ def _commander_numbers(conn: sqlite3.Connection, deck_id: int, fmt: str,
     out = {"bracket": audit.detect_bracket(
         conn, s, audit.combos_present(conn, deck_id, fmt=fmt))[0]}
     if fmt not in brew._ARENA:
-        out["bill"] = brew.bill_usd(conn, [
+        out["bill"] = brew.bill(conn, [
             {"oracle_id": o, "zone": z, "quantity": q} for o, z, q in conn.execute(
                 "SELECT oracle_id, zone, quantity FROM deck_card WHERE deck_id=?",
                 (deck_id,))])

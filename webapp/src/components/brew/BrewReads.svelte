@@ -42,6 +42,7 @@
 <script module lang="ts">
   import type { BrewFrame, BrewReads } from '../../lib/types'
   import type { Format } from '../../lib/api'
+  import { market, money } from '../../lib/money.svelte'
 
   /** What the popover set. A field left `undefined` follows the reading. */
   export type Choice = {
@@ -101,7 +102,8 @@
     }
   }
 
-  export const money = (v: number) => `$${Number.isInteger(v) ? v : v.toFixed(2)}`
+  // The budget as it was read: "$100", "€72.50" -- cents only when typed.
+  export const readBudget = (v: number) => money(v, Number.isInteger(v) ? 0 : 2)
 
   /** The quick answers when the words name no format: the pod's format and
    *  the two Chris builds in (D2). Everything else is under "other ▾". */
@@ -167,7 +169,7 @@
   }
 
   function setBudget() {
-    const v = budgetText.replace(/[$,\s]/g, '')
+    const v = budgetText.replace(/[$€,\s]/g, '')
     if (v === '') return set({ budget: null })
     const n = Number(v)
     if (Number.isFinite(n) && n >= 0) set({ budget: n })
@@ -237,7 +239,7 @@
           </span>
         {/if}
         {#if settled.budget != null}
-          <span class="dot">·</span><span>budget <b class="n">{money(settled.budget)}</b></span>
+          <span class="dot">·</span><span>budget <b class="n">{readBudget(settled.budget)}</b></span>
         {/if}
         {#if settled.bracket != null}
           <span class="dot">·</span><span>bracket <b class="n">{settled.bracket}</b></span>
@@ -290,7 +292,7 @@
           <label class="brewpopfield">
             <span class="brewlabel">Budget</span>
             <input bind:value={budgetText} oninput={setBudget} inputmode="decimal"
-                   autocomplete="off" placeholder="$ whole deck" />
+                   autocomplete="off" placeholder={`${market().symbol} whole deck`} />
           </label>
           <label class="brewpopfield">
             <span class="brewlabel">Bracket</span>

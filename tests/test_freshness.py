@@ -6,12 +6,16 @@ than they look. `printings` carries PRICES, so a stale row there is why an
 upgrade costs what it says it costs.
 """
 
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from decksmith import corpus, db
+
+# `CRON_TZ=America/New_York`: a variable for supercronic, not a job.
+ENV_LINE = re.compile(r"^[A-Z_]+=")
 
 
 def _rows(conn):
@@ -159,7 +163,7 @@ def test_every_logging_crontab_job_is_a_scheduled_source():
     # file: like `audit --stale`, member-side work with no corpus source to log.
     logs_nothing = ("annotations export", "audit --stale", "arena recount")
     for ln in (root / "crontab").read_text().splitlines():
-        if not ln.strip() or ln.lstrip().startswith("#"):
+        if not ln.strip() or ln.lstrip().startswith("#") or ENV_LINE.match(ln):
             continue
         cmd = ln.split("python -m decksmith ", 1)[1].split()
         if " ".join(cmd[:2]) in logs_nothing:

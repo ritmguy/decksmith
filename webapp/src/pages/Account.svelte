@@ -11,6 +11,12 @@
   request. The success line says so, because "why am I signed out on my phone"
   is otherwise a mystery.
 
+  Prices (plans/regional-settings.md): which market every price is read in,
+  TCGplayer dollars or Cardmarket euros, kept in this member's own file. A
+  choice saves as it is made, with no button: two options and a Save beside
+  them is a form for one click. The server re-checks the decks whose stored
+  findings carry money before it answers, so the next deck page agrees.
+
   Sign out and, for an admin, the usage page live HERE at every width (sweep
   S4). On a phone the nav keeps only `?` and the name pill pinned right -- the
   pill is the way to this page -- because four things pinned there left the
@@ -20,7 +26,7 @@
   import { get, post, ApiError, signedOut } from '../lib/api'
   import { link } from '../lib/router.svelte'
   import State from '../components/State.svelte'
-  import type { Base, Me } from '../lib/types'
+  import type { Base, Me, Money } from '../lib/types'
 
   let me = $state<Base | Me | null>(null)
   let error = $state('')
@@ -76,6 +82,40 @@
     }
   }
 
+  // The two markets, as a player would pick between them. Each is that
+  // market's OWN price, not the other converted -- said under the choice,
+  // because "euros" alone reads as "the dollar price in euros".
+  const MARKETS: { key: Money['market']; name: string; source: string; where: string }[] = [
+    { key: 'usd', name: 'US dollars', source: 'TCGplayer', where: 'the usual prices in North America' },
+    { key: 'eur', name: 'Euros', source: 'Cardmarket', where: 'the usual prices in Europe' },
+  ]
+  const chosen = $derived(me && 'money' in me ? me.money.market : null)
+  let saving = $state<Money['market'] | null>(null)
+  let marketErr = $state('')
+  let marketDone = $state('')
+
+  async function chooseMarket(key: Money['market']) {
+    if (!me || saving || key === chosen) return
+    saving = key
+    marketErr = ''
+    marketDone = ''
+    try {
+      const r: Base & { rechecked: number; left: number } =
+        await post('/api/account/market', { market: key })
+      me = { ...me, money: r.money }
+      const m = MARKETS.find(x => x.key === r.money.market)!
+      marketDone = `Saved: every price is now ${m.source}'s, in ${m.name.toLowerCase()}.`
+        + (r.rechecked ? ` ${r.rechecked === 1 ? 'One deck was' : `${r.rechecked} decks were`}`
+           + ' re-checked to match.' : '')
+        + (r.left ? ` ${r.left === 1 ? 'One more deck' : `${r.left} more decks`}`
+           + ' will be re-checked within the hour.' : '')
+    } catch (x) {
+      marketErr = sentence(x instanceof Error ? x.message : String(x))
+    } finally {
+      saving = null
+    }
+  }
+
   let leaving = $state(false)
   async function signOut() {
     leaving = true
@@ -91,6 +131,29 @@
     <p class="meta">{me.admin ? 'Admin' : 'Member'}
       <span class="dot">·</span> your decks are private to this account</p>
   </header>
+
+  {#if 'money' in me}
+    <section class="layer">
+      <div class="layerhead kind-ref"><h2>Prices</h2><span class="line"></span></div>
+      <p class="acctnote">Every price in Whetstone comes from one card market: deck bills,
+        budgets, upgrades and the AI's picks. Each market's own prices, not converted.</p>
+      <fieldset class="acctchoices" disabled={saving !== null}>
+        <legend class="vh">Read prices in</legend>
+        {#each MARKETS as m (m.key)}
+          <label class="acctchoice" class:on={chosen === m.key}>
+            <input type="radio" name="price-market" value={m.key} checked={chosen === m.key}
+                   onchange={() => chooseMarket(m.key)} />
+            <span class="acctchoicetext">
+              <span class="acctchoicename">{m.name} <span class="acctchoicesign">({m.key === 'usd' ? '$' : '€'})</span></span>
+              <span class="acctchoicemeta">{m.source}: {m.where}{saving === m.key ? ' · saving…' : ''}</span>
+            </span>
+          </label>
+        {/each}
+      </fieldset>
+      {#if marketErr}<p class="formmsg err" role="alert">{marketErr}</p>{/if}
+      {#if marketDone}<p class="formmsg ok" role="status">{marketDone}</p>{/if}
+    </section>
+  {/if}
 
   <section class="layer">
     <div class="layerhead kind-ref"><h2>Change password</h2><span class="line"></span></div>
