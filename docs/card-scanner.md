@@ -96,7 +96,7 @@ image, not in git, not fetched by `ingest`.
 - `/scan/*` is outside `/api/`, so it needs no login (public tesseract.js files).
 
 **Secure context.** Browsers expose the camera only on a secure origin, and
-Whetstone is plain HTTP (`http://100.91.187.87:8811`), where a phone has no
+Whetstone is plain HTTP (`http://<host>:8811`), where a phone has no
 camera API (`localhost` is secure, but that is the host's own browser). Hence
 two checks: server `scan` (assets present) and browser `isSecureContext` plus
 `getUserMedia`. With `scan` true on an insecure page, the scanner says "The

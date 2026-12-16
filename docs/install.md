@@ -70,21 +70,20 @@ refresh), and `decksmith` and `ingest` (the CLI, run by hand).
 
 ```sh
 mkdir -p data/raw
-curl -fL https://json.commanderspellbook.com/variants.json -o data/raw/cs_variants.json
 
 docker compose run --rm decksmith ingest oracle      # cards, rules text, legality
 docker compose run --rm decksmith ingest printings   # printings and prices
 docker compose run --rm decksmith ingest precons     # WotC's Commander precons
-docker compose run --rm decksmith ingest combos      # combos, from the file above
+docker compose run --rm decksmith ingest combos      # combos, from Commander Spellbook
 docker compose run --rm decksmith ingest arena-ids   # optional: reading MTGA logs
 
 docker compose run --rm decksmith annotations import /data/annotations.json.gz
 docker compose run --rm --entrypoint python decksmith scripts/seed_brackets.py
 ```
 
-- The **combo export** is about 800 MB and no code downloads it. `ingest
-  combos` reads whatever file is there, so re-run the `curl` when you want
-  newer combos.
+- **`ingest combos`** downloads Commander Spellbook's combo export, about
+  800 MB, and loads it in about a minute. The Sunday refresh downloads it
+  again only when Spellbook has published a newer one.
 - **`ingest precons`** makes one request per precon and takes a few minutes.
 - **`ingest arena-ids`** is only needed for the [Match log](guide/14-match-log.md).
   If it fails, everything else still works. If 17lands can't be reached, it

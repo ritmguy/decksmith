@@ -4,8 +4,8 @@
                       |magnitude|mechanics|all] [--force]
                                              oracle re-runs the rule pass
                                              (predicates) after it; --force:
-                                             replace the precons even when
-                                             the fetch came back thin
+                                             replace the precons or combos
+                                             even when the fetch came back thin
     decksmith ingest arena-db <Raw_CardDatabase_*.mtga>
                                              Arena's own card ids, for the few
                                              17lands and Scryfall lack; the
@@ -121,7 +121,7 @@ def _ingest(args):
             print(f"  PARTLY DONE: {e}", file=sys.stderr)
             refused.append(label)
             return None
-        except (mtgjson.Refused, predicates.Refused) as e:
+        except (mtgjson.Refused, predicates.Refused, spellbook.Refused) as e:
             # A refusal is the guard WORKING: nothing was changed, so it is
             # logged and reported without a traceback, and `ingest all` goes
             # on to the next source. The exit code still says it failed.
@@ -201,7 +201,15 @@ def _ingest(args):
         run("precons", lambda: mtgjson.ingest_precons(conn, force=force).get("decks"),
             "mtgjson_precon")
     if what in ("combos", "all"):
-        run("combos", lambda: spellbook.ingest(conn).get("combos"), "spellbook")
+        # Fetches the export when Spellbook's copy is newer than the one on
+        # disk; until 2026-12-10 this re-read an August file every Sunday.
+        # `updated` is the export's own date, so the log says what was loaded.
+        sb = {}
+
+        def combos():
+            path, sb["exported"], _ = spellbook.download()
+            return spellbook.ingest(conn, path, force=force).get("combos")
+        run("combos", combos, "spellbook", lambda: sb.get("exported"))
     if what in ("magnitude", "all"):
         # magic.db is an INPUT that cannot be re-downloaded -- no upstream, the
         # pipeline is a co-worker's. Running it here is what makes the derived

@@ -29,7 +29,7 @@ row at all, `failed` included; only `docker compose logs cron` sees it.
 | `meta ingest modern` / `standard` | daily 05:10 / 05:25 | MTGODecklistCache, current month |
 | `meta classify modern` / `standard` | daily 05:40 / 05:45 | MTGOFormatData, re-fetched every run |
 | `meta ingest historic` | Sun 05:50 | magic.gg event decklists, last 12 months (C) |
-| `ingest combos` | Sun 06:00 | Commander Spellbook local file (see B: broken until 2026-09-15). |
+| `ingest combos` | Sun 06:00 | Commander Spellbook's export, downloaded when it is newer than the copy on disk (B) |
 | `annotations export` | Sun 06:30 | `card_predicate` → `data/db/backup/annotations-latest.json.gz` (G) |
 | `ingest precons` | 1st of month 07:00 | MTGJSON |
 | `arena recount` | daily 06:10 | No source: each member's game notes re-counted over their own game records (I) |
@@ -115,7 +115,7 @@ Etiquette: descriptive User-Agent, bulk files not per-card loops.
 
 | Source | Status | Notes |
 |---|---|---|
-| Commander Spellbook bulk variants export | — | **Ingested from a local file.** `ingest combos` streams `data/raw/cs_variants.json` (618MB, downloaded by hand 2026-08-31). No code downloads it, and the download URL is not recorded in the repo. |
+| Commander Spellbook bulk variants export, `https://json.commanderspellbook.com/variants.json` | 200, 801 MB, 132,320 combos, `Last-Modified` 2026-12-10 20:20 GMT (probed 2026-12-10; no gzip, S3 behind it) | **Ingested weekly.** `ingest combos` downloads it to `data/raw/cs_variants.json` when the server's copy differs in size or Last-Modified (stamped on the file as its mtime), then streams it. The replace is one transaction, and an export under 90% of the loaded count is refused unless `--force`. Until 2026-12-10 nothing downloaded it: every Sunday re-read the 2026-08-31 file (108,573 combos). |
 | `backend.commanderspellbook.com/variants/` | 200 | The paginated API. **Not used**: the code reads the bulk file instead of paging. |
 | `json.edhrec.com/pages/...` | 200 | Unofficial, no ToS guarantee. **Not used directly.** EDHREC data arrives second-hand: `edhrec_rank` via Scryfall, salt via MTGJSON AtomicCards. |
 
@@ -130,8 +130,16 @@ status` read `combos 0`, against 108,573 before. **Fixed 2026-09-15:** `BULK` no
 lives under `scryfall.RAW_DIR`, and `ingest()` refuses a missing or empty file
 *before* deleting anything, so a failed refresh leaves the old combos in place
 (`tests/test_untested_modules.py`). The table was restored from the host the
-same day (108,573 combos, 383,152 card links). What remains true: even a working
-run only re-reads the 2026-08-31 file, because nothing downloads a new one.
+same day (108,573 combos, 383,152 card links). What remained true: even a working
+run only re-read the 2026-08-31 file, because nothing downloaded a new one.
+
+**Fixed 2026-12-10, both halves.** `spellbook.download()` fetches the export
+when it is newer (801 MB; 52 s with the ingest), and the replace is now one
+transaction: the old DELETE-and-commit-first had also shown the web app missing
+or partial combos for the 2-2.5 minutes of every Sunday's run. Live went from
+108,573 to 132,320 combos (471,894 card links). On the pod's six Commander
+decks the combos present, the combos one card away and the bracket did not
+change; the gain is for decks built from now on.
 
 ## C. Metagame / decklists / SIDEBOARDS — resolved (re-probed 2026-08-31)
 

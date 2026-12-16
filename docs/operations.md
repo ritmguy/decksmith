@@ -185,8 +185,10 @@ ls -1t oracle_cards-*.jsonl.gz  | tail -n +2 | xargs -r rm --
 ls -1t default_cards-*.jsonl.gz | tail -n +2 | xargs -r rm --
 ```
 
-Keep `cs_variants.json`, the Commander Spellbook export: the weekly combo job
-re-reads it, and nothing downloads it again.
+`cs_variants.json` is the Commander Spellbook export, about 800 MB. The
+Sunday combo job replaces it when Spellbook has published a newer one and
+skips the download when it hasn't, so deleting it costs one download, nothing
+more.
 
 ## Troubleshooting
 

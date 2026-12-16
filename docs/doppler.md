@@ -82,7 +82,7 @@ Every `/api/` route outside `/api/auth/*` needs a session since 2026-09-15
 
 ```sh
 SESSION=$(.venv/bin/python scripts/session_cookie.py chris)
-curl -s -b "ws_session=$SESSION" http://100.91.187.87:8811/api/meta | grep -o '"llm":[^,]*'
+curl -s -b "ws_session=$SESSION" http://localhost:8811/api/meta | grep -o '"llm":[^,]*'
 ```
 
 Without the cookie this prints nothing: the body is `{"detail":"signed out"}`.

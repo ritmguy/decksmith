@@ -134,7 +134,9 @@ def _stub(job: list[str], monkeypatch, tmp_path: Path) -> list[str]:
     elif key == "ingest precons":
         monkeypatch.setattr(mtgjson, "ingest_precons", lambda conn, force=False: {"decks": 0})
     elif key == "ingest combos":
-        monkeypatch.setattr(spellbook, "ingest", lambda conn: {"combos": 0})
+        monkeypatch.setattr(spellbook, "download",
+                            lambda: (tmp_path / "cs_variants.json", "2026-12-10T20:20:24+00:00", True))
+        monkeypatch.setattr(spellbook, "ingest", lambda conn, path, force=False: {"combos": 0})
     elif job[:3] == ["meta", "ingest", "historic"]:
         monkeypatch.setattr(magicgg, "ingest", lambda conn, since=None: {
             "since": "2025-11-20", "pages": 0, "walked": False, "events_read": [],

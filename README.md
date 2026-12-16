@@ -1,79 +1,126 @@
 <div align="center">
 
-# 🪨 Whetstone
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.webp">
+  <img src="docs/images/banner-light.webp" alt="Whetstone. Paste a decklist. Get told the truth about it." width="100%">
+</picture>
 
-**Paste a decklist. Get told the truth about it.**
+**A self-hosted deck analyser for Magic: The Gathering.** It measures your deck
+against real ones (WotC's Commander precons and thousands of recent tournament
+lists) and tells you what it found in plain words. An optional AI advisor
+explains the numbers. It never makes them up.
 
-A self-hosted deck analyser for Magic: The Gathering. Whetstone measures your
-deck against real ones (WotC's Commander precons and thousands of recent
-tournament lists) and tells you what it found in plain words. An optional AI
-advisor explains the measurements and helps you build. It never makes them up.
+**Commander · Modern · Standard · Historic**
 
-**Commander · Modern · Standard · Historic**<br>
-MTG Arena match log · phone card scanner · runs on your own machine · AI optional
-
+[![MIT licence](https://img.shields.io/badge/licence-MIT-5B49A8.svg)](LICENSE)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab.svg?logo=python&logoColor=white)](https://python.org)
 [![Svelte 5](https://img.shields.io/badge/svelte-5-ff3e00.svg?logo=svelte&logoColor=white)](https://svelte.dev)
 [![Docker Compose](https://img.shields.io/badge/docker-compose-2496ED.svg?logo=docker&logoColor=white)](compose.yaml)
 
-<br>
+**[Quick start](#quick-start)** · **[Player guide](docs/guide/)** · **[Install](docs/install.md)** · **[All docs](docs/README.md)**
 
-![A Commander deck page: the commander's art, a verdict banner, a strip of stats each marked typical, above or below with the population it was measured against, the deck's themes, and the Ask panel alongside](docs/images/deck-page.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-dark.gif">
+  <img src="docs/images/demo-light.gif" alt="A decklist is pasted in and imported. The deck page opens on the verdict: nothing broken, three things worth a look. The findings show that Lightning Greaves and Whispersilk Cloak stop the deck from targeting its own creatures, locking out 14 equipment, and that it holds an infinite combo." width="100%">
+</picture>
 
-<sub>A Commander deck page. Every number carries a verdict and names the decks
-it was measured against: mana against WotC's precons; curve, tutors and salt
-against decks players built. Ask sits alongside, already reading this deck's
-numbers.</sub>
+<sub>A real list, pasted in. Whetstone spots that Lightning Greaves locks out 14
+of the deck's own equipment, and that it's holding an infinite combo.</sub>
 
 </div>
 
----
-
-## Why Whetstone
-
-### 📏 Real decks set the bar
+## 📏 Real decks set the bar
 
 "Run ten ramp" is a rule of thumb. Whetstone counts what decks in your format
-actually run and puts yours on that band. Commander mana is weighed against
-WotC's precons; a Modern list against its own archetype in the tournament
-field, so its 22 lands read as normal, not "24 short".
+actually run, and shows where yours sits. A Modern list is measured against its
+own archetype, so its 22 lands read as normal, not "24 short".
 
-### 🧠 The engine measures. The AI explains.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/measured-dark.webp">
+  <img src="docs/images/measured-light.webp" alt="Command Zone: six Commander decks in a grid against the band real decks run for ramp, card advantage, removal, board wipes, protection, recursion, tutors and anthems. Counts above the band are amber, counts below it are blue." width="100%">
+</picture>
 
-Every number and verdict comes from the engine and the card database. The AI
-talks you through them and suggests cards, and each suggestion is checked
-before it reaches your deck: real, legal, within copy limits and inside your
-colour identity. A made-up card fails exactly like a typo.
-
-### 🎯 It won't bluff
+<sub>These bands come from player-built decks. A fresh install measures against
+WotC's precons instead; see [Limits](#limits).</sub>
 
 When a sample is too small to carry a number, the page says so instead of
-printing one. The phone scanner refuses a card it can't read cleanly: 115 of
-150 accepted on its test bench, none of them wrong. A pasted line it can't
-match is named, never dropped.
+printing one.
 
-### 🎮 It learns from your games
+## 🔧 Know what to fix
+
+Every deck gets a verdict: what's broken, what's worth a look, and what's fine.
+See the odds of casting each spell on curve, your Commander bracket, and
+upgrades that fit your budget.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/decks-dark.webp">
+  <img src="docs/images/decks-light.webp" alt="Four Commander decks as tiles with their commander art, colours and a badge for what the last check found, such as 1 to fix and 2 worth a look." width="100%">
+</picture>
+
+## 🎯 Know who you'll face
+
+Modern and Standard metagames built from MTGO results and updated daily: who's
+out there, who's rising, what they bring in after game one, and a real list for
+each archetype that you can import.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/field-dark.webp">
+  <img src="docs/images/field-light.webp" alt="The Modern field: Eldrazi at 11.9 percent of decks, Boros Energy at 7.9 and Affinity at 6.2, each with its share, winning records and movement since May." width="100%">
+</picture>
+
+## 🧠 Build with an AI that gets checked
+
+Start from an idea, a card or one of your decks. **Brew** pencils in cards a few
+at a time, and you keep or strike them. **Ask** answers questions about a deck
+from its actual numbers.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/brew-dark.webp">
+  <img src="docs/images/brew-light.webp" alt="Brew: the AI explains its suggestions beside a batch of pencilled cards to keep or strike, with the plan and the draft so far in a side panel." width="100%">
+</picture>
+
+The engine measures and the AI explains, never the reverse. A made-up card fails
+exactly like a typo:
+
+```mermaid
+flowchart LR
+    data[(Your deck<br>and real decks)] --> engine[Engine<br>measures]
+    engine -- the numbers --> ai[AI<br>suggests a card]
+    ai --> check{Real? Legal?<br>In your colours?}
+    check -- no, and why --> ai
+    check -- yes --> you([You keep it<br>or strike it])
+```
+
+It's optional. Use Anthropic's Claude, any OpenAI-compatible provider, or a model
+on your own machine. Without a key, the AI features don't appear at all.
+
+## 🎮 Learn from your Arena games
 
 Upload MTG Arena's log and every match is kept turn by turn, with the deck you
-faced. Best-of-one has no public data anywhere, so the decks you meet on the
-ladder become your field.
+faced. The AI can review a game and point at the turn it slipped. Best-of-one has
+no public data anywhere, so the decks you meet become your own field.
 
-### 👥 Made for a playgroup
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/game-dark.webp">
+  <img src="docs/images/game-light.webp" alt="The Match log: a list of Arena games beside one game reviewed turn by turn, naming the turns where it was won and lost." width="100%">
+</picture>
 
-Every player gets an account and a private database, their own prices
-(TCGplayer in dollars or Cardmarket in euros), a page that works on a phone at
-the game store, and a plain-language guide behind the **?** on every page.
+## 👥 Bring your playgroup
 
-### 🔒 Yours to run
+Everyone gets an account and a private database, prices in dollars or euros, a
+page that works on a phone at the game store, and a plain-language guide behind
+the **?** on every page. It all runs in Docker on your machine, with no account
+anywhere else.
 
-Docker on your own machine, with no account anywhere else. The AI appears only
-once you add a key: Anthropic's, any OpenAI-compatible provider's, or a local
-model's. Every AI call is made by the server, and the page's only outside
-request is card art from Scryfall.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/phones-dark.webp">
+  <img src="docs/images/phones-light.webp" alt="Whetstone on a phone: a Commander deck page, a Brew conversation, and the Modern field." width="100%">
+</picture>
 
-## What it does
+<details>
+<summary><b>Everything it does</b></summary>
 
-### Check a deck
+#### Check a deck
 
 - **Paste it in.** Moxfield, Arena, MTGO, Archidekt, or just `1 Sol Ring` on
   each line. You can also scan cards with your phone's camera.
@@ -93,7 +140,7 @@ request is card art from Scryfall.
 - **Edit as you go.** Add, cut and swap cards, paste an updated list to see what
   changed, save versions, and compare two decks side by side.
 
-### Know the field
+#### Know the field
 
 - **Modern and Standard metagames** built from MTGO results, updated daily and
   sorted into archetypes. Historic comes from WotC's official event lists.
@@ -103,7 +150,7 @@ request is card art from Scryfall.
 - **Command Zone** puts WotC's precons next to player-built decks, stat by stat,
   so you can see what your Commander deck is being measured against.
 
-### Build with the AI (optional)
+#### Build with the AI (optional)
 
 - **Ask** answers questions about one deck using its actual numbers, and looks
   up legality, prices and rules text instead of going from memory. Every
@@ -118,7 +165,7 @@ request is card art from Scryfall.
 - Works with Anthropic's Claude out of the box, or any OpenAI-compatible
   provider, including a model running on your own machine.
 
-### Track your Arena games
+#### Track your Arena games
 
 - **Match log** reads MTG Arena's `Player.log`: what you played, what you
   faced, and every game turn by turn.
@@ -126,16 +173,7 @@ request is card art from Scryfall.
   and Whetstone counts it across all your games before trusting it.
 - **Your field** puts the decks you actually face next to the tournament field.
 
-<table>
-<tr>
-<td width="50%"><img src="docs/images/decks.png" alt="The Decks page: decks grouped by format, Commander decks as tiles with the commander's art, each with its colours and a badge saying how many findings it has"></td>
-<td width="50%"><img src="docs/images/sideboard.png" alt="The Sideboard page for Modern: the field's archetypes with their share of decks, winning records and movement since May"></td>
-</tr>
-<tr>
-<td><sub>Your decks, by format, each with what its last check found.</sub></td>
-<td><sub>The Modern field: who you'll face, and how it is moving.</sub></td>
-</tr>
-</table>
+</details>
 
 ## Quick start
 
@@ -150,7 +188,6 @@ docker compose build
 
 # The card corpus: cards, prices, precons, combos, card roles and bracket rules
 mkdir -p data/raw
-curl -fL https://json.commanderspellbook.com/variants.json -o data/raw/cs_variants.json
 for s in oracle printings precons combos; do docker compose run --rm decksmith ingest $s; done
 docker compose run --rm decksmith annotations import /data/annotations.json.gz
 docker compose run --rm --entrypoint python decksmith scripts/seed_brackets.py
@@ -213,7 +250,10 @@ Whetstone is an Urza's Saga artifact, in the tradition of tools named after
 cards. The app is Whetstone; the engine, command line, Python package and
 Docker image are all `decksmith`.
 
-## Credits and legal
+## Licence and credits
+
+The code is [MIT licensed](LICENSE). That covers the code only: card data,
+card art and tournament lists belong to their owners.
 
 Card data and images from [Scryfall](https://scryfall.com). Precons and salt
 data from [MTGJSON](https://mtgjson.com). Combos from
