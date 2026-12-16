@@ -95,6 +95,7 @@ def test_ingest_oracle_runs_the_rule_pass(scratch, monkeypatch, capsys):
     monkeypatch.setattr(scryfall, "ingest_oracle", lambda conn, p: 0)
     monkeypatch.setattr(metagame, "reresolve",
                         lambda conn: {"names_fixed": 0, "names_repointed": 0})
+    monkeypatch.setattr(predicates, "refresh_creature_types", lambda: "stubbed")
     assert cli.main(["ingest", "oracle"]) == 0
     assert _rules(scratch) == [("bounty", "extra_turn", "produces")]
     assert sqlite3.connect(scratch).execute(
@@ -119,6 +120,51 @@ def test_the_pass_refuses_without_the_creature_types(scratch, monkeypatch):
     with pytest.raises(predicates.Refused):
         predicates.annotate_corpus(db.connect_corpus())
     assert _rules(scratch) == [("goblin", "tutor_typed", "is")]
+
+
+def _scryfall_sends(monkeypatch, tmp_path, body):
+    """Answer the catalog request with `body` (an exception is raised), and put
+    the file in a scratch directory."""
+    import io
+    import json
+    import urllib.request
+
+    def urlopen(req, timeout=None):
+        assert req.full_url == predicates._TYPES_URL
+        if isinstance(body, Exception):
+            raise body
+        return io.BytesIO(json.dumps(body).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(predicates, "_CATALOG", tmp_path / "catalog")
+
+
+def test_a_fresh_install_fetches_the_creature_types(scratch, monkeypatch, tmp_path):
+    """No command ever made this file, so on every clone `ingest oracle` ended
+    in a refusal and the bracket rules read a corpus with no tutors, extra
+    turns or land denial in it (found 2026-12-16)."""
+    conn = sqlite3.connect(scratch)
+    conn.execute("INSERT INTO card (oracle_id, name, oracle_text) VALUES ('goblin',"
+                 " 'Goblin Matron', 'Search your library for a Goblin card.')")
+    conn.commit()
+    _scryfall_sends(monkeypatch, tmp_path, {"data": ["Goblin", "Aenar"]})
+    monkeypatch.setattr(predicates, "CREATURE_TYPES", set())
+    assert cli.main(["ingest", "predicates"]) == 0
+    assert (tmp_path / "catalog" / "creature-types.json").exists()
+    assert _rules(scratch) == [("bounty", "extra_turn", "produces"),
+                               ("goblin", "tutor_typed", "is")]
+
+
+@pytest.mark.parametrize("body", [OSError("offline"), {"data": ["Goblin"]}, {"data": []},
+                                  {"object": "error"}])
+def test_a_bad_answer_keeps_the_types_we_have(monkeypatch, tmp_path, body):
+    """Offline, truncated, empty, or an error object: each would otherwise
+    drop tribal tutors from the next nightly pass."""
+    _scryfall_sends(monkeypatch, tmp_path, body)
+    have = {"goblin", "elf", "sliver"}
+    monkeypatch.setattr(predicates, "CREATURE_TYPES", have)
+    assert "kept the 3 on disk" in predicates.refresh_creature_types()
+    assert predicates.CREATURE_TYPES == have
+    assert not (tmp_path / "catalog" / "creature-types.json").exists()
 
 
 def test_the_catalog_is_read_from_the_raw_dir():

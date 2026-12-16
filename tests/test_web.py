@@ -681,6 +681,19 @@ def pod(monkeypatch, tmp_path):
     auth._FAILS.clear()
 
 
+@pytest.mark.parametrize("proto,secure", [("https", True), ("HTTPS, http", True),
+                                          ("http", False), ("", False)])
+def test_the_cookie_is_secure_exactly_when_the_browser_used_https(pod, proto, secure):
+    """Caddy and `tailscale serve` end the TLS and say so in this header; the
+    app only ever sees plain HTTP. Marked Secure on a plain page, the cookie
+    would never come back and nobody could stay signed in."""
+    b = TestClient(app)
+    r = b.post("/api/auth/signup", json={"name": "Sam", "password": "longenough"},
+               headers={"x-forwarded-proto": proto} if proto else {})
+    assert r.status_code == 200
+    assert ("secure" in r.headers["set-cookie"].lower()) is secure
+
+
 def test_sign_up_sign_out_sign_in(pod):
     b = TestClient(app)
     r = b.post("/api/auth/signup", json={"name": "Sam", "password": "longenough"})

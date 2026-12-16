@@ -117,13 +117,14 @@ def _stub(job: list[str], monkeypatch, tmp_path: Path) -> list[str]:
     Unknown jobs fail here by name, so a new crontab line is covered or red.
     """
     from decksmith import (annotate, archetypes, arenacards, magicgg, metagame,
-                           mtgjson, scryfall, spellbook)
+                           mtgjson, predicates, scryfall, spellbook)
     key = " ".join(job[:2])
     dump = lambda kind, force=False: (tmp_path / f"{kind}.jsonl.gz", "2026-11-20T00:00:00+00:00")
     if key in ("ingest oracle", "ingest printings"):
         monkeypatch.setattr(scryfall, "download", dump)
         monkeypatch.setattr(scryfall, "ingest_oracle", lambda conn, p: 0)
         monkeypatch.setattr(scryfall, "ingest_printings", lambda conn, p: 0)
+        monkeypatch.setattr(predicates, "refresh_creature_types", lambda: "stubbed")
         # The rule pass that follows oracle is left REAL: on an empty corpus
         # it is instant, and it is the newest thing this job does.
         monkeypatch.setattr(metagame, "reresolve",
@@ -247,6 +248,7 @@ def test_a_failed_step_marks_the_job_that_ran_it(scratch, monkeypatch, capsys):
     monkeypatch.setattr(metagame, "reresolve",
                         lambda conn: {"names_fixed": 0, "names_repointed": 0})
     monkeypatch.setattr(predicates, "CREATURE_TYPES", set())
+    monkeypatch.setattr(predicates, "refresh_creature_types", lambda: "offline")
     assert cli.main(["ingest", "oracle"]) == 1
     rows = _log(sqlite3.connect(scratch))
     assert [r[:2] for r in rows] == [("oracle", "ok"), ("predicates", "failed"),

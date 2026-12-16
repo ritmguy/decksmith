@@ -1,32 +1,69 @@
 # Installing Whetstone
 
 This guide takes a fresh clone to a running app with your first account, the
-card corpus and a tournament field. Allow about half an hour, most of it
-downloads.
+card corpus and a tournament field.
 
 **Contents**
 
-1. [What you need](#1-what-you-need)
-2. [Get the code and configure it](#2-get-the-code-and-configure-it)
-3. [Build the image](#3-build-the-image)
-4. [Load the card corpus](#4-load-the-card-corpus)
-5. [Create your account](#5-create-your-account)
-6. [Load the tournament field](#6-load-the-tournament-field)
-7. [Turn on the card scanner (optional)](#7-turn-on-the-card-scanner-optional)
-8. [Start it](#8-start-it)
+- [The short way: setup.sh](#the-short-way-setupsh)
+- By hand:
+  1. [What you need](#1-what-you-need)
+  2. [Get the code and configure it](#2-get-the-code-and-configure-it)
+  3. [Build the image](#3-build-the-image)
+  4. [Load the card corpus](#4-load-the-card-corpus)
+  5. [Create your account](#5-create-your-account)
+  6. [Load the tournament field](#6-load-the-tournament-field)
+  7. [Turn on the card scanner (optional)](#7-turn-on-the-card-scanner-optional)
+  8. [Start it](#8-start-it)
 - [What a fresh install has, and what it lacks](#what-a-fresh-install-has-and-what-it-lacks)
 - [Updating](#updating)
 - [Running without Docker](#running-without-docker)
 
 ---
 
+## The short way: setup.sh
+
+```sh
+git clone https://github.com/ritmguy/decksmith.git
+cd decksmith
+./setup.sh
+```
+
+It does everything in this guide, in order:
+
+1. **Checks** Docker, Compose, disk space, the network and the port. If
+   something is missing it says what and where to get it, and stops before
+   changing anything. It never installs Docker for you.
+2. **Asks** who should be able to open the app, which port to use, and for an
+   optional Anthropic API key. The answers go into a new `.env`. If you already
+   have one it is used as it is and never edited.
+3. **Installs**: builds the image, loads the data, makes your account and starts
+   the app.
+
+On a fast connection the whole thing took about eight minutes (measured
+2026-12-16). If it stops partway, usually on a dropped download, run it again: the steps that
+finished are skipped. `./setup.sh --check` runs only the checks.
+
+The answer to "who should be able to open it" decides the address:
+
+| Choice | Address | HTTPS |
+|---|---|---|
+| Only this computer | `http://localhost:8811` | no |
+| Your Tailscale network | `https://<machine>.<tailnet>.ts.net` | yes |
+| Your home network | `http://<machine>:8811` | no |
+| A domain you own | `https://your-domain` | yes |
+
+[configuration.md](configuration.md#letting-your-playgroup-in) explains each, and
+how to change your mind later. The rest of this page is the same install by hand.
+
 ## 1. What you need
 
 - **Docker** with the Compose plugin (`docker compose`, v2). Node is not needed
   on the host: the UI is built inside the image.
-- **Disk.** About 2 GB to start: roughly 1 GB of downloads (Commander
-  Spellbook's combo export is most of it) and a corpus of several hundred MB
-  that grows with the tournament field. The daily refresh adds about 100 MB of
+- **A 64-bit Intel/AMD or ARM machine.**
+- **Disk.** About 5 GB free. A new install measured 1.5 GB of data, of which
+  860 MB is downloads (Commander Spellbook's combo export is most of it), and a
+  0.4 GB image; the rest is room for the build and for the corpus to grow. The daily refresh adds about 100 MB of
   Scryfall downloads a day, which nothing deletes for you; see
   [operations.md](operations.md#disk-space).
 - **Outbound network** to Scryfall, MTGJSON, Commander Spellbook, GitHub (the
@@ -43,19 +80,20 @@ cd decksmith
 cp .env.example .env
 ```
 
-Open `.env` and set two things:
+Open `.env` and set:
 
 - **`DECKSMITH_BIND`**, the address the app is published on. `127.0.0.1` keeps
   it on this machine; your Tailscale address shares it with your tailnet. See
   [configuration.md](configuration.md#letting-your-playgroup-in) before
   choosing `0.0.0.0`.
+- **`DECKSMITH_PORT`**, if 8811 is taken or you would rather have another. Use
+  `80` for an address with no port in it.
+- **`DECKSMITH_UID`** and **`DECKSMITH_GID`**, if `id -u` and `id -g` print
+  anything but 1000. The containers write `./data` as this user.
 - **`ANTHROPIC_API_KEY`**, if you want Ask, Brew and game reviews. Leave it
   empty and the app runs without them; you can add it later. Other providers
   and local models are in
   [configuration.md](configuration.md#other-ai-providers-including-local-models).
-
-Every service runs as user `1000:1000`. If `id -u` prints something else,
-change the four `user:` lines in `compose.yaml` to your own ids now.
 
 ## 3. Build the image
 
@@ -96,6 +134,13 @@ docker compose run --rm --entrypoint python decksmith scripts/seed_brackets.py
   card data doesn't have is skipped and counted, not fatal.
 - **The seed script** loads WotC's Commander bracket rules, which no ingest
   fills. Without them every deck reads as bracket 1–2.
+
+> [!IMPORTANT]
+> **If you installed before 2026-12-16**, run `git pull`, rebuild, then
+> `docker compose run --rm decksmith ingest oracle`. Until then nothing fetched
+> Scryfall's list of creature types, so that command ended with `REFUSED: no
+> creature types` and the rules for extra turns, mass land denial and tutors
+> never ran. Decks with those cards read as a lower bracket than they are.
 
 `ingest all` runs every source in one command, but it stops at the first one
 that fails (an unreachable 17lands is the exception: it is reported and the run
@@ -160,7 +205,7 @@ docker compose up -d web cron
 docker compose logs web --tail 20
 ```
 
-Open `http://<DECKSMITH_BIND>:8811` and sign in. Start both services every
+Open `http://<DECKSMITH_BIND>:<DECKSMITH_PORT>` and sign in. Start both services every
 time: `web` serves the page, and `cron` is the only thing that refreshes the
 data. Without it the corpus stays frozen on the day you installed, and nothing
 on the page says so.

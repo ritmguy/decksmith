@@ -51,7 +51,10 @@ leaves the old process running.
 
 | Variable | Default | Reaches `web` from `.env` | What it does |
 |---|---|---|---|
-| `DECKSMITH_BIND` | `127.0.0.1` | read by Compose | The host address the web app is published on, port 8811. See [Letting your playgroup in](#letting-your-playgroup-in). |
+| `DECKSMITH_BIND` | `127.0.0.1` | read by Compose | The host address the web app is published on. See [Letting your playgroup in](#letting-your-playgroup-in). |
+| `DECKSMITH_PORT` | `8811` | read by Compose | The host port it is published on. `80` works, if it is free. |
+| `DECKSMITH_DOMAIN` | none | read by Compose | Your own domain, for [HTTPS](#https). Needs `COMPOSE_PROFILES=https` as well. |
+| `DECKSMITH_UID`, `DECKSMITH_GID` | `1000` | read by Compose | Who owns the files written under `./data`. See [Paths, user and time zone](#paths-user-and-time-zone). |
 | `DECKSMITH_TZ` | `America/New_York` | read by Compose | The time zone the services log in. See [Paths, user and time zone](#paths-user-and-time-zone). |
 | `DECKSMITH_PRICE_MARKET` | `usd` | yes | The card prices a member sees until they pick their own: `usd` or `eur`. See [Prices and region](#prices-and-region). |
 | `ANTHROPIC_API_KEY` | none | yes | Turns on Ask, Explain this, Brew and the Match log's game review. Also the key the annotation pipeline uses. |
@@ -64,8 +67,8 @@ work without one.
 
 ## Letting your playgroup in
 
-The app speaks **plain HTTP** on port 8811. Who can reach it is decided by
-`DECKSMITH_BIND`, which is the host side of the port mapping:
+The app itself speaks **plain HTTP**, on `DECKSMITH_PORT` (8811 unless you change
+it). Who can reach it is decided by `DECKSMITH_BIND`:
 
 | `DECKSMITH_BIND` | Who can reach it |
 |---|---|
@@ -78,16 +81,55 @@ can fail at boot. `net.ipv4.ip_nonlocal_bind=1` (for example in
 `/etc/sysctl.d/99-tailnet-bind.conf`) lets Docker bind the address early, and
 `docker compose up -d web` is the manual fix.
 
-**HTTPS.** The phone scanner needs it, because browsers only expose the camera
-in a secure context; everything else works over HTTP. On a tailnet,
-`tailscale serve` can put HTTPS in front of the app. Behind your own domain, any
-reverse proxy works. For Caddy, for example:
+### HTTPS
+
+The phone scanner needs HTTPS, because browsers only open the camera on a secure
+page. Everything else works without it. There are three ways to get it, and all
+of them want `DECKSMITH_BIND=127.0.0.1`, so the plain-HTTP port isn't published
+beside them.
+
+**On a tailnet**, Tailscale Serve puts the app at
+`https://<machine>.<tailnet>.ts.net`, on the normal port, with a real
+certificate:
+
+```sh
+tailscale serve --bg 8811        # your DECKSMITH_PORT
+```
+
+HTTPS certificates have to be [turned on for the
+tailnet](https://tailscale.com/kb/1153/enabling-https) first. They are recorded
+in public certificate logs, so the machine's name becomes public; its address
+and the app do not.
+
+**On your own domain**, Whetstone can run [Caddy](https://caddyserver.com) for
+you, which gets and renews the certificate by itself. Point the domain's DNS at
+this machine, open ports 80 and 443, and put both lines in `.env`:
+
+```sh
+DECKSMITH_DOMAIN=whetstone.example.com
+COMPOSE_PROFILES=https
+```
+
+Then `docker compose up -d`. This puts the sign-in page on the internet, so keep
+sign-up closed and use real passwords.
+
+**Behind a proxy you already run**, point it at the app's port. For Caddy:
 
 ```caddy
 whetstone.example.com {
     reverse_proxy 127.0.0.1:8811
 }
 ```
+
+The proxy has to pass the original `Host` header on, or sign-in is refused as a
+cross-site request, and should set `X-Forwarded-Proto`, which is how the app
+knows to mark its cookie HTTPS-only. Caddy does both; nginx needs
+`proxy_set_header Host $host;` and
+`proxy_set_header X-Forwarded-Proto $scheme;`.
+
+Pick one address and stay with it. A browser that has signed in at
+`https://name` will not let `http://name` replace that cookie, so signing in
+over plain HTTP on the same name appears to do nothing.
 
 Ask, Explain and Brew stream their answers as server-sent events. If you use
 nginx, turn response buffering off for the app (`proxy_buffering off;`), or
@@ -234,8 +276,9 @@ bind mount, so setting them in `.env` changes nothing in a container.
 
 **User id.** Every service runs as `1000:1000` so the files it writes under
 `./data` belong to the usual first login user. If `id -u` prints something
-else, change the four `user:` lines in `compose.yaml` to your own ids, or the
-host CLI and the containers will fight over file ownership.
+else, set `DECKSMITH_UID` and `DECKSMITH_GID` in `.env` to your own ids, or the
+host CLI and the containers will fight over file ownership. `setup.sh` does it
+for you.
 
 **Time zone.** `DECKSMITH_TZ` (read by Compose, default `America/New_York`)
 sets the clock every service runs and logs in, as a tz database name such as

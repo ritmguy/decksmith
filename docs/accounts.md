@@ -91,8 +91,9 @@ signature is good, it is under 180 days old, the member's file still exists,
 and its epoch matches `session_epoch`. Changing a password bumps the epoch,
 which is how "sign out everywhere else" works with no session table. The cookie
 is `HttpOnly` and `SameSite=Lax` — Lax so a deck link pasted into a group chat
-opens signed in — and deliberately **not** `Secure`, because the app is served
-over plain HTTP and a `Secure` cookie would never be sent back.
+opens signed in. It is `Secure` exactly when the browser came over HTTPS, which
+the app learns from the proxy's `X-Forwarded-Proto`; over plain HTTP a `Secure`
+cookie would never be sent back.
 
 **The signing key** is `DECKSMITH_SESSION_KEY` if set, otherwise a key generated
 once into `data/db/session.key` (mode 600) and reused, so a rebuild does not

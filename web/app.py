@@ -656,15 +656,26 @@ def _auth_error(e: auth.AuthError) -> JSONResponse:
     return JSONResponse(body, status_code=_AUTH_STATUS[e.kind], headers=headers)
 
 
-def _signed_in(name: str, session_epoch: int, admin: bool) -> JSONResponse:
+def _over_https(request: Request) -> bool:
+    """Whether the BROWSER's side of this request was HTTPS.
+
+    The app itself only ever speaks plain HTTP; Caddy and `tailscale serve`
+    both end the TLS and say so in X-Forwarded-Proto. The header is believed
+    from anyone, on purpose: all it decides here is whether the caller's own
+    cookie is marked Secure, so a client that lies only signs itself out."""
+    sent = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return "https" in (request.url.scheme, sent)
+
+
+def _signed_in(request: Request, name: str, session_epoch: int, admin: bool) -> JSONResponse:
     """The session cookie (D9). HttpOnly: the page never needs to read it.
-    Lax, so a deck link pasted into the group chat opens signed in. NOT
-    Secure, because this is served over plain HTTP and a Secure cookie would
-    simply never be sent back."""
+    Lax, so a deck link pasted into the group chat opens signed in. Secure
+    exactly when the browser came over HTTPS: on plain HTTP a Secure cookie
+    would simply never be sent back, and nobody could stay signed in."""
     resp = JSONResponse({"user": name, "admin": admin})
     resp.set_cookie(COOKIE, auth.issue(name, session_epoch),
                     max_age=auth.SESSION_SECONDS, httponly=True,
-                    samesite="lax", path="/")
+                    samesite="lax", path="/", secure=_over_https(request))
     return resp
 
 
@@ -678,7 +689,7 @@ def api_signup_state():
 
 
 @app.post("/api/auth/signup")
-def api_signup(body: dict = Body(...)):
+def api_signup(request: Request, body: dict = Body(...)):
     # The page hides the form when sign-up is closed, but the page is not
     # the lock: a POST from anywhere else is refused here before a file exists.
     if not auth.signup_open():
@@ -689,16 +700,16 @@ def api_signup(body: dict = Body(...)):
         name, ep = auth.signup(body.get("name"), body.get("password"))
     except auth.AuthError as e:
         return _auth_error(e)
-    return _signed_in(name, ep, False)
+    return _signed_in(request, name, ep, False)
 
 
 @app.post("/api/auth/login")
-def api_login(body: dict = Body(...)):
+def api_login(request: Request, body: dict = Body(...)):
     try:
         name, ep, admin = auth.login(body.get("name"), body.get("password"))
     except auth.AuthError as e:
         return _auth_error(e)
-    return _signed_in(name, ep, admin)
+    return _signed_in(request, name, ep, admin)
 
 
 @app.post("/api/auth/logout")
@@ -730,7 +741,7 @@ def api_password(request: Request, body: dict = Body(...)):
             return JSONResponse({"detail": "your current password is wrong"},
                                 status_code=401)
         return _auth_error(e)
-    return _signed_in(user, ep, admin)
+    return _signed_in(request, user, ep, admin)
 
 
 # How long a market change may spend re-checking decks before it answers.

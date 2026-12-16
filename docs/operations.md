@@ -22,14 +22,15 @@ backups, disk space, troubleshooting, and the command line. To install it, see
 ## The services
 
 `compose.yaml` runs four services from one image, over one bind mount of
-`./data`:
+`./data`, and an optional fifth for HTTPS:
 
 | Service | Runs | What it is for |
 |---|---|---|
-| `web` | always | The app on port 8811, and the JSON API behind it. |
+| `web` | always | The app, published on `DECKSMITH_PORT` (8811), and the JSON API behind it. |
 | `cron` | always | The scheduled refreshes, run by supercronic from `crontab`. The **only** thing that refreshes anything on its own. |
 | `decksmith` | by hand | The CLI: `docker compose run --rm decksmith <command>`. |
 | `ingest` | by hand | `ingest all`, the whole corpus refresh in one go. |
+| `https` | if you turn it on | Caddy on ports 80 and 443, for [your own domain](configuration.md#https). |
 
 `./data` is a bind mount rather than a named volume on purpose: the host CLI,
 the tests and every container read the same databases, so there is exactly one
@@ -217,8 +218,19 @@ that read one member's decks need `--user <name>` (or `DECKSMITH_USER`).
 password until `user passwd <name>` gives it one. If everyone is signed out at
 once, `data/db/session.key` was replaced or deleted.
 
-**Permission denied under `./data`.** The containers run as uid 1000; see
+**Permission denied under `./data`.** The containers run as uid 1000 unless
+`DECKSMITH_UID` says otherwise; see
 [configuration.md](configuration.md#paths-user-and-time-zone).
+
+**`setup.sh` stops at the same step twice.** The lines above `Stopped at` are
+that command's own output and say why. Run the same step by hand from
+[install.md](install.md) to see it alone.
+
+**"port is already allocated" when starting.** Something else has it. Set
+`DECKSMITH_PORT` in `.env` to a free one and run `docker compose up -d`.
+
+**"cross-site request refused" when signing in.** A reverse proxy is replacing
+the `Host` header; see [configuration.md](configuration.md#https).
 
 **`arena-ids` reports `PARTLY DONE: 17lands unreachable`.** Scryfall's ids
 were refreshed and 17lands' were kept from the last good run, so the Match log

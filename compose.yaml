@@ -1,9 +1,10 @@
-# Four services over one BIND MOUNT of ./data, all running one image:
+# Four services, and an optional HTTPS proxy, over one BIND MOUNT of ./data, all running one image:
 #   decksmith  -- on-demand CLI (audit, import, annotate, user)
 #   web        -- the web app (the always-on one)
 #   cron       -- scheduled refreshes (supercronic against ./crontab)
 #   ingest     -- corpus refresh by hand; a batch job with a completely different
 #                 cadence from anything interactive.
+#   https      -- optional: Caddy on 80/443 for your own domain (not our image)
 # Rebuilding the image for `web` alone leaves `cron` on the old code until it is
 # recreated: `docker compose up -d --build web cron`.
 #
@@ -14,13 +15,16 @@
 # ./data is bind-mounted, NOT a named volume, on purpose: the host venv's CLI
 # and tests read the same databases at data/db, and a named volume would fork
 # them -- two diverging copies of the corpus is exactly the kind of silent
-# split this project's handoff warns about. `user: 1000` keeps every file the
-# containers write owned by the login user instead of root.
+# split this project's handoff warns about. `user:` keeps every file the
+# containers write owned by the login user instead of root: 1000 unless
+# DECKSMITH_UID / DECKSMITH_GID say otherwise (`id -u`, `id -g`). Those were
+# four hard-coded lines until 2026-12-16, so anyone else's id meant editing
+# this file and a conflict on the next `git pull`.
 services:
   decksmith:
     build: .
     image: decksmith:latest
-    user: "1000:1000"
+    user: "${DECKSMITH_UID:-1000}:${DECKSMITH_GID:-1000}"
     volumes:
       - ./data:/data
     # List form, not the mapping the web service uses, for one reason: a bare
@@ -54,7 +58,7 @@ services:
   web:
     build: .
     image: decksmith:latest
-    user: "1000:1000"
+    user: "${DECKSMITH_UID:-1000}:${DECKSMITH_GID:-1000}"
     # Inside the container 0.0.0.0 is correct; the tailnet scoping happens on
     # the host side of the mapping. DECKSMITH_BIND lives in .env and holds this
     # host's Tailscale address (`tailscale ip -4`) -- publishing to 127.0.0.1
@@ -62,8 +66,12 @@ services:
     # to the LAN. At boot this publish can race tailscaled for the address;
     # dockerd's restart policy retries it, and `docker compose up -d web` is
     # the manual fix if a reboot ever wins that race.
+    #
+    # DECKSMITH_PORT moves the HOST side only. Inside the container it is
+    # always 8811, so the healthcheck below and the `https` service's upstream
+    # hold whatever port the operator picks.
     command: ["serve", "0.0.0.0", "8811"]
-    ports: ["${DECKSMITH_BIND:-127.0.0.1}:8811:8811"]
+    ports: ["${DECKSMITH_BIND:-127.0.0.1}:${DECKSMITH_PORT:-8811}:8811"]
     environment:
       # Powers the Ask tab, "Explain this finding" and the deck builder;
       # with none of these set the UI hides every LLM affordance. Values live
@@ -149,7 +157,7 @@ services:
   cron:
     build: .
     image: decksmith:latest
-    user: "1000:1000"
+    user: "${DECKSMITH_UID:-1000}:${DECKSMITH_GID:-1000}"
     command: ["cron"]
     # LIST form with bare names, for the same reason the `decksmith` service
     # uses it: `DECKSMITH_ANNOTATION_VERSION: ${VAR:-}` sets the EMPTY STRING,
@@ -171,10 +179,34 @@ services:
     # job; this is a process that runs for months. tini reaps them.
     init: true
 
+  # HTTPS on 80/443 for a domain of your own, off unless asked for:
+  # `COMPOSE_PROFILES=https` and `DECKSMITH_DOMAIN=...` in .env (setup.sh writes
+  # both). Caddy fetches and renews the certificate itself and redirects 80 to
+  # 443. It is here because phones open a camera only on an HTTPS page, so
+  # without it the card scanner is a button that cannot work.
+  #
+  # The `reverse-proxy` command needs no Caddyfile, so there is no second file
+  # to mount. `localhost` is only what keeps the file valid when the profile is
+  # off: Compose reads `${VAR}` in every service, active or not, so a required
+  # variable here would break `docker compose up` for everyone without a domain.
+  #
+  # Leave DECKSMITH_BIND on 127.0.0.1 with this on, or the plain-HTTP port is
+  # published beside it. Certificates live in a named volume: they are Caddy's,
+  # not the corpus's, and losing them only costs a re-issue.
+  https:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    command: ["caddy", "reverse-proxy", "--from", "${DECKSMITH_DOMAIN:-localhost}", "--to", "web:8811"]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - caddy_data:/data
+    depends_on: [web]
+    restart: unless-stopped
+
   ingest:
     build: .
     image: decksmith:latest
-    user: "1000:1000"
+    user: "${DECKSMITH_UID:-1000}:${DECKSMITH_GID:-1000}"
     volumes:
       - ./data:/data
     environment:
@@ -185,3 +217,6 @@ services:
     command: ["ingest", "all"]
     restart: "no"
     profiles: ["cli"]
+
+volumes:
+  caddy_data:

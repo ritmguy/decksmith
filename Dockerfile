@@ -46,21 +46,35 @@ RUN apt-get update \
 # tzdata comes with it because the schedule is America/New_York, and without
 # the zone files a container runs every job on UTC while claiming otherwise.
 ARG SUPERCRONIC_VERSION=v0.2.33
-ARG SUPERCRONIC_SHA1=71b0d58cc53f6bd72cf2f293e09e294b79c666d8
+# One checksum per machine type, from that release's notes. Until 2026-12-16
+# only the amd64 binary was fetched, so on a Raspberry Pi the image built, the
+# web app ran, and `cron` -- the only thing that refreshes the data -- could
+# not start.
+ARG SUPERCRONIC_SHA1_AMD64=71b0d58cc53f6bd72cf2f293e09e294b79c666d8
+ARG SUPERCRONIC_SHA1_ARM64=e0f0c06ebc5627e43b25475711e694450489ab00
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tzdata \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSLO "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-amd64" \
-    && echo "${SUPERCRONIC_SHA1}  supercronic-linux-amd64" | sha1sum -c - \
-    && chmod +x supercronic-linux-amd64 \
-    && mv supercronic-linux-amd64 /usr/local/bin/supercronic
+    && arch="$(dpkg --print-architecture)" \
+    && case "$arch" in \
+         amd64) sha1="$SUPERCRONIC_SHA1_AMD64" ;; \
+         arm64) sha1="$SUPERCRONIC_SHA1_ARM64" ;; \
+         *) echo "no supercronic checksum for $arch; add one above" >&2; exit 1 ;; \
+       esac \
+    && curl -fsSLO "https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-$arch" \
+    && echo "$sha1  supercronic-linux-$arch" | sha1sum -c - \
+    && chmod +x "supercronic-linux-$arch" \
+    && mv "supercronic-linux-$arch" /usr/local/bin/supercronic
 ENV TZ=America/New_York
 
-# Compose runs every service as `1000:1000` so the ./data bind mount stays
-# owned by the login user. Give that uid a real passwd entry: without one
-# Docker leaves HOME unset, and the Doppler CLI wants a home to keep its
-# config in -- it fails to start rather than fall back to /tmp.
-RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin decksmith
+# Compose runs every service as `1000:1000`, or as DECKSMITH_UID:GID, so the
+# ./data bind mount stays owned by the login user. The Doppler CLI wants a home
+# to keep its config in and fails to start without one, and Docker takes HOME
+# from the passwd entry, which only uid 1000 has here. So HOME is set outright
+# and the directory is writable by any uid (sticky, like /tmp).
+RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin decksmith \
+    && chmod 1777 /home/decksmith
+ENV HOME=/home/decksmith
 
 WORKDIR /app
 

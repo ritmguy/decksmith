@@ -101,9 +101,11 @@ camera API (`localhost` is secure, but that is the host's own browser). Hence
 two checks: server `scan` (assets present) and browser `isSecureContext` plus
 `getUserMedia`. With `scan` true on an insecure page, the scanner says "The
 camera needs a secure connection" and names **https**, not a host, because the
-page cannot know this machine's https name. The pod needs an HTTPS front: the
-2026-09-05 build used `tailscale serve` on `:8443`, which nothing in the repo
-sets up or checks. The host-only session cookie means a separate sign-in there.
+page cannot know this machine's https name. The pod needs an HTTPS front.
+Since 2026-12-16 `setup.sh` offers two, Tailscale Serve and Caddy on your own
+domain; [configuration.md](configuration.md#https) has both by hand. The
+host-only session cookie means a separate sign-in on each name the app answers
+to.
 
 **Player.** New deck: Brew -> "Import a decklist" (or Decks -> "Import a deck";
 `/import` and `/build` both redirect to Brew with the dialog open since Build

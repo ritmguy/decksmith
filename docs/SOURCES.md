@@ -81,7 +81,7 @@ above). Deliberately NOT in `/healthz` — a cron outage must not restart-loop
 | ↳ `all_cards` | — | All languages. **Not used.** |
 | `api.scryfall.com/sets` | 200 | 1049 sets incl. **future** `released_at`, a possible new-print early warning. **Not used.** |
 | `api.scryfall.com/cards/search` | 200 | Targeted pulls (`set:xyz`) on release day. **Not used.** |
-| `api.scryfall.com/catalog/*` | 200 | Keyword abilities, creature types, land types, ability words. **Fetched by hand once** (2026-08-31) into `data/raw/catalog/`, and no command refreshes it. Only `decksmith/predicates.py` reads it (`creature-types.json`, for tutor classification), and today only the tests import that module. |
+| `api.scryfall.com/catalog/*` | 200 | Keyword abilities, creature types, land types, ability words. `creature-types` is **fetched by every `ingest oracle`** since 2026-12-16, into `data/raw/catalog/creature-types.json`; `decksmith/predicates.py` reads it to tell a tribal tutor from a land search. Before that it was one hand download (2026-08-31, 350 types against 377 now), so a fresh clone had none and its rule pass refused. The other five catalogs are from the same hand download and nothing reads them. |
 | `mtgjson.com/api/v5/AtomicCards.json` | — | `card.salt` (`edhrecSaltiness`) and `card.leadership`, which Scryfall lacks (`sql/003_atomic.sql`). **Loaded once**, 2026-08-31, from `data/raw/AtomicCards.json.gz`. No code in the repo reads it now, so a card added since carries NULL salt and the audit's salt sum skips it. |
 
 **Alchemy rebalances left the bulk dumps between 2026-09-22 and 09-24.**

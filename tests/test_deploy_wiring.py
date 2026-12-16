@@ -179,12 +179,47 @@ def test_image_can_actually_run_the_wrapper():
     assert '"/usr/local/bin/decksmith-entrypoint"' in DOCKERFILE
 
 
-def test_uid_1000_has_a_home_for_the_doppler_config():
-    """Compose runs as `1000:1000`. With no passwd entry for that uid Docker
-    leaves HOME unset and the Doppler CLI has nowhere to keep its config."""
+def test_any_uid_has_a_home_for_the_doppler_config():
+    """Compose runs as `1000:1000` unless DECKSMITH_UID/GID say otherwise.
+    Docker takes HOME from the passwd entry, which only uid 1000 has, and the
+    Doppler CLI won't start without a home it can write to. So HOME is set in
+    the image and any uid can write there."""
     assert "useradd --uid 1000" in DOCKERFILE
+    assert "chmod 1777 /home/decksmith" in DOCKERFILE
+    assert "ENV HOME=/home/decksmith" in DOCKERFILE
     for service in SERVICES:
-        assert COMPOSE["services"][service].get("user") == "1000:1000"
+        assert (COMPOSE["services"][service].get("user")
+                == "${DECKSMITH_UID:-1000}:${DECKSMITH_GID:-1000}")
+
+
+def test_the_scheduler_is_fetched_for_the_machine_it_runs_on():
+    """Only the amd64 binary was fetched until 2026-12-16. On ARM the image
+    still built and `web` still ran; `cron`, the one thing that refreshes the
+    data, was the part that couldn't start."""
+    assert "dpkg --print-architecture" in DOCKERFILE
+    for arch in ("AMD64", "ARM64"):
+        assert f"ARG SUPERCRONIC_SHA1_{arch}=" in DOCKERFILE
+        assert f'{arch.lower()}) sha1="$SUPERCRONIC_SHA1_{arch}"' in DOCKERFILE
+
+
+# ------------------------------------------------------------ port and HTTPS
+
+def test_the_port_setting_moves_only_the_host_side():
+    """The healthcheck and the HTTPS proxy both name 8811 inside the network,
+    so a port that moved the container side would break them."""
+    web = COMPOSE["services"]["web"]
+    assert web["ports"] == ["${DECKSMITH_BIND:-127.0.0.1}:${DECKSMITH_PORT:-8811}:8811"]
+    assert web["command"][-1] == "8811"
+    assert ":8811/healthz" in web["healthcheck"]["test"][-1]
+    assert COMPOSE["services"]["https"]["command"][-1] == "web:8811"
+
+
+def test_https_is_off_until_asked_for():
+    """Compose interpolates every service, active or not, so DECKSMITH_DOMAIN
+    needs a default or nobody without a domain could start the app."""
+    https = COMPOSE["services"]["https"]
+    assert https["profiles"] == ["https"]
+    assert "${DECKSMITH_DOMAIN:-localhost}" in https["command"]
 
 
 # --------------------------------------------------------------- scanner assets
@@ -205,6 +240,9 @@ def test_seed_script_names_every_asset_the_engine_requires():
         assert stem in src, f"{name} is required but seed-scan-assets.sh never fetches it"
 
 
-def test_readme_tells_a_clean_deploy_to_seed_them():
-    txt = (ROOT / "README.md").read_text()
-    assert "seed-scan-assets.sh" in txt
+def test_a_clean_deploy_is_told_to_seed_them():
+    """The README's quick start is `./setup.sh` since 2026-12-16, which runs the
+    seed script; the by-hand route in install.md still has to name it."""
+    assert "./setup.sh" in (ROOT / "README.md").read_text()
+    for path in ("setup.sh", "docs/install.md"):
+        assert "./scripts/seed-scan-assets.sh" in (ROOT / path).read_text(), path

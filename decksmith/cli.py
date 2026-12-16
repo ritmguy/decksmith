@@ -155,8 +155,11 @@ def _ingest(args):
         # night. It had no caller at all until 2026-11-20, and 34 rows were
         # missing, every one on a card first printed since 2026-09-12 --
         # H.M.S. Bounty's extra turns, which bracket detection reads, among
-        # them. ~5s; deterministic, no network. `ingest predicates` runs it
-        # alone, after a rule change.
+        # them. ~5s and deterministic. `ingest predicates` runs it alone,
+        # after a rule change, and then needs the network only if this
+        # install has never fetched the creature types.
+        if what != "predicates" or not predicates.CREATURE_TYPES:
+            print(f"    {predicates.refresh_creature_types()}")
         run("predicates", lambda: sum(predicates.annotate_corpus(conn).values()),
             predicates.SOURCE)
     if what in ("printings", "all"):

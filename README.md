@@ -177,33 +177,21 @@ anywhere else.
 
 ## Quick start
 
-All you need is Docker with Compose. The commands below load the card
-database, make your account and start the app; [docs/install.md](docs/install.md)
-explains each step, and what a fresh install does not include.
+You need [Docker](https://docs.docker.com/get-started/get-docker/) on Linux,
+macOS or Windows (WSL), and about 5 GB of disk.
 
 ```sh
 git clone https://github.com/ritmguy/decksmith.git && cd decksmith
-cp .env.example .env       # set DECKSMITH_BIND; add ANTHROPIC_API_KEY for the AI features
-docker compose build
-
-# The card corpus: cards, prices, precons, combos, card roles and bracket rules
-mkdir -p data/raw
-for s in oracle printings precons combos; do docker compose run --rm decksmith ingest $s; done
-docker compose run --rm decksmith annotations import /data/annotations.json.gz
-docker compose run --rm --entrypoint python decksmith scripts/seed_brackets.py
-
-# Your account (sign-up on the page is closed by default)
-docker compose run --rm decksmith user add <name>
-docker compose run --rm decksmith user admin <name>
-
-# A tournament field, the optional card scanner, then the app and its daily refresh
-docker compose run --rm decksmith meta ingest modern
-docker compose run --rm decksmith meta classify modern
-./scripts/seed-scan-assets.sh
-docker compose up -d web cron
+./setup.sh
 ```
 
-Then open `http://<DECKSMITH_BIND>:8811` and sign in.
+It checks your machine, asks who should reach the app and on which port, loads
+the cards and the tournament field, makes your account and starts everything. If
+it stops partway, run it again and it continues. `./setup.sh --check` only looks.
+
+Rather do it by hand, or want HTTPS on your own domain?
+[docs/install.md](docs/install.md) walks through every step, and says what a
+fresh install does not include.
 
 ## Documentation
 

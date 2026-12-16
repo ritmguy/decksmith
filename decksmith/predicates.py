@@ -12,8 +12,9 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import urllib.request
 from . import db
-from .scryfall import RAW_DIR
+from .scryfall import RAW_DIR, _request
 
 VERSION = 1
 SOURCE = "rule:v1"
@@ -43,6 +44,7 @@ LAND_WORDS = ("land", "forest", "island", "mountain", "plains", "swamp",
 # dropped every tribal tutor: 81 `tutor_typed` rows, measured on the live
 # corpus ("search for a Goblin card" is typed only through this list).
 _CATALOG = RAW_DIR / "catalog"
+_TYPES_URL = "https://api.scryfall.com/catalog/creature-types"
 
 
 def _creature_types() -> set[str]:
@@ -54,6 +56,39 @@ def _creature_types() -> set[str]:
 
 
 CREATURE_TYPES = _creature_types()
+
+
+def refresh_creature_types() -> str:
+    """Fetch Scryfall's creature types; returns one line saying what happened.
+
+    The file was fetched by hand once (2026-08-31) and no command made it, so a
+    fresh clone had none: `annotate_corpus` refused on every install, and with
+    no rule rows no extra turn, mass land denial or tutor ever counted toward a
+    bracket. It read as a tidy deck, not as an error (found 2026-12-16, by the
+    first scripted install). The hand copy had aged as well, 350 types against
+    Scryfall's 377.
+
+    A failed fetch keeps the list on disk, and so does one that came back more
+    than a tenth shorter: a truncated answer would drop tribal tutors, which is
+    what the refusal in `annotate_corpus` exists to prevent. With no list at
+    all that refusal still stands."""
+    global CREATURE_TYPES
+    path = _CATALOG / "creature-types.json"
+    have = len(CREATURE_TYPES)
+    try:
+        with urllib.request.urlopen(_request(_TYPES_URL), timeout=60) as r:
+            raw = r.read()
+        got = len(json.loads(raw)["data"])
+        if not got or got < 0.9 * have:
+            return f"creature types: Scryfall sent {got}, kept the {have} on disk"
+        _CATALOG.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(".part")
+        part.write_bytes(raw)
+        part.replace(path)
+    except (OSError, KeyError, TypeError, ValueError) as e:
+        return f"creature types: not refreshed ({e}), kept the {have} on disk"
+    CREATURE_TYPES = _creature_types()
+    return f"creature types: {len(CREATURE_TYPES)}"
 
 
 def classify_search(phrase: str) -> str | None:

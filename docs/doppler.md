@@ -52,9 +52,9 @@ environment. That is why it is supercronic and not Debian cron, which hands
 jobs a stripped environment (see `crontab`).
 
 The CLI comes from Doppler's apt repo (`Dockerfile`). Compose runs every
-service as `1000:1000`, and the image gives that uid a passwd entry and a home
-(`useradd --uid 1000`). Without one, Docker leaves `HOME` unset and the Doppler
-CLI fails to start rather than fall back to `/tmp`.
+service as `1000:1000` (or `DECKSMITH_UID:DECKSMITH_GID`), and the image sets
+`HOME` to a directory any uid can write to. Without a home the Doppler CLI
+fails to start rather than fall back to `/tmp`.
 
 ## Setup
 
