@@ -181,7 +181,7 @@ You need [Docker](https://docs.docker.com/get-started/get-docker/) on Linux,
 macOS or Windows (WSL), and about 5 GB of disk.
 
 ```sh
-git clone https://github.com/ritmguy/decksmith.git && cd decksmith
+git clone https://github.com/ritmguy/whetstone-mtg.git && cd whetstone-mtg
 ./setup.sh
 ```
 

@@ -24,8 +24,8 @@ card corpus and a tournament field.
 ## The short way: setup.sh
 
 ```sh
-git clone https://github.com/ritmguy/decksmith.git
-cd decksmith
+git clone https://github.com/ritmguy/whetstone-mtg.git
+cd whetstone-mtg
 ./setup.sh
 ```
 
@@ -75,8 +75,8 @@ how to change your mind later. The rest of this page is the same install by hand
 ## 2. Get the code and configure it
 
 ```sh
-git clone https://github.com/ritmguy/decksmith.git
-cd decksmith
+git clone https://github.com/ritmguy/whetstone-mtg.git
+cd whetstone-mtg
 cp .env.example .env
 ```
 
