@@ -60,8 +60,8 @@ fails to start rather than fall back to `/tmp`.
 
 1. Create a Doppler project and a config (`prd`, say).
 2. Add the secrets. For the web view that is `ANTHROPIC_API_KEY`, or
-   `ANTHROPIC_AUTH_TOKEN`, or the keys for whatever `DECKSMITH_PROVIDER` /
-   `DECKSMITH_PROVIDERS` names. See *What can live in Doppler* below, and Part 2
+   `ANTHROPIC_AUTH_TOKEN`, or the keys for whatever `DECKSMITH_PROVIDERS`
+   names. See *What can live in Doppler* below, and Part 2
    of `.env.example`.
 3. Generate a **read-only service token** scoped to that one config
    (`dp.st.<config>.<random>`).
@@ -187,9 +187,10 @@ Everything in Part 2 of `.env.example`. By reader:
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` | `web` (chat); `decksmith` (annotation) | Either one makes `anthropic` configured for chat. On the `.env` path only the API key is passed to `decksmith`, `cron` and `ingest`. |
 | `OPENAI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `DEEPINFRA_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `BASETEN_API_KEY`, `HUGGINGFACE_API_KEY`, `CEREBRAS_API_KEY` | `web` | `advisor.OPENAI_COMPAT`. A provider joins the chain only when its key is set. |
 | `OPENAI_BASE_URL` | `web` | Alone makes `openai` configured; a local server needs no key. |
-| `DECKSMITH_PROVIDER`, `DECKSMITH_PROVIDERS` | `web` | One provider, or an ordered fallback chain. Neither set means `anthropic`. |
-| `DECKSMITH_MODEL_<PROVIDER>` | `web` | Needed by every non-Anthropic provider, which otherwise falls back to `DECKSMITH_CHAT_MODEL` and raises if that is unset too. |
-| `DECKSMITH_MODEL`, `DECKSMITH_CHAT_MODEL`, `DECKSMITH_CHAT_EFFORT` | `web`; `DECKSMITH_MODEL` also annotation | Settings, not secrets. The chat model falls back to `DECKSMITH_MODEL`, then `claude-opus-5`; effort defaults to `medium` and is Ask's alone (a brew never reads it, brew-merge M10). |
+| `DECKSMITH_PROVIDERS` | `web` | One provider, or an ordered fallback chain. Unset means `anthropic`. |
+| `DECKSMITH_MODEL_<PROVIDER>` | `web` | The chat model, per provider. `DECKSMITH_MODEL_ANTHROPIC` defaults to `claude-opus-5`; every other provider needs its own and raises without one. |
+| `DECKSMITH_CHAT_EFFORT` | `web` | A setting, not a secret. Claude only; defaults to `medium` and is Ask's alone (a brew never reads it, brew-merge M10). |
+| `DECKSMITH_MODEL` | `decksmith` (annotation) | The annotation model, default `claude-opus-5`. Chat stopped reading it on 2026-12-16. |
 | `DECKSMITH_BREW_EFFORT` | `web` | A new 60-card brew's effort, default `high`. Commander brews start at `medium` regardless. |
 | `DECKSMITH_REVIEW_EFFORT`, `DECKSMITH_NOTE_WRITER_MODEL`, `DECKSMITH_NOTE_CHECKER_MODEL` | `web` | The Match log's game review (default `high`) and its notes' writer and checker (`claude-sonnet-5`, `claude-opus-5`). Doppler is the only route in. |
 | `DECKSMITH_CHAT_CUTOFF` | `web` | The model's knowledge cutoff, default `2026-06-30`, for "newer than you". Doppler only. |

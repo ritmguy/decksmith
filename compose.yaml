@@ -90,8 +90,8 @@ services:
       DOPPLER_TOKEN: ${DOPPLER_TOKEN:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       ANTHROPIC_AUTH_TOKEN: ${ANTHROPIC_AUTH_TOKEN:-}
-      DECKSMITH_MODEL: ${DECKSMITH_MODEL:-claude-opus-5}
-      DECKSMITH_CHAT_MODEL: ${DECKSMITH_CHAT_MODEL:-}
+      # DECKSMITH_MODEL is not here: it is the annotation model, and `web` runs
+      # no annotation. Chat models are the DECKSMITH_MODEL_<PROVIDER> names.
       DECKSMITH_CHAT_EFFORT: ${DECKSMITH_CHAT_EFFORT:-medium}
       # Brew's default depth for a new build (plans/brew.md D12); each build
       # can change its own on the page.
@@ -109,9 +109,8 @@ services:
       # usd (TCGplayer) or eur (Cardmarket). Empty or unknown reads as usd
       # (decksmith/prices.py), so the mapping form is safe here too.
       DECKSMITH_PRICE_MARKET: ${DECKSMITH_PRICE_MARKET:-}
-      # Multi-provider. Unset means Anthropic, which is every deployment so
-      # far; a name or a comma-separated fallback chain overrides it.
-      DECKSMITH_PROVIDER: ${DECKSMITH_PROVIDER:-}
+      # Who answers: one name, or a comma-separated fallback chain. Unset means
+      # Anthropic.
       DECKSMITH_PROVIDERS: ${DECKSMITH_PROVIDERS:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -123,6 +122,7 @@ services:
       BASETEN_API_KEY: ${BASETEN_API_KEY:-}
       HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY:-}
       CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:-}
+      DECKSMITH_MODEL_ANTHROPIC: ${DECKSMITH_MODEL_ANTHROPIC:-}
       DECKSMITH_MODEL_OPENAI: ${DECKSMITH_MODEL_OPENAI:-}
       DECKSMITH_MODEL_GROQ: ${DECKSMITH_MODEL_GROQ:-}
       DECKSMITH_MODEL_OPENROUTER: ${DECKSMITH_MODEL_OPENROUTER:-}
@@ -132,6 +132,10 @@ services:
       DECKSMITH_MODEL_BASETEN: ${DECKSMITH_MODEL_BASETEN:-}
       DECKSMITH_MODEL_HUGGINGFACE: ${DECKSMITH_MODEL_HUGGINGFACE:-}
       DECKSMITH_MODEL_CEREBRAS: ${DECKSMITH_MODEL_CEREBRAS:-}
+      # Older names for DECKSMITH_PROVIDERS and DECKSMITH_MODEL_ANTHROPIC,
+      # passed on so an .env written before 2026-12-16 keeps working.
+      DECKSMITH_PROVIDER: ${DECKSMITH_PROVIDER:-}
+      DECKSMITH_CHAT_MODEL: ${DECKSMITH_CHAT_MODEL:-}
     volumes:
       - ./data:/data
     restart: unless-stopped

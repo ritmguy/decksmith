@@ -276,8 +276,31 @@ def _clear_providers(monkeypatch):
         monkeypatch.delenv(key, raising=False)
         monkeypatch.delenv(f"DECKSMITH_MODEL_{name.upper()}", raising=False)
     for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_BASE_URL",
-                "DECKSMITH_PROVIDERS", "DECKSMITH_PROVIDER", "DECKSMITH_CHAT_MODEL"):
+                "DECKSMITH_PROVIDERS", "DECKSMITH_PROVIDER", "DECKSMITH_CHAT_MODEL",
+                "DECKSMITH_MODEL_ANTHROPIC", "DECKSMITH_MODEL"):
         monkeypatch.delenv(var, raising=False)
+
+
+def test_each_provider_reads_its_own_model_and_no_one_elses(monkeypatch):
+    """`DECKSMITH_CHAT_MODEL` holds Claude's name, and every other provider used
+    to borrow it: a forgotten Fireworks model was sent as `claude-opus-5` and
+    failed at Fireworks instead of here (found 2026-12-16)."""
+    _clear_providers(monkeypatch)
+    monkeypatch.setenv("DECKSMITH_CHAT_MODEL", "claude-old-name")
+    with pytest.raises(ValueError, match="set DECKSMITH_MODEL_FIREWORKS"):
+        advisor.OpenAICompatProvider("fireworks")
+    monkeypatch.setenv("DECKSMITH_MODEL_FIREWORKS", "kimi")
+    assert advisor.OpenAICompatProvider("fireworks").model == "kimi"
+    assert advisor.AnthropicProvider().model == "claude-old-name"
+    monkeypatch.setenv("DECKSMITH_MODEL_ANTHROPIC", "claude-new-name")
+    assert advisor.AnthropicProvider().model == "claude-new-name"
+    assert advisor.AnthropicProvider(model="asked-for").model == "asked-for"
+
+
+def test_the_annotation_model_does_not_move_chat(monkeypatch):
+    _clear_providers(monkeypatch)
+    monkeypatch.setenv("DECKSMITH_MODEL", "a-cheap-model-for-one-card-run")
+    assert advisor.AnthropicProvider().model == "claude-opus-5"
 
 
 def test_the_chain_defaults_to_anthropic_and_reads_the_environment(monkeypatch):

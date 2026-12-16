@@ -194,14 +194,16 @@ configuration.
 
 | Variable | Default | Reaches `web` from `.env` | What it does |
 |---|---|---|---|
-| `DECKSMITH_MODEL` | `claude-opus-5` | yes | The model for annotation runs, and for chat unless the next line overrides it. |
-| `DECKSMITH_CHAT_MODEL` | `DECKSMITH_MODEL` | yes | The model for the interactive features (Ask, Explain, Brew, game review). |
-| `DECKSMITH_CHAT_EFFORT` | `medium` | yes | How hard Ask thinks: `low`, `medium`, `high`, `xhigh`, `max`. Raise it if answers read thin; lower it for speed and cost. |
+| `DECKSMITH_MODEL_ANTHROPIC` | `claude-opus-5` | yes | The Claude model for the interactive features (Ask, Explain, Brew, game review). |
+| `DECKSMITH_CHAT_EFFORT` | `medium` | yes | How hard Ask thinks, on Claude only: `low`, `medium`, `high`, `xhigh`, `max`. Raise it if answers read thin; lower it for speed and cost. |
 | `DECKSMITH_BREW_EFFORT` | `high` | yes | Where a new **60-card** brew starts: `low`, `medium`, `high`. A Commander brew always starts at `medium`. Every brew can change its own effort on the page. |
 | `DECKSMITH_REVIEW_EFFORT` | `high` | **no** | Effort for the Match log's game review. |
 | `DECKSMITH_NOTE_WRITER_MODEL` | `claude-sonnet-5` | **no** | Writes the game notes a review proposes. |
 | `DECKSMITH_NOTE_CHECKER_MODEL` | `claude-opus-5` | **no** | Checks those notes before you see them. |
 | `DECKSMITH_CHAT_CUTOFF` | `2026-06-30` | **no** | The chat model's knowledge cutoff. Cards printed after it are looked up in the corpus rather than recalled, so set this when you change models. |
+
+`DECKSMITH_MODEL` is a different thing: the model for [annotation
+runs](#the-paid-annotation-pipeline), and nothing else.
 
 Model usage is logged per member, in tokens, and admins can read it at
 `/admin`. There is no spending cap.
@@ -214,18 +216,21 @@ use works on both.
 
 | Variable | What it does |
 |---|---|
-| `DECKSMITH_PROVIDER` | Use one provider instead of Anthropic, by name. |
-| `DECKSMITH_PROVIDERS` | An ordered fallback chain, such as `anthropic,openrouter,groq`. A provider that fails before its first token falls through to the next; one that fails mid-answer stops, rather than splicing two answers together. |
+| `DECKSMITH_PROVIDERS` | Who answers. One name, such as `fireworks`, uses that provider alone. Several, such as `anthropic,openrouter,groq`, are an ordered fallback chain: a provider that fails before its first token falls through to the next; one that fails mid-answer stops, rather than splicing two answers together. |
 | `<NAME>_API_KEY` | A provider joins the chain only when its key is set: `OPENAI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `DEEPINFRA_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `BASETEN_API_KEY`, `HUGGINGFACE_API_KEY`, `CEREBRAS_API_KEY`. |
 | `DECKSMITH_MODEL_<NAME>` | **Required** for every non-Anthropic provider, such as `DECKSMITH_MODEL_GROQ=openai/gpt-oss-120b`. There is no sensible default, so a provider without one refuses rather than guesses. |
 | `OPENAI_BASE_URL` | Point the `openai` provider at any compatible server: Ollama, vLLM, LM Studio, llama.cpp. A local server needs no key, so this alone makes `openai` count as configured. |
 
-All of these reach the web container from `.env`.
+All of these reach the web container from `.env`. Two older names still work:
+`DECKSMITH_PROVIDER` for `DECKSMITH_PROVIDERS`, and `DECKSMITH_CHAT_MODEL` for
+`DECKSMITH_MODEL_ANTHROPIC`. The newer name wins if both are set. Two things
+changed on 2026-12-16: chat no longer follows `DECKSMITH_MODEL`, and no other
+provider borrows `DECKSMITH_CHAT_MODEL` when its own model is missing.
 
 A local model through Ollama, for example:
 
 ```sh
-DECKSMITH_PROVIDER=openai
+DECKSMITH_PROVIDERS=openai
 OPENAI_BASE_URL=http://host.docker.internal:11434/v1
 DECKSMITH_MODEL_OPENAI=qwen3:32b
 ```

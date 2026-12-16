@@ -243,13 +243,12 @@ Part 2; a `.env` variable reaches the container only if `compose.yaml` names it
 
 | Variable | Effect |
 |---|---|
-| `DECKSMITH_PROVIDERS` | ordered chain, e.g. `anthropic,groq`; wins over `DECKSMITH_PROVIDER` |
-| `DECKSMITH_PROVIDER` | one provider; neither set means `anthropic` |
+| `DECKSMITH_PROVIDERS` | one provider, or an ordered chain, e.g. `anthropic,groq`; unset means `anthropic`. The singular `DECKSMITH_PROVIDER` is its older name and loses to it |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | configures Anthropic |
 | `<NAME>_API_KEY` | configures that provider; unconfigured chain entries are skipped |
 | `OPENAI_BASE_URL` | points `openai` at Ollama/vLLM/LM Studio; configured without a key |
-| `DECKSMITH_CHAT_MODEL` | Anthropic model, then `DECKSMITH_MODEL`, then `claude-opus-5` |
-| `DECKSMITH_MODEL_<NAME>` | non-Anthropic model; falls back to `DECKSMITH_CHAT_MODEL`, else raises |
+| `DECKSMITH_MODEL_ANTHROPIC` | Anthropic model, default `claude-opus-5`. `DECKSMITH_CHAT_MODEL` is its older name. `DECKSMITH_MODEL` is the annotation model and chat doesn't read it (2026-12-16) |
+| `DECKSMITH_MODEL_<NAME>` | any other provider's model; raises when unset |
 | `DECKSMITH_CHAT_EFFORT` | Anthropic effort for Ask and Explain; default `medium` (`high` in Doppler). A brew never reads it (brew-merge M10, 2026-11-05) |
 | `DECKSMITH_BREW_EFFORT` | the default effort for a new 60-card brew; default `high`. A Commander brew starts at `medium`, which no variable moves (M10). After that, effort is per build (`default_provider(effort=…)`) |
 | `DECKSMITH_REVIEW_EFFORT` | the game review's effort; default `high` (`web/app.py`) |
@@ -389,8 +388,9 @@ Brew's own gaps are in [`docs/brew.md`](brew.md).
   with what it collected, and an `error`.)
 - ~~A non-Anthropic key with no model name is a 500, not a 503~~ **a 503 since
   2026-10-08**: `_provider()` maps `ValueError` as well as `RuntimeError`.
-  `llm` still reads true, so the controls show and answer 503. With
-  `DECKSMITH_CHAT_MODEL` set there is no error; that name goes to the provider.
+  `llm` still reads true, so the controls show and answer 503, naming the
+  variable to set. Until 2026-12-16 a set `DECKSMITH_CHAT_MODEL` hid this and
+  sent Claude's model name to the provider.
 - Unknown chain names are skipped silently; Ask's effort is the chat default
   (Brew's is per build, the review's its own).
 - **The OpenAI tool dialect is untested live.** Its fragment assembly and

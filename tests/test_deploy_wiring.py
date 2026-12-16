@@ -202,6 +202,19 @@ def test_the_scheduler_is_fetched_for_the_machine_it_runs_on():
         assert f'{arch.lower()}) sha1="$SUPERCRONIC_SHA1_{arch}"' in DOCKERFILE
 
 
+def test_every_provider_can_be_set_up_from_env():
+    """Compose hands `web` only the names it lists, so a provider added to
+    `advisor` and not here would work from Doppler and never from .env."""
+    from decksmith import advisor
+    env = COMPOSE["services"]["web"]["environment"]
+    for name, (key, _) in advisor.OPENAI_COMPAT.items():
+        assert {key, f"DECKSMITH_MODEL_{name.upper()}"} <= set(env), name
+    assert {"DECKSMITH_PROVIDERS", "DECKSMITH_MODEL_ANTHROPIC"} <= set(env)
+    # The older names are still passed on; the annotation model is not chat's.
+    assert {"DECKSMITH_PROVIDER", "DECKSMITH_CHAT_MODEL"} <= set(env)
+    assert "DECKSMITH_MODEL" not in env
+
+
 # ------------------------------------------------------------ port and HTTPS
 
 def test_the_port_setting_moves_only_the_host_side():

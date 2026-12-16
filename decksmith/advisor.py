@@ -170,9 +170,11 @@ OPENAI_COMPAT: dict[str, tuple[str, str]] = {
 def chain() -> list[str]:
     """The provider order to try, from the environment.
 
-    `DECKSMITH_PROVIDERS=anthropic,openrouter` is a fallback chain;
-    `DECKSMITH_PROVIDER=groq` names a single one. Neither set means Anthropic,
-    which is what every existing deployment already is.
+    `DECKSMITH_PROVIDERS=anthropic,openrouter` is a fallback chain, and
+    `DECKSMITH_PROVIDERS=groq` a single provider. Unset means Anthropic. The
+    singular `DECKSMITH_PROVIDER` is the same setting under an older name: it
+    still works and is no longer documented, because with both set the plural
+    wins and the other one silently does nothing.
     """
     raw = (os.environ.get("DECKSMITH_PROVIDERS")
            or os.environ.get("DECKSMITH_PROVIDER") or "anthropic")
@@ -254,8 +256,12 @@ class AnthropicProvider:
     tool_dialect = "anthropic"
 
     def __init__(self, model: str | None = None, effort: str | None = None):
-        self.model = (model or os.environ.get("DECKSMITH_CHAT_MODEL")
-                      or os.environ.get("DECKSMITH_MODEL", "claude-opus-5"))
+        # `DECKSMITH_MODEL_ANTHROPIC` since 2026-12-16, so every provider's
+        # model is spelled one way; `DECKSMITH_CHAT_MODEL` is its older name.
+        # `DECKSMITH_MODEL` is NOT read here any more: it is the annotation
+        # model, and lowering it for a cheap card run also lowered chat.
+        self.model = (model or os.environ.get("DECKSMITH_MODEL_ANTHROPIC")
+                      or os.environ.get("DECKSMITH_CHAT_MODEL") or "claude-opus-5")
         # Chat wants latency more than depth; raise per-deploy if it reads thin.
         self.effort = effort or os.environ.get("DECKSMITH_CHAT_EFFORT", "medium")
         self.usage: list[dict] = []
@@ -440,10 +446,12 @@ class OpenAICompatProvider:
         key_env, base = OPENAI_COMPAT[name]
         self.base = (os.environ.get("OPENAI_BASE_URL") if name == "openai" else "") or base
         self.key = os.environ.get(key_env) or "no-key"   # local servers need none
-        # Per-provider model, then the global chat model. There is no sane
-        # default: `claude-opus-5` is not a model groq serves.
-        self.model = (model or os.environ.get(f"DECKSMITH_MODEL_{name.upper()}")
-                      or os.environ.get("DECKSMITH_CHAT_MODEL") or "")
+        # Its own model or nothing. There is no sane default: `claude-opus-5`
+        # is not a model groq serves. Until 2026-12-16 this fell back to
+        # `DECKSMITH_CHAT_MODEL`, which holds Claude's name, so a forgotten
+        # model was sent as Claude's and came back as the provider's 404
+        # instead of the sentence below.
+        self.model = model or os.environ.get(f"DECKSMITH_MODEL_{name.upper()}") or ""
         if not self.model:
             raise ValueError(
                 f"{name} needs a model: set DECKSMITH_MODEL_{name.upper()}")
