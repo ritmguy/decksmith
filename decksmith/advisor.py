@@ -126,6 +126,17 @@ def usage_row(provider: str, model: str, input_tokens: int = 0,
             "cache_read": int(cache_read or 0), "cache_write": int(cache_write or 0)}
 
 
+def answered_by(provider) -> str | None:
+    """The model that gave `provider`'s last answer, for whatever keeps one.
+
+    Read AFTER the call: in a fallback chain it is known only then. The last
+    usage row names it; a server that reports no usage leaves the provider's
+    own model, which a chain doesn't have, so there it is None rather than a
+    guess."""
+    rows = getattr(provider, "usage", None) or []
+    return (rows[-1].get("model") if rows else None) or getattr(provider, "model", None)
+
+
 def _anthropic_usage(model: str, message) -> dict:
     u = getattr(message, "usage", None)
     return usage_row("anthropic", model,

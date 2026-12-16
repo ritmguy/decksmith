@@ -204,14 +204,14 @@ def test_standing_words(member):
 class Model:
     """A provider whose answers are scripted, one per call."""
 
-    def __init__(self, *answers, name="scripted"):
-        self.answers, self.name = list(answers), name
+    def __init__(self, *answers, name="scripted", model="scripted-model"):
+        self.answers, self.name, self.model = list(answers), name, model
         self.usage: list[dict] = []
         self.calls: list[str] = []
 
     def stream(self, system, messages, max_tokens):
         self.calls.append(messages[-1]["content"])
-        self.usage.append(advisor.usage_row(self.name, "scripted-model", 10, 5))
+        self.usage.append(advisor.usage_row(self.name, self.model, 10, 5))
         yield self.answers[min(len(self.calls) - 1, len(self.answers) - 1)]
 
 
@@ -234,7 +234,7 @@ def test_make_counts_each_note_then_has_it_checked(member):
     writer = Model(json.dumps({"notes": [good, bad]}), json.dumps({"notes": [fixed]}))
     checker = Model('{"verdict": "accept", "reason": "It counts long games and losses."}',
                     '{"verdict": "reject", "reason": "Game g1 went 14 turns."}')
-    out = GN.make(w, q(), "g0", 1, writer, checker, writer_model="w", checker_model="c")
+    out = GN.make(w, q(), "g0", 1, writer, checker)
     assert out["new"] and len(out["made"]) == 2 and not out["errors"]
     assert len(writer.calls) == 2 and "prohibited" in writer.calls[1]
     assert len(checker.calls) == 2 and "THE NOTE" in checker.calls[0] and "ITS RECORD" in checker.calls[0]
@@ -244,8 +244,28 @@ def test_make_counts_each_note_then_has_it_checked(member):
     assert by[good["claim"]]["status"] == "checked" and by[good["claim"]]["standing"] == "hunch"
     assert by[bad["claim"]]["status"] == "rejected"
     assert by[bad["claim"]]["verdict"] == "Game g1 went 14 turns."
-    again = GN.make(w, q(), "g0", 1, Model(), Model(), writer_model="w", checker_model="c")
+    again = GN.make(w, q(), "g0", 1, Model(), Model())
     assert again == {"made": out["made"], "new": False, "errors": []}
+
+
+def test_a_note_keeps_the_models_that_answered(member):
+    """A note was filed under the Claude name the route asked for, whoever
+    answered (found 2026-12-16, moving chat to Fireworks). In a chain the
+    answer can also come from the second provider."""
+    w, q = member
+    _game(w, "g0", won=False, turns=14)
+    _review(w, "g0")
+
+    class Down(Model):
+        def stream(self, system, messages, max_tokens):
+            raise RuntimeError("503")
+            yield
+    note = json.dumps({"notes": [{"claim": "Long games are lost.", "query": PAST_12}]})
+    chain = advisor.FallbackProvider([Down(model="glm"), Model(note, model="opus")])
+    assert advisor.answered_by(chain) is None            # nothing has answered yet
+    GN.make(w, q(), "g0", 1, chain, Model('{"verdict":"accept","reason":"ok"}', model="kimi"))
+    n = GN.notes(w)["notes"][0]
+    assert (n["writer"], n["reviewer"]) == ("opus", "kimi")
 
 
 def test_a_checker_that_fails_leaves_the_note_proposed(member):
@@ -253,12 +273,11 @@ def test_a_checker_that_fails_leaves_the_note_proposed(member):
     _game(w, "g0", won=False, turns=14)
     _review(w, "g0")
     writer = Model(json.dumps({"notes": [{"claim": "Long games are lost.", "query": PAST_12}]}))
-    out = GN.make(w, q(), "g0", 1, writer, Model("I won't answer in JSON."),
-                  writer_model="w", checker_model="c")
+    out = GN.make(w, q(), "g0", 1, writer, Model("I won't answer in JSON."))
     assert len(out["made"]) == 1 and out["errors"]
     n = GN.notes(w)["notes"][0]
     assert (n["status"], n["standing"]) == ("proposed", "proposed")
-    GN.check_note(w, q(), n["id"], Model('{"verdict":"accept","reason":"ok"}'), "c")
+    GN.check_note(w, q(), n["id"], Model('{"verdict":"accept","reason":"ok"}'))
     assert GN.notes(w)["notes"][0]["status"] == "checked"
 
 
@@ -266,7 +285,7 @@ def test_no_review_no_notes(member):
     w, q = member
     _game(w, "g0", won=False)
     with pytest.raises(LookupError, match="no review"):
-        GN.make(w, q(), "g0", 1, Model(), Model(), writer_model="w", checker_model="c")
+        GN.make(w, q(), "g0", 1, Model(), Model())
 
 
 def test_recount_follows_new_games_and_keeps_a_broken_count_visible(member):

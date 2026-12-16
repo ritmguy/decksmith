@@ -690,10 +690,11 @@ def check(provider, *, claim: str, query: str, rows: list[dict], records: list[s
 # ============================================================== orchestration
 
 def check_note(conn: sqlite3.Connection, qconn: sqlite3.Connection, note_id: int,
-               checker, model: str | None) -> dict:
-    """Run the checker on one stored note and keep its verdict (D33). The
-    games it reads are picked by `evidence` from a fresh count."""
-    from . import gamereview as GR
+               checker) -> dict:
+    """Run the checker on one stored note and keep its verdict (D33), under the
+    model that gave it. The games it reads are picked by `evidence` from a
+    fresh count."""
+    from . import advisor, gamereview as GR
     r = conn.execute("SELECT deck, claim, query, at FROM arena_note WHERE id=?",
                      (note_id,)).fetchone()
     if r is None:
@@ -707,17 +708,21 @@ def check_note(conn: sqlite3.Connection, qconn: sqlite3.Connection, note_id: int
         if g is not None:
             records.append(GR.record_text(g))
     v = check(checker, claim=claim, query=query, rows=rows, records=records)
-    judge(conn, note_id, v["accept"], v["reason"], model)
+    judge(conn, note_id, v["accept"], v["reason"], advisor.answered_by(checker))
     return v
 
 
 def make(conn: sqlite3.Connection, qconn: sqlite3.Connection, match_id: str, n: int,
-         writer, checker, *, writer_model: str | None, checker_model: str | None) -> dict:
+         writer, checker) -> dict:
     """Notes from the review kept with one game (D31), each counted and then
     checked (D33). A second press of the same review returns what the first
     made and calls no model. A checker that fails leaves its note "proposed";
-    the page can ask again (`check_note`)."""
-    from . import gamereview as GR
+    the page can ask again (`check_note`).
+
+    Each note keeps the model that answered. Until 2026-12-16 it kept the
+    Claude name the route had asked for, which another provider ignores, so a
+    note GLM wrote was filed as `claude-sonnet-5`'s."""
+    from . import advisor, gamereview as GR
     kept = GR.kept(conn, match_id, n)
     if kept is None:
         raise LookupError("That game has no review to make notes from.")
@@ -731,14 +736,15 @@ def make(conn: sqlite3.Connection, qconn: sqlite3.Connection, match_id: str, n: 
     deck_name = (g.get("deck") or {}).get("name") or g.get("deck_name") or "this deck"
     drafted = write(writer, review=kept["text"], record=GR.record_text(g), deck=deck,
                     deck_name=deck_name, qconn=qconn, since=_now())
+    wrote = advisor.answered_by(writer)
     made, errors = [], []
     for d in drafted:
         nid = propose(conn, deck=deck, match_id=match_id, game=n, claim=d["claim"],
-                      query=d["query"], cards=d["cards"], writer=writer_model,
+                      query=d["query"], cards=d["cards"], writer=wrote,
                       counted=d["count"])
         made.append(nid)
         try:
-            check_note(conn, qconn, nid, checker, checker_model)
+            check_note(conn, qconn, nid, checker)
         except Exception as e:      # the note stays proposed; the page can ask again
             errors.append(f"note {nid}: the checker didn't answer ({e})")
     return {"made": made, "new": True, "errors": errors}

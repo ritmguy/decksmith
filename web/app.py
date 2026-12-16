@@ -2011,11 +2011,9 @@ def api_arena_review(match_id: str, n: int, user: str = Depends(_me)):
             ok = True
             text = "".join(said).strip()
             if not failed and text:
-                rows = list(getattr(provider, "usage", None) or [])
-                model = rows[-1].get("model") if rows else None
                 w = db.connect(user)
                 try:
-                    GR.keep(w, match_id, n, text, model)
+                    GR.keep(w, match_id, n, text, advisor.answered_by(provider))
                 finally:
                     w.close()
             yield 'data: {"done": true}\n\n'
@@ -2039,11 +2037,6 @@ def _note_provider(model_var: str, model: str, effort_var: str, effort: str):
         raise HTTPException(503, str(e))
 
 
-def _note_models():
-    return (os.environ.get("DECKSMITH_NOTE_WRITER_MODEL", GN.WRITER_MODEL),
-            os.environ.get("DECKSMITH_NOTE_CHECKER_MODEL", GN.REVIEWER_MODEL))
-
-
 def _notes(conn, deck: str | None) -> dict:
     """ArenaNotes, with `llm`: notes are counted by the engine and show with
     the AI off, but nothing that makes or checks one is drawn then."""
@@ -2064,7 +2057,6 @@ def api_arena_make_notes(match_id: str, n: int, user: str = Depends(_me)):
     no model. Metered as `note-write` and `note-check`."""
     if not advisor.available():
         raise HTTPException(503, "no LLM provider is configured")
-    wm, cm = _note_models()
     writer = _note_provider("DECKSMITH_NOTE_WRITER_MODEL", GN.WRITER_MODEL,
                             "DECKSMITH_NOTE_WRITER_EFFORT", "medium")
     checker = _note_provider("DECKSMITH_NOTE_CHECKER_MODEL", GN.REVIEWER_MODEL,
@@ -2074,8 +2066,7 @@ def api_arena_make_notes(match_id: str, n: int, user: str = Depends(_me)):
     ok = False
     try:
         try:
-            made = GN.make(conn, q, match_id, n, writer, checker,
-                           writer_model=wm, checker_model=cm)
+            made = GN.make(conn, q, match_id, n, writer, checker)
         except LookupError as e:
             raise HTTPException(404, str(e))
         except Exception as e:
@@ -2095,7 +2086,6 @@ def api_arena_check_note(note_id: int, user: str = Depends(_me)):
     """Ask the checker again about a note left "proposed" (its first check failed)."""
     if not advisor.available():
         raise HTTPException(503, "no LLM provider is configured")
-    _, cm = _note_models()
     checker = _note_provider("DECKSMITH_NOTE_CHECKER_MODEL", GN.REVIEWER_MODEL,
                              "DECKSMITH_NOTE_CHECKER_EFFORT", "high")
     conn = _conn(user)
@@ -2103,7 +2093,7 @@ def api_arena_check_note(note_id: int, user: str = Depends(_me)):
     ok = False
     try:
         try:
-            GN.check_note(conn, q, note_id, checker, cm)
+            GN.check_note(conn, q, note_id, checker)
         except LookupError as e:
             raise HTTPException(404, str(e))
         except Exception as e:
